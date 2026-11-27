@@ -1,512 +1,142 @@
-<div align="center">
+# 洋葱协议
 
-# OnionProtocol
+洋葱协议是面向 Windows 的解包、恋活卡片和 Mod 管理工具。**V3 是当前的 Go + Wails 客户端**，从仓库根目录构建。原有的 **V2 Python + PySide6 客户端**位于 [v2/](v2/README.md)。
 
-**洋葱协议 · Windows 桌面工具箱**
-
-面向压缩包自动解包、伪装打包、Onion 专属加密包，以及 Koikatsu / Koikatsu Sunshine（KK/KKS）卡片、场景、zipmod、资源索引与分享整理的一体化本地工具。
-
-![Version](https://img.shields.io/badge/version-2.3.4%20Alpha-6f9cff)
-![Platform](https://img.shields.io/badge/platform-Windows%20x64-2f80ed)
-![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
-![UI](https://img.shields.io/badge/UI-PySide6-41cd52)
-![Status](https://img.shields.io/badge/status-internal%20alpha-ffb020)
-
-</div>
-
-> 当前为内部测试 / 开发版本。功能迭代很快，部分高级预览、资源解析和签到流程依赖本机环境、游戏目录、第三方库或站点状态。
-
-## 功能概览
-
-| 模块 | 当前能力 |
+| 目录或文件 | 内容 |
 | --- | --- |
-| 解包 / 打包 | 批量解包、密码列表、空间预检、队列管理、伪装素材池打包、分卷、恢复记录、字典大小配置 |
-| Onion 专属加密 | 将压缩 payload 以 AES-GCM 方式附加到媒体文件，支持无密码内置密钥或用户密码模式 |
-| 卡片浏览器 | KK/KKS 卡片扫描、预览、筛选、搜索、标签、批量导入游戏、文件操作、依赖状态查看 |
-| 角色卡编辑 | 深度读取角色卡 MessagePack 数据、基础字段编辑、预览图替换、保存写回 |
-| 分享整理导入 | 队列 / 混合来源整理、角色卡依赖补齐、G-Pack 基线排除、分享包导入、资源对账 |
-| Mod 仓库 | zipmod 全局索引、GUID 搜索、预览表、缺失清单、仓库归档、未使用 Mod 移动 |
-| 插件管理器 | KK/KKS BepInEx 插件静态扫描、依赖图、启停、安装预览、归档恢复与卡片插件依赖检查 |
-| 场景卡工具 | 场景卡头信息、Studio 对象树、内嵌角色、灯光、路径、镜头与文本解析 |
-| 模型 / 资源预览 | zipmod / 游戏本体资源读取、Mesh / Texture / Material 导出、OBJ / GLB 预览路线 |
-| 签到助手 | ZODGame、麻瓜屋签到配置，麻瓜屋水帖，ServerChan / Bark 通知入口 |
-| 主题与外观 | 自定义标题栏、侧边栏、主题 JSON、背景图、液态玻璃风格、DPI / 最大化缩放适配 |
-| 日志与设置 | 运行日志、压缩工具检测、KK/KKS 路径、缓存目录、用户模式与开发者模式 |
+| `main.go`、`go.mod` | V3 入口和 Go 模块 |
+| `frontend/` | V3 页面、样式和嵌入资源 |
+| `internal/desktop/` | V3 桌面后端和测试 |
+| `v2/` | V2 源码、测试、构建脚本和安装脚本 |
+| `locales/`、`themes/`、`icons/`、`resources/` | 两代客户端的共享资源 |
+| `tools/`、`installer/` | 共用工具、V3 构建和安装包脚本 |
+| `bot/`、`website/`、`wordpress/` | 机器人及站点组件 |
 
-## 运行环境
+V2 和 V3 可以并存。Mod 仓库使用共用索引，V3 可读取 `v2/OnionProtocol_config.json`，也支持已安装版本的原配置位置。
 
-### 必需环境
+## 当前试用版
 
-- Windows 10 / 11 x64
-- Python 3.10+，建议 3.11 或 3.12
-- PySide6
-- WinRAR：解包、恢复记录、防损记录相关能力需要
-- 7-Zip：伪装打包和基础压缩流程需要
+卡片浏览器沿用 V2 的顶栏搜索、缩略图大小控件、左侧文件夹树、中间卡片网格和右侧详情。选一个目录后，程序递归查找 KK / KKS 角色卡、服装卡与场景卡。可按分类、直属或递归文件夹筛选，按名称、修改时间或大小排序。多选后可发送到已接入的编辑、分享或检查队列。
 
-程序会优先使用“软件设置 → 压缩工具路径”中手动指定的 `WinRAR.exe` / `7z.exe`。未指定时会自动扫描 PATH、应用目录旁的便携工具目录，以及常见安装目录，包括：
+多个浏览根目录和顺序保存在 `%LOCALAPPDATA%\OnionProtocol\CardBrowser`。首次启动可读取 V2 浏览根目录、角色名、昵称、标签和标签分组。标签存储与 V2 共用。V3 的扫描快照仍写入独立索引文件，可读取早期 V3 快照。停止扫描或目录读取失败时会保留上一次完成的索引。
 
-```text
-C:\Program Files\WinRAR
-C:\Program Files (x86)\WinRAR
-C:\Program Files\7-Zip
-C:\Program Files (x86)\7-Zip
-D:\Program Files、E:\Program Files、F:\Program Files 等常见工具目录
-```
-
-### 可选依赖
-
-高级功能建议安装：
-
-```powershell
-pip install -r requirements_optional.txt
-```
-
-| 依赖 | 用途 |
-| --- | --- |
-| `msgpack` | 深度读取 / 写回角色卡、坐标卡、场景卡数据块 |
-| `UnityPy` | 读取 Unity AssetBundle、zipmod 内部资源 |
-| `cryptography` | Onion 专属 AES-GCM 加密包 |
-| `openai` | 调用 OpenAI 兼容视觉 API 的实验能力 |
-| `requests` / `beautifulsoup4` / `lxml` | 论坛签到助手 |
-
-## 快速开始
-
-```powershell
-# Run from the repository root
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install PySide6
-pip install -r requirements_optional.txt
-python main.py
-```
-
-如果只使用基础解包 / 伪装打包，可以先只安装 `PySide6`。缺少可选依赖时，卡片深度解析、zipmod 深读、Onion 加密包和签到助手会受到限制。
-
-## 配置说明
-
-程序使用本地配置文件：
-
-```text
-OnionProtocol_config.json
-```
-
-该文件会保存个人路径、密码、签到 Cookie、主题路径和缓存位置，**不应提交到仓库或分享给他人**。首次运行后程序会自动创建 / 更新配置；也可以在“软件设置”页面中维护 KK/KKS 路径。
-
-常见配置字段：
-
-| 字段 | 说明 |
-| --- | --- |
-| `theme` | 当前主题 ID 或主题 JSON 路径 |
-| `passwords` | 解包密码列表 |
-| `out_unpack` | 默认解包输出目录 |
-| `delete_source` | 解包完成后是否删除源文件 |
-| `keep_temp` | 是否保留临时目录 |
-| `clear_unpack_queue_done` | 解包成功或部分成功后是否自动清空队列 |
-| `tool_paths.winrar` / `tool_paths.sevenzip` | 手动指定 WinRAR.exe / 7z.exe 路径，留空自动检测 |
-| `update_check.enabled` | 是否启用软件更新检查 |
-| `update_check.channel` | 更新通道，例如 `alpha` 或 `stable` |
-| `update_check.manifest_url` | 远程版本清单 JSON 地址，留空则使用程序内置默认源 |
-| `update_check.skipped_version` | 用户已忽略的远程版本号 |
-| `pack_pwd` | 伪装 / Onion 包密码 |
-| `pack_onion_encrypt` | 是否启用 Onion 专属加密伪装 |
-| `pack_vol` | 分卷大小，例如 `4G` |
-| `pack_dict_size` | 7-Zip 字典大小 |
-| `pack_rr` | WinRAR 恢复记录比例 |
-| `pack_layers` | 普通伪装打包层数 |
-| `pack_use_media_name` | 伪装输出是否使用媒体素材名命名 |
-| `media_pool` | 伪装素材池目录 |
-| `out_pack` | 默认打包输出目录 |
-| `koi_paths.kk_root` / `koi_paths.kks_root` | KK / KKS 游戏根目录 |
-| `koi_paths.kk_mods` / `koi_paths.kks_mods` | KK / KKS Mods 目录 |
-| `koi_paths.kk_female` / `koi_paths.kks_female` | 女性角色卡目录 |
-| `koi_paths.kk_male` / `koi_paths.kks_male` | 男性角色卡目录 |
-| `koi_paths.kk_coordinate` / `koi_paths.kks_coordinate` | 坐标卡目录 |
-| `koi_paths.kk_scene` / `koi_paths.kks_scene` | 场景卡目录 |
-| `koi_paths.mod_repository` | Mod 仓库目录 |
-| `koi_paths.resource_browser_cache_dir` | 卡片 / 资源浏览器缓存目录 |
-| `checkin` | 签到站点、Cookie、水帖和通知配置 |
-
-### 软件更新检查
-
-软件运行时当前版本统一维护在 `app/version.py`。软件启动后会延迟静默检查一次，也可以在“关于 → 软件更新”中手动检查。
-
-把远程版本清单 JSON 放到官网、GitHub Release、Cloudflare R2 或任意可公开访问的 HTTPS 地址，然后在 `OnionProtocol_config.json` 中配置：
-
-```json
-{
-  "update_check": {
-    "enabled": true,
-    "channel": "alpha",
-    "manifest_url": "",
-    "skipped_version": ""
-  }
-}
-```
-
-内置默认源优先使用阿里云 OSS：`https://onionprotocol-update.oss-cn-beijing.aliyuncs.com/updates/latest-alpha.json` 和 `latest-stable.json`；如果 OSS 读取失败，会自动尝试 GitHub raw 备用源。如果 `manifest_url` 填了自定义地址，则优先使用自定义地址且不自动切换内置备用源。远程清单可参考 `docs/update_manifest.example.json`。支持单通道清单，也支持一个 JSON 内按 `channels.alpha` / `channels.stable` 分通道发布。
-
-## 页面说明
+可预览并执行卡片导入、复制、移动、重命名与回收站删除。卡片可通过 Windows 文件剪贴板和原生拖放转交给资源管理器。目录变动会触发后台扫描，扫描沿用上次索引。右键菜单提供文件夹收藏、颜色标记、最近位置和新建同级目录。批量重命名支持模板编号、查找替换、前后缀及大小写，发现同名冲突会在预览前提示。游戏导入可选择先检查缺失 Mod。查重按文件大小和 SHA-256 分组，删除前会重新校验原件和副本。最近操作可撤销已校验的复制、移动或改名，并重试失败项。
 
 ### 解包 / 打包
 
-- 拖入或选择压缩包，按密码列表批量解包。
-- 支持输出目录、删除源文件、保留临时文件、完成后清空队列。
-- 伪装打包支持素材池、分卷大小、字典大小、恢复记录和层数。
-- Onion 专属加密会将加密 payload 附加到媒体文件尾部，并写入轻量 footer。
+长按确认后，Go 后端通过 7-Zip 处理普通压缩包和分卷，并支持媒体封装及 Onion 包的密码和图片密钥。选取图片时计算 SHA-256。目录设置读取 V2 的输出目录与素材池，修改后保存在 V3 的 `archive.json`。
 
-### 卡片浏览器
+打包需要设置素材池。产物验证后直接写入输出目录，解包可保留拖入文件夹的相对层级或输出到源文件所在目录。遇到同名文件或目录时使用 V2 的 `_提取保留_N` 后缀。可以选择任一分卷开始解包，程序会查找同组分卷，并保留内层的恋活卡和 ZipMod。
 
-- 扫描角色卡、坐标卡、场景卡等本地资源。
-- 支持预览图、基础信息、类型筛选、依赖状态、自动标签和用户标签。
-- 支持复制、移动、删除、重命名、拖放、冲突处理、操作队列和失败重试。
-- 可以将选中卡片导入对应 KK/KKS 游戏目录。
+V3 首次读取 V2 的密码、图片路径与压缩选项，后续用 Windows 当前用户账户保护 V3 保存的选项。密码本留空时，普通压缩包需要密码会弹窗，临时密码仅用于当前文件及其分卷和内层。删除源文件每次启动默认关闭，只有对应任务校验成功后才执行。检测到 WinRAR 时可尝试修复独立压缩包。修复件仍无法解包时保存在输出目录，无法生成修复件时保留原件副本。输出位置和源目录相同时原件留在原处。
 
 ### 角色卡编辑
 
-- 读取角色卡基础信息和内部 MessagePack 数据。
-- 支持基础字段编辑、预览图替换、保存写回。
-- 写回前会尽量保留无法解释的原始数据块。
+Go 后端支持解析 KK / KKS 角色卡、校验字段差异、另存或备份后覆盖、替换外层预览图以及单张和批量转换。编辑队列可从卡片浏览器添加当前角色卡。批量转换分别记住 KK 和 KKS 的输出目录，可保留来源结构、选择是否复制已是目标类型的卡片，并写入 V2 兼容的 `conversion_record.csv`。
 
-### 分享整理导入
-
-- 从卡片分析 zipmod 依赖，并从游戏 Mods 或 Mod 仓库补齐。
-- 支持队列模式和混合来源整理。
-- 可排除 G-Pack / 公共整合包中已包含的依赖。
-- 支持分享包导入和本机资源持有记录对账。
+解析报告、坐标、捏脸字段和 KKEx 导出按 V2 格式对照。贴图支持大图缩放和拖动，带法线用途的贴图还能切换法线解码和光照预览。支持导出及改写允许替换的 MaterialEditor 和 KSOX 贴图。V3 编辑器目前限制单张卡片不超过 256 MiB，替换图不超过 16 MiB。
 
 ### Mod 仓库
 
-- 扫描 KK / KKS Mods 与 Mod 仓库，建立本地 zipmod 索引。
-- 通过 GUID 搜索定位 Mod，查看名称、版本、作者、来源与路径。
-- 支持导出缺失清单、归档 Mod、移动未使用 Mod。
+Mod 仓库由 Go 和 Wails 实现，可直接使用 V2 配置中的仓库路径、SQLite 索引、缩略图缓存和归档历史。V2 的 `zipmod_index_dir` 优先于默认 `%LOCALAPPDATA%\OnionProtocol\cache`。V2 与 V3 使用同一索引，所以从任一版本清空索引均会影响另一版本。
+
+V3 从 `v2/`、项目目录、EXE 的上级目录或 `%LOCALAPPDATA%\OnionProtocol` 查找 `OnionProtocol_config.json`。也可以用 `ONION_V2_CONFIG` 指定 V2 配置文件。可在 V3「软件设置」覆盖四个 Mod 来源，V3 设置和识别出的整理规则写入 `%LOCALAPPDATA%\OnionProtocol\V3\mod-repository.json`。
+
+支持全局索引、GUID 与名称搜索、预览、兼容性体检、重复项对比及归档、按作者整理、清单导出，以及未引用 Mod 的审核、归档和恢复。按作者整理可以导入未引用归档的保护规则，会把与目标目录内容完全相同的文件送入回收站。归档和恢复后会检查游戏进程，再清理配置中的 BepInEx 缓存，清理结果写入批次历史。
+
+兼容性问题表支持按列排序、拖动调整列宽和右键打开 Mod 位置。重复项采用左右候选对比，显示 ChaList、内容指纹、深度分析结果和归档建议。深度分析使用 2 GiB 单 Unity 资源包上限，大包经临时文件分块传给 WebAssembly 解码器。卡片归档扫描可分别设置普通卡与场景卡的并发数，按块扫描附加数据，并从场景内嵌角色的 KKEx 读取依赖。V3 复用未变化的 V2 依赖缓存，并在同一数据库中保存 V3 解析结果。无法完整解析卡片依赖的范围标为「无法判断」。
+
+### 分享整理导入
+
+- 分享包支持按角色分组或集中分类。依赖从共用的全局 Mod 索引查找，支持 G 大整合基准和账本接收方排除。
+- 导入支持 ZIP 和分类文件夹。确认预览后，可复制到自选文件夹或已配置的 KK/KKS 目录。已有文件会跳过。
+- 仓库整理和下载目录整理从预览清单执行。整理默认复制。启用移动时，修复后的 ZIPMOD 和重新打包的 Mod 目录也会在通过内容校验后移除原件。下载目录的处理记录和断点日志存放在用户配置目录，输出目录保留整理报告。
+- 离线对账按 V2 的持有人和仓库身份合并 `.opledger` 快照，支持按持有人展开差异，并预览和导出补齐项。
+
+首次打开会读取 V2 的整理选项、近期目录和 G 大整合基准设置。之后的设置保存在 V3 配置中。分享包元数据、整理清单和 SQLite 账本使用 V2 可读取的格式。
+
+### Mod 缺失补全
+
+支持选择或拖入卡片与文件夹，也可从已配置的 KK/KKS 角色卡、服装卡和场景卡目录批量加入。V2/V3 共用 SQLite Mod 索引和卡片解析缓存，沿用 V2 的 GUID、迁移别名、同 GUID 多版本的分类与槽位判定，以及 MaterialEditor Shader 提供者识别。
+
+本地补齐按全部或选中行处理。场景本体的 Mod 写入 `ForStudioScenesLoading`，内嵌角色、普通卡片和 Shader 提供者写入 `ForCharactersLoading`。按作者分组，同名文件跳过。缺失 GUID 清单使用 V2 的 JSON 格式。
+
+云端查询使用 V2 的 GUID、分类、槽位和 Shader 协议。可为一条依赖勾选多个候选，最多同时下载三个文件。确认框显示目标目录、文件数和预计大小。下载时显示进度，并校验 SHA256、GUID 或 Shader。文件按 V2 顺序落到游戏 Mods、外部仓库或卡片所在目录。能识别到索引来源时会更新共用索引。云端配置默认沿用 V2 设置，也可在 V3 软件设置中修改。
+
+### Mod 升级
+
+KK/KKS 更新目标沿用 V2 路径，也可在 V3 软件设置中选择游戏安装目录。Go 后端读取并校验发布的更新索引，镜像不可用时读取 KKManager 官方清单。支持配置自定义更新源以及选择官方或 BetterRepack 下载节点。
+
+检查后可查看 Modpack 和文件差异，逐项选择要下载或备份的文件。升级会先校验整包所选文件，再写入游戏目录。覆盖或移出的文件会保存在游戏目录下的 `OnionProtocol_Backups/ModUpdates`。更新记录可恢复备份、继续提交已校验的文件或清理指定批次。更新完成后刷新对应游戏的共用 Mod 索引。
+
+支持通过 MonoTorrent 获取所选 Torrent 文件，传输失败时回退直连。aria2 使用和 V2 相同的下载缓存路径，可继续已有下载。Unity 文件的 SB3U 校验沿用 V2 算法。V3 支持沿用 MEGAcmd 安装和 V2 保存在 Windows 凭据管理器中的账号密码。更新源支持本地目录、ZIP、7z、RAR、HTTP(S)、FTP、对象存储及 MEGA。
+
+升级成功后自动复查。可重试失败或未提交的文件，也可从历史记录继续已校验的批次。历史页会按 V2 设置保留下载暂存，超期后清理暂存文件，正式备份由用户从批次中清理。
+
+### 插件管理器
+
+沿用 V2 的 KK/KKS 游戏与 BepInEx 路径。启动后会在后台扫描已配置的游戏，并通过 PluginMetadataHost 静态读取 DLL 元数据。本地列表显示硬依赖、软依赖、依赖库和最近的加载日志。支持启停、归档、批次恢复，以及 DLL、ZIP、7z 和 RAR 安装预览。操作记录保存在游戏目录的 `OnionProtocol_Backups/Plugins`。
+
+云端库复用 V2 已验签的索引、插件包缓存和安装记录。可以查看推荐环境、选择历史版本、升级、降级、重装或恢复上一次版本。切换保留入口插件的启用状态，并检查依赖、目标冲突和 SHA-256。
+
+卡片浏览器可把卡片送入插件依赖队列。结果区分 PluginListTool 记录的明确依赖与 KKEx 推测依赖，并可导出明确且缺失的 GUID。插件上传会扫描目录并识别 DLL 的目标游戏。用户确认后才提交审核包，结果中可复制审核编号。设备签名登录复用 V2 的 Windows 受保护身份文件。
 
 ### 场景卡工具
 
-- 解析场景卡头信息、Studio 对象树和环境信息。
-- 尝试展开物件、角色、灯光、路径、镜头、文本字段。
-- 提取内嵌角色卡。
-- 分析为只读流程，不会修改场景卡。
+可选择文件或从卡片浏览器发送场景卡。拖入有效的 KK/KKS Studio 场景卡会自动分析。Go 后台分析沿用 V2 的中文报告和 JSON 字段，包括完整对象树、地图和环境设置、相机、灯光、音频、插件数据以及 Timeline 判定。
 
-### 模型 / 资源预览
-
-- 关联角色卡依赖 zipmod 与游戏本体资源。
-- 导出可预览 Mesh、Texture、Material，生成 OBJ / GLB。
-- 不处理完整骨骼蒙皮，不复刻游戏 Shader，预览结果以排查和近似检查为主。
+可直接提取内嵌角色，沿用 V2 已保存的提取目录，也会记住在 V3 选择的目录。提取保留原有 PNG 和角色数据，同名文件自动追加编号。导出 JSON 前会自动分析尚未分析的场景卡。
 
 ### 签到助手
 
-- 支持 ZODGame 每日签到。
-- 支持麻瓜屋签到和可选水帖。
-- 可配置 ServerChan / Bark 通知。
-- Cookie 属于敏感信息，只保存在本地配置中。
+Go 后端沿用 V2 的 ZODGame 登录检查、表单读取与签到流程。麻瓜屋分别记录签到和已启用水帖的结果，两项均完成后才标记当日任务完成。默认按站点跳过当天已完成的任务，可通过「忽略今日已运行标记」重新执行。页面提供与 V2 一致的进度、保存提示和站点运行日志。
 
-### 主题与设置
+首次读取 V2 的站点设置、Cookie 和最近运行日期。保存后，V3 使用独立的 `checkin.json`，Cookie 由当前 Windows 用户的 DPAPI 保护。同一站点留空保存会保留已有 Cookie。更换站点源时需重新填写 Cookie，签到和水帖请求仅发送到对应的 HTTPS 站点。
 
-- 内置多套主题 JSON，支持暗色、亮色、游戏风格主题和液态玻璃效果。
-- 支持背景图、透明度、标题栏、侧边栏、DPI / 最大化缩放适配。
-- KK/KKS 路径、缓存目录、用户模式等集中在设置页维护。
+### 运行日志
 
-## 项目结构
+汇集启动环境、目录变更和各模块的任务进度、结果与错误。日志区可选择和复制文本，搜索框按回车循环定位。可从任务进度窗口打开运行日志。
 
-```text
-.
-├── app/                         # 主窗口、常量、Qt 资源、标题工具栏
-├── core/                        # 核心逻辑：压缩工具、Onion 容器、签到、Koi 解析
-│   ├── koi_loader/              # 卡片、场景、zipmod、Unity 资源与依赖分析
-│   └── koi_preview_engine/      # 预览文档、材质图、场景装配
-├── ui/                          # PySide6 UI、主题、资源浏览器、预览器
-│   └── pages/                   # 解包、打包、卡片、分享、Mod 仓库、场景、签到等页面
-├── workers/                     # 后台解包、打包等 QThread worker
-├── tools/                       # 索引、材质映射、GUID 扫描等维护工具
-├── themes/                      # 主题 JSON
-├── icons/                       # 图标资源
-├── installer/                   # Inno Setup 安装包脚本
-├── tests/                       # 单元测试
-├── main.py                      # 应用入口
-├── OnionProtocol.spec           # PyInstaller 打包配置
-└── requirements_optional.txt    # 高级功能可选依赖
-```
+日志在本次会话内一直保留，清理后继续接收新记录。新记录到达时，日志区按 V2 的规则跟随末尾。搜索会保留输入焦点，检索到末尾后从首行继续。Windows 保存对话框导出打开对话框时的日志快照，文件为 UTF-8 文本。日志中的凭据和网络地址查询参数会被隐藏。
 
-## 开发命令
+### 软件设置
 
-### 语法检查
+软件设置首次读取 V2 配置。游戏根目录通过 V2 的安装结构校验后会推导 Mods、BepInEx 和卡片目录。任务目录与解包 / 打包共用配置，工具路径也供对应模块读取。Mod 索引目录保存后即可切换，旧索引保留在原目录。卡片缓存沿用 V2 的目录规则，扫描并发从下一次扫描起使用。
+
+云端配置在编辑完成时自动保存。会员状态查询沿用 V2 的常见错误分类和重试规则。V3 保存的会员 Key 由当前 Windows 用户的 DPAPI 保护。主题目录与 V2 共用，支持 JSON、主题目录和 .optheme 的颜色、壁纸、按页壁纸和字体。界面语言重启后应用于主导航及功能页。更新本地化文案后可以运行 `python tools/generate_v3_locale.py` 生成界面字典，安装包运行时读取已嵌入的字典。
+
+### 关于
+
+关于页、软件设置和归档任务共用 WinRAR、7-Zip 检测结果。7-Zip 优先读取命令行版本，WinRAR 使用 Windows 文件版本资源。手动工具版本偏旧时，可暂用检测到的合适版本。赞助、领取、开发者主页和 QQ 群链接会在系统浏览器打开。
+
+V3 更新源独立配置在 `%LOCALAPPDATA%\OnionProtocol\V3\update-check.json` 中。`manifest_url` 填写 V3 发布使用的 HTTPS 清单，`fallback_urls` 可提供备用源。默认在启动时静默检查，有新版时提示窗口标题栏。手动检查会显示结果弹窗。可用 `auto_check: false` 仅保留手动检查，或用 `enabled: false` 关闭检查。忽略非必要版本后，标题栏停止提醒该版本，手动检查仍会显示详情。
+
+开发构建显示 `3.0.0-dev`。发布构建可用 Go 链接参数 `-X main.aboutBuildVersion=…`、`-X main.aboutBuildChannel=…`、`-X main.aboutBuildDate=…` 和 `-X main.aboutBuildManifestURL=…` 注入发行信息与默认更新源。
+
+## 在 Windows 上构建
+
+需要 Go 1.24.6 或更新版本，以及 Microsoft Edge WebView2 Runtime。网页文件随程序编译进 EXE。
 
 ```powershell
-python -m compileall app core ui workers tools -q
+$env:CGO_ENABLED = '0'
+go test -tags production . ./internal/... ./frontend
+go build -tags production -trimpath -ldflags '-s -w -H windowsgui' -o .\dist\onionprotocol-v3-native\OnionProtocol.V3.exe .
 ```
 
-### 运行测试
+双击 EXE 后选择文件夹，或用 `-folder 'D:\卡片仓库'` 在启动时打开指定目录。
+
+默认进入「解包 / 打包」。构建 V3 安装包使用 `tools/build_v3_release.ps1` 和独立的 Inno Setup 脚本 `installer/OnionProtocol.V3.iss`。脚本从便携版目录读取工具组件。V3 有独立安装目录和卸载项，可和 V2 同时安装。
 
 ```powershell
-python -m pytest tests
+.\tools\build_v3_release.ps1 -Version 3.0.0 -Channel alpha -DownloadUrl 'https://example.org/updates/OnionProtocol.V3.Setup-3.0.0-alpha.exe'
 ```
 
-### 运行应用
+Alpha 和 Stable 构建默认读取洋葱协议更新站点下独立的 `updates/latest-v3-alpha.json` 或 `updates/latest-v3-stable.json`。脚本生成对应文件，写入安装包 SHA-256 和下载地址。使用自定义发布站点时传入 `-ManifestUrl`。生成的清单和安装包由发布流程上传到指定位置。
 
-```powershell
-python main.py
-```
+Unity 解码器已随 Go 构建嵌入。修改解码器时，在 `internal/desktop/modassets` 运行 `npm ci` 和 `npm run build` 重新生成 `frontend/vendor/modthumb/`。
 
-### 生成 Qt 资源
-
-修改 `app/resources.qrc` 后需要重新生成：
-
-```powershell
-pyside6-rcc app\resources.qrc -o app\resources_rc.py
-```
-
-## 打包
-
-### 当前推荐路线
-
-当前发布包推荐使用 Nuitka standalone + Inno Setup：
-
-```text
-.\tools\NuitkaStudio
-.\project.npf
-.\.venv\Scripts\python.exe
-```
-
-常用输出位置：
-
-```text
-.\dist\v2-nuitka\main.dist\OnionProtocol.exe
-.\installer\OnionProtocol_Setup.exe
-```
-
-重新打包前建议先清理旧输出：
-
-```powershell
-$outRoot = '.\dist\v2-nuitka'
-@('main.dist', 'main.build', 'main.onefile-build') |
-  ForEach-Object { Join-Path $outRoot $_ } |
-  ForEach-Object {
-    if (Test-Path -LiteralPath $_) {
-      Remove-Item -LiteralPath $_ -Recurse -Force
-    }
-  }
-```
-
-### Nuitka 注意事项
-
-`.\project.npf` 是当前主要打包配置。换机器或重建环境时，需要重点检查 `project.customCommand` 里是否仍包含以下内容：
-
-| 类型 | 必须包含 / 注意 |
-| --- | --- |
-| Qt | `--enable-plugin=pyside6` |
-| 图标与资源 | `--include-data-dir=./icons=icons`、`--include-data-dir=./themes=themes`、`--include-data-dir=./locales=locales`、`--include-data-file=./icon.ico=icon.ico` |
-| Onion 加密 | `--include-package=cryptography`、`--include-package=cffi`、`--include-package=pycparser` |
-| 签到助手 | `--include-package=requests`、`--include-package=bs4`、`--include-package=lxml`、`--include-package=soupsieve`、`--include-package=certifi`、`--include-package-data=certifi`、`--include-package=charset_normalizer`、`--include-package=idna`、`--include-package=urllib3`、`--include-package=typing_extensions` |
-| UnityPy | 不要编译进 Nuitka；使用 `--nofollow-import-to=UnityPy`，并把 `UnityPy` 作为 `vendor/UnityPy` 原始目录带入 |
-| UnityPy vendor 依赖 | 同步带入 `fsspec`、`attrs` / `attr`、`lz4`、`PIL`、`texture2ddecoder`、`etcpak`、`astc_encoder`、`fmod_toolkit`、`brotli` |
-| 控制台 | GUI 发布包使用 `--windows-console-mode=disable` |
-
-UnityPy 当前采用 vendor 插件目录方案：`main.py` 启动时会把应用目录下的 `vendor` 插入 `sys.path`。这样源码运行和打包运行共用同一套 import 写法，不需要为了打包频繁改业务代码。
-
-打包后需要确认以下文件 / 目录存在：
-
-```text
-main.dist\OnionProtocol.exe
-main.dist\icon.ico
-main.dist\icons
-main.dist\themes
-main.dist\locales
-main.dist\tools\7-Zip\7z.exe
-main.dist\tools\7-Zip\7z.dll
-main.dist\tools\7-Zip\License.txt
-main.dist\tools\plugin_metadata\OnionProtocol.PluginMetadataHost.exe
-main.dist\tools\plugin_metadata\LICENSE-Mono.Cecil.txt
-main.dist\tools\WinRAR\WinRAR.exe   # 私用朋友版可选
-main.dist\certifi\cacert.pem
-main.dist\lxml\etree.pyd
-main.dist\charset_normalizer\md.pyd
-main.dist\cryptography\hazmat\bindings\_rust.pyd
-main.dist\_cffi_backend.pyd
-main.dist\msgpack
-main.dist\PIL
-main.dist\vendor\UnityPy
-main.dist\vendor\fsspec
-main.dist\vendor\attrs
-main.dist\vendor\attr
-main.dist\vendor\lz4
-main.dist\vendor\PIL
-main.dist\vendor\texture2ddecoder
-main.dist\vendor\etcpak
-main.dist\vendor\astc_encoder
-main.dist\vendor\fmod_toolkit
-```
-
-`OnionProtocol_config.json` 是本机用户配置，不能打进安装包。打包 exe 烟测可能会在 `main.dist` 里生成该文件，生成安装包前务必删除：
-
-```powershell
-Remove-Item '.\dist\v2-nuitka\main.dist\OnionProtocol_config.json' -Force -ErrorAction SilentlyContinue
-```
-
-发布包会内置 7-Zip 命令行组件，程序会优先使用安装目录中的 `tools\7-Zip\7z.exe`，再回退到 PATH 和系统安装目录。Nuitka standalone 打包完成后执行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\stage_bundled_7zip.ps1 `
-  -DistDir .\dist\v2-nuitka\main.dist
-```
-
-内置文件来自 `third_party\7zip`，至少需要包含 `7z.exe`、`7z.dll` 和 `License.txt`。7-Zip 允许二进制再分发，但安装包必须保留授权信息；公开发布包不要内置 WinRAR。
-
-插件管理器依赖自包含 .NET 8 元数据解析器。先构建，再把它暂存进 Nuitka 输出：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\build_plugin_metadata_host.ps1
-powershell -ExecutionPolicy Bypass -File .\tools\stage_plugin_metadata_host.ps1 `
-  -DistDir .\dist\v2-nuitka\main.dist
-```
-
-解析器使用 Mono.Cecil 0.11.6 静态读取程序集，不加载或执行插件代码。发布包必须同时保留 `LICENSE-Mono.Cecil.txt` 和 `SHA256SUMS.txt`。
-
-如需制作仅限私用的朋友版，可把本机 WinRAR 最小运行集放入 `third_party\winrar`：
-
-```text
-third_party\winrar\WinRAR.exe
-third_party\winrar\License.txt
-third_party\winrar\readme.txt
-third_party\winrar\WhatsNew.txt
-```
-
-然后执行：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\stage_bundled_winrar.ps1 `
-  -DistDir .\dist\v2-nuitka\main.dist
-```
-
-程序会识别 `tools\WinRAR\WinRAR.exe`。WinRAR 是专有软件；公开发布包不要内置它，除非你确认有相应授权。
-
-### 打包后烟测
-
-建议用无界面模式做一次启动烟测：
-
-```powershell
-$env:QT_QPA_PLATFORM='offscreen'
-$env:ONION_HEADLESS_DIALOG_GUARD='1'
-$exe='.\dist\v2-nuitka\main.dist\OnionProtocol.exe'
-$p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -WindowStyle Hidden
-Start-Sleep -Seconds 10
-$p.Refresh()
-if ($p.HasExited) {
-  "Exited early: code=$($p.ExitCode)"
-} else {
-  "Still running after 10s: pid=$($p.Id)"
-  Stop-Process -Id $p.Id -Force
-}
-```
-
-如果 10 秒内没有提前退出，通常说明启动链路、Qt 插件和核心依赖没有明显漏包。更深层的功能仍需按页面手动抽测，例如签到助手、Onion 加密包、zipmod 深读、主题切换和模型 / 资源预览。
-
-### 依赖排查清单
-
-新增功能后，重新打包前建议检查三件事：
-
-1. 扫描源码新增 import，确认是否出现新的第三方库。
-2. 确认依赖已安装到 `.\.venv`，不是只装在开发虚拟环境里。
-3. 确认 Nuitka 配置显式包含动态导入、插件类依赖和数据文件。
-
-目前主程序必打包或已处理的第三方依赖包括：
-
-```text
-PySide6
-shiboken6
-msgpack
-PIL / Pillow
-cryptography
-cffi
-pycparser
-requests
-beautifulsoup4 / bs4
-lxml
-soupsieve
-certifi
-charset-normalizer
-idna
-urllib3
-typing_extensions
-UnityPy vendor 及其 vendor 依赖
-```
-
-以下依赖属于可选降级项，缺少时不应导致主程序启动失败：
-
-```text
-tkinterdnd2
-kkloader
-```
-
-更新检查功能位于 `app/version.py`、`core/update_checker.py`、`workers/update_check_worker.py`，当前只依赖标准库和 PySide6，不需要额外打包第三方库。
-
-### PyInstaller
-
-```powershell
-pip install pyinstaller
-pyinstaller OnionProtocol.spec
-```
-
-生成结果通常位于 `dist/` 或 `.spec` 文件指定的目录。
-
-### Inno Setup 安装包
-
-安装脚本位于：
-
-```text
-installer/OnionProtocol.iss
-```
-
-脚本中可能包含开发机路径。换机器打包前，请检查输出目录、图标路径和待打包程序目录是否与本机一致。
-
-生成安装包前再次确认：
-
-- `installer/OnionProtocol.iss` 的 `MyDistDir` 指向当前 Nuitka `main.dist`。
-- `SetupIconFile` 指向当前 `icon.ico`。
-- `[Files]` 仍保留 `Excludes: "OnionProtocol_config.json"`。
-- `themes`、`locales`、`icons`、`icon.ico` 已存在于 `main.dist`。
-- `third_party\7zip` 中的 7-Zip 文件会安装到 `{app}\tools\7-Zip`。
-- `third_party\plugin_metadata` 已构建，并会安装到 `{app}\tools\plugin_metadata`。
-- 如果本机存在 `third_party\winrar\WinRAR.exe`，Inno Setup 会额外安装到 `{app}\tools\WinRAR`。
-
-## 日志与排错
-
-### 插件管理器使用说明
-
-插件页只支持已在设置中配置的 KK/KKS。程序启动后会在后台依次扫描目录有效的 KK/KKS，未配置或目录无效的游戏会静默跳过；也可以点击“扫描插件”手动刷新。扫描会递归读取 `BepInEx/plugins`、`patchers` 和根目录候选 DLL。启停、安装、归档和恢复前必须退出游戏与 Studio。归档文件保存在游戏根目录的 `OnionProtocol_Backups/Plugins`，可在“操作历史”中恢复。
-
-安装支持 DLL、DL_、ZIP、7Z 与 RAR；只允许写入 BepInEx 的 plugins、patchers 和 config。插件在线更新不由此页面提供，Modpack 在线更新仍使用“Mod 升级”。
-
-### 崩溃日志
-
-程序启动后会写入崩溃日志：
-
-```text
-%LOCALAPPDATA%\OnionProtocol\logs\crash.log
-```
-
-窗口闪退、卡死或未捕获异常时，优先查看该文件。
-
-### 常见问题
-
-| 问题 | 处理方式 |
-| --- | --- |
-| 未检测到 WinRAR | 安装 WinRAR，或确认 `WinRAR.exe` 位于常见安装路径 |
-| 未检测到 7-Zip | 发布包通常已内置 7-Zip；开发环境请确认 `third_party\7zip` 或系统 7-Zip 可用 |
-| Onion 加密包无法处理 | 安装 `cryptography` |
-| 卡片 / 场景深度解析失败 | 安装 `msgpack`，并确认文件不是损坏卡 |
-| zipmod / Unity 资源读取失败 | 安装 `UnityPy`，确认 zipmod 未损坏 |
-| 签到助手不可用 | 安装 `requests`、`beautifulsoup4`、`lxml`，并更新 Cookie |
-| 依赖检查不准确 | 重新建立 zipmod 全局索引，确认 KK/KKS 路径和 Mod 仓库路径 |
-| 中文显示异常 | 确认文件以 UTF-8 保存，终端和编辑器编码一致 |
-
-## 开发注意事项
-
-- 不要提交 `OnionProtocol_config.json`，其中可能包含本机路径、密码和 Cookie。
-- 不要提交大型索引、压缩包、构建产物、缓存目录或临时输出目录。
-- `build/`、`dist/`、`.nuitka-cache/`、输出目录和资源索引通常应保持本地化。
-- 文件操作大多运行在后台 worker 中，修改时注意 QThread 生命周期、取消逻辑和 UI 状态恢复。
-- 场景 / 角色 / zipmod 解析多为只读分析；写回能力应保持谨慎、可回退。
+便携版的组件放在 EXE 同级的 `tools` 目录。`tools/monotorrent_host` 项目输出的 Windows x64 MonoTorrent Host 放入 `tools/monotorrent`。aria2 和 7-Zip 分别从 `tools/aria2` 和 `tools/7zip` 加载。MEGAcmd 可放入 `tools/megacmd`，也可沿用已安装或 V2 中配置的组件路径。`tools/plugin_metadata_host` 项目输出的插件元数据解析器放入 `tools/plugin_metadata`。
 
 ## 许可证
 
-请查看 [LICENSE](LICENSE)。
+仓库中原有的项目许可证为 [AFL 3.0](LICENSE)。第三方组件及其许可文件位于 `third_party/`、`resources/licenses/` 和 `frontend/vendor/`。WinRAR 在安装到本机后可通过软件设置指定。

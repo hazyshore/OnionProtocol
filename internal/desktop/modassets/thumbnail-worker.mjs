@@ -1,0 +1,118 @@
+import { load } from "unity-asset-reader";
+import { decodeImage, imageInfo, initTexture, isImage } from "unity-asset-reader-texture";
+
+const square = 112;
+let initialized;
+
+function textureKey(name) {
+  return name.trim().replaceAll("\\", "/").split("/").pop().replace(/\.[^.]+$/, "").toLowerCase();
+}
+
+async function decodeThumbnail(bytes, names) {
+  const env = load(new Uint8Array(bytes));
+  const wanted = new Set(names.map(textureKey));
+  initialized ||= initTexture({ wasmPath: new URL("./wasm/", self.location.href).href });
+  await initialized;
+  for (const asset of env.assets("Texture2D", "Sprite")) {
+    if (!isImage(asset) || !wanted.has(textureKey(asset.name || ""))) continue;
+    try {
+      const dimensions = imageInfo(asset);
+      if (dimensions.width * dimensions.height > 16_000_000) continue;
+      const { rgba, width, height } = await decodeImage(asset);
+      const source = new OffscreenCanvas(width, height);
+      source.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
+      const result = new OffscreenCanvas(square, square);
+      const scale = Math.min(square / width, square / height);
+      const w = Math.max(1, Math.round(width * scale));
+      const h = Math.max(1, Math.round(height * scale));
+      result.getContext("2d").drawImage(source, (square - w) / 2, (square - h) / 2, w, h);
+      return await result.convertToBlob({ type: "image/png" });
+    } catch {
+      // A later matching sprite or texture can still supply the preview.
+    }
+  }
+  return null;
+}
+
+self.onmessage = async ({ data }) => {
+  try {
+    if (data.mode === "sb3u") {
+      const bytes = data.url ? await bundleChunks(data.url,data.size) : data.bytes;
+      self.postMessage({ hash: sb3u(bytes) });
+      return;
+    }
+    if (data.mode === "fingerprint") {
+      const bytes = data.url ? await bundleChunks(data.url,data.size) : data.bytes;
+      self.postMessage(await fingerprint(bytes));
+      return;
+    }
+    const blob = await decodeThumbnail(data.bytes, data.names);
+    self.postMessage(blob);
+  } catch (error) {
+    self.postMessage(data.mode==="sb3u" ? {hash:0} : data.mode==="fingerprint"?{error:String(error?.message||error)}:null);
+  }
+};
+
+async function bundleChunks(url,size) {
+  const chunkSize = 8 * 1024 * 1024;
+  if (!Number.isSafeInteger(size) || size < 1 || size > 2 * 1024 ** 3) throw new Error("Unity 资源包大小无效");
+  const data = new Uint8Array(size);
+  for (let offset=0;offset<size;offset+=chunkSize) {
+    const response = await fetch(`${url}?chunk=${offset/chunkSize}`);
+    if (!response.ok) throw new Error((await response.text()).trim() || "无法读取 Unity 资源包");
+    const part = new Uint8Array(await response.arrayBuffer());
+    if (part.length!==Math.min(chunkSize,size-offset)) throw new Error("Unity 资源包分块长度无效");
+    data.set(part,offset);
+  }
+  return data;
+}
+
+function sb3u(bytes) {
+  const env = load(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+  let first = 5381, second = 5381, index = 0, objects = 0;
+  for (const object of env.objects) {
+    let data;
+    try {
+      data = object.readTypeTree();
+    } catch {
+      try { data = object.read(); } catch { continue; }
+    }
+    const name = data?.m_Name || data?.name || "";
+    // V2 reads ClassIDType.class_id from UnityPy's enum, which defaults to zero.
+    const line = String(object.pathId) + "\0" + "0\0" + "0\0" + name + "\n";
+    for (const char of line) {
+      const odd = index % 2;
+      const code = char.codePointAt(0) || index - odd;
+      if (odd) second = (Math.imul(second, 33) ^ code) >>> 0;
+      else first = (Math.imul(first, 33) ^ code) >>> 0;
+      index++;
+    }
+    objects++;
+  }
+  return objects ? (first + Math.imul(second, 1566083941)) >>> 0 : 0;
+}
+
+async function fingerprint(bytes) {
+  const env = load(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+  const signatures = [];
+  for (const object of env.objects) {
+    object.position = 0;
+    const raw = object.readBytes(object.byteSize);
+    signatures.push([String(object.pathId), object.type, object.byteSize, await sha256(raw)]);
+  }
+  const containers = [];
+  for (const bundle of env.assets("AssetBundle")) {
+    for (const asset of bundle.data.container || []) {
+      containers.push(JSON.stringify(asset, (key, value) => typeof value === "bigint" ? String(value) : value));
+    }
+  }
+  signatures.sort((left,right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  containers.sort();
+  const digest = await sha256(new TextEncoder().encode(JSON.stringify([signatures,containers])));
+  return { digest, objects:signatures.length };
+}
+
+async function sha256(raw) {
+  const result = await crypto.subtle.digest("SHA-256",raw);
+  return Array.from(new Uint8Array(result), (byte) => byte.toString(16).padStart(2,"0")).join("");
+}

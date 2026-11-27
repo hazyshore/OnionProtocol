@@ -1,0 +1,167 @@
+.upgrade-page, .upgrade-dialog {
+  --upgrade-title: #4a8ed7;
+  --upgrade-field: #fcf8fb;
+  --upgrade-header: #f2f7fc;
+  --upgrade-blue-line: #acc8ee;
+  font-size: 12px;
+}
+
+.upgrade-page {
+  display: grid;
+  grid-template-rows: max-content minmax(242px,1fr) minmax(218px,1fr);
+  gap: 8px;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: 5px 18px 12px;
+}
+.upgrade-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #fffefe;
+}
+.upgrade-panel h2 { margin-inline: 3px; color: var(--upgrade-title); font-size: 16px; font-weight: 700; line-height: 1.3; }
+.upgrade-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 8px; }
+.upgrade-row label { display: inline-flex; align-items: center; gap: 7px; }
+.upgrade-paths { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.upgrade-paths div { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.upgrade-paths dt { flex: none; }
+.upgrade-paths dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.upgrade-note { color: var(--muted); overflow-wrap: anywhere; }
+
+.upgrade-row select {
+  appearance: none;
+  min-height: 28px;
+  padding: 3px 28px 3px 8px;
+  border: 1px solid var(--upgrade-blue-line);
+  border-radius: 9px;
+  color: var(--accent);
+  background-color: var(--upgrade-field);
+  background-image: linear-gradient(#efa7bc,#efa7bc), linear-gradient(var(--upgrade-blue-line),var(--upgrade-blue-line)), linear-gradient(var(--upgrade-header),var(--upgrade-header));
+  background-position: right 11px center,right 24px top,right top;
+  background-size: 5px 5px,1px 100%,24px 100%;
+  background-repeat: no-repeat;
+}
+#upgrade-node { width: 195px; max-width: 100%; }
+.upgrade-button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 27px;
+  padding: 3px 10px;
+  border: 1px solid var(--pink-line);
+  border-radius: 13px;
+  color: var(--pink-ink);
+  background: var(--pink-soft);
+  font: inherit;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.upgrade-primary { padding-inline: 12px; color: white; background: linear-gradient(100deg,#e677a3,#659bd3); font-size: 14px; font-weight: 700; }
+.upgrade-button:hover:not(:disabled) { background: #fbd5e3; color: var(--pink-ink); }
+.upgrade-button[aria-pressed="true"] { border-color: #9fbbe7; color: var(--ink); background: #f5bbd5; }
+.upgrade-button:disabled { opacity: 1; border-color: var(--line); color: #697990; background: #e8edf6; }
+.upgrade-help { width: 30px; height: 30px; padding: 0; border-radius: 9px; }
+.upgrade-apply-actions { margin-inline-start: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+#upgrade-progress { width: 100%; height: 22px; accent-color: var(--pink); }
+
+.upgrade-table-frame {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--white);
+}
+.upgrade-table {
+  --upgrade-min-width: 800px;
+  table-layout: fixed;
+  width: max(100%,var(--upgrade-min-width));
+  border-collapse: separate;
+  border-spacing: 0;
+}
+#upgrade-tasks { --upgrade-min-width: 900px; }
+.upgrade-table col:not(:last-child) { width: 100px; }
+.upgrade-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 29px;
+  padding: 0 5px;
+  border-bottom: 1px solid var(--upgrade-blue-line);
+  border-right: 1px solid var(--upgrade-blue-line);
+  color: var(--upgrade-title);
+  background: var(--upgrade-header);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.upgrade-table th:last-child, .upgrade-table td:last-child { border-right: 0; }
+.upgrade-table td { height: 28px; padding: 2px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); }
+.upgrade-table td:first-child { text-align: center; }
+.upgrade-table td input { accent-color: var(--pink); }
+.upgrade-table tbody tr:nth-child(even) { background: var(--upgrade-field); }
+.upgrade-table tbody tr[aria-selected="true"] { background: var(--accent-soft); }
+.upgrade-column-grip { position: absolute; z-index: 2; inset: 0 -4px 0 auto; width: 8px; touch-action: none; cursor: col-resize; }
+.upgrade-table.is-resizing { cursor: col-resize; user-select: none; }
+
+.upgrade-dialog {
+  width: min(680px,calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: #fffefe;
+}
+.upgrade-dialog::backdrop { background: #172d4a35; }
+.upgrade-dialog header { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.upgrade-dialog h2 { font-size: 16px; color: var(--accent-dark); }
+.upgrade-dialog-body { display: grid; gap: 9px; padding: 12px 16px; }
+.upgrade-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; padding: 0 16px 12px; }
+.upgrade-history { width: min(760px,calc(100vw - 32px)); }
+.upgrade-dialog-list {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--upgrade-field);
+  overflow: auto;
+}
+.upgrade-history .upgrade-dialog-list { height: min(265px,48dvh); }
+.upgrade-dialog input {
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--upgrade-header);
+}
+.upgrade-source-entry input { flex: 1 1 200px; }
+.upgrade-mega input { flex: 1 1 145px; }
+.upgrade-mega input:disabled { opacity: .7; }
+.upgrade-tutorial { width: min(720px,calc(100vw - 32px)); }
+.upgrade-tutorial-content { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--upgrade-field); }
+.upgrade-tutorial-content h3 { margin: 0; color: var(--accent-dark); font-size: 13px; }
+.upgrade-tutorial-content ol { padding-inline-start: 20px; margin: 5px 0 12px; }
+.upgrade-tutorial-content li + li, .upgrade-tutorial-content p { margin-top: 5px; }
+.upgrade-note.is-error { color: #a52d4a; }
+#upgrade-status, #upgrade-history-detail, #upgrade-confirm-text { white-space: pre-wrap; }
+#upgrade-game-settings { margin-top: 10px; }
+
+@container (max-width: 760px) {
+  .upgrade-page { padding-inline: 10px; }
+  .upgrade-panel { padding-inline: 11px; }
+  .upgrade-apply-actions { margin-inline-start: 0; }
+}
+@container (max-width: 490px) {
+  .upgrade-paths { flex-basis: 100%; grid-template-columns: 1fr; }
+}

@@ -1,0 +1,112 @@
+.checkin-page {
+  display: grid;
+  grid-template-rows: minmax(150px, auto) minmax(355px, 1fr) auto;
+  gap: 8px;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: 5px 18px 12px;
+}
+
+.checkin-sites, .checkin-workspace {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.checkin-sites { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.checkin-workspace { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.checkin-page .share-card { padding: 14px 20px; }
+.checkin-site { min-height: 150px; }
+.checkin-site-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.checkin-site .checkin-site-heading h2 { margin: 0; color: var(--ink); font-size: 24px; font-weight: 600; }
+.checkin-state {
+  min-width: 76px;
+  padding: 4px 8px;
+  border: 1px solid #8294b1;
+  border-radius: 8px;
+  color: var(--accent-dark);
+  background: #e0e9f6;
+  text-align: center;
+  font-weight: 650;
+}
+.checkin-state[data-state="running"] { color: var(--accent-dark); border-color: #83b5e1; background: #e3f1ff; }
+.checkin-state[data-state="success"] { color: #236349; border-color: #89b8a3; background: #e5f3eb; }
+.checkin-state[data-state="error"] { color: var(--pink-ink); border-color: var(--pink-line); background: var(--pink-soft); }
+.checkin-feature { color: var(--ink); font-weight: 700; font-size: 14px; }
+.checkin-last { margin-top: auto; color: var(--muted); font-weight: 600; text-align: end; }
+.checkin-check { display: inline-flex; gap: 6px; align-items: center; min-height: 24px; cursor: pointer; }
+.checkin-check input {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  border: 1px solid var(--share-field-border);
+  border-radius: 50%;
+  background: var(--share-tint);
+}
+.checkin-check input:checked { border-color: var(--pink); background: var(--pink); }
+.checkin-water-control { min-height: 34px; font-weight: 650; }
+
+.checkin-config, .checkin-log-card { min-height: 0; }
+.checkin-config { gap: 4px; }
+.checkin-panel { flex: 1; min-height: 0; overflow: auto; padding: 2px; }
+.checkin-form { display: grid; grid-template-columns: minmax(75px, 108px) minmax(0, 1fr); align-items: start; gap: 12px; }
+.checkin-form > label[for], .checkin-form-label { padding: 9px 3px 0 0; text-align: end; font-size: 14px; }
+.checkin-field {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid var(--share-field-border);
+  border-radius: 8px;
+  background: var(--share-tint);
+  color: var(--accent);
+  font: 14px/1.5 var(--body);
+}
+textarea.checkin-field { height: 92px; padding: 10px 13px; resize: none; border-color: var(--line); border-radius: 12px; color: var(--ink); }
+.checkin-field::placeholder { color: var(--muted); }
+.checkin-cookie-field { display: grid; gap: 4px; min-width: 0; }
+.checkin-cookie-state[data-saved="true"] { color: #236349; }
+.checkin-field:disabled { opacity: .75; }
+select.checkin-field {
+  appearance: none;
+  padding-inline-end: 34px;
+  border-top-color: var(--pink-line);
+  background-image: linear-gradient(var(--pink-line),var(--pink-line)), linear-gradient(var(--share-field-border),var(--share-field-border)), linear-gradient(var(--share-field),var(--share-field));
+  background-position: right 12px center, right 27px top, right top;
+  background-size: 5px 5px, 1px 100%, 27px 100%;
+  background-repeat: no-repeat;
+}
+.checkin-log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--share-tint);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+#checkin-log-entries { display: grid; gap: 8px; }
+#checkin-log-entries p { white-space: pre-wrap; }
+.checkin-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.checkin-actions .share-button { min-height: 30px; min-width: 88px; }
+#checkin-cookie-help { min-width: 128px; }
+#checkin-run { min-width: 132px; }
+.checkin-force { margin-inline-end: auto; }
+#checkin-progress { flex: 1; min-width: 80px; accent-color: var(--pink); }
+#checkin-dialog-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@container (max-width: 770px) {
+  .checkin-page { padding-inline: 10px; }
+  .checkin-page .share-card { padding-inline: 12px; }
+  .checkin-form { grid-template-columns: minmax(65px, 82px) minmax(0, 1fr); gap: 10px; }
+}
+@container (max-width: 605px) {
+  .checkin-page { grid-template-rows: minmax(150px, auto) auto auto; }
+  .checkin-workspace { grid-template-columns: minmax(0, 1fr); }
+  .checkin-log { min-height: 200px; max-height: 320px; }
+}

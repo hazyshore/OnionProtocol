@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": {
+    "texture2ddecoder-wasm": "1.2.6",
+    "unity-asset-reader": "1.3.0",
+    "unity-asset-reader-texture": "1.3.0"
+  },
+  "devDependencies": { "esbuild": "0.25.12" }
+}

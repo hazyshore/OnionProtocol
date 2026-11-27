@@ -1,0 +1,1856 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; object-src 'none'; base-uri 'none'">
+  <title>洋葱协议 V3</title>
+  <link rel="stylesheet" href="shell.css">
+  <link rel="stylesheet" href="repository.css">
+  <link rel="stylesheet" href="share.css">
+  <link rel="stylesheet" href="editor.css">
+  <link rel="stylesheet" href="completion.css">
+  <link rel="stylesheet" href="upgrade.css">
+  <link rel="stylesheet" href="plugins.css">
+  <link rel="stylesheet" href="scene.css">
+  <link rel="stylesheet" href="checkin.css">
+  <link rel="stylesheet" href="logs.css">
+  <link rel="stylesheet" href="archive.css">
+  <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="about.css">
+  <link rel="stylesheet" href="card-browser.css">
+  <script src="bridge.js" defer></script>
+  <script src="shell.js" defer></script>
+  <script src="motion.js" defer></script>
+  <script src="wallpaper.js" defer></script>
+  <script src="settings.js" defer></script>
+  <script src="settings-locale.js" defer></script>
+  <script src="module-locale.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="repository.js" defer></script>
+  <script src="repository-workflows.js" defer></script>
+  <script src="share.js" defer></script>
+  <script src="share-workflows.js" defer></script>
+  <script src="editor.js" defer></script>
+  <script src="editor-texture.js" defer></script>
+  <script src="editor-native.js" defer></script>
+  <script src="completion.js" defer></script>
+  <script src="completion-native.js" defer></script>
+  <script src="upgrade.js" defer></script>
+  <script src="upgrade-native.js" defer></script>
+  <script src="plugins.js" defer></script>
+  <script src="plugins-native.js" defer></script>
+  <script src="scene.js" defer></script>
+  <script src="checkin.js" defer></script>
+  <script src="logs.js" defer></script>
+  <script src="archive.js" defer></script>
+  <script src="settings-native.js" defer></script>
+  <script src="about.js" defer></script>
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <header class="titlebar">
+      <div class="product drag-region">
+        <img class="product-icon" src="assets/onion.png" alt="">
+        <div><strong>Onion Protocol</strong><span id="product-version">洋葱协议 / V3</span></div>
+      </div>
+      <div class="page-heading drag-region" id="page-heading">
+        <h1 id="page-title">卡片浏览器</h1>
+        <p id="page-subtitle">浏览 KK / KKS 的角色卡、服装卡和场景卡</p>
+      </div>
+      <div class="card-browser-titlebar" id="card-browser-titlebar">
+        <button type="button" class="rb-menu-icon" aria-label="卡片浏览器菜单" disabled>☰</button>
+        <strong id="card-browser-title-status" role="status">卡片浏览器</strong>
+        <div class="rb-density" aria-label="缩略图大小">
+          <button type="button" id="rb-thumb-smaller" aria-label="缩小缩略图">−</button>
+          <input id="rb-density" type="range" min="0" max="4" step="1" value="2" aria-label="缩略图大小">
+          <button type="button" id="rb-thumb-larger" aria-label="放大缩略图">+</button>
+        </div>
+        <input id="search" class="rb-search" type="search" placeholder="搜索角色名 / 昵称 / 文件名 / 类型" aria-label="搜索角色名、昵称、文件名或类型" autocomplete="off">
+      </div>
+      <div class="window-controls" aria-label="窗口控制">
+        <button type="button" id="window-minimize" class="window-control" aria-label="最小化" title="最小化"><span aria-hidden="true"></span></button>
+        <button type="button" id="window-maximize" class="window-control" aria-label="最大化" title="最大化"><span aria-hidden="true"></span></button>
+        <button type="button" id="window-close" class="window-control" aria-label="关闭窗口" title="关闭窗口"><span aria-hidden="true"></span></button>
+      </div>
+    </header>
+    <aside class="app-sidebar" aria-label="洋葱协议功能">
+      <button type="button" id="navigation-toggle" class="module-link" aria-label="收起功能导航" aria-expanded="true" aria-controls="module-navigation">
+        <span class="module-icon nav-toggle-icon" aria-hidden="true"></span><span class="module-name">收起</span>
+      </button>
+      <nav id="module-navigation" aria-label="功能导航"></nav>
+    </aside>
+    <main class="app-content" id="app-content">
+      <div class="wallpaper-host" id="wallpaper-host" aria-hidden="true"></div>
+  <section class="card-browser" id="cards-page" aria-label="卡片浏览器">
+    <aside class="rb-sidebar" aria-label="卡片分类与文件夹">
+      <nav id="filters" class="rb-filters" aria-label="分类筛选">
+        <button type="button" data-filter="all" class="rb-tree-row active" aria-pressed="true"><span>全部</span><span data-count="all">0</span></button>
+        <button type="button" data-filter="kk" class="rb-tree-row" aria-pressed="false"><span>KK</span><span data-count="kk">0</span></button>
+        <button type="button" data-filter="kks" class="rb-tree-row" aria-pressed="false"><span>KKS</span><span data-count="kks">0</span></button>
+        <button type="button" data-filter="character" class="rb-tree-row" aria-pressed="false"><span>角色卡</span><span data-count="character">0</span></button>
+        <button type="button" data-filter="coordinate" class="rb-tree-row" aria-pressed="false"><span>服装卡</span><span data-count="coordinate">0</span></button>
+        <button type="button" data-filter="scene" class="rb-tree-row" aria-pressed="false"><span>场景卡</span><span data-count="scene">0</span></button>
+        <button type="button" data-filter="tags" class="rb-tree-row rb-tag-row" aria-pressed="false"><span><i aria-hidden="true"></i>标签管理</span><span id="rb-tag-count">0</span></button>
+      </nav>
+      <div class="rb-folders-heading"><strong id="rb-folder-count">文件夹 (0)</strong><button type="button" id="pick">+ 添加文件夹或拖入文件夹</button></div>
+      <div id="rb-folders" aria-label="文件夹树"></div>
+    </aside>
+    <div class="rb-splitter" id="rb-splitter" role="separator" tabindex="0" aria-label="调整文件夹栏宽度" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="560" aria-valuenow="260"></div>
+
+    <section class="rb-browser" aria-label="卡片列表">
+      <div class="rb-toolbar" id="rb-toolbar">
+        <button class="share-button" type="button" id="rb-clear" disabled>清空选择</button>
+        <button class="share-button" type="button" id="refresh" disabled>刷新当前文件夹</button>
+        <button class="share-button" type="button" id="rb-import" disabled>导入到游戏</button>
+        <button class="share-button rb-multi" type="button" id="rb-multi" aria-pressed="false">多选</button>
+        <button class="share-button rb-recursive" type="button" id="rb-recursive" aria-pressed="false">含子文件夹</button>
+        <button class="share-button rb-cleanup" type="button" id="rb-cleanup" popovertarget="rb-cleanup-menu">清理 ▾</button>
+        <button class="share-button rb-sort" type="button" id="sort" popovertarget="rb-sort-menu" aria-label="排序方式" title="名称排序 · 升序"><span aria-hidden="true" id="rb-sort-mark">A<br>Z</span><span aria-hidden="true" id="rb-sort-direction">↓</span></button>
+      </div>
+      <div id="rb-sort-menu" class="rb-popover" popover aria-label="排序方式">
+        <button type="button" data-rb-sort="modified">按修改时间</button>
+        <button type="button" data-rb-sort="name">按文件名</button>
+        <button type="button" data-rb-sort="size">按文件大小</button>
+      </div>
+      <div id="rb-cleanup-menu" class="rb-popover" popover>
+        <button type="button" id="rb-duplicates">查找重复卡片…</button>
+      </div>
+      <div id="rb-duplicate-bar" class="rb-duplicate-bar" hidden>
+        <span id="rb-duplicate-count" role="status"></span>
+        <button type="button" class="share-button" id="rb-duplicate-delete">删除建议副本</button>
+        <button type="button" class="share-button" id="rb-duplicate-only" aria-pressed="false">只看副本</button>
+        <button type="button" class="share-button" id="rb-duplicate-exit">退出重复视图</button>
+      </div>
+      <div class="rb-results" id="results" aria-label="卡片结果">
+        <div id="grid" class="rb-grid"></div>
+        <section id="rb-tags-panel" class="rb-tags-panel" aria-labelledby="rb-tags-title" hidden>
+          <div class="rb-tag-list">
+            <div class="rb-tag-toolbar"><h2 id="rb-tags-title">标签树 (0)</h2><button type="button" id="rb-add-tag-group" title="新建标签分组" aria-label="新建标签分组">＋</button></div>
+            <button type="button" class="rb-tree-row rb-tag-row active" data-rb-tag-filter="all" aria-pressed="true"><span><i aria-hidden="true"></i>全部</span><span>0</span></button>
+            <button type="button" class="rb-tree-row rb-tag-row" data-rb-tag-filter="common" aria-pressed="false"><span><i aria-hidden="true"></i>常用标签</span><span>0</span></button>
+            <div id="rb-tag-groups"></div>
+          </div>
+          <div class="rb-tag-content">
+            <input type="search" id="rb-tag-search" placeholder="搜索" aria-label="搜索标签">
+            <p id="rb-tag-empty" class="share-hint">还没有标签。选中资源后，在详情标签区域添加标签。</p>
+            <div id="rb-tag-items" class="rb-tag-items"></div>
+          </div>
+        </section>
+      </div>
+      <div class="rb-scan" id="scan-notice" hidden>
+        <progress id="rb-scan-progress" aria-label="扫描进度"></progress><span id="scan-text" role="status"></span><button type="button" class="share-button" id="cancel" aria-label="停止扫描">×</button>
+      </div>
+      <p class="rb-feedback" id="rb-feedback" role="status"></p>
+    </section>
+
+    <aside class="rb-inspector" id="inspector" aria-label="卡片详情">
+      <button type="button" class="share-button rb-close-detail" id="close-detail" aria-label="关闭卡片详情">关闭</button>
+      <div class="rb-preview" id="preview-stage"><span id="preview-placeholder">选择资源</span><img id="preview" alt="" hidden></div>
+      <div id="rb-palette" class="rb-palette" aria-label="卡片配色"></div>
+      <input id="detail-name" class="rb-detail-name" type="text" value="-" readonly aria-label="文件名">
+      <div id="rb-detail-tags" class="rb-detail-section" hidden>
+        <h3>标签</h3><div class="rb-tags-inline"><span id="rb-current-tags">未添加标签</span><button type="button" id="rb-tag-card" aria-label="给选中卡片添加标签">＋</button></div>
+      </div>
+      <section class="rb-detail-section" id="details" hidden>
+        <h3 id="rb-detail-title">基本信息</h3>
+        <dl id="detail-fields"></dl>
+      </section>
+      <button type="button" id="rb-open-folder" class="share-button" disabled>打开文件夹</button>
+      <div class="rb-detail-actions">
+        <button type="button" id="rb-card-info" class="share-button" hidden>角色卡详细信息</button>
+        <button type="button" id="rb-edit-card" class="share-button" hidden>角色卡编辑</button>
+        <button type="button" id="send-card-to-scene" class="share-button" hidden>发送到场景卡工具</button>
+        <button type="button" id="rb-send-share" class="share-button" hidden>发送至分享队列</button>
+        <button type="button" id="send-card-to-editor" class="share-button" hidden>发送至编辑队列</button>
+        <button type="button" id="rb-send-mods" class="share-button" hidden>发送至检查队列</button>
+        <button type="button" id="send-card-to-plugins" class="share-button" hidden>发送到插件检查</button>
+      </div>
+    </aside>
+    <div id="rb-context-menu" class="rb-popover rb-context-menu" popover aria-label="卡片操作">
+      <button type="button" id="rb-context-open">打开文件夹</button>
+      <button type="button" id="copy-path">复制路径</button>
+      <button type="button" id="rb-context-refresh" data-rb-context="folder">刷新此文件夹</button>
+      <button type="button" id="rb-context-deps" data-rb-context="card">查看依赖</button>
+      <button type="button" id="rb-context-plugin" data-rb-context="card">发送到插件检查</button>
+      <button type="button" id="rb-context-rename" data-rb-context="card">重命名</button>
+      <button type="button" id="rb-context-bulk-rename" data-rb-context="card">批量重命名</button>
+      <button type="button" id="rb-context-keep" data-rb-context="card" hidden>保留这张</button>
+      <button type="button" id="rb-context-new-folder" data-rb-context="folder">创建文件夹</button>
+      <button type="button" id="rb-context-new-sibling" data-rb-context="folder">创建同级文件夹</button>
+      <button type="button" id="rb-context-rename-folder" data-rb-context="folder">重命名文件夹</button>
+      <button type="button" id="rb-context-favorite" data-rb-context="folder">收藏文件夹…</button>
+      <button type="button" id="rb-context-unfavorite" data-rb-context="folder">取消收藏</button>
+      <button type="button" id="rb-context-background" data-rb-context="folder">设置背景颜色…</button>
+      <button type="button" id="rb-context-clear-color" data-rb-context="folder">清除文件夹颜色</button>
+      <button type="button" id="rb-context-favorites" data-rb-context="folder">收藏夹</button>
+      <button type="button" id="rb-context-recent" data-rb-context="folder">最近位置</button>
+      <button type="button" id="rb-context-remove-root" data-rb-context="folder" hidden>移出浏览器</button>
+      <button type="button" id="rb-context-history">最近操作</button>
+      <hr>
+      <button type="button" id="rb-context-copy">复制</button>
+      <button type="button" id="rb-context-cut">剪切</button>
+      <button type="button" id="rb-context-paste" disabled>粘贴到这里</button>
+      <button type="button" id="rb-context-delete" data-rb-context="card">删除</button>
+      <button type="button" id="rb-context-delete-folder" data-rb-context="folder">删除文件夹</button>
+    </div>
+  </section>
+    <section class="repository-page" id="repository-page" aria-labelledby="page-title" hidden>
+      <section class="mod-panel">
+        <h2>Mod 仓库扫描</h2>
+        <p class="mod-hint">统一索引游戏 Mods 与游戏外的 Mod 仓库。Sideloader 只扫描游戏 Mods；外部仓库仅供本软件查找、补齐、整理和可恢复归档。</p>
+        <div class="mod-actions">
+          <button type="button" class="mod-button mod-primary" data-mod-action="build">建立全局索引</button>
+          <button type="button" class="mod-button" data-mod-action="review">查看索引与兼容性</button>
+          <button type="button" class="mod-button" data-mod-action="author" disabled>按作者名整理 Mod</button>
+          <button type="button" class="mod-button" data-mod-action="unused">扫描未引用 Mod...</button>
+          <button type="button" class="mod-button" data-mod-action="clear">清空索引数据</button>
+          <button type="button" class="mod-button" data-mod-action="export">按清单导出压缩包</button>
+          <button type="button" class="mod-button mod-help" data-mod-action="help" aria-label="了解游戏 Mods 与外部 Mod 仓库的区别" title="了解游戏 Mods 与外部 Mod 仓库的区别">?</button>
+        </div>
+      </section>
+      <section class="mod-panel mod-preview">
+        <h2>Mod 预览表格</h2>
+        <div class="mod-preview-tools">
+          <p id="mod-index-status" class="mod-hint" role="status">正在载入 Mod 索引…</p>
+          <label><input type="checkbox" id="mod-thumbnails" checked> 显示缩略图</label>
+          <label for="mod-search">GUID / 名称搜索</label>
+          <input type="search" id="mod-search" autocomplete="off" placeholder="输入 GUID 或名称查找 Mod">
+          <button type="button" class="mod-button" data-mod-action="reveal" disabled>在文件夹中显示</button>
+        </div>
+        <div class="mod-table-frame" id="mod-table-frame" tabindex="0" aria-label="Mod 预览表格">
+          <table class="mod-table" id="mod-table"><colgroup></colgroup><thead><tr></tr></thead><tbody></tbody></table>
+        </div>
+      </section>
+    </section>
+    <section class="completion-page" id="completion-page" aria-labelledby="page-title" hidden>
+      <section class="completion-panel" aria-labelledby="completion-index-title">
+        <h2 id="completion-index-title">1. 准备全局索引</h2>
+        <div class="completion-row">
+          <p class="completion-note completion-grow" id="completion-stage">界面预览 · 全局索引与补全操作待接入</p>
+          <button type="button" class="completion-button" id="completion-settings">打开软件设置</button>
+          <button type="button" class="completion-button completion-primary" id="completion-build" disabled aria-describedby="completion-stage">建立全局 Mod 索引</button>
+          <button type="button" class="completion-button completion-help-button" id="completion-show-help" aria-label="查看 Mod 缺失补全的使用流程">?</button>
+        </div>
+      </section>
+
+      <section class="completion-panel" aria-labelledby="completion-queue-title">
+        <h2 id="completion-queue-title">2. 加入并检查卡片</h2>
+        <div class="completion-row">
+          <p class="completion-badge" id="completion-count" aria-live="polite">队列：0 张卡片</p>
+          <p class="completion-note completion-grow" id="completion-queue-feedback" role="status"></p>
+          <button type="button" class="completion-button" id="completion-add-files">添加卡片</button>
+          <button type="button" class="completion-button" id="completion-add-folder">添加卡片文件夹</button>
+          <button type="button" class="completion-button completion-menu-button" id="completion-game-source" popovertarget="completion-source-menu" aria-expanded="false" aria-haspopup="menu">加入游戏卡片目录</button>
+          <button type="button" class="completion-button completion-primary" id="completion-check" disabled aria-describedby="completion-stage">开始检查</button>
+          <button type="button" class="completion-button" id="completion-clear" disabled>清空队列</button>
+        </div>
+        <div class="completion-queue" id="completion-queue" aria-labelledby="completion-queue-title">
+          <p id="completion-empty-queue" class="completion-queue-hint">拖入 PNG 卡片或包含卡片的文件夹</p>
+          <ul class="completion-items" id="completion-queue-items" hidden></ul>
+        </div>
+        <input type="file" id="completion-files" accept=".png,image/png" multiple hidden>
+        <input type="file" id="completion-folder" webkitdirectory multiple hidden>
+        <div id="completion-source-menu" class="completion-source-menu" role="menu" aria-label="游戏卡片目录" popover="auto">
+          <button type="button" role="menuitem" data-game="kk" data-kind="character">KK - 角色卡</button>
+          <button type="button" role="menuitem" data-game="kk" data-kind="coordinate">KK - 服装卡</button>
+          <button type="button" role="menuitem" data-game="kk" data-kind="scene">KK - 场景卡</button>
+          <hr>
+          <button type="button" role="menuitem" data-game="kks" data-kind="character">KKS - 角色卡</button>
+          <button type="button" role="menuitem" data-game="kks" data-kind="coordinate">KKS - 服装卡</button>
+          <button type="button" role="menuitem" data-game="kks" data-kind="scene">KKS - 场景卡</button>
+        </div>
+      </section>
+
+      <section class="completion-panel completion-results" aria-labelledby="completion-results-title">
+        <h2 id="completion-results-title">3. 从本地仓库或云端补齐</h2>
+        <div class="completion-row">
+          <p class="completion-note completion-grow" id="completion-result-count" aria-live="polite">表格：0 行</p>
+          <select id="completion-filter" aria-label="筛选检查结果">
+            <option value="all">全部</option>
+            <option value="missing" selected>只看缺失</option>
+            <option value="available">仓库可补</option>
+            <option value="not_found">仓库未找到</option>
+            <option value="cloud_available">云端可补</option>
+            <option value="cloud_checked">云端已检查</option>
+            <option value="installed">已安装</option>
+          </select>
+          <div class="completion-scope" role="radiogroup" aria-label="处理范围">
+            <label class="completion-button"><input type="radio" name="completion-scope" value="all" checked>全部可补</label>
+            <label class="completion-button"><input type="radio" name="completion-scope" value="selected">仅选中行</label>
+          </div>
+          <button type="button" class="completion-button" id="completion-copy" disabled aria-describedby="completion-stage">从外部仓库复制到游戏 Mods</button>
+          <button type="button" class="completion-button" id="completion-cloud-check" disabled aria-describedby="completion-stage">检查云端</button>
+          <button type="button" class="completion-button" id="completion-download" disabled aria-describedby="completion-stage">下载云端可补</button>
+          <button type="button" class="completion-button" id="completion-export" disabled aria-describedby="completion-stage">导出仍缺失清单</button>
+        </div>
+        <div class="completion-table-frame" id="completion-table-frame" tabindex="0" aria-label="检查结果表格">
+          <table class="completion-table" aria-labelledby="completion-results-title">
+            <colgroup>
+              <col><col><col><col><col><col>
+            </colgroup>
+            <thead><tr>
+              <th scope="col" aria-sort="descending"><button type="button" aria-label="卡片">卡片</button><span class="completion-column-grip"></span></th>
+              <th scope="col"><button type="button" aria-label="游戏">游戏</button><span class="completion-column-grip"></span></th>
+              <th scope="col"><button type="button" aria-label="GUID">GUID</button><span class="completion-column-grip"></span></th>
+              <th scope="col"><button type="button" aria-label="Mod 名称">Mod 名称</button><span class="completion-column-grip"></span></th>
+              <th scope="col"><button type="button" aria-label="本地状态">本地状态</button><span class="completion-column-grip"></span></th>
+              <th scope="col"><button type="button" aria-label="云端状态">云端状态</button><span class="completion-column-grip"></span></th>
+            </tr></thead>
+            <tbody id="completion-result-rows"></tbody>
+          </table>
+        </div>
+        <div class="completion-row completion-cloud-progress" id="completion-cloud-progress-row" hidden>
+          <span class="completion-note" id="completion-cloud-progress-message" role="status"></span>
+          <progress class="completion-grow" id="completion-cloud-progress" aria-label="云端补全进度"></progress>
+          <button type="button" class="completion-button" id="completion-cloud-cancel">取消</button>
+        </div>
+      </section>
+    </section>
+    <section class="upgrade-page" id="upgrade-page" aria-labelledby="page-title" hidden>
+      <section class="upgrade-panel" aria-labelledby="upgrade-target-title">
+        <h2 id="upgrade-target-title">更新目标</h2>
+        <div class="upgrade-row upgrade-target">
+          <label for="upgrade-game">游戏
+            <select id="upgrade-game" aria-label="游戏"><option value="kk">KK</option><option value="kks">KKS</option></select>
+          </label>
+          <dl class="upgrade-paths">
+            <div><dt>游戏目录</dt><dd id="upgrade-game-root">未配置</dd></div>
+            <div><dt>Mods 目录</dt><dd id="upgrade-mods-root">未配置</dd></div>
+          </dl>
+        </div>
+        <div class="upgrade-row">
+          <label for="upgrade-node">下载节点
+            <select id="upgrade-node" aria-label="下载节点" title="更新清单使用 KKManager 官方清单。此处选择文件下载节点。">
+              <option value="auto">自动（官方优先，镜像备用）</option>
+              <option value="official">官方 FTP</option>
+              <option value="betterrepack">BetterRepack HTTPS 镜像</option>
+            </select>
+          </label>
+          <button type="button" class="upgrade-button upgrade-primary" id="upgrade-check">检查 Mod 更新</button>
+          <button type="button" class="upgrade-button" id="upgrade-refresh">重新获取最新清单</button>
+          <button type="button" class="upgrade-button" id="upgrade-history-open" aria-haspopup="dialog">更新记录</button>
+          <button type="button" class="upgrade-button" id="upgrade-sources-open" aria-haspopup="dialog">更新清单来源</button>
+          <button type="button" class="upgrade-button" id="upgrade-p2p" aria-pressed="false" title="通过 MonoTorrent 连接 KKManager 使用的同一群组。下载完成后继续做种。">P2P（MonoTorrent）</button>
+          <button type="button" class="upgrade-button upgrade-help" id="upgrade-help-open" aria-label="查看 Mod 升级教程" title="查看 Mod 升级教程" aria-haspopup="dialog">?</button>
+          <button type="button" class="upgrade-button" id="upgrade-pause" hidden>暂停</button>
+          <button type="button" class="upgrade-button" id="upgrade-retry" hidden>重试失败项</button>
+          <button type="button" class="upgrade-button" id="upgrade-cancel" hidden>取消</button>
+        </div>
+        <p class="upgrade-note" id="upgrade-status" role="status">界面预览 · 更新检查将在下一步接入。</p>
+        <progress id="upgrade-progress" aria-label="Mod 更新进度" hidden></progress>
+      </section>
+
+      <section class="upgrade-panel upgrade-results" aria-labelledby="upgrade-tasks-title">
+        <h2 id="upgrade-tasks-title">可更新的 Modpack</h2>
+        <div class="upgrade-row upgrade-selection">
+          <button type="button" class="upgrade-button" id="upgrade-select-safe" disabled>选择全部安全更新</button>
+          <button type="button" class="upgrade-button" id="upgrade-clear-selection" disabled>取消所有选择</button>
+          <button type="button" class="upgrade-button" id="upgrade-only-changed" aria-pressed="false">只显示有更新的 Modpack</button>
+          <div class="upgrade-apply-actions">
+            <button type="button" class="upgrade-button" id="upgrade-backup-extra" aria-pressed="false">备份未列入清单的文件</button>
+            <button type="button" class="upgrade-button upgrade-primary" id="upgrade-apply" disabled>开始更新</button>
+          </div>
+        </div>
+        <div class="upgrade-table-frame" tabindex="0" aria-label="Modpack 更新表格滚动区域">
+          <table class="upgrade-table" id="upgrade-tasks" aria-labelledby="upgrade-tasks-title">
+            <colgroup><col><col><col><col><col><col><col><col><col></colgroup>
+            <thead><tr>
+              <th scope="col">选择</th><th scope="col">Modpack</th><th scope="col">安装位置</th><th scope="col">清单来源</th>
+              <th scope="col">本地缺少</th><th scope="col">需要更新</th><th scope="col">本地多出的文件</th><th scope="col">需下载</th><th scope="col">状态</th>
+            </tr></thead>
+            <tbody id="upgrade-task-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="upgrade-panel upgrade-results" aria-labelledby="upgrade-files-title">
+        <h2 id="upgrade-files-title">文件更新详情</h2>
+        <p class="upgrade-note" id="upgrade-file-hint">选择 Modpack 后查看文件差异。</p>
+        <div class="upgrade-table-frame" tabindex="0" aria-label="文件更新表格滚动区域">
+          <table class="upgrade-table" id="upgrade-files" aria-labelledby="upgrade-files-title">
+            <colgroup><col><col><col><col><col><col><col><col></colgroup>
+            <thead><tr>
+              <th scope="col">选择</th><th scope="col">文件路径</th><th scope="col">本地大小</th><th scope="col">远端大小</th>
+              <th scope="col">Local time</th><th scope="col">Remote time</th><th scope="col">处理方式</th><th scope="col">判断依据</th>
+            </tr></thead>
+            <tbody id="upgrade-file-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+    <section class="plugin-page" id="plugins-page" aria-labelledby="page-title" hidden>
+      <section class="plugin-workspace" aria-labelledby="plugin-workspace-title">
+        <h2 id="plugin-workspace-title">插件工作区</h2>
+        <div class="plugin-row">
+          <select id="plugin-game" class="plugin-combo" aria-label="游戏"><option value="kk">KK</option><option value="kks">KKS</option></select>
+          <p class="plugin-note plugin-grow" id="plugin-path">尚未读取 KK 的 BepInEx 目录。</p>
+          <div class="plugin-row">
+            <button type="button" class="plugin-button plugin-primary" id="plugin-scan">扫描插件</button>
+            <button type="button" class="plugin-button" id="plugin-install" aria-haspopup="dialog">安装插件</button>
+            <button type="button" class="plugin-button" id="plugin-open-dir">打开插件目录</button>
+            <button type="button" class="plugin-button" id="plugin-history-open" aria-haspopup="dialog">操作历史</button>
+          </div>
+          <input type="file" id="plugin-package-picker" accept=".dll,.dl_,.dll.disabled,.zip,.7z,.rar" hidden>
+        </div>
+        <p class="plugin-note" id="plugin-workspace-status" role="status">插件目录未扫描。</p>
+      </section>
+
+      <div class="plugin-browser">
+        <div class="plugin-tabs" role="tablist" aria-label="插件管理功能">
+          <button type="button" role="tab" id="plugin-tab-local" aria-controls="plugin-local" aria-selected="true">本地插件</button>
+          <button type="button" role="tab" id="plugin-tab-cloud" aria-controls="plugin-cloud" aria-selected="false" tabindex="-1">云端插件库</button>
+          <button type="button" role="tab" id="plugin-tab-submission" aria-controls="plugin-submission" aria-selected="false" tabindex="-1">插件上传</button>
+          <button type="button" role="tab" id="plugin-tab-requirements" aria-controls="plugin-requirements" aria-selected="false" tabindex="-1">卡片插件依赖</button>
+        </div>
+
+        <section class="plugin-tabpanel" id="plugin-local" role="tabpanel" aria-labelledby="plugin-tab-local">
+          <div class="plugin-row">
+            <input type="search" class="plugin-field plugin-grow" id="plugin-local-search" placeholder="搜索插件名称、GUID、文件名或路径" aria-label="搜索本地插件">
+            <select class="plugin-combo" id="plugin-local-filter" aria-label="筛选本地插件">
+              <option value="all">全部类型</option><option value="enabled">已启用</option><option value="disabled">已禁用</option>
+              <option value="problem">存在问题</option><option value="plugin">有效插件</option><option value="patcher">补丁器</option>
+              <option value="managed_unknown">插件依赖库/其他程序集</option><option value="native">原生 DLL</option><option value="error">解析失败</option>
+            </select>
+          </div>
+          <div class="plugin-split">
+            <div class="plugin-table-frame" id="plugin-local-frame" tabindex="0" aria-label="本地插件表格滚动区域">
+              <table class="plugin-table" id="plugin-local-table" data-plugin-table="local" aria-label="本地插件">
+                <colgroup><col><col><col><col><col><col><col><col><col><col></colgroup>
+                <thead><tr>
+                  <th scope="col" aria-sort="descending"><button type="button">启用状态</button></th><th scope="col"><button type="button">类型</button></th>
+                  <th scope="col"><button type="button">插件名称</button></th><th scope="col"><button type="button">GUID</button></th><th scope="col"><button type="button">版本</button></th>
+                  <th scope="col"><button type="button">兼容性</button></th><th scope="col"><button type="button">最近加载</button></th><th scope="col"><button type="button">文件名</button></th>
+                  <th scope="col"><button type="button">依赖状态</button></th><th scope="col"><button type="button">相对路径</button></th>
+                </tr></thead>
+                <tbody id="plugin-local-rows"></tbody>
+              </table>
+            </div>
+            <div class="plugin-split-grip" role="separator" tabindex="0" aria-label="调整本地插件表格宽度" aria-controls="plugin-local-frame" aria-orientation="vertical" aria-valuemin="40" aria-valuemax="72" aria-valuenow="68"></div>
+            <aside class="plugin-details" aria-labelledby="plugin-local-detail-title">
+              <h3 id="plugin-local-detail-title">选择一个物理 DLL 查看详情</h3>
+              <div class="plugin-detail-box" id="plugin-local-detail"></div>
+              <div class="plugin-detail-actions plugin-detail-spread">
+                <button type="button" class="plugin-button" id="plugin-enable" disabled>启用</button>
+                <button type="button" class="plugin-button" id="plugin-disable" disabled>禁用</button>
+                <button type="button" class="plugin-button" id="plugin-archive" disabled>归档移除</button>
+              </div>
+              <div class="plugin-detail-actions plugin-detail-spread">
+                <button type="button" class="plugin-button" id="plugin-reveal-file" disabled>打开文件位置</button>
+                <button type="button" class="plugin-button" id="plugin-open-config" disabled>打开配置</button>
+                <button type="button" class="plugin-button" id="plugin-open-website" disabled>访问主页</button>
+                <button type="button" class="plugin-button" id="plugin-copy-guid" disabled>复制 GUID</button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <section class="plugin-tabpanel" id="plugin-cloud" role="tabpanel" aria-labelledby="plugin-tab-cloud" hidden>
+          <div class="plugin-row">
+            <button type="button" class="plugin-button plugin-primary" id="plugin-cloud-refresh">刷新云端索引</button>
+            <input type="search" class="plugin-field plugin-grow" id="plugin-cloud-search" placeholder="搜索插件名称、GUID 或文件名" aria-label="搜索云端插件">
+            <label class="plugin-check"><input type="checkbox" id="plugin-cloud-beta">显示测试版</label>
+          </div>
+          <p class="plugin-note" id="plugin-cloud-status" role="status">尚未加载云端插件索引。进入本页只会获取元数据，不会下载插件。</p>
+          <div class="plugin-row">
+            <p class="plugin-note plugin-grow" id="plugin-environment-status" role="status">推荐环境尚未检查。</p>
+            <button type="button" class="plugin-button" id="plugin-environment" disabled>查看环境检查</button>
+          </div>
+          <div class="plugin-split plugin-cloud-split">
+            <div class="plugin-table-frame" id="plugin-cloud-frame" tabindex="0" aria-label="云端插件库表格滚动区域">
+              <table class="plugin-table" id="plugin-cloud-table" data-plugin-table="cloud" aria-label="云端插件库">
+                <colgroup><col><col><col><col><col><col></colgroup>
+                <thead><tr><th scope="col">插件名称</th><th scope="col">本地版本</th><th scope="col">目标版本</th><th scope="col">通道</th><th scope="col">大小</th><th scope="col">状态</th></tr></thead>
+                <tbody id="plugin-cloud-rows"></tbody>
+              </table>
+            </div>
+            <div class="plugin-split-grip" role="separator" tabindex="0" aria-label="调整云端插件表格宽度" aria-controls="plugin-cloud-frame" aria-orientation="vertical" aria-valuemin="40" aria-valuemax="72" aria-valuenow="66"></div>
+            <aside class="plugin-details" aria-labelledby="plugin-cloud-detail-title">
+              <h3 id="plugin-cloud-detail-title">选择一个云端插件查看版本详情</h3>
+              <label class="plugin-note" for="plugin-cloud-version">选择要切换到的目标版本</label>
+              <select class="plugin-combo" id="plugin-cloud-version" disabled></select>
+              <p class="plugin-note" id="plugin-cloud-version-summary"></p>
+              <div class="plugin-detail-box" id="plugin-cloud-detail"></div>
+              <div class="plugin-detail-actions">
+                <button type="button" class="plugin-button" id="plugin-cloud-homepage" disabled>主页</button>
+                <button type="button" class="plugin-button" id="plugin-cloud-source" disabled>来源</button>
+              </div>
+              <div class="plugin-detail-actions plugin-detail-spread">
+                <button type="button" class="plugin-button plugin-primary" id="plugin-cloud-install" disabled>安装所选版本</button>
+                <button type="button" class="plugin-button" id="plugin-cloud-restore" disabled>恢复上一版本</button>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <section class="plugin-tabpanel" id="plugin-submission" role="tabpanel" aria-labelledby="plugin-tab-submission" hidden>
+          <div class="plugin-row">
+            <p class="plugin-note plugin-grow" id="plugin-submission-status" role="status">进入本页后将检查上传服务状态。上传内容只进入人工审核，不会直接上架。</p>
+            <button type="button" class="plugin-button" id="plugin-submission-recheck">重新检查</button>
+          </div>
+          <div class="plugin-row">
+            <input type="text" class="plugin-field plugin-grow" id="plugin-submission-directory" placeholder="尚未选择插件目录" aria-label="插件上传目录" readonly>
+            <button type="button" class="plugin-button" id="plugin-submission-choose">选择插件目录</button>
+            <input type="file" id="plugin-directory-picker" webkitdirectory multiple hidden>
+          </div>
+          <div class="plugin-detail-box plugin-grow" id="plugin-submission-detail">
+            <p class="plugin-note">扫描后，这里会逐项显示识别到的插件 GUID 和版本。</p>
+          </div>
+          <label class="plugin-check"><input type="checkbox" id="plugin-submission-agreement" disabled>我理解插件只进入人工审核。同 GUID、同版本已存在时会自动跳过。</label>
+          <div class="plugin-row plugin-end"><button type="button" class="plugin-button plugin-primary" id="plugin-submission-submit" disabled>上传缺失版本</button></div>
+        </section>
+
+        <section class="plugin-tabpanel" id="plugin-requirements" role="tabpanel" aria-labelledby="plugin-tab-requirements" hidden>
+          <p>从卡片浏览器发送角色卡、坐标卡或场景卡。明确依赖来自 PluginListTool，其他 KKEx 键标记为推测依赖。</p>
+          <div class="plugin-row">
+            <button type="button" class="plugin-button plugin-primary" id="plugin-requirements-check" disabled>检查插件依赖</button>
+            <button type="button" class="plugin-button" id="plugin-requirements-remove" disabled>移除引用卡片</button>
+            <button type="button" class="plugin-button" id="plugin-requirements-clear" disabled>清空队列</button>
+            <button type="button" class="plugin-button" id="plugin-requirements-export" disabled>导出缺失 GUID</button>
+          </div>
+          <div class="plugin-row">
+            <p id="plugin-requirements-count" aria-live="polite">队列中有 0 张卡片</p>
+            <p class="plugin-note plugin-grow" id="plugin-requirements-status" role="status"></p>
+          </div>
+          <div class="plugin-table-frame plugin-grow" tabindex="0" aria-label="卡片插件依赖表格滚动区域">
+            <table class="plugin-table" id="plugin-requirements-table" data-plugin-table="requirements" aria-label="卡片插件依赖">
+              <colgroup><col><col><col><col></colgroup>
+              <thead><tr><th scope="col">插件 GUID</th><th scope="col">依据</th><th scope="col">本地状态</th><th scope="col">引用卡片</th></tr></thead>
+              <tbody id="plugin-requirement-rows"></tbody>
+            </table>
+          </div>
+          <div class="plugin-row">
+            <button type="button" class="plugin-button" id="plugin-requirements-reveal" disabled>打开卡片位置</button>
+            <button type="button" class="plugin-button" id="plugin-requirements-copy" disabled>复制 GUID</button>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section class="editor-page" id="editor-page" aria-labelledby="page-title" hidden>
+      <p class="editor-notice" id="editor-stage">界面预览 · 卡片解析和写回待接入</p>
+      <div class="editor-layout" id="editor-layout">
+        <section class="editor-panel editor-fields" id="editor-fields" aria-labelledby="editor-write-title">
+          <header class="editor-toolbar">
+            <h2 id="editor-write-title">读写</h2>
+            <button type="button" class="editor-button" id="editor-save-as" disabled aria-describedby="editor-stage">另存为新卡</button>
+            <button type="button" class="editor-button" id="editor-overwrite" disabled aria-describedby="editor-stage">覆盖原卡并备份</button>
+            <button type="button" class="editor-button" id="editor-convert" disabled aria-describedby="editor-stage">转换 KK/KKS</button>
+            <button type="button" class="editor-button" id="editor-replace-image">更换预览图</button>
+          </header>
+
+          <div class="editor-preview-row">
+            <div class="editor-summary" aria-live="polite">
+              <h3 id="editor-summary-title">未载入角色卡</h3>
+              <p id="editor-summary-meta">拖入 PNG 角色卡开始编辑</p>
+              <p id="editor-summary-detail">当前预览与可写字段会在读取后同步。</p>
+            </div>
+            <div class="editor-preview-column">
+              <span>当前角色卡</span>
+              <button type="button" class="editor-preview" id="editor-choose-card" data-editor-drop="card" aria-label="选择角色卡 PNG">
+                <span id="editor-card-placeholder">拖入角色卡</span>
+                <img alt="当前卡片图片" id="editor-card-image" draggable="false" hidden>
+              </button>
+            </div>
+            <div class="editor-preview-column">
+              <span>新预览图</span>
+              <button type="button" class="editor-preview" id="editor-choose-image" data-editor-drop="image" aria-label="选择新预览图">
+                <span id="editor-image-placeholder">拖入新预览图</span>
+                <img alt="待替换的预览图" id="editor-new-image" draggable="false" hidden>
+              </button>
+            </div>
+          </div>
+
+          <form class="editor-form" id="editor-form">
+            <div class="editor-identity">
+              <label for="editor-lastname">姓</label><input type="text" id="editor-lastname" name="lastname" placeholder="姓 / lastname">
+              <label for="editor-firstname">名</label><input type="text" id="editor-firstname" name="firstname" placeholder="名 / firstname">
+              <label for="editor-nickname">昵称</label><input type="text" id="editor-nickname" name="nickname" placeholder="昵称 / nickname">
+              <label for="editor-personality">性格</label><select id="editor-personality" name="personality" data-editor-options="personality"><option value="">不修改 / 保持原值</option></select>
+              <label for="editor-fullname">完整名</label><input type="text" id="editor-fullname" placeholder="由姓 + 名自动生成，只读" readonly>
+              <label for="editor-comment">备注</label><input type="text" id="editor-comment" name="comment" placeholder="只在原卡存在备注字段时写回">
+              <label for="editor-blood">血型</label><select id="editor-blood" name="blood" data-editor-options="blood"><option value="">不修改 / 保持原值</option></select>
+              <label for="editor-club">社团</label><select id="editor-club" name="club" data-editor-options="club"><option value="">不修改 / 保持原值</option></select>
+              <span id="editor-birthday-label">生日</span>
+              <div class="editor-birthday" role="group" aria-labelledby="editor-birthday-label">
+                <label for="editor-birth-month">月</label><input type="number" id="editor-birth-month" name="birth_month" min="1" max="12" placeholder="未设置">
+                <label for="editor-birth-day">日</label><input type="number" id="editor-birth-day" name="birth_day" min="1" max="31" placeholder="未设置">
+              </div>
+            </div>
+            <div class="editor-profile">
+              <div class="editor-tabs" role="tablist" aria-label="角色设定">
+                <button type="button" role="tab" id="editor-profile-answers" aria-selected="true" aria-controls="editor-answers">提问</button>
+                <button type="button" role="tab" id="editor-profile-attributes" aria-selected="false" aria-controls="editor-attributes" tabindex="-1">特点</button>
+                <button type="button" role="tab" id="editor-profile-adult" aria-selected="false" aria-controls="editor-adult" tabindex="-1">H 相关</button>
+              </div>
+              <div class="editor-checks" id="editor-answers" role="tabpanel" aria-labelledby="editor-profile-answers" data-editor-checks="answers"></div>
+              <div class="editor-checks" id="editor-attributes" role="tabpanel" aria-labelledby="editor-profile-attributes" data-editor-checks="attributes" hidden></div>
+              <div class="editor-profile-extra" id="editor-adult" role="tabpanel" aria-labelledby="editor-profile-adult" hidden>
+                <label class="editor-select-row" for="editor-weak-point">敏感部位
+                  <select id="editor-weak-point" name="weak_point" data-editor-options="weakPoint"><option value="">不修改 / 保持原值</option></select>
+                </label>
+                <div class="editor-checks editor-checks-two" data-editor-checks="denials"></div>
+                <div class="editor-checks editor-checks-single" data-editor-checks="skinEffects"></div>
+              </div>
+            </div>
+          </form>
+
+          <header class="editor-toolbar editor-queue-toolbar">
+            <h2 id="editor-queue-title">编辑队列</h2>
+            <button type="button" class="editor-button" id="editor-queue-load" disabled>载入编辑</button>
+            <button type="button" class="editor-button" id="editor-queue-remove" disabled>移除</button>
+            <button type="button" class="editor-button" id="editor-queue-clear" disabled>清空</button>
+            <button type="button" class="editor-button" id="editor-batch-kk" disabled aria-describedby="editor-stage">批量转 KK</button>
+            <button type="button" class="editor-button" id="editor-batch-kks" disabled aria-describedby="editor-stage">批量转 KKS</button>
+          </header>
+          <div class="editor-table-frame editor-queue" id="editor-queue" data-editor-drop="queue">
+            <table class="editor-table" aria-labelledby="editor-queue-title">
+              <colgroup><col><col class="editor-queue-type"><col class="editor-queue-status"></colgroup>
+              <thead><tr><th scope="col">角色卡</th><th scope="col">类型</th><th scope="col">状态</th></tr></thead>
+              <tbody id="editor-queue-rows"></tbody>
+            </table>
+            <button type="button" id="editor-add-to-queue" class="editor-queue-empty">将 PNG 拖入队列，或点击添加</button>
+          </div>
+        </section>
+
+        <div class="editor-splitter editor-splitter-x" id="editor-splitter" role="separator" aria-label="调整编辑区宽度" aria-controls="editor-fields" aria-orientation="vertical" aria-valuemin="44" aria-valuemax="65" aria-valuenow="51" tabindex="0"></div>
+        <section class="editor-panel editor-info" aria-labelledby="editor-info-title">
+          <header class="editor-toolbar">
+            <h2 id="editor-info-title">信息</h2>
+            <button type="button" class="editor-button" id="editor-preview-diff">预览写回差异</button>
+            <button type="button" class="editor-button" id="editor-show-blocks" disabled aria-describedby="editor-stage" title="查看 Block 概览">Block</button>
+            <button type="button" class="editor-button" id="editor-show-json" title="查看解析 JSON">JSON</button>
+            <button type="button" class="editor-button" id="editor-export-json" disabled aria-describedby="editor-stage">导出 JSON</button>
+            <button type="button" class="editor-button" id="editor-show-compat" disabled aria-describedby="editor-stage">插件兼容</button>
+          </header>
+
+          <div class="editor-inspector">
+            <div class="editor-tabs" id="editor-info-tabs" role="tablist" aria-label="卡片信息">
+              <button type="button" role="tab" id="editor-tab-report" aria-controls="editor-report" aria-selected="true">报告</button>
+              <button type="button" role="tab" id="editor-tab-detail" aria-controls="editor-detail" aria-selected="false" tabindex="-1">卡片详情</button>
+              <button type="button" role="tab" id="editor-tab-json" aria-controls="editor-json" aria-selected="false" tabindex="-1">解析 JSON</button>
+              <button type="button" role="tab" id="editor-tab-face" aria-controls="editor-face" aria-selected="false" tabindex="-1">捏脸数据</button>
+              <button type="button" role="tab" id="editor-tab-kkex" aria-controls="editor-kkex" aria-selected="false" tabindex="-1">KKEx 插件数据</button>
+              <button type="button" role="tab" id="editor-tab-texture" aria-controls="editor-texture" aria-selected="false" tabindex="-1">贴图</button>
+            </div>
+            <div class="editor-text" id="editor-report" role="tabpanel" aria-labelledby="editor-tab-report" tabindex="0">
+              <p id="editor-report-text" role="status">读取结果、备份路径和验证结果会显示在这里。</p>
+            </div>
+            <div class="editor-text" id="editor-detail" role="tabpanel" aria-labelledby="editor-tab-detail" tabindex="0" hidden>
+              <p>读取角色卡后显示 Custom / Coordinate 摘要。</p>
+            </div>
+            <div class="editor-text" id="editor-json" role="tabpanel" aria-labelledby="editor-tab-json" tabindex="0" hidden>
+              <p>读取角色卡后可查看完整解析 JSON。</p>
+            </div>
+            <div class="editor-text" id="editor-face" role="tabpanel" aria-labelledby="editor-tab-face" tabindex="0" hidden>
+              <p>读取角色卡后显示捏脸与脸部纹理线索。</p>
+            </div>
+
+            <div class="editor-inspector-pane" id="editor-kkex" role="tabpanel" aria-labelledby="editor-tab-kkex" hidden>
+              <div class="editor-toolbar">
+                <button type="button" class="editor-button" id="editor-kkex-refresh" disabled aria-describedby="editor-stage">刷新解析</button>
+                <button type="button" class="editor-button" id="editor-export-kkex-json" disabled aria-describedby="editor-stage">导出 KKEx JSON</button>
+                <button type="button" class="editor-button" id="editor-export-kkex-bin" disabled aria-describedby="editor-stage">导出 KKEx BIN</button>
+              </div>
+              <div class="editor-kkex-layout" id="editor-kkex-layout">
+                <div class="editor-table-frame editor-kkex-table" id="editor-kkex-table">
+                  <table class="editor-table" aria-label="KKEx 插件列表" id="editor-plugin-table">
+                    <colgroup><col style="width: 68%"><col style="width: 8%"><col style="width: 8%"><col></colgroup>
+                    <thead><tr><th scope="col">插件</th><th scope="col">版本</th><th scope="col">字段</th><th scope="col">大小</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+                <div class="editor-splitter editor-splitter-y" id="editor-kkex-splitter" role="separator" aria-label="调整 KKEx 详情高度" aria-controls="editor-kkex-table" aria-orientation="horizontal" aria-valuemin="35" aria-valuemax="85" aria-valuenow="80" tabindex="0"></div>
+                <div class="editor-text" aria-label="插件详情" tabindex="0"><p id="editor-plugin-detail">读取角色卡后显示 KKEx 插件数据。</p></div>
+              </div>
+            </div>
+
+            <div class="editor-inspector-pane" id="editor-texture" role="tabpanel" aria-labelledby="editor-tab-texture" hidden>
+              <div class="editor-toolbar">
+                <button type="button" class="editor-button" id="editor-texture-all" disabled>全选</button>
+                <button type="button" class="editor-button" id="editor-texture-none" disabled>全不选</button>
+                <button type="button" class="editor-button" id="editor-texture-invert" disabled>反选</button>
+                <button type="button" class="editor-button" id="editor-texture-export" disabled aria-describedby="editor-stage">导出选中</button>
+                <p class="editor-texture-count" id="editor-texture-summary">图片 0 张 · 待保存替换 0 张 · 当前显示数据 0 bytes</p>
+              </div>
+              <div class="editor-tabs" role="tablist" aria-label="贴图类型">
+                <button type="button" role="tab" id="editor-texture-tab-embedded" aria-controls="editor-texture-embedded" aria-selected="true">卡内图片</button>
+                <button type="button" role="tab" id="editor-texture-tab-material" aria-controls="editor-texture-material" aria-selected="false" tabindex="-1">MaterialEditor 贴图</button>
+                <button type="button" role="tab" id="editor-texture-tab-ksox" aria-controls="editor-texture-ksox" aria-selected="false" tabindex="-1">KSOX 贴图</button>
+              </div>
+              <div class="editor-texture-empty" id="editor-texture-embedded" role="tabpanel" aria-labelledby="editor-texture-tab-embedded">当前没有可显示的图片。</div>
+              <div class="editor-texture-empty" id="editor-texture-material" role="tabpanel" aria-labelledby="editor-texture-tab-material" hidden>当前没有可显示的 MaterialEditor 贴图。</div>
+              <div class="editor-texture-empty" id="editor-texture-ksox" role="tabpanel" aria-labelledby="editor-texture-tab-ksox" hidden>当前没有可显示的 KSOX 贴图。</div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <input id="editor-card-files" type="file" accept=".png,image/png" multiple hidden>
+      <input id="editor-preview-file" type="file" accept=".png,.jpg,.jpeg,.bmp,.webp,image/png,image/jpeg,image/bmp,image/webp" hidden>
+    </section>
+    <section class="share-page" id="share-page" aria-labelledby="page-title" hidden>
+      <div class="share-tabbar">
+        <div class="share-tabs" role="tablist" aria-label="分享整理导入功能">
+          <button type="button" role="tab" id="share-tab-package" aria-controls="share-package" aria-selected="true">生成分享包</button>
+          <button type="button" role="tab" id="share-tab-import" aria-controls="share-import" aria-selected="false" tabindex="-1">导入/恢复</button>
+          <button type="button" role="tab" id="share-tab-organize" aria-controls="share-organize" aria-selected="false" tabindex="-1">整理</button>
+          <button type="button" role="tab" id="share-tab-ledger" aria-controls="share-ledger" aria-selected="false" tabindex="-1">离线对账</button>
+        </div>
+        
+      </div>
+      <p class="share-feedback share-hint" id="share-feedback" role="status" hidden></p>
+
+      <div class="share-tab-panel" id="share-package" role="tabpanel" aria-labelledby="share-tab-package" data-share-drop="cards">
+        <section class="share-card">
+          <h2>分享包设置</h2>
+          <p class="share-hint">把 KK / KKS 角色卡、服装卡或场景卡加入队列后，可以生成分享包或仅分类文件夹。导入/恢复会按导出信息判断目标游戏和卡片目录。</p>
+          <div class="share-row share-options">
+            <label><input type="checkbox" id="share-package-installed" checked>包含游戏 Mods 中已安装的依赖</label>
+            <label><input type="checkbox" id="share-package-repository" checked>包含本地仓库可补齐的依赖</label>
+          </div>
+          <div class="share-row share-path-row">
+            <label><input type="checkbox" id="share-package-exclusion" checked>排除 G大整合中已有的 Mod</label>
+            <input id="share-package-baseline" class="share-path" type="text" readonly aria-label="分享包 G大整合 JSON" placeholder="内置 G大整合 + HF 包基准">
+            <button type="button" class="share-button" data-share-files="baseline" data-share-target="share-package-baseline">选择 G大整合 JSON</button>
+          </div>
+          <div class="share-row">
+            <label for="share-package-owner">对账排除</label>
+            <select class="share-grow" id="share-package-owner" title="导入账本后可以选择接收方" disabled>
+              <option>不按对账账本排除</option>
+            </select>
+          </div>
+          <div class="share-row share-options" role="group" aria-label="分享包结构">
+            <label title="每张卡片单独一个文件夹，里面分为 card/ 和 mods/"><input type="radio" name="share-package-layout" value="grouped" checked>按角色分组</label>
+            <label title="卡片放在 cards/，去重后的 Mod 放在 mods/"><input type="radio" name="share-package-layout" value="centralized">集中分类</label>
+          </div>
+          <div class="share-row">
+            <button type="button" class="share-button share-primary" id="share-package-generate" disabled>生成分享包</button>
+            <button type="button" class="share-button" id="share-package-open" disabled>打开输出目录</button>
+          </div>
+        </section>
+
+        <section class="share-card share-stretch">
+          <div class="share-row share-heading">
+            <h2>卡片分享队列</h2>
+            <p class="share-hint share-row-end" id="share-queue-count" aria-live="polite">队列：0 张 PNG 卡片</p>
+            <button type="button" class="share-button share-compact" id="share-clear-queue">清空队列</button>
+          </div>
+          <p class="share-hint">接受可识别的 KK / KKS PNG 角色卡、服装卡和场景卡。普通图片和 zipmod 不会加入队列。</p>
+          <div class="share-drop" id="share-queue">
+            <button type="button" class="share-drop-placeholder" id="share-choose-cards">拖入 PNG 卡片或包含卡片的文件夹，也可点击选择卡片</button>
+            <ul class="share-card-list" id="share-queue-list" aria-label="卡片分享队列" hidden></ul>
+          </div>
+        </section>
+      </div>
+
+      <div class="share-tab-panel" id="share-import" role="tabpanel" aria-labelledby="share-tab-import" data-share-drop="package" hidden>
+        <section class="share-card">
+          <h2>分享包预览</h2>
+          <p class="share-hint">先选择或拖入 OnionProtocol 分享包，也可以选择整理后的分类文件夹，再选择导入到自选文件夹或游戏目录。</p>
+          <div class="share-row share-path-row">
+            <input id="share-import-source" class="share-path" type="text" readonly aria-label="分享包或分类文件夹" placeholder="选择或拖入 OnionProtocol 分享包 zip，也可选择分类文件夹">
+            <button type="button" class="share-button" data-share-files="package" data-share-target="share-import-source">选择分享包</button>
+            <button type="button" class="share-button" data-share-folder="share-import-source">选择分类文件夹</button>
+          </div>
+          <div class="share-drop share-import-preview">
+            <p class="share-drop-placeholder" id="share-import-preview">选择分享包或分类文件夹后，卡片会显示在这里。</p>
+            <ul class="share-card-list" id="share-import-thumbs" aria-label="分享包卡片" hidden></ul>
+          </div>
+        </section>
+        <section class="share-card">
+          <h2>分享包信息</h2>
+          <p class="share-report" id="share-import-info">分享包统计、导入计划和跳过项会显示在这里。</p>
+        </section>
+        <section class="share-card">
+          <h2>导入目标</h2>
+          <p class="share-hint">导入到自选文件夹会保留分享包内的 cards/mods 或按角色分组结构。导入到游戏目录会按 KK/KKS 配置路径放置卡片和 Mod。</p>
+          <div class="share-row share-path-row">
+            <label for="share-import-mode">目标</label>
+            <select id="share-import-mode">
+              <option value="folder">导入到自选文件夹</option>
+              <option value="game">导入到游戏目录</option>
+            </select>
+            <input id="share-import-target" class="share-path" type="text" readonly aria-label="自选导入文件夹" placeholder="选择自选导入文件夹">
+            <button type="button" class="share-button" data-share-folder="share-import-target">选择目标文件夹</button>
+          </div>
+          <div class="share-row share-options">
+            <label><input type="checkbox" id="share-import-cards" checked>导入卡片</label>
+            <label><input type="checkbox" id="share-import-mods" checked>导入 Mod</label>
+          </div>
+          <div class="share-row">
+            <button type="button" class="share-button share-primary" id="share-import-run" disabled>执行导入</button>
+            <button type="button" class="share-button" id="share-import-open" disabled>打开最近输出目录</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="share-tab-panel" id="share-organize" role="tabpanel" aria-labelledby="share-tab-organize" hidden>
+        <section class="share-card">
+          <h2>整理设置</h2>
+          <div class="share-row">
+            <label for="share-organize-mode">整理类型</label>
+            <select id="share-organize-mode">
+              <option value="repository">仓库</option>
+              <option value="cleanup">下载目录整理</option>
+            </select>
+          </div>
+
+          <div class="share-group" id="share-organize-repository">
+            <p class="share-hint">仓库模式从卡片文件夹中的角色卡、场景卡或服装卡解析依赖，并从游戏 Mods / Mod 仓库补齐 zipmod，输出文件夹结构。</p>
+            <div class="share-row share-path-row">
+              <label><input type="checkbox" id="share-organize-exclusion" checked>排除 G大整合中已有的 Mod</label>
+              <input id="share-organize-baseline" class="share-path" type="text" readonly aria-label="仓库整理 G大整合 JSON" placeholder="内置 G大整合 + HF 包基准">
+              <button type="button" class="share-button" data-share-files="baseline" data-share-target="share-organize-baseline">选择 G大整合 JSON</button>
+            </div>
+            <div class="share-row share-path-row">
+              <label for="share-repository-source">卡片文件夹</label>
+              <select id="share-repository-source" class="share-path" title="最近选择的卡片文件夹"><option value="">选择要整理的角色卡 / 场景卡 / 服装卡文件夹</option></select>
+              <button type="button" class="share-button" data-share-folder="share-repository-source">选择整理文件夹</button>
+              <button type="button" class="share-button" data-share-open="share-repository-source" disabled>打开文件夹</button>
+            </div>
+            <div class="share-row share-path-row">
+              <label for="share-repository-output">输出文件夹</label>
+              <select id="share-repository-output" class="share-path" title="最近选择的整理输出文件夹"><option value="">选择独立的整理输出文件夹</option></select>
+              <button type="button" class="share-button" data-share-folder="share-repository-output">选择输出</button>
+              <button type="button" class="share-button" data-share-open="share-repository-output" disabled>打开文件夹</button>
+            </div>
+            <div class="share-row share-options">
+              <label><input type="checkbox" id="share-repository-recursive" checked>递归扫描卡片文件夹</label>
+              <label><input type="checkbox" id="share-repository-move">移动源文件</label>
+              <label><input type="checkbox" id="share-repository-skip-scene">跳过场景卡</label>
+              <label><input type="checkbox" id="share-repository-strict">严格校验同名文件</label>
+              <label><input type="checkbox" id="share-repository-fill" checked>整理时补齐 Mod</label>
+              <label><input type="radio" name="share-organize-layout" value="grouped" checked>按角色分组</label>
+              <label><input type="radio" name="share-organize-layout" value="centralized">集中分类</label>
+            </div>
+            <div class="share-row">
+              <button type="button" class="share-button" id="share-repository-scan" disabled>扫描仓库文件夹</button>
+              <button type="button" class="share-button share-primary" id="share-repository-run" disabled>执行整理</button>
+            </div>
+          </div>
+
+          <div class="share-group" id="share-organize-cleanup" hidden>
+            <p class="share-hint">扫描下载目录并生成独立整理输出。默认只复制源文件，执行结果可恢复、导入或建立 Mod 索引。</p>
+            <div class="share-row share-path-row">
+              <label for="share-cleanup-source">下载目录</label>
+              <input id="share-cleanup-source" class="share-path" type="text" placeholder="选择目录，或粘贴文件夹路径">
+              <button type="button" class="share-button" data-share-folder="share-cleanup-source" aria-label="选择下载目录">选择</button>
+              <button type="button" class="share-button" data-share-open="share-cleanup-source" disabled>打开文件夹</button>
+            </div>
+            <div class="share-row share-path-row">
+              <label for="share-cleanup-output">整理输出</label>
+              <input id="share-cleanup-output" class="share-path" type="text" placeholder="留空则在源目录同级创建“源目录名_整理_时间”文件夹">
+              <button type="button" class="share-button" data-share-folder="share-cleanup-output" aria-label="选择整理输出">选择</button>
+              <button type="button" class="share-button" data-share-open="share-cleanup-output" disabled>打开文件夹</button>
+            </div>
+            <div class="share-row share-options">
+              <div class="share-row">
+                <label for="share-author-grouping">作者分组</label>
+                <select id="share-author-grouping">
+                  <option value="none">不分组</option>
+                  <option value="preserve">保留一级作者目录</option>
+                  <option value="rules">按作者规则分组</option>
+                </select>
+                <button type="button" class="share-button" id="share-edit-author-rules" hidden>作者规则…</button>
+              </div>
+              <label><input type="checkbox" id="share-cleanup-normalize">修复并打包 Mod</label>
+              <label><input type="checkbox" id="share-cleanup-scene" checked>场景卡分类</label>
+              <label><input type="checkbox" id="share-cleanup-archives" checked>忽略无关压缩包</label>
+              <label><input type="checkbox" id="share-cleanup-resources">忽略非 KK/KKS 资源</label>
+              <label><input type="checkbox" id="share-cleanup-generations" checked>分离一代/二代</label>
+              <label><input type="checkbox" id="share-cleanup-layers" checked>清理无效层级</label>
+              <label><input type="checkbox" id="share-cleanup-flatten">平铺代际目录</label>
+              <label><input type="checkbox" id="share-cleanup-recycle">垃圾文件移入回收站</label>
+              <label><input type="checkbox" id="share-cleanup-strict" checked>严格重复检查</label>
+              <label><input type="checkbox" id="share-cleanup-move">移动源文件（高级）</label>
+            </div>
+            <div class="share-row">
+              <p class="share-hint share-grow" id="share-cleanup-status">尚未扫描</p>
+              <button type="button" class="share-button" id="share-cleanup-scan" disabled>扫描与预览</button>
+              <button type="button" class="share-button share-primary" id="share-cleanup-run" disabled>执行整理</button>
+              <button type="button" class="share-button" id="share-cleanup-restore">恢复清单</button>
+            </div>
+          </div>
+        </section>
+        <section class="share-card share-stretch">
+          <div class="share-row share-heading">
+            <h2 id="share-organize-list-title">文件列表</h2>
+            <p class="share-hint share-row-end" id="share-organize-count">0 项</p>
+          </div>
+          <div class="share-table-frame" id="share-organize-results" aria-labelledby="share-organize-list-title" tabindex="0"></div>
+        </section>
+      </div>
+
+      <div class="share-tab-panel" id="share-ledger" role="tabpanel" aria-labelledby="share-tab-ledger" hidden>
+        <section class="share-card">
+          <h2>Mod 对账账本</h2>
+          <p class="share-hint">导入一个或多个账本后，会合并成「唯一 Mod + 持有人列表」。生成分享包时可按接收方跳过对方已经持有的 Mod。</p>
+          <div class="share-row">
+            <label for="share-ledger-owner">我的识别</label>
+            <input id="share-ledger-owner" class="share-owner" type="text" placeholder="持有人昵称" autocomplete="off">
+            <span class="share-hint" id="share-ledger-identity"></span>
+          </div>
+          <div class="share-row share-path-row">
+            <input id="share-ledger-files" class="share-path" type="text" readonly aria-label="对账账本文件" placeholder="选择对方或已合并的 Mod 账本，可多选">
+            <button type="button" class="share-button" data-share-files="ledger" data-share-target="share-ledger-files">导入账本</button>
+          </div>
+          <div class="share-row">
+            <button type="button" class="share-button share-primary" id="share-ledger-analyze" disabled>分析账本</button>
+            <button type="button" class="share-button" id="share-ledger-export">生成账本</button>
+            <button type="button" class="share-button" id="share-ledger-report" disabled>导出对账报告</button>
+          </div>
+        </section>
+        <section class="share-card share-stretch">
+          <div class="share-row share-heading">
+            <h2>对账结果</h2>
+            <p class="share-hint share-grow" id="share-ledger-summary">导入账本后会显示总账本。分析后右侧只显示差异。</p>
+            <button type="button" class="share-button" id="share-ledger-missing" disabled>导出对方缺少的 Mod</button>
+          </div>
+          <div class="share-row">
+            <button type="button" class="share-button share-compact" id="share-ledger-toggle" aria-controls="share-ledger-total" aria-expanded="true">‹ 隐藏总账本</button>
+          </div>
+          <div class="share-ledger-panes" id="share-ledger-panes">
+            <div class="share-ledger-pane" id="share-ledger-total">
+              <h3 id="share-total-label">总账本</h3>
+              <div class="share-table-frame" id="share-total-results" aria-labelledby="share-total-label" tabindex="0"></div>
+            </div>
+            <div class="share-ledger-divider" id="share-ledger-divider" role="separator" aria-label="调整总账本宽度" aria-controls="share-ledger-total" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="51" tabindex="0"></div>
+            <div class="share-ledger-pane">
+              <h3 id="share-diff-label">差异</h3>
+              <div class="share-table-frame" id="share-diff-results" aria-labelledby="share-diff-label" tabindex="0"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+    <section class="settings-page" id="repository-settings" aria-labelledby="page-title" hidden>
+      <section class="share-card settings-card" aria-labelledby="settings-paths-title">
+        <h2 id="settings-paths-title">恋活路径设置</h2>
+        <p class="share-hint">选择 KK / KKS 游戏根目录，软件会自动推导 Mods、角色卡、服装卡、场景卡和 BepInEx 目录。</p>
+        <div class="settings-stack" id="upgrade-game-settings">
+          <div data-settings-path="upgrade-kk-root" data-label="KK 游戏根目录" data-game-root="kk" data-reset="清除"></div>
+          <div data-settings-path="upgrade-kks-root" data-label="KKS 游戏根目录" data-game-root="kks" data-reset="清除"></div>
+          <p class="share-hint settings-feedback" id="upgrade-game-settings-status" role="status"></p>
+        </div>
+        <div class="settings-stack" id="mod-source-settings">
+          <div data-settings-path="settings-source-mod_repository" data-source="mod_repository" data-label="外部 Mod 仓库（游戏不会加载）"></div>
+          <div data-settings-path="settings-source-mod_repository_2" data-source="mod_repository_2" data-label="外部 Mod 仓库 2（可选）"></div>
+        </div>
+        <p class="share-hint">请在游戏目录外新建独立文件夹存放仓库，例如 D:\Mod仓库。</p>
+        <div data-settings-path="settings-scene-output" data-label="场景角色输出目录" data-reset="清除"></div>
+        <div class="share-hint settings-path-summary" id="settings-path-summary" hidden></div>
+        <details id="settings-mod-overrides" class="settings-details" hidden>
+          <summary>游戏 Mods 目录</summary>
+          <div class="settings-stack">
+            <div data-settings-path="settings-source-kk_mods" data-source="kk_mods" data-label="KK Mods"></div>
+            <div data-settings-path="settings-source-kks_mods" data-source="kks_mods" data-label="KKS Mods"></div>
+          </div>
+        </details>
+        <details id="completion-card-settings" class="settings-details" hidden>
+          <summary>游戏卡片目录</summary>
+          <div id="completion-card-sources" class="settings-stack"></div>
+          <p id="completion-card-settings-status" class="share-hint settings-feedback" role="status"></p>
+        </details>
+        <p class="share-hint settings-feedback" data-settings-feedback role="status"></p>
+      </section>
+
+      <section class="share-card settings-card" aria-labelledby="settings-tools-title">
+        <h2 id="settings-tools-title">压缩工具路径</h2>
+        <p class="share-hint">可手动指定 WinRAR.exe 与 7z.exe。留空时自动检测 PATH、便携工具和常见安装目录。</p>
+        <div data-settings-path="settings-winrar" data-label="WinRAR" data-reset="自动" data-placeholder="自动检测"></div>
+        <div data-settings-path="settings-sevenzip" data-label="7-Zip" data-reset="自动" data-placeholder="自动检测"></div>
+        <p class="share-hint settings-feedback" id="settings-tools-live"></p>
+        <p class="share-hint settings-feedback" data-settings-feedback role="status"></p>
+      </section>
+
+      <section class="share-card settings-card" aria-labelledby="settings-output-title">
+        <h2 id="settings-output-title">任务目录设置</h2>
+        <p class="share-hint">设置解包、伪装打包的输出位置，以及伪装任务使用的素材池。</p>
+        <div data-settings-path="settings-unpack-output" data-label="解包输出目录" data-placeholder="Unpacked_Output"></div>
+        <label class="settings-check"><input type="checkbox" id="settings-unpack-to-source" aria-describedby="settings-unpack-source-hint">解包输出至源文件位置</label>
+        <p class="share-hint" id="settings-unpack-source-hint" hidden>开启后，解包结果会写入各源文件所在的文件夹。</p>
+        <div data-settings-path="settings-pack-output" data-label="伪装输出目录" data-placeholder="Packed_Output"></div>
+        <div data-settings-path="settings-media-pool" data-label="伪装素材池目录" data-placeholder="请选择包含素材的文件夹"></div>
+        <p class="share-hint settings-feedback" data-settings-feedback role="status"></p>
+      </section>
+
+      <section class="share-card settings-card" aria-labelledby="settings-index-title">
+        <h2 id="settings-index-title">Mod 索引缓存</h2>
+        <p class="share-hint">Mod 仓库、卡片浏览器、分享包和场景卡工具共用全局 GUID 索引。更换目录后需要重新建立索引。</p>
+        <div data-settings-path="settings-index-folder" data-label="Mod 索引目录"></div>
+        <p class="share-hint settings-feedback" id="settings-index-live"></p>
+        <p class="share-hint settings-feedback" data-settings-feedback role="status"></p>
+      </section>
+
+      <section class="share-card settings-card" id="completion-cloud-settings" aria-labelledby="settings-cloud-title">
+        <h2 id="settings-cloud-title">云端补全服务</h2>
+        <p class="share-hint">用于补全 KK / KKS 角色卡缺失的 Mod。填写会员 Key 并启用后，可按额度下载资源。</p>
+        <form id="completion-cloud-form" class="settings-stack">
+          <label class="settings-check"><input id="completion-cloud-enabled" type="checkbox">启用云端补全</label>
+          <div class="settings-row settings-cloud-key">
+            <label for="completion-cloud-token">会员 Key</label>
+            <input id="completion-cloud-token" class="settings-field" type="password" placeholder="opz_paid_xxx" autocomplete="new-password" spellcheck="false">
+            <div class="settings-actions">
+              <button type="button" class="share-button settings-visibility" id="settings-cloud-visibility" aria-label="显示会员 Key" title="显示会员 Key" aria-pressed="false" aria-controls="completion-cloud-token"><span aria-hidden="true"></span></button>
+              <button type="button" class="share-button" id="settings-cloud-paste">粘贴</button>
+              <button type="button" class="share-button" id="settings-cloud-clear">清除</button>
+              <button type="button" class="share-button" id="settings-cloud-claim" data-settings-action="领取页面在桌面版打开。">爱发电领取</button>
+              <button type="button" class="share-button" id="settings-cloud-member" data-settings-action="会员状态在桌面版查询。">检查会员状态</button>
+            </div>
+          </div>
+          <input id="completion-cloud-clear-token" type="checkbox" hidden>
+          <p class="share-hint settings-member-status" id="settings-member-status" role="status">会员状态：未检查</p>
+          <label class="settings-check"><input id="settings-cloud-advanced" type="checkbox" aria-controls="settings-cloud-endpoint-row">高级设置</label>
+          <div class="settings-row settings-row-simple" id="settings-cloud-endpoint-row" hidden>
+            <label for="completion-cloud-endpoint">Endpoint</label>
+            <input id="completion-cloud-endpoint" class="settings-field" type="text" placeholder="https://mod.hazyshore.com/" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="settings-actions">
+            <button type="submit" class="share-button" id="settings-cloud-save" hidden>保存云端设置</button>
+            <p id="completion-cloud-settings-status" class="share-hint settings-feedback" data-settings-feedback role="status"></p>
+          </div>
+        </form>
+      </section>
+
+      <section class="share-card settings-card" aria-labelledby="settings-performance-title">
+        <h2 id="settings-performance-title">缓存与扫描性能</h2>
+        <p class="share-hint">可将资源浏览器的索引和缩略图缓存放到固态盘。留空时使用所选文件夹下的 .onion_resource_cache。</p>
+        <div data-settings-path="settings-browser-cache" data-label="缓存目录"></div>
+        <div class="settings-workers">
+          <label>扫描线程数 <select id="settings-scan-workers" class="settings-field" data-default="6" data-limit="8"></select></label>
+          <label>普通卡检查并发数 <select id="settings-card-workers" class="settings-field" data-default="3" data-limit="16"></select></label>
+          <label>场景卡进程上限 <select id="settings-scene-workers" class="settings-field" data-default="4" data-limit="16"></select></label>
+        </div>
+        <p class="share-hint settings-feedback" data-settings-feedback role="status"></p>
+      </section>
+
+      <section class="share-card settings-card" aria-labelledby="settings-language-title">
+        <h2 id="settings-language-title">语言与区域</h2>
+        <p class="share-hint">语言切换会在下次启动 Onion Protocol 时应用。</p>
+        <div class="settings-row settings-row-simple">
+          <label for="settings-language">界面语言</label>
+          <select id="settings-language" class="settings-field">
+            <option value="zh-CN">简体中文</option><option value="en-US">English</option><option value="zh-TW">繁體中文</option>
+            <option value="ja-JP">日本語</option><option value="ko-KR">한국어</option><option value="ru-RU">Русский</option>
+          </select>
+        </div>
+        <p class="share-hint settings-feedback" data-settings-feedback role="status"></p>
+      </section>
+
+      <section class="share-card settings-card" aria-labelledby="settings-theme-title">
+        <h2 id="settings-theme-title">外观主题</h2>
+        <p class="share-hint">支持 JSON、主题文件夹和 .optheme 主题包。主题包可携带壁纸和字体。</p>
+        <div class="settings-row">
+          <label for="settings-theme">外观主题</label>
+          <select id="settings-theme" class="settings-field">
+            <option value="builtin:mahiro_rust_pastel">默认主题</option><option value="builtin:default_dark">默认深色</option>
+            <option value="builtin:solid_dark_purple">暗蓝灰</option>
+          </select>
+          <div class="settings-actions">
+            <button type="button" class="share-button" id="settings-themes-refresh" data-settings-action="主题列表在桌面版读取。">刷新列表</button>
+            <button type="button" class="share-button" id="settings-themes-folder" data-settings-action="主题目录在桌面版打开。">打开目录</button>
+            <button type="button" class="share-button" id="settings-theme-import">导入主题</button>
+            <input type="file" id="settings-theme-file" accept=".json,.optheme" hidden>
+          </div>
+        </div>
+        <p class="share-hint settings-feedback" data-settings-feedback role="status">当前外观：默认主题</p>
+      </section>
+    </section>
+    <section class="scene-page" id="scenes-page" aria-labelledby="page-title" hidden>
+      <section class="share-card scene-source" aria-labelledby="scene-source-title">
+        <h2 id="scene-source-title">场景卡分析</h2>
+        <p class="share-hint" id="scene-source-hint">选择或拖入一张 KK/KKS Studio 场景卡 PNG，查看场景版本、对象数和内嵌角色。</p>
+        <div class="share-row scene-actions">
+          <button type="button" class="share-button share-primary" id="scene-choose" aria-describedby="scene-source-hint">选择场景卡</button>
+          <button type="button" class="share-button" id="scene-analyze" disabled>分析场景</button>
+          <button type="button" class="share-button" id="scene-extract" disabled>提取内嵌角色</button>
+          <button type="button" class="share-button" id="scene-export" disabled>导出场景 JSON</button>
+          <input type="file" id="scene-file" accept=".png,image/png" hidden>
+        </div>
+        <p class="share-hint" id="scene-path" aria-live="polite">未选择场景卡。</p>
+        <p class="share-hint" id="scene-feedback" role="status" hidden></p>
+        <div class="scene-progress" id="scene-progress-row" hidden>
+          <label for="scene-progress" id="scene-progress-label">正在准备场景分析…</label>
+          <progress id="scene-progress" max="100" value="0"></progress>
+        </div>
+      </section>
+      <section class="share-card" aria-labelledby="scene-timeline-title">
+        <h2 id="scene-timeline-title">Timeline 动画信息</h2>
+        <p class="share-hint scene-timeline" id="scene-timeline">分析场景后会在这里显示 Timeline 类型、时长、SFX 和置信度。</p>
+      </section>
+      <section class="share-card scene-results" aria-labelledby="scene-results-title">
+        <h2 id="scene-results-title">场景分析结果</h2>
+        <textarea class="scene-report" id="scene-report" readonly spellcheck="false" aria-labelledby="scene-results-title" placeholder="场景卡分析结果会显示在这里。"></textarea>
+      </section>
+    </section>
+    <section class="checkin-page" id="checkin-page" aria-labelledby="page-title" hidden>
+      <div class="checkin-sites">
+        <section class="share-card checkin-site" aria-labelledby="checkin-zod-title">
+          <div class="checkin-site-heading">
+            <h2 id="checkin-zod-title">ZODGame</h2>
+            <output class="checkin-state" id="checkin-zod-state" aria-label="ZODGame 运行状态">待命</output>
+          </div>
+          <p class="checkin-feature">每日签到</p>
+          <label class="checkin-check"><input type="checkbox" id="checkin-zod-enabled" checked>参与运行</label>
+          <p class="checkin-last" id="checkin-zod-last">上次：从未运行</p>
+        </section>
+        <section class="share-card checkin-site" aria-labelledby="checkin-mguawu-title">
+          <div class="checkin-site-heading">
+            <h2 id="checkin-mguawu-title">麻瓜屋</h2>
+            <output class="checkin-state" id="checkin-mguawu-state" aria-label="麻瓜屋运行状态">待命</output>
+          </div>
+          <p class="checkin-feature" id="checkin-water-summary" aria-live="polite">签到 · 水帖关闭</p>
+          <label class="checkin-check"><input type="checkbox" id="checkin-mguawu-enabled" checked>参与运行</label>
+          <p class="checkin-last" id="checkin-mguawu-last">上次：从未运行</p>
+        </section>
+      </div>
+      <div class="checkin-workspace">
+        <section class="share-card checkin-config" aria-labelledby="checkin-config-title">
+          <h2 id="checkin-config-title">签到配置</h2>
+          <div class="share-tabs" role="tablist" aria-label="签到站点">
+            <button type="button" role="tab" id="checkin-zod-tab" aria-controls="checkin-zod-panel" aria-selected="true">ZODGame</button>
+            <button type="button" role="tab" id="checkin-mguawu-tab" aria-controls="checkin-mguawu-panel" aria-selected="false" tabindex="-1">麻瓜屋</button>
+          </div>
+          <div class="checkin-panel" id="checkin-zod-panel" role="tabpanel" aria-labelledby="checkin-zod-tab">
+            <div class="checkin-form">
+              <label for="checkin-zod-url">站点地址</label>
+              <input class="checkin-field" type="url" id="checkin-zod-url" value="https://zodgame.xyz" autocomplete="off" spellcheck="false">
+              <label for="checkin-zod-cookie">Cookie</label>
+              <div class="checkin-cookie-field">
+                <textarea class="checkin-field" id="checkin-zod-cookie" autocomplete="off" spellcheck="false" aria-describedby="checkin-zod-cookie-state" placeholder="粘贴新的 Cookie。同一站点留空保存会保留已保存的 Cookie。"></textarea>
+                <p class="share-hint checkin-cookie-state" id="checkin-zod-cookie-state" role="status" hidden></p>
+              </div>
+              <label for="checkin-zod-mood">心情</label>
+              <select class="checkin-field" id="checkin-zod-mood">
+                <option value="kx" title="提交给网站的心情代码：kx">开心</option><option value="ng" title="提交给网站的心情代码：ng">难过</option><option value="yl" title="提交给网站的心情代码：yl">郁闷</option><option value="wl" title="提交给网站的心情代码：wl">无聊</option><option value="fd" title="提交给网站的心情代码：fd">奋斗</option>
+              </select>
+              <label for="checkin-zod-message">签到文字</label>
+              <input class="checkin-field" type="text" id="checkin-zod-message" value="random" autocomplete="off">
+            </div>
+          </div>
+          <div class="checkin-panel" id="checkin-mguawu-panel" role="tabpanel" aria-labelledby="checkin-mguawu-tab" hidden>
+            <div class="checkin-form">
+              <label for="checkin-mguawu-url">站点地址</label>
+              <input class="checkin-field" type="url" id="checkin-mguawu-url" value="https://mguawu.org" autocomplete="off" spellcheck="false">
+              <label for="checkin-mguawu-cookie">Cookie</label>
+              <div class="checkin-cookie-field">
+                <textarea class="checkin-field" id="checkin-mguawu-cookie" autocomplete="off" spellcheck="false" aria-describedby="checkin-mguawu-cookie-state" placeholder="粘贴新的 Cookie。同一站点留空保存会保留已保存的 Cookie。"></textarea>
+                <p class="share-hint checkin-cookie-state" id="checkin-mguawu-cookie-state" role="status" hidden></p>
+              </div>
+              <span class="checkin-form-label">水帖</span>
+              <label class="checkin-check checkin-water-control"><input type="checkbox" id="checkin-water-enabled">启用水帖</label>
+              <label for="checkin-water-url">水帖 URL</label>
+              <input class="checkin-field" type="url" id="checkin-water-url" autocomplete="off" spellcheck="false">
+              <label for="checkin-water-content">水帖内容</label>
+              <textarea class="checkin-field" id="checkin-water-content" autocomplete="off" placeholder="支持 {{date}} 占位符">水帖是每日的必要完成工作</textarea>
+            </div>
+          </div>
+        </section>
+        <section class="share-card checkin-log-card" aria-labelledby="checkin-log-title">
+          <h2 id="checkin-log-title">签到运行日志</h2>
+          <div class="checkin-log" id="checkin-log" role="log" aria-labelledby="checkin-log-title" tabindex="0">
+            <p class="share-hint" id="checkin-log-placeholder">签到任务输出会显示在这里。</p>
+            <div id="checkin-log-entries"></div>
+          </div>
+        </section>
+      </div>
+      <footer class="checkin-actions">
+        <label class="checkin-check checkin-force"><input type="checkbox" id="checkin-force">忽略今日已运行标记</label>
+        <button type="button" class="share-button" id="checkin-cookie-help">如何获取 Cookie</button>
+        <progress id="checkin-progress" max="100" value="0" aria-label="签到任务进度" hidden></progress>
+        <button type="button" class="share-button" id="checkin-clear">清空日志</button>
+        <button type="button" class="share-button" id="checkin-save">保存配置</button>
+        <button type="button" class="share-button share-primary" id="checkin-run">运行选中站点</button>
+      </footer>
+    </section>
+    <section class="logs-page" id="logs-page" aria-labelledby="page-title" hidden>
+      <section class="share-card logs-card" aria-labelledby="logs-title">
+        <header class="logs-header">
+          <h2 id="logs-title">系统运行日志</h2>
+          <div class="logs-actions">
+            <button type="button" class="share-button logs-clear" id="logs-clear" aria-label="清理日志" title="清理日志">
+              <span class="logs-clear-icon" aria-hidden="true"></span>
+            </button>
+            <form id="logs-search-form" role="search">
+              <input id="logs-search" type="search" placeholder="搜索日志" aria-label="搜索日志" title="按回车查找下一处" autocomplete="off" spellcheck="false">
+            </form>
+            <button type="button" class="share-button" id="logs-export" aria-haspopup="dialog">导出日志</button>
+          </div>
+        </header>
+        <pre class="logs-console" id="logs-console" aria-label="系统运行日志内容" tabindex="0"></pre>
+        <p class="share-hint" id="logs-status" role="status" hidden></p>
+      </section>
+    </section>
+    <section class="archive-page" id="unpack-page" aria-labelledby="page-title" hidden>
+      <section class="archive-pane" aria-label="解包">
+        <section class="share-card archive-keys" aria-labelledby="archive-unpack-keys">
+          <h2 id="archive-unpack-keys">解包密钥</h2>
+          <textarea class="archive-field archive-password-book" id="archive-unpack-passwords" aria-label="解包密码本" spellcheck="false" autocomplete="off" placeholder="每行输入一个解包密码"></textarea>
+          <div class="archive-key-group" data-archive-key="unpack">
+            <div class="archive-image-heading"><label for="archive-unpack-image-name">图片密钥</label><span>SHA256: -</span></div>
+            <div class="archive-image-row">
+              <span class="archive-image-thumb">KEY<img alt="" hidden></span>
+              <input class="archive-field archive-readonly" id="archive-unpack-image-name" type="text" placeholder="未选择图片密钥" readonly>
+              <button type="button" class="share-button" data-image-action="choose" aria-label="选择解包图片密钥">选择</button>
+              <button type="button" class="share-button" data-image-action="clear" aria-label="清空解包图片密钥">清空</button>
+              <input type="file" accept="image/*" hidden>
+            </div>
+          </div>
+        </section>
+        <section class="share-card archive-queue-card" aria-labelledby="archive-unpack-queue-title">
+          <div class="archive-card-header">
+            <h2 id="archive-unpack-queue-title">待解包文件队列（拖入需要解包的文件或文件夹）</h2>
+            <div class="archive-header-actions">
+              <button type="button" class="share-button archive-help" data-archive-help="unpack" aria-label="查看解包使用教程">?</button>
+              <button type="button" class="share-button" data-archive-output="unpack">打开输出目录</button>
+            </div>
+          </div>
+          <div class="archive-queue" data-archive-queue="unpack">
+            <ul class="archive-list" aria-label="待解包文件"></ul>
+            <div class="archive-queue-actions">
+              <button type="button" data-pick-archive="files">选择文件</button>
+              <button type="button" data-pick-archive="folder">选择文件夹</button>
+            </div>
+            <input type="file" data-archive-picker="files" multiple hidden>
+            <input type="file" data-archive-picker="folder" webkitdirectory hidden>
+          </div>
+          <button type="button" class="share-button" data-clear-archive="unpack">清空列表</button>
+        </section>
+        <section class="share-card archive-options" aria-labelledby="archive-unpack-options">
+          <h2 id="archive-unpack-options">操作选项</h2>
+          <div class="archive-unpack-checks">
+            <label class="archive-check"><input type="checkbox" id="archive-delete-source">完全解包成功后，自动删除源文件</label>
+            <label class="archive-check"><input type="checkbox" id="archive-keep-temp">保留中间解包产生的临时文件</label>
+            <label class="archive-check"><input type="checkbox" id="archive-clear-when-done">解包完成后清空队列</label>
+            <label class="archive-check archive-preserve-paths"><input type="checkbox" id="archive-preserve-paths" checked>保留拖入文件夹的相对目录层级</label>
+          </div>
+        </section>
+        <div class="archive-task">
+          <p id="archive-unpack-status" role="status">解包进度：等待任务</p>
+          <div class="archive-progress"><progress max="100" value="0" aria-label="解包进度"></progress><span aria-hidden="true">0%</span></div>
+          <button type="button" class="archive-start" data-archive-start="unpack">
+            <span class="archive-start-title"><img src="assets/package-open.svg" alt=""><span>开始解包</span></span>
+            <span class="archive-start-hint">按住确认启动解包任务</span>
+          </button>
+          <button type="button" class="share-button" data-archive-cancel="unpack" hidden>取消解包</button>
+        </div>
+      </section>
+      <div class="archive-divider" aria-hidden="true"></div>
+      <section class="archive-pane" aria-label="打包">
+        <section class="share-card archive-rules" aria-labelledby="archive-pack-rules">
+          <div class="archive-card-header">
+            <h2 id="archive-pack-rules">伪装打包规则设置</h2>
+            <button type="button" class="share-button" id="archive-settings" hidden>目录设置</button>
+          </div>
+          <div class="archive-encryption">
+            <label class="archive-check archive-encryption-toggle"><input type="checkbox" id="archive-onion">启用 Onion 专属加密</label>
+            <label for="archive-key-mode">密钥方式</label>
+            <select class="archive-field archive-select" id="archive-key-mode">
+              <option value="password">密码</option><option value="image">图片</option>
+              <option value="image+password">图片 + 密码</option><option value="builtin">无密码</option>
+            </select>
+            <label for="archive-pack-password">密码</label>
+            <input class="archive-field" type="password" id="archive-pack-password" autocomplete="off" placeholder="普通模式为压缩密码">
+          </div>
+          <div class="archive-key-group" data-archive-key="pack" hidden>
+            <div class="archive-image-heading"><label for="archive-pack-image-name">图片密钥</label><span>SHA256: -</span></div>
+            <div class="archive-image-row">
+              <span class="archive-image-thumb">KEY<img alt="" hidden></span>
+              <input class="archive-field archive-readonly" id="archive-pack-image-name" type="text" placeholder="未选择图片密钥" readonly>
+              <button type="button" class="share-button" data-image-action="choose" aria-label="选择打包图片密钥">选择</button>
+              <button type="button" class="share-button" data-image-action="clear" aria-label="清空打包图片密钥">清空</button>
+              <input type="file" accept="image/*" hidden>
+            </div>
+          </div>
+          <div class="archive-pack-grid">
+            <label>伪装层数<select class="archive-field archive-select" id="archive-pack-layers">
+              <option value="1">1 层（标准）</option><option value="2">2 层</option><option value="3">3 层</option><option value="4">4 层</option>
+            </select></label>
+            <label>压缩格式<select class="archive-field archive-select" id="archive-pack-format"><option>7z</option></select></label>
+            <label>单文件分卷<select class="archive-field archive-select" id="archive-pack-volume">
+              <option>100M</option><option>500M</option><option>1G</option><option>2G</option><option selected>4G</option>
+            </select></label>
+            <label>压缩字典<select class="archive-field archive-select" id="archive-pack-dictionary"></select></label>
+            <label>压缩方法<select class="archive-field archive-select" id="archive-pack-method"><option>LZMA2</option><option>LZMA</option><option>PPMd</option><option>BZip2</option></select></label>
+            <label>单词大小<select class="archive-field archive-select" id="archive-pack-word"></select></label>
+            <label>固实数据<select class="archive-field archive-select" id="archive-pack-solid"></select></label>
+            <label>CPU 线程数<select class="archive-field archive-select" id="archive-pack-threads"></select></label>
+            <label>压缩等级<select class="archive-field archive-select" id="archive-pack-level"></select></label>
+            <label class="archive-check archive-pack-flag"><input type="checkbox" id="archive-use-media-name">使用伪装媒体名字</label>
+            <label class="archive-check archive-pack-flag"><input type="checkbox" id="archive-plain-copy">同时输出未加密版</label>
+            <label class="archive-check archive-pack-flag"><input type="checkbox" id="archive-remove-media">用后移除伪装素材</label>
+          </div>
+        </section>
+        <section class="share-card archive-queue-card" aria-labelledby="archive-pack-queue-title">
+          <div class="archive-card-header">
+            <h2 id="archive-pack-queue-title">待伪装文件夹队列（拖入需要伪装的文件夹）</h2>
+            <div class="archive-header-actions">
+              <button type="button" class="share-button archive-help" data-archive-help="pack" aria-label="查看打包使用教程">?</button>
+              <button type="button" class="share-button" data-archive-output="pack">打开输出目录</button>
+            </div>
+          </div>
+          <div class="archive-queue" data-archive-queue="pack">
+            <ul class="archive-list" aria-label="待打包文件夹"></ul>
+            <div class="archive-queue-actions"><button type="button" data-pick-archive="folder">选择文件夹</button></div>
+            <input type="file" data-archive-picker="folder" webkitdirectory hidden>
+          </div>
+          <button type="button" class="share-button" data-clear-archive="pack">清空列表</button>
+        </section>
+        <div class="archive-task">
+          <p id="archive-pack-status" role="status">伪装进度：等待任务</p>
+          <div class="archive-progress"><progress max="100" value="0" aria-label="伪装进度"></progress><span aria-hidden="true">0%</span></div>
+          <button type="button" class="archive-start" data-archive-start="pack">
+            <span class="archive-start-title"><img src="assets/package-closed.svg" alt=""><span>开始伪装</span></span>
+            <span class="archive-start-hint">按住确认启动伪装任务</span>
+          </button>
+          <button type="button" class="share-button" data-archive-cancel="pack" hidden>取消打包</button>
+        </div>
+      </section>
+    </section>
+    <section class="module-page" id="pending-page" aria-labelledby="page-title" hidden>
+      <div class="surface module-message">
+        <h2>此功能目前在 V2 使用</h2>
+        <p>你可以在 Python 版洋葱协议里继续使用「<span id="pending-name"></span>」。</p>
+      </div>
+    </section>
+    <section class="about-page" id="about-page" aria-labelledby="page-title" hidden>
+      <section class="share-card about-card" aria-labelledby="about-tools-title">
+        <h2 id="about-tools-title" data-about-text="about.tools.title">压缩工具状态</h2>
+        <dl class="about-status-list">
+          <div class="about-status-row">
+            <dt>WinRAR</dt><dd class="about-status" id="about-winrar-status" data-tone="pending">待检测</dd>
+            <dd class="share-hint" id="about-winrar-detail">检测后显示版本和路径</dd>
+          </div>
+          <div class="about-status-row">
+            <dt>7-Zip</dt><dd class="about-status" id="about-sevenzip-status" data-tone="pending">待检测</dd>
+            <dd class="share-hint" id="about-sevenzip-detail">检测后显示版本和路径</dd>
+          </div>
+        </dl>
+        <p class="share-hint" data-about-text="about.tools.hint">旧版压缩工具可能导致修复、分卷或加密包处理异常。请从官方站点下载更新。</p>
+      </section>
+
+      <section class="share-card about-card" aria-labelledby="about-update-title">
+        <h2 id="about-update-title" data-about-text="about.update.title">软件更新</h2>
+        <dl class="about-status-list">
+          <div class="about-status-row">
+            <dt data-about-text="about.update.application">当前软件</dt>
+            <dd class="about-status" id="about-update-status" data-tone="ok" data-about-text="about.update.current">当前版本</dd>
+            <dd class="share-hint" id="about-update-detail">V3 · 开发预览</dd>
+          </div>
+        </dl>
+        <div class="about-actions">
+          <p class="share-hint about-feedback" role="status"></p>
+          <button type="button" class="share-button" id="about-update-skip" data-about-text="about.update.skip" hidden>忽略此版本</button>
+          <button type="button" class="share-button share-primary" id="about-update-download" data-about-text="about.update.download" hidden>打开下载</button>
+          <button type="button" class="share-button share-primary" id="about-update-check" data-about-text="about.update.check" data-about-preview="更新检查将在第二步接入。">检查更新</button>
+        </div>
+      </section>
+
+      <section class="share-card about-card about-support-card" aria-labelledby="about-support-title">
+        <h2 id="about-support-title" data-about-text="about.sponsor.title">支持项目</h2>
+        <div class="about-support">
+          <div class="about-sponsor-brand">
+            <img src="assets/afd-logo-light.png" alt="爱发电" id="about-afd-logo" data-about-channel="afdian">
+            <strong data-about-text="about.sponsor.kofi" data-about-channel="kofi" hidden>Ko-fi（海外）</strong>
+          </div>
+          <div class="about-sponsor-copy">
+            <h3 data-about-text="about.sponsor.service_title">支持 OnionProtocol 云端 Mod 补全服务</h3>
+            <p class="share-hint" data-about-text="about.sponsor.description">用于补全 KK/KKS 角色卡缺失的 Mod。订阅费用用于云端存储、下载流量、索引维护和后续功能开发。会员可获得更高下载额度。云端资源覆盖范围以实际查询为准。</p>
+            <div class="about-actions">
+              <p class="share-hint about-feedback" role="status"></p>
+              <button type="button" class="share-button share-primary" data-about-channel="afdian" data-about-text="about.sponsor.afdian_subscribe" data-about-link="afdian-subscribe" data-about-preview="订阅页面入口将在第二步接入。">爱发电订阅</button>
+              <button type="button" class="share-button" data-about-channel="afdian" data-about-text="about.sponsor.afdian_claim" data-about-link="afdian-claim" data-about-preview="领取页面入口将在第二步接入。">爱发电领取</button>
+              <button type="button" class="share-button share-primary" data-about-channel="kofi" data-about-text="about.sponsor.kofi_subscribe" data-about-link="kofi-subscribe" data-about-preview="赞助页面入口将在第二步接入。" hidden>Ko-fi 赞助</button>
+              <button type="button" class="share-button" data-about-channel="kofi" data-about-text="about.sponsor.kofi_claim" data-about-link="kofi-claim" data-about-preview="领取页面入口将在第二步接入。" hidden>Ko-fi 领取</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="share-card about-card" aria-labelledby="about-credits-title">
+        <h2 id="about-credits-title" data-about-text="about.credits.title">开发者与特别感谢</h2>
+        <div class="about-credits">
+          <div class="about-developer">
+            <img src="assets/developer_avatar.png" width="72" height="72" alt="">
+            <button type="button" class="about-text-link about-developer-name" data-about-link="developer" data-about-preview="开发者主页入口将在第二步接入。">朦胧の彼岸</button>
+            <p class="share-hint" data-about-text="about.credits.developer">开发者</p>
+          </div>
+          <div class="about-thanks">
+            <h3 data-about-text="about.credits.special_thanks">特别感谢</h3>
+            <dl>
+              <dt data-about-text="about.credits.testing">内部测试伙伴：KTCCOOOOO</dt>
+              <dd class="share-hint" data-about-text="about.credits.testing_role">优化建议、功能构想与内测反馈</dd>
+              <dt>【哈基🧊 】</dt>
+              <dd class="share-hint" data-about-text="about.credits.checkin_role">提供签到助手源码</dd>
+            </dl>
+          </div>
+        </div>
+        <p class="share-hint about-feedback" role="status"></p>
+      </section>
+
+      <section class="share-card about-card" aria-labelledby="about-info-title">
+        <h2 id="about-info-title" data-about-text="about.info.title">关于</h2>
+        <div class="about-identity">
+          <img src="assets/onion.png" width="52" height="52" alt="">
+          <h3 id="about-app-title">洋葱协议（OnionProtocol）V3</h3>
+          <p class="share-hint">Go + Wails 版解压缩 / 恋活集成工具箱</p>
+          <p class="share-hint" id="about-release-date">发布日期 · —</p>
+          <p class="share-hint">© 2026 <button type="button" class="about-text-link" data-about-link="developer" data-about-preview="开发者主页入口将在第二步接入。">朦胧の彼岸</button></p>
+          <button type="button" class="about-text-link" data-about-text="about.join_qq" data-about-link="qq" data-about-preview="QQ群入口将在第二步接入。">加入 QQ 群</button>
+          <p class="share-hint about-feedback" role="status"></p>
+        </div>
+      </section>
+    </section>
+    </main>
+  </div>
+  <dialog class="share-dialog rb-dialog" id="rb-dialog" aria-labelledby="rb-dialog-title">
+    <form method="dialog">
+      <header><h2 id="rb-dialog-title"></h2></header>
+      <div class="share-dialog-body"><p id="rb-dialog-text"></p></div>
+      <footer><button class="share-button share-primary" autofocus>确定</button></footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog rb-dialog" id="rb-input-dialog" aria-labelledby="rb-input-title">
+    <form method="dialog">
+      <header><h2 id="rb-input-title"></h2></header>
+      <div class="share-dialog-body" id="rb-input-content"></div>
+      <footer><button class="share-button" value="cancel" formnovalidate>取消</button><button class="share-button share-primary" id="rb-input-confirm" value="accept">确定</button></footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog rb-dialog" id="rb-operation-dialog" aria-labelledby="rb-operation-title">
+    <header><h2 id="rb-operation-title">正在处理文件</h2></header>
+    <div class="share-dialog-body">
+      <progress id="rb-operation-progress" aria-label="文件操作进度"></progress>
+      <p id="rb-operation-file"></p>
+    </div>
+    <footer><button type="button" id="rb-operation-cancel" class="share-button">取消</button></footer>
+  </dialog>
+  <dialog class="share-dialog about-dialog" id="about-update-dialog" aria-labelledby="about-dialog-title" aria-describedby="about-dialog-message">
+    <form method="dialog">
+      <header><h2 id="about-dialog-title"></h2></header>
+      <div class="share-dialog-body"><p id="about-dialog-message"></p></div>
+      <footer>
+        <button class="share-button" id="about-dialog-no" value="no" hidden>否</button>
+        <button class="share-button share-primary" id="about-dialog-yes" value="yes" autofocus>确定</button>
+      </footer>
+    </form>
+  </dialog>
+  <template id="settings-path-template">
+    <label></label>
+    <input type="text" class="settings-field" autocomplete="off" spellcheck="false">
+    <div class="settings-actions">
+      <button type="button" class="share-button" data-path-action="choose">选择</button>
+      <button type="button" class="share-button" data-path-action="reset" hidden></button>
+      <button type="button" class="share-button" data-path-action="open">打开</button>
+    </div>
+  </template>
+  <dialog class="share-dialog settings-dialog" id="settings-confirm" aria-labelledby="settings-confirm-title" aria-describedby="settings-confirm-note">
+    <form method="dialog">
+      <header><h2 id="settings-confirm-title"></h2></header>
+      <div class="share-dialog-body"><p id="settings-confirm-note"></p></div>
+      <footer>
+        <button class="share-button" value="no" id="settings-confirm-no" autofocus>否</button>
+        <button class="share-button share-primary" value="yes" id="settings-confirm-yes">是</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog settings-dialog" id="settings-path-dialog" aria-labelledby="settings-path-dialog-title" aria-describedby="settings-path-dialog-hint">
+    <form id="settings-path-form" method="dialog">
+      <header><h2 id="settings-path-dialog-title"></h2></header>
+      <div class="share-dialog-body">
+        <p id="settings-path-dialog-hint">输入路径以预览。系统文件选择器将在第二步接入。</p>
+        <label for="settings-path-value">路径</label>
+        <input type="text" id="settings-path-value" class="settings-field" autocomplete="off" spellcheck="false" autofocus>
+      </div>
+      <footer>
+        <button type="button" class="share-button" id="settings-path-cancel">取消</button>
+        <button type="submit" class="share-button share-primary">确定</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog" id="archive-dialog" aria-labelledby="archive-dialog-title" aria-describedby="archive-dialog-note">
+    <form method="dialog">
+      <header><h2 id="archive-dialog-title"></h2></header>
+      <div class="share-dialog-body"><p id="archive-dialog-note"></p></div>
+      <footer><button class="share-button share-primary" autofocus>知道了</button></footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog" id="archive-password-dialog" aria-labelledby="archive-password-title">
+    <form id="archive-password-form" autocomplete="off">
+      <header><h2 id="archive-password-title">输入解包密码</h2></header>
+      <div class="share-dialog-body">
+        <p id="archive-password-file"></p>
+        <label for="archive-temporary-password">临时密码</label>
+        <input class="archive-field" id="archive-temporary-password" type="password" autocomplete="off" required autofocus>
+        <p class="share-hint" id="archive-password-message" role="status" hidden></p>
+      </div>
+      <footer>
+        <button class="share-button" type="button" id="archive-password-cancel-task">取消任务</button>
+        <button class="share-button" type="button" id="archive-password-skip">跳过此文件</button>
+        <button class="share-button share-primary" type="submit" id="archive-password-submit">继续解包</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog" id="archive-settings-dialog" aria-labelledby="archive-settings-title">
+    <form id="archive-settings-form">
+      <header><h2 id="archive-settings-title">解包 / 打包目录设置</h2></header>
+      <div class="share-dialog-body">
+        <label for="archive-dir-unpack">解包输出目录</label>
+        <div class="archive-image-row"><input class="archive-field" type="text" id="archive-dir-unpack"><button type="button" class="share-button" data-archive-location="unpack" aria-label="选择解包输出目录">选择</button></div>
+        <label for="archive-dir-pack">打包输出目录</label>
+        <div class="archive-image-row"><input class="archive-field" type="text" id="archive-dir-pack"><button type="button" class="share-button" data-archive-location="pack" aria-label="选择打包输出目录">选择</button></div>
+        <label for="archive-dir-media">素材池</label>
+        <div class="archive-image-row"><input class="archive-field" type="text" id="archive-dir-media"><button type="button" class="share-button" data-archive-location="media" aria-label="选择素材池目录">选择</button></div>
+        <label class="archive-check"><input type="checkbox" id="archive-dir-source">解包输出至源文件位置</label>
+        <p class="share-hint" id="archive-settings-error" role="status" hidden></p>
+      </div>
+      <footer>
+        <button type="button" class="share-button" id="archive-settings-close">取消</button>
+        <button type="submit" class="share-button share-primary">保存</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog logs-task-dialog" id="logs-task-dialog" aria-label="查看运行日志">
+    <div id="logs-task-body"></div>
+    <form method="dialog"><footer><button class="share-button" autofocus>返回任务</button></footer></form>
+  </dialog>
+  <dialog class="share-dialog" id="logs-dialog" aria-labelledby="logs-dialog-title" aria-describedby="logs-dialog-note">
+    <form method="dialog">
+      <header><h2 id="logs-dialog-title"></h2></header>
+      <div class="share-dialog-body"><p id="logs-dialog-note"></p></div>
+      <footer><button class="share-button share-primary" autofocus>确定</button></footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog" id="checkin-dialog" aria-labelledby="checkin-dialog-title" aria-describedby="checkin-dialog-note">
+    <form method="dialog">
+      <header><h2 id="checkin-dialog-title"></h2></header>
+      <div class="share-dialog-body"><p id="checkin-dialog-note"></p></div>
+      <footer><button class="share-button share-primary" autofocus>确定</button></footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog" id="scene-dialog" aria-labelledby="scene-dialog-title" aria-describedby="scene-dialog-note">
+    <form method="dialog">
+      <header><h2 id="scene-dialog-title"></h2></header>
+      <div class="share-dialog-body"><p id="scene-dialog-note"></p></div>
+      <footer><button class="share-button share-primary" autofocus>确定</button></footer>
+    </form>
+  </dialog>
+  <dialog class="plugin-dialog" id="plugin-history" aria-labelledby="plugin-history-title">
+    <header><h2 id="plugin-history-title">操作历史</h2></header>
+    <div class="plugin-dialog-body">
+      <div class="plugin-detail-box plugin-history-list" id="plugin-history-list" aria-label="插件操作批次"><p class="plugin-note">暂无操作批次。</p></div>
+    </div>
+    <form class="plugin-dialog-actions" method="dialog">
+      <button type="button" class="plugin-button" id="plugin-history-restore" disabled>恢复所选批次</button>
+      <button class="plugin-button" autofocus>关闭</button>
+    </form>
+  </dialog>
+  <dialog class="plugin-dialog plugin-install-dialog" id="plugin-install-preview" aria-labelledby="plugin-install-title">
+    <header><h2 id="plugin-install-title">插件安装预览</h2></header>
+    <div class="plugin-dialog-body">
+      <p id="plugin-install-source"></p>
+      <p class="plugin-note plugin-dialog-message" id="plugin-install-hint">安装目标位于 BepInEx 目录。</p>
+      <div class="plugin-table-frame plugin-install-plan" tabindex="0" aria-label="插件安装预览表格滚动区域">
+        <table class="plugin-table" id="plugin-install-table" aria-label="插件安装预览">
+          <thead><tr><th scope="col">安装</th><th scope="col">包内路径</th><th scope="col">判断</th><th scope="col">GUID</th><th scope="col">版本</th><th scope="col">目标路径</th></tr></thead>
+          <tbody id="plugin-install-rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <form class="plugin-dialog-actions" method="dialog">
+      <button class="plugin-button" autofocus>取消</button>
+      <button type="button" class="plugin-button plugin-primary" id="plugin-install-apply" disabled>执行安装</button>
+    </form>
+  </dialog>
+  <dialog class="plugin-dialog" id="plugin-confirm" aria-labelledby="plugin-confirm-title">
+    <form method="dialog">
+      <header><h2 id="plugin-confirm-title">确认操作</h2></header>
+      <div class="plugin-dialog-body">
+        <p id="plugin-confirm-note" class="plugin-dialog-message"></p>
+        <label class="plugin-check" id="plugin-config-backup-row" hidden><input type="checkbox" id="plugin-config-backup">同时归档匹配的配置文件</label>
+      </div>
+      <footer class="plugin-dialog-actions">
+        <button class="plugin-button" value="cancel" autofocus>取消</button>
+        <button class="plugin-button plugin-primary" value="apply">确认</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="plugin-dialog" id="plugin-report" aria-labelledby="plugin-report-title">
+    <header><h2 id="plugin-report-title"></h2></header>
+    <div class="plugin-dialog-body"><div class="plugin-detail-box plugin-report-body" id="plugin-report-detail"></div></div>
+    <form class="plugin-dialog-actions" method="dialog">
+      <button type="button" class="plugin-button" id="plugin-report-copy" hidden>复制审核编号</button>
+      <button class="plugin-button" autofocus>关闭</button>
+    </form>
+  </dialog>
+  <dialog class="plugin-dialog" id="plugin-working" aria-labelledby="plugin-working-title">
+    <header><h2 id="plugin-working-title">正在处理插件</h2></header>
+    <div class="plugin-dialog-body">
+      <p id="plugin-working-status" role="status"></p>
+      <progress id="plugin-working-progress" aria-label="插件任务进度"></progress>
+    </div>
+    <footer class="plugin-dialog-actions"><button type="button" class="plugin-button" data-task-logs>查看运行日志</button><button type="button" id="plugin-working-cancel" class="plugin-button">取消</button></footer>
+  </dialog>
+  <dialog class="upgrade-dialog upgrade-history" id="upgrade-history" aria-labelledby="upgrade-history-title">
+    <header><h2 id="upgrade-history-title">更新记录</h2></header>
+    <div class="upgrade-dialog-body">
+      <div class="upgrade-dialog-list" id="upgrade-history-list" aria-label="升级批次">
+        <p class="upgrade-note">界面预览 · 升级记录尚未加载。</p>
+      </div>
+      <select class="upgrade-dialog-list" id="upgrade-history-items" size="8" aria-label="升级批次列表" hidden></select>
+      <p class="upgrade-note" id="upgrade-history-detail">批次详情</p>
+    </div>
+    <form class="upgrade-dialog-actions" method="dialog">
+      <button type="button" class="upgrade-button" id="upgrade-history-restore" disabled>恢复此批次</button>
+      <button type="button" class="upgrade-button" id="upgrade-history-resume" disabled>继续提交</button>
+      <button type="button" class="upgrade-button" id="upgrade-history-cleanup" disabled>清理备份</button>
+      <button class="upgrade-button" autofocus>关闭</button>
+    </form>
+  </dialog>
+  <dialog class="upgrade-dialog" id="upgrade-confirm" aria-labelledby="upgrade-confirm-title">
+    <form method="dialog">
+      <header><h2 id="upgrade-confirm-title"></h2></header>
+      <div class="upgrade-dialog-body"><p class="upgrade-note" id="upgrade-confirm-text"></p></div>
+      <footer class="upgrade-dialog-actions">
+        <button class="upgrade-button" value="cancel" autofocus>取消</button>
+        <button class="upgrade-button upgrade-primary" value="apply">确认</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="upgrade-dialog upgrade-sources" id="upgrade-sources" aria-labelledby="upgrade-sources-title">
+    <header><h2 id="upgrade-sources-title">更新清单来源</h2></header>
+    <form method="dialog">
+      <div class="upgrade-dialog-body">
+        <select class="upgrade-dialog-list" id="upgrade-source-list" aria-label="自定义更新来源" size="4"></select>
+        <div class="upgrade-row upgrade-source-entry">
+          <input id="upgrade-source-url" type="text" aria-label="来源地址" placeholder="https://、ftp://、csb://、mega:// 或 file://" autocomplete="off" spellcheck="false">
+          <button type="button" class="upgrade-button" id="upgrade-source-add">添加来源</button>
+          <button type="button" class="upgrade-button" id="upgrade-source-remove" disabled>移除来源</button>
+        </div>
+        <div class="upgrade-row upgrade-mega">
+          <input id="upgrade-mega-account" type="text" aria-label="MEGA 账号" placeholder="MEGA 账号" disabled>
+          <input id="upgrade-mega-password" type="password" aria-label="MEGA 密码" placeholder="MEGA 密码" disabled>
+          <button type="button" class="upgrade-button" id="upgrade-mega-save" disabled>保存 MEGA 登录</button>
+        </div>
+        <p class="upgrade-note" id="upgrade-source-note" role="status">来源修改仅在当前窗口预览。</p>
+      </div>
+      <footer class="upgrade-dialog-actions">
+        <button class="upgrade-button" value="cancel" formnovalidate>取消</button>
+        <button class="upgrade-button" value="apply">确定</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="upgrade-dialog upgrade-tutorial" id="upgrade-tutorial" aria-labelledby="upgrade-tutorial-title">
+    <header><h2 id="upgrade-tutorial-title">Mod 升级教程</h2></header>
+    <div class="upgrade-dialog-body">
+      <p class="upgrade-note">Mod 升级会先读取清单并预览差异，确认后才下载和修改游戏目录。</p>
+      <div class="upgrade-tutorial-content">
+        <h3>使用步骤</h3>
+        <ol>
+          <li>在软件设置中配置 KK 或 KKS 的游戏目录和 Mods 目录。</li>
+          <li>点击「检查 Mod 更新」，等待更新清单和文件差异加载。</li>
+          <li>在 Modpack 列表中勾选需要更新的项目。点选 Modpack 可查看并逐项勾选文件。</li>
+          <li>点击「开始更新」，核对下载数量和大小。文件会在校验通过后提交到游戏目录。</li>
+        </ol>
+        <h3>备份与恢复</h3>
+        <p>需要保留清单外文件的备份时，勾选「备份未列入清单的文件」。可从「更新记录」恢复备份或继续未完成的提交。</p>
+        <p>P2P（MonoTorrent）默认关闭。开启后，有可用 Torrent 时才会参与下载。</p>
+      </div>
+    </div>
+    <form class="upgrade-dialog-actions" method="dialog"><button class="upgrade-button" autofocus>关闭</button></form>
+  </dialog>
+  <dialog class="editor-dialog" id="editor-action-dialog" aria-labelledby="editor-action-title">
+    <form method="dialog">
+      <header><h2 id="editor-action-title"></h2></header>
+      <div class="editor-dialog-body"><p id="editor-action-message" class="editor-action-message"></p></div>
+      <footer>
+        <button type="submit" class="editor-button" value="cancel" autofocus>取消</button>
+        <button type="submit" class="editor-button" value="confirm">确认</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="completion-dialog" id="completion-work" aria-labelledby="completion-work-title">
+    <header><h2 id="completion-work-title">正在处理</h2></header>
+    <div class="completion-dialog-body">
+      <progress id="completion-progress" aria-label="任务进度"></progress>
+      <p id="completion-progress-message" class="completion-note" role="status"></p>
+    </div>
+    <footer><button type="button" class="completion-button" data-task-logs>查看运行日志</button><button type="button" class="completion-button" id="completion-cancel">取消</button></footer>
+  </dialog>
+  <dialog class="completion-dialog" id="completion-action" aria-labelledby="completion-action-title">
+    <form method="dialog">
+      <header><h2 id="completion-action-title">确认补齐</h2></header>
+      <div class="completion-dialog-body">
+        <p id="completion-action-message" class="completion-note"></p>
+        <div id="completion-candidate-list"></div>
+      </div>
+      <footer>
+        <button type="submit" class="completion-button" value="cancel" formnovalidate autofocus>取消</button>
+        <button type="submit" class="completion-button" value="apply">确认执行</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="completion-dialog" id="completion-help" aria-labelledby="completion-help-title">
+    <header><h2 id="completion-help-title">Mod 缺失补全使用说明</h2></header>
+    <div class="completion-dialog-body">
+      <p class="completion-note">先建立索引，再检查卡片依赖，最后从本地仓库或云端补齐。</p>
+      <ol>
+        <li><strong>建立全局索引</strong><p>在软件设置中确认游戏 Mods 和 Mod 仓库路径，再建立全局 Mod 索引。</p></li>
+        <li><strong>加入卡片</strong><p>可以选择 PNG、添加文件夹，或从菜单选择 KK / KKS 的角色卡、服装卡和场景卡目录。</p></li>
+        <li><strong>开始检查</strong><p>依赖结果会显示在表格中。「仓库可补」代表外部仓库已有对应 Mod。</p></li>
+        <li><strong>补齐缺失 Mod</strong><p>可选择全部可补项或仅处理选中行。从外部仓库复制到游戏 Mods，也可先检查云端再下载可补项。</p></li>
+        <li><strong>复查或导出</strong><p>补齐后重新检查卡片，并可导出仍缺失的清单。</p></li>
+      </ol>
+    </div>
+    <footer><button type="button" class="completion-button" id="completion-close-help">知道了</button></footer>
+  </dialog>
+  <dialog class="editor-dialog editor-viewer-dialog" id="editor-texture-dialog" aria-labelledby="editor-viewer-title">
+    <header><h2 id="editor-viewer-title">贴图预览</h2></header>
+    <div class="editor-dialog-body">
+      <p class="editor-notice" id="editor-viewer-info"></p>
+      <div id="editor-viewer-scroll" class="editor-viewer-scroll" tabindex="0" aria-label="贴图预览区域">
+        <img id="editor-viewer-img" alt="选中的贴图" draggable="false">
+      </div>
+      <p class="editor-notice" id="editor-viewer-zoom">滚轮缩放，拖动贴图查看细节。</p>
+      <label for="editor-viewer-mode" id="editor-viewer-mode-row" hidden>预览方式
+        <select id="editor-viewer-mode">
+          <option value="raw">原图</option><option value="normal">法线解码</option><option value="lit">光照预览</option>
+        </select>
+      </label>
+    </div>
+    <footer><button type="button" class="editor-button" id="editor-viewer-close">关闭</button></footer>
+  </dialog>
+  <dialog class="editor-dialog" id="editor-batch-dialog" aria-labelledby="editor-batch-title">
+    <form method="dialog">
+      <header><h2 id="editor-batch-title">批量转换角色卡</h2></header>
+      <div class="editor-dialog-body">
+        <p class="editor-notice" id="editor-batch-counts"></p>
+        <label for="editor-batch-folder">输出位置</label>
+        <div class="editor-batch-path">
+          <input id="editor-batch-folder" type="text" placeholder="请选择输出父文件夹" readonly>
+          <button id="editor-batch-browse" class="editor-button" type="button">选择输出位置</button>
+        </div>
+        <p id="editor-batch-destination" class="editor-notice" aria-live="polite"></p>
+        <label><input type="checkbox" id="editor-batch-copy" checked> <span id="editor-batch-copy-text">复制已经是目标类型的角色卡</span></label>
+        <label><input type="checkbox" id="editor-batch-preserve" checked> 保留来源文件夹结构</label>
+        <p class="editor-notice">转换结果存到新建的任务文件夹。队列里的原卡保持原样。</p>
+      </div>
+      <footer>
+        <button type="submit" class="editor-button" value="cancel">取消</button>
+        <button type="submit" class="editor-button" id="editor-batch-start" value="confirm">开始转换</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="editor-dialog" id="editor-batch-done" aria-labelledby="editor-batch-done-title">
+    <form method="dialog">
+      <header><h2 id="editor-batch-done-title">批量转换结果</h2></header>
+      <div class="editor-dialog-body"><p class="editor-action-message" id="editor-batch-done-message"></p></div>
+      <footer>
+        <button type="button" class="editor-button" id="editor-batch-open">打开输出文件夹</button>
+        <button type="submit" class="editor-button">关闭</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="editor-dialog" id="editor-work-dialog" aria-labelledby="editor-work-title">
+    <header><h2 id="editor-work-title"></h2></header>
+    <div class="editor-dialog-body">
+      <progress id="editor-work-progress" aria-label="正在处理"></progress>
+      <p class="editor-notice" id="editor-work-file" hidden></p>
+    </div>
+    <footer id="editor-work-footer" hidden><button type="button" class="editor-button" data-task-logs>查看运行日志</button><button id="editor-work-cancel" class="editor-button" type="button">取消</button></footer>
+  </dialog>
+  <dialog class="editor-dialog" id="editor-crop-dialog" aria-labelledby="editor-crop-title">
+    <header><h2 id="editor-crop-title">更换角色卡预览图</h2></header>
+    <div class="editor-dialog-body">
+      <p id="editor-crop-hint" class="editor-notice">拖动粉色框选择区域，使用滑条调整裁剪范围。</p>
+      <div class="editor-crop-stage" id="editor-crop-stage" tabindex="0" aria-label="图片裁剪，方向键移动裁剪框">
+        <img id="editor-crop-image" alt="待裁剪图片" draggable="false">
+        <div id="editor-crop-frame" class="editor-crop-frame" aria-hidden="true"></div>
+      </div>
+      <label class="editor-range" for="editor-crop-range">裁剪范围 <input id="editor-crop-range" type="range" min="25" max="100" value="100"></label>
+    </div>
+    <footer>
+      <button type="button" class="editor-button" id="editor-crop-cancel">取消</button>
+      <button type="button" class="editor-button" id="editor-crop-apply">确定预览</button>
+    </footer>
+  </dialog>
+  <dialog class="share-dialog" id="share-confirm-dialog" aria-labelledby="share-confirm-title">
+    <form method="dialog">
+      <header><h2 id="share-confirm-title">确认操作</h2></header>
+      <div class="share-dialog-body"><p id="share-confirm-message"></p></div>
+      <footer>
+        <button type="submit" class="share-button" value="cancel" autofocus>取消</button>
+        <button type="submit" class="share-button share-primary" value="apply">确认执行</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog" id="share-work-dialog" aria-labelledby="share-work-title">
+    <header><h2 id="share-work-title">正在处理</h2></header>
+    <div class="share-dialog-body">
+      <progress id="share-work-progress" aria-label="正在处理"></progress>
+      <p class="share-hint" id="share-work-file" hidden></p>
+    </div>
+    <footer id="share-work-footer" hidden><button type="button" class="share-button" data-task-logs>查看运行日志</button><button type="button" class="share-button" id="share-work-cancel">取消</button></footer>
+  </dialog>
+  <dialog class="share-dialog" id="share-missing-dialog" aria-labelledby="share-missing-title">
+    <form id="share-missing-form">
+      <header><h2 id="share-missing-title">导出对方缺少的 Mod</h2></header>
+      <div class="share-dialog-body">
+        <p class="share-hint">选择要补齐的人和导出范围。合集包内相同的 Mod 只保留一份。</p>
+        <div class="share-row"><strong>选择人员</strong>
+          <button type="button" class="share-button share-compact" id="share-missing-all">全选</button>
+          <button type="button" class="share-button share-compact" id="share-missing-none">全不选</button>
+        </div>
+        <div class="share-missing-people" id="share-missing-people"></div>
+        <div class="share-row"><label for="share-missing-range">导出范围</label>
+          <select id="share-missing-range">
+            <option value="all">补齐全部缺失</option><option value="common">只导出共同缺失</option>
+            <option value="minimum">按最少缺失人数</option><option value="top">按最多人缺失的 Mod 数量</option>
+          </select>
+          <input id="share-missing-limit" type="number" min="1" value="1" aria-label="数量" hidden>
+        </div>
+        <div class="share-row"><label for="share-missing-mode">导出方式</label>
+          <select id="share-missing-mode">
+            <option value="bundle">合集包，一个 Mod 只放一份</option><option value="person">按人分别打包</option>
+            <option value="manifest">只导出清单</option>
+          </select>
+          <p class="share-hint share-grow" id="share-missing-summary" aria-live="polite"></p>
+        </div>
+        <div class="share-table-frame" id="share-missing-preview" aria-label="补齐文件预览" tabindex="0"></div>
+      </div>
+      <footer>
+        <button type="button" class="share-button" id="share-missing-cancel">取消</button>
+        <button type="submit" class="share-button share-primary" id="share-missing-continue">继续导出</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="share-dialog" id="share-author-dialog" aria-labelledby="share-author-title">
+    <form id="share-author-form">
+      <header><h2 id="share-author-title">作者规则…</h2></header>
+      <div class="share-dialog-body">
+        <label for="share-author-editor" class="share-hint">每行一个作者，格式为「标准名称 | 别名1 | 别名2」。名称也参与匹配，不区分大小写。</label>
+        <textarea id="share-author-editor" spellcheck="false"></textarea>
+        <p id="share-author-error" role="alert" hidden></p>
+      </div>
+      <footer>
+        <button type="button" class="share-button" id="share-author-cancel">取消</button>
+        <button type="submit" class="share-button share-primary">保存</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="mod-dialog" id="mod-dialog" aria-labelledby="mod-dialog-title">
+    <header><h2 id="mod-dialog-title"></h2><button class="mod-dialog-x" data-close="mod-dialog" type="button" aria-label="关闭">×</button></header>
+    <div class="mod-dialog-body" id="mod-dialog-body"></div>
+    <footer id="mod-dialog-footer"></footer>
+  </dialog>
+  <dialog class="mod-dialog mod-dialog-small" id="mod-notice" aria-labelledby="mod-notice-title">
+    <header><h2 id="mod-notice-title"></h2><button class="mod-dialog-x" data-close="mod-notice" type="button" aria-label="关闭">×</button></header>
+    <div class="mod-dialog-body" id="mod-notice-body"></div>
+    <footer id="mod-notice-footer"></footer>
+  </dialog>
+  <dialog class="mod-dialog mod-dialog-small" id="mod-progress" aria-labelledby="mod-progress-title">
+    <header><h2 id="mod-progress-title">Mod 仓库</h2></header>
+    <div class="mod-dialog-body"><p id="mod-progress-label" role="status"></p><progress id="mod-progress-bar"></progress><p class="mod-hint" id="mod-progress-file"></p></div>
+    <footer><button type="button" class="mod-button" data-task-logs>查看运行日志</button><button type="button" class="mod-button" id="mod-cancel">取消</button></footer>
+  </dialog>
+</body>
+</html>

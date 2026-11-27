@@ -1,0 +1,176 @@
+package desktop
+
+import (
+	"context"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"sync"
+
+	webassets "onionprotocol-desktop/frontend"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+var frontend = webassets.Files
+
+type App struct {
+	library          *library
+	repository       *modRepository
+	share            shareState
+	completion       completionState
+	upgrade          upgradeState
+	plugins          pluginState
+	scene            sceneState
+	checkin          checkinState
+	archive          archiveState
+	software         softwareState
+	about            aboutState
+	cardBrowserOps   cardBrowserOperationState
+	browserFoldersMu sync.Mutex
+	logs             runtimeLog
+	editorMu         sync.Mutex
+	editorMediaMu    sync.Mutex
+	editorMedia      *editorMediaCache
+	editorBatch      editorBatchState
+	ctx              context.Context
+	ready            chan struct{}
+	startupModule    string
+}
+
+func Run() {
+	folder := flag.String("folder", "", "打开指定的卡片文件夹")
+	flag.Parse()
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	profile := filepath.Join(cacheDir, "OnionProtocol")
+	app := &App{
+		library:       newLibrary(filepath.Join(profile, "CardBrowser")),
+		repository:    newModRepository(filepath.Join(profile, "V3"), filepath.Join(profile, "cache"), legacyModConfig(profile)),
+		checkin:       checkinState{file: filepath.Join(profile, "V3", "checkin.json"), legacyFiles: legacyConfigFiles(profile)},
+		archive:       archiveState{file: filepath.Join(profile, "V3", "archive.json"), legacy: legacyConfigFiles(profile)},
+		software:      softwareState{file: filepath.Join(profile, "V3", "software-settings.json"), legacy: legacyConfigFiles(profile), sharedThemeDir: filepath.Join(profile, "themes")},
+		about:         aboutState{file: filepath.Join(profile, "V3", "update-check.json")},
+		ready:         make(chan struct{}),
+		startupModule: "unpack",
+	}
+	if *folder != "" {
+		app.startupModule = "cards"
+	}
+	app.library.logs, app.repository.logs, app.share.logs, app.checkin.logs = &app.logs, &app.logs, &app.logs, &app.logs
+	preferences, _ := app.software.preferences()
+	app.software.startLanguage = preferences.Language
+	app.library.configureScan(preferences.BrowserCache, preferences.ScanWorkers)
+	mux := http.NewServeMux()
+	mux.Handle("/media/", app.library)
+	mux.Handle("/mods/thumb/", app.repository)
+	mux.HandleFunc("/mods/unity/", app.repository.unityThumbnail)
+	mux.HandleFunc("/mods/deep/", app.repository.deepBundle)
+	mux.HandleFunc(upgradeHashPrefix, app.upgradeContent)
+	mux.HandleFunc("/settings/theme-asset/", app.settingsThemeAsset)
+	err = wails.Run(&options.App{
+		Title:            app.uiText("洋葱协议 V3"),
+		Width:            1380,
+		Height:           880,
+		MinWidth:         700,
+		MinHeight:        540,
+		Frameless:        true,
+		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true},
+		BackgroundColour: &options.RGBA{R: 243, G: 248, B: 255, A: 255},
+		AssetServer:      &assetserver.Options{Assets: frontend, Handler: mux},
+		OnStartup: func(ctx context.Context) {
+			app.ctx = ctx
+			app.logs.add("系统", "洋葱协议 V3 已启动（%s/%s，%s）", goruntime.GOOS, goruntime.GOARCH, goruntime.Version())
+			app.library.restore(*folder)
+			app.library.watchBrowser(ctx)
+			close(app.ready)
+		},
+		OnDomReady: func(ctx context.Context) {
+			app.startPluginScans(ctx)
+			go app.checkAboutUpdate(true)
+		},
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId: "onionprotocol-v3-native",
+			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+				<-app.ready
+				runtime.WindowUnminimise(app.ctx)
+				runtime.WindowShow(app.ctx)
+			},
+		},
+		OnBeforeClose: func(context.Context) bool {
+			if app.requestUpgradeClose() || app.requestArchiveClose() {
+				return true
+			}
+			if !app.editorMu.TryLock() {
+				return true
+			}
+			app.editorMu.Unlock()
+			if !app.share.mu.TryLock() {
+				return true
+			}
+			app.share.mu.Unlock()
+			return !app.CanLeaveModRepository()
+		},
+		OnShutdown: func(context.Context) {
+			app.ArchiveCancel()
+			app.stopCheckin()
+			app.stopPluginStartupScans()
+			app.stopUpgradeSeeds()
+			app.closePluginDrafts()
+			app.library.stopBrowserWatches()
+			app.library.cancelScan()
+			app.repository.setDeepSession(nil)
+			if app.share.mu.TryLock() {
+				app.share.clearPlans()
+				app.share.mu.Unlock()
+			}
+		},
+		Windows: &windows.Options{Theme: windows.Light},
+		Bind:    []interface{}{app},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func (a *App) StartupModule() string { return a.startupModule }
+
+func (a *App) ChooseFolder() (bool, error) {
+	<-a.ready
+	path, err := a.openDirectoryDialog(runtime.OpenDialogOptions{Title: "选择卡片文件夹"})
+	if err != nil || path == "" {
+		return false, err
+	}
+	err = a.library.addBrowserRoots([]string{path})
+	return err == nil, err
+}
+
+func (a *App) Refresh() { a.library.refresh() }
+
+func (a *App) Cancel() { a.library.cancelScan() }
+
+func (a *App) Status() ScanStatus {
+	<-a.ready
+	return a.library.status()
+}
+
+func (a *App) Browse(query string, filter string, sortBy string, page int) BrowsePage {
+	return a.library.browse(query, filter, sortBy, page)
+}
+
+func (a *App) BrowseCardFolder(query, filter, sortBy string, page int, folder string, recursive bool) BrowsePage {
+	return a.library.browseFolder(query, filter, sortBy, page, filepath.ToSlash(folder), recursive)
+}
+
+func (a *App) OpenCardFolder(folder string) error {
+	return a.AddCardFolders([]string{folder})
+}

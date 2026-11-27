@@ -1,0 +1,152 @@
+package desktop
+
+import (
+	"errors"
+	"fmt"
+	"runtime"
+	"sync/atomic"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+const browserDropEffectCopy = 1
+const browserDropEffectMove = 2
+
+var (
+	browserDragActive    atomic.Bool
+	browserOLE           = windows.NewLazySystemDLL("ole32.dll")
+	browserShell         = windows.NewLazySystemDLL("shell32.dll")
+	browserOleInitialize = browserOLE.NewProc("OleInitialize")
+	browserOleUninit     = browserOLE.NewProc("OleUninitialize")
+	browserDoDragDrop    = browserOLE.NewProc("DoDragDrop")
+	browserParsePIDL     = browserShell.NewProc("SHParseDisplayName")
+	browserShellData     = browserShell.NewProc("SHCreateDataObject")
+	browserKeyState      = browserClipboardUser.NewProc("GetAsyncKeyState")
+
+	browserIIDUnknown    = windows.GUID{Data4: [8]byte{0xc0, 0, 0, 0, 0, 0, 0, 0x46}}
+	browserIIDData       = windows.GUID{Data1: 0x10e, Data4: browserIIDUnknown.Data4}
+	browserIIDDropSource = windows.GUID{Data1: 0x121, Data4: browserIIDUnknown.Data4}
+)
+
+type browserCOMVTable struct {
+	QueryInterface, AddRef, Release, GetData uintptr
+}
+
+type browserShellObject struct{ vtable *browserCOMVTable }
+
+func (obj *browserShellObject) release() {
+	_, _, _ = syscall.SyscallN(obj.vtable.Release, uintptr(unsafe.Pointer(obj)))
+}
+
+type browserDropVTable struct {
+	QueryInterface, AddRef, Release, QueryContinueDrag, GiveFeedback uintptr
+}
+
+type browserDropSource struct {
+	vtable *browserDropVTable
+	refs   atomic.Uint32
+}
+
+var browserDropSourceMethods = browserDropVTable{
+	QueryInterface: windows.NewCallback(func(obj *browserDropSource, iid *windows.GUID, out **browserDropSource) uintptr {
+		if out == nil {
+			return 0x80004003 // E_POINTER
+		}
+		if iid != nil && (*iid == browserIIDUnknown || *iid == browserIIDDropSource) {
+			*out = obj
+			obj.refs.Add(1)
+			return 0
+		}
+		*out = nil
+		return 0x80004002 // E_NOINTERFACE
+	}),
+	AddRef:  windows.NewCallback(func(obj *browserDropSource) uintptr { return uintptr(obj.refs.Add(1)) }),
+	Release: windows.NewCallback(func(obj *browserDropSource) uintptr { return uintptr(obj.refs.Add(^uint32(0))) }),
+	QueryContinueDrag: windows.NewCallback(func(_ *browserDropSource, escape, keys uint32) uintptr {
+		if escape != 0 {
+			return 0x00040101 // DRAGDROP_S_CANCEL
+		}
+		if keys&1 == 0 {
+			return 0x00040100 // DRAGDROP_S_DROP
+		}
+		return 0
+	}),
+	GiveFeedback: windows.NewCallback(func(_ *browserDropSource, _ uint32) uintptr {
+		return 0x00040102 // DRAGDROP_S_USEDEFAULTCURSORS
+	}),
+}
+
+func browserFileDataObject(paths []string) (*browserShellObject, error) {
+	if len(paths) == 0 {
+		return nil, errors.New("没有要拖放的文件")
+	}
+	pidls := make([]unsafe.Pointer, 0, len(paths))
+	defer func() {
+		for _, pidl := range pidls {
+			windows.CoTaskMemFree(pidl)
+		}
+	}()
+	for _, path := range paths {
+		name, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return nil, err
+		}
+		var pidl unsafe.Pointer
+		result, _, _ := browserParsePIDL.Call(uintptr(unsafe.Pointer(name)), 0, uintptr(unsafe.Pointer(&pidl)), 0, 0)
+		if int32(result) < 0 || pidl == nil {
+			return nil, fmt.Errorf("Windows 无法读取拖放文件（%08x）", uint32(result))
+		}
+		pidls = append(pidls, pidl)
+	}
+	// The empty desktop PIDL is the common namespace parent for multi-folder selections.
+	var desktop uint16
+	var obj *browserShellObject
+	result, _, _ := browserShellData.Call(uintptr(unsafe.Pointer(&desktop)), uintptr(len(pidls)), uintptr(unsafe.Pointer(&pidls[0])),
+		0, uintptr(unsafe.Pointer(&browserIIDData)), uintptr(unsafe.Pointer(&obj)))
+	if int32(result) < 0 || obj == nil {
+		return nil, fmt.Errorf("无法创建 Windows 文件拖放数据（%08x）", uint32(result))
+	}
+	return obj, nil
+}
+
+func (a *App) DragCardBrowserFiles(ids []string) error {
+	if len(ids) == 0 || len(ids) > browserTransferLimit {
+		return errors.New("请选择要拖放的卡片")
+	}
+	if !browserDragActive.CompareAndSwap(false, true) {
+		return nil
+	}
+	defer browserDragActive.Store(false)
+	paths, err := a.browserPathsForCards(ids)
+	if err != nil {
+		return err
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if result, _, _ := browserOleInitialize.Call(0); int32(result) < 0 {
+		return fmt.Errorf("无法启动 Windows 文件拖放（%08x）", uint32(result))
+	}
+	defer browserOleUninit.Call()
+	obj, err := browserFileDataObject(paths)
+	if err != nil {
+		return err
+	}
+	defer obj.release()
+	if state, _, _ := browserKeyState.Call(1); state&0x8000 == 0 {
+		return nil // The user released the button before the desktop bridge started.
+	}
+	source := &browserDropSource{vtable: &browserDropSourceMethods}
+	source.refs.Store(1)
+	var pin runtime.Pinner
+	pin.Pin(source)
+	defer pin.Unpin()
+	var effect uint32
+	result, _, _ := browserDoDragDrop.Call(uintptr(unsafe.Pointer(obj)), uintptr(unsafe.Pointer(source)),
+		browserDropEffectCopy|browserDropEffectMove, uintptr(unsafe.Pointer(&effect)))
+	if int32(result) < 0 {
+		return fmt.Errorf("Windows 文件拖放失败（%08x）", uint32(result))
+	}
+	return nil
+}

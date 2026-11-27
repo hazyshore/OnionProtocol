@@ -1,0 +1,42 @@
+.scene-page {
+  display: grid;
+  grid-template-rows: auto auto minmax(350px, 1fr);
+  gap: 8px;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: 5px 18px 12px;
+  --wails-drop-target: drop;
+}
+
+.scene-actions { flex-wrap: wrap; }
+.scene-actions .share-button { min-height: 30px; }
+.scene-timeline { white-space: pre-line; }
+#scene-dialog-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.scene-report {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  resize: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--share-tint);
+  font: 14px/1.55 var(--body);
+}
+.scene-report::placeholder { color: var(--muted); }
+
+.scene-progress { display: grid; gap: 4px; color: var(--muted); }
+.scene-progress progress { width: 100%; accent-color: var(--pink); }
+.scene-page.is-drop-active .scene-source,
+.scene-page.wails-drop-target-active .scene-source,
+.scene-page:has(.wails-drop-target-active) .scene-source {
+  border-color: var(--pink);
+  background: var(--share-tint);
+}
+
+@container (max-width: 700px) {
+  .scene-page { padding-inline: 10px; }
+  .scene-page .share-card { padding-inline: 12px; }
+}

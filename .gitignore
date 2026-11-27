@@ -10,6 +10,10 @@ env/
 # Build and packaging outputs
 build/
 dist/
+.local/
+node_modules/
+.pytest_cache/
+.ruff_cache/
 *.egg-info/
 .nuitka-cache/
 nuitka-crash-report.xml
@@ -48,6 +52,7 @@ G大整合_guid_mod.json
 !OnionProtocol_config.example.json
 HANDOFF_SUMMARY.md
 Unpacked_Output/
+Packed_Output/
 
 
 # Editor and OS files
@@ -95,8 +100,9 @@ dist_upload_gui/
 Mod仓库记忆.md
 Mod制作工作台记忆.md
 云端补全记忆.md
-docs/
-docs/上下文对话.md
+/docs/
+v2/docs/*
+!v2/docs/update_manifest.example.json
 非角色卡需要.before_weapon_scene_card_20260628.json
 非角色卡需要_名字审查报告.md
 非角色卡需要_名字审查候选.json
@@ -111,6 +117,9 @@ plugin_cloud_admin.local.json
 artifacts/plugin-review/
 catalog.component-migration-v3.json
 .codex-temp/
+.wrangler/
+third_party/winrar/
+build_logs/current_rebuild.json
 
 非角色卡需要.json
 tools/cloudflare_r2_mod_mirror_worker/upload_gui_config.json
@@ -133,13 +142,9 @@ bot/ocr-service/payload.txt
 bot/ocr-service/test.png
 bot/ocr-service/uvicorn_fix/
 bot/openclaw/
-installer/
+installer/*
+!installer/OnionProtocol.V3.iss
 website/downloads/
 GitHub_README_闭源发布仓库.md
 论坛正文_功能介绍.md
 
-# Experimental scene Timeline organizer (not ready to commit)
-core/koi_loader/timeline_organizer.py
-ui/pages/koi_timeline_organizer.py
-tests/test_timeline_organizer.py
-tests/test_batch_timeline_integration.py
