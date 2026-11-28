@@ -44,6 +44,8 @@ OnionProtocol commands for Koishi.
 `op guid`, `op shader`, and `op ocr` query the OnionProtocol cloud `/resolve`
 API when `cloudBaseUrl` and `memberKey` are configured.
 
+Browser setup steps are in the [Chinese deployment guide](../../browser-setup.md).
+
 For screenshot OCR, send an image first, then send:
 
 ```text

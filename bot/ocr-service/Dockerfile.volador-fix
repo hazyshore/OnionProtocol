@@ -1,18 +1,15 @@
-FROM volador/rapidocr:slim
+FROM python:3.10-slim AS server-dependencies
 
-COPY uvicorn_fix/uvicorn_wheel/uvicorn /usr/local/lib/python3.10/site-packages/uvicorn
-COPY uvicorn_fix/h11_wheel/h11 /usr/local/lib/python3.10/site-packages/h11
-COPY uvicorn_fix/h11_wheel/h11-0.16.0.dist-info /usr/local/lib/python3.10/site-packages/h11-0.16.0.dist-info
-COPY uvicorn_fix/anyio_wheel/anyio /usr/local/lib/python3.10/site-packages/anyio
-COPY uvicorn_fix/anyio_wheel/anyio-4.4.0.dist-info /usr/local/lib/python3.10/site-packages/anyio-4.4.0.dist-info
-COPY uvicorn_fix/sniffio_wheel/sniffio /usr/local/lib/python3.10/site-packages/sniffio
-COPY uvicorn_fix/sniffio_wheel/sniffio-1.3.1.dist-info /usr/local/lib/python3.10/site-packages/sniffio-1.3.1.dist-info
-COPY uvicorn_fix/idna_wheel/idna /usr/local/lib/python3.10/site-packages/idna
-COPY uvicorn_fix/idna_wheel/idna-3.7.dist-info /usr/local/lib/python3.10/site-packages/idna-3.7.dist-info
-COPY uvicorn_fix/typing_extensions_wheel/typing_extensions.py /usr/local/lib/python3.10/site-packages/typing_extensions.py
-COPY uvicorn_fix/typing_extensions_wheel/typing_extensions-4.12.2.dist-info /usr/local/lib/python3.10/site-packages/typing_extensions-4.12.2.dist-info
+RUN python -m pip install --no-cache-dir --no-deps --target /opt/ocr-server-deps \
+    uvicorn==0.30.1 h11==0.16.0 anyio==4.4.0 sniffio==1.3.1 idna==3.7 \
+    typing-extensions==4.12.2 click==8.1.8 exceptiongroup==1.2.2
+
+FROM volador/rapidocr:slim@sha256:1bc6a388feec2968ca6dc86656dc6a427f4ef59157a91c4ed92a02b0f929421e
+
+COPY --from=server-dependencies /opt/ocr-server-deps /opt/ocr-server-deps
+ENV PYTHONPATH=/opt/ocr-server-deps
 COPY rapid_app_cv2.py /app/rapid_app_cv2.py
 
 WORKDIR /app
 
-CMD ["uvicorn", "rapid_app_cv2:app", "--host", "0.0.0.0", "--port", "9004"]
+CMD ["python", "-m", "uvicorn", "rapid_app_cv2:app", "--host", "0.0.0.0", "--port", "9004"]

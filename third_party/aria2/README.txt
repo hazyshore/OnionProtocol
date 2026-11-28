@@ -1,8 +1,7 @@
-Place the pinned Windows x64 aria2c.exe distribution here before packaging.
+V3 packaging stages the pinned aria2 1.37.0 Windows x64 build automatically.
+To prepare the files in this directory for a V2 build, run from the repository root:
 
-Required files:
-  aria2c.exe
-  COPYING
+  .\tools\stage_bundled_aria2.ps1 -Destination .\third_party\aria2
 
-The staging script refuses to build a transfer-enabled distribution when either
-file is missing. Record the upstream version and SHA-256 in the release notes.
+The script verifies the upstream ZIP against a pinned SHA-256 before copying
+aria2c.exe and its license files. Pass -Archive to use an existing local ZIP.

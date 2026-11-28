@@ -138,6 +138,8 @@ the current package crashes with `koishi@4.18.11` in this local workspace. Enabl
 it later only if local asset hosting is needed and the compatible package/service
 is confirmed.
 
+See the [Chinese browser setup guide](../browser-setup.md) for upgrade details.
+
 ## Pack Plugin
 
 ```powershell

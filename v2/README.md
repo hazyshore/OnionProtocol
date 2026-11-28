@@ -443,7 +443,13 @@ kkloader
 
 ### PyInstaller
 
+从仓库根目录构建两个 .NET 8 工具并准备固定版本的 aria2。已单独准备好的 MEGAcmd 放在 `third_party/megacmd/`，文件清单见该目录的 README。
+
 ```powershell
+.\tools\build_monotorrent_host.ps1
+.\tools\build_plugin_metadata_host.ps1
+.\tools\stage_bundled_aria2.ps1 -Destination .\third_party\aria2
+Set-Location .\v2
 pip install pyinstaller
 pyinstaller OnionProtocol.spec
 ```

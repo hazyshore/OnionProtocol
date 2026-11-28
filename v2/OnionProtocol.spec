@@ -17,7 +17,8 @@ if not all((shared / path).is_file() for path in (
     'third_party/plugin_metadata/OnionProtocol.PluginMetadataHost.exe',
 )):
     raise RuntimeError(
-        'Mod transfer runtimes are missing. Stage pinned aria2c, MEGAcmd and MonoTorrent binaries before packaging.'
+        'Runtime tools are missing. Follow the PyInstaller section in v2/README.md to prepare '
+        'aria2, MEGAcmd, MonoTorrent and the plugin metadata host.'
     )
 
 datas = [

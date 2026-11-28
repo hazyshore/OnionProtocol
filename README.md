@@ -125,7 +125,7 @@ go build -tags production -trimpath -ldflags '-s -w -H windowsgui' -o .\dist\oni
 
 双击 EXE 后选择文件夹，或用 `-folder 'D:\卡片仓库'` 在启动时打开指定目录。
 
-默认进入「解包 / 打包」。构建 V3 安装包使用 `tools/build_v3_release.ps1` 和独立的 Inno Setup 脚本 `installer/OnionProtocol.V3.iss`。脚本从便携版目录读取工具组件。V3 有独立安装目录和卸载项，可和 V2 同时安装。
+默认进入「解包 / 打包」。构建 V3 安装包需安装 Go、.NET 8 SDK 和 Inno Setup。`tools/build_v3_release.ps1` 会编译桌面客户端和两个 .NET 工具，准备 7-Zip 和 aria2，再通过 `installer/OnionProtocol.V3.iss` 生成安装包。aria2 固定使用上游 Windows x64 归档并校验 SHA-256，可用 `-Aria2Archive` 指定已下载的归档。V3 有独立安装目录和卸载项，可和 V2 同时安装。
 
 ```powershell
 .\tools\build_v3_release.ps1 -Version 3.0.0 -Channel alpha -DownloadUrl 'https://example.org/updates/OnionProtocol.V3.Setup-3.0.0-alpha.exe'

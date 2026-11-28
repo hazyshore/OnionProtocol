@@ -40,6 +40,9 @@ out put/
 tfm _reference/
 
 # Local configuration and generated local data
+.env
+.env.*
+!.env.example
 OnionProtocol_config.json
 OnionProtocol_config.json.bak
 OnionProtocol_config.reset-*.json
@@ -49,6 +52,7 @@ tools/qwen_vision_test_gui_config.json
 *plugin_cloud_private_key*.pem
 chara.xml
 G大整合_guid_mod.json
+/OnionProtocol_离线索引_*.json
 !OnionProtocol_config.example.json
 HANDOFF_SUMMARY.md
 Unpacked_Output/
@@ -121,6 +125,14 @@ catalog.component-migration-v3.json
 .codex-temp/
 .wrangler/
 third_party/winrar/
+third_party/aria2/*
+!third_party/aria2/README.txt
+third_party/megacmd/*
+!third_party/megacmd/README.txt
+third_party/monotorrent/OnionProtocol.MonoTorrentHost.exe
+third_party/monotorrent/SHA256SUMS.txt
+third_party/plugin_metadata/OnionProtocol.PluginMetadataHost.exe
+third_party/plugin_metadata/SHA256SUMS.txt
 build_logs/current_rebuild.json
 
 非角色卡需要.json
@@ -129,6 +141,9 @@ tools/cloudflare_r2_mod_mirror_worker/upload_gui_config.json
 # Bot / Koishi / OCR local runtime
 .venv-*/
 tmp_paddle_inputs/
+/bot/LOCAL_BROWSER_SETUP.md
+/bot/qq机器人对接.md
+/bot/koishi/package-lock.json
 bot/koishi/node_modules/
 bot/koishi/.yarn/
 bot/koishi/data/
@@ -146,6 +161,7 @@ bot/ocr-service/uvicorn_fix/
 bot/openclaw/
 installer/*
 !installer/OnionProtocol.V3.iss
+!installer/ChineseSimplified.isl
 website/downloads/
 GitHub_README_闭源发布仓库.md
 论坛正文_功能介绍.md
