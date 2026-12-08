@@ -58,7 +58,7 @@ func Run() {
 		repository:    newModRepository(filepath.Join(profile, "V3"), filepath.Join(profile, "cache"), legacyModConfig(profile)),
 		checkin:       checkinState{file: filepath.Join(profile, "V3", "checkin.json"), legacyFiles: legacyConfigFiles(profile)},
 		archive:       archiveState{file: filepath.Join(profile, "V3", "archive.json"), legacy: legacyConfigFiles(profile)},
-		software:      softwareState{file: filepath.Join(profile, "V3", "software-settings.json"), legacy: legacyConfigFiles(profile), sharedThemeDir: filepath.Join(profile, "themes")},
+		software:      softwareState{file: filepath.Join(profile, "V3", "software-settings.json"), legacy: legacyConfigFiles(profile)},
 		about:         aboutState{file: filepath.Join(profile, "V3", "update-check.json")},
 		ready:         make(chan struct{}),
 		startupModule: "unpack",
@@ -76,7 +76,6 @@ func Run() {
 	mux.HandleFunc("/mods/unity/", app.repository.unityThumbnail)
 	mux.HandleFunc("/mods/deep/", app.repository.deepBundle)
 	mux.HandleFunc(upgradeHashPrefix, app.upgradeContent)
-	mux.HandleFunc("/settings/theme-asset/", app.settingsThemeAsset)
 	err = wails.Run(&options.App{
 		Title:            app.uiText("洋葱协议 V3"),
 		Width:            1380,

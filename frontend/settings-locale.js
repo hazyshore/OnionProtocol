@@ -26,7 +26,7 @@
     messages = await window.onionSettingsMessages(locale);
     document.documentElement.lang = locale;
     if (locale === "zh-CN") return;
-    const sections = {paths:"paths", tools:"tools", output:"output", index:"index", cloud:"cloud", performance:"performance", language:"language", theme:"theme"};
+    const sections = {paths:"paths", tools:"tools", output:"output", index:"index", cloud:"cloud", performance:"performance", language:"language"};
     for (const [id, key] of Object.entries(sections)) {
       const heading = get(`settings-${id}-title`);
       text(heading, `${key}.${id === "language" ? "card_title" : "title"}`);
@@ -38,7 +38,7 @@
       "settings-source-mod_repository_2":"paths.mod_repository_2", "settings-scene-output":"paths.scene_extract_dir",
       "settings-unpack-output":"output.unpack", "settings-pack-output":"output.pack", "settings-media-pool":"output.media_pool",
       "settings-index-folder":"index.directory", "settings-browser-cache":"performance.cache", "settings-language":"language.label",
-      "settings-theme":"theme.label", "completion-cloud-token":"cloud.member_key"
+      "completion-cloud-token":"cloud.member_key"
     };
     for (const [id, key] of Object.entries(fields)) text(page.querySelector(`label[for="${id}"]`), key);
     for (const row of page.querySelectorAll("[data-settings-path]")) {
@@ -54,8 +54,7 @@
       if (row.dataset.placeholder === "自动检测") input.placeholder = messages["settings.path.auto_detect"] || input.placeholder;
     }
     const buttons = {"settings-cloud-paste":"cloud.paste", "settings-cloud-clear":"cloud.clear", "settings-cloud-member":"cloud.check",
-      "settings-member-status":"cloud.unchecked", "settings-themes-refresh":"theme.refresh", "settings-themes-folder":"theme.open_folder",
-      "settings-theme-import":"theme.import", "settings-unpack-source-hint":"output.source_tooltip"};
+      "settings-member-status":"cloud.unchecked", "settings-unpack-source-hint":"output.source_tooltip"};
     for (const [id, key] of Object.entries(buttons)) text(get(id), key);
     checkbox("settings-unpack-to-source", "output.source");
     checkbox("completion-cloud-enabled", "cloud.enable");

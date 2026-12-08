@@ -180,18 +180,6 @@
   if (!native) language.addEventListener("change", () => {
     feedback(language, `已选择 ${language.selectedOptions[0].text} 作为预览语言。`);
   });
-  const theme = get("settings-theme");
-  if (!native) theme.addEventListener("change", () => {
-    feedback(theme, `已选择 ${theme.selectedOptions[0].text} 作为预览主题。`);
-  });
-  const themeFile = get("settings-theme-file");
-  get("settings-theme-import").onclick = () => themeFile.click();
-  themeFile.addEventListener("change", () => {
-    const file = themeFile.files[0];
-    if (file) feedback(theme, `已选择主题文件 ${file.name}。`);
-    themeFile.value = "";
-  });
-
   for (const button of page.querySelectorAll("[data-settings-action]")) {
     button.onclick = () => feedback(button, button.dataset.settingsAction);
   }

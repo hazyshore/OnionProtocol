@@ -2,7 +2,6 @@
   const api = window.onionDesktopApp;
   if (!api?.SettingsRead) return;
   const {get, page, feedback, syncSourceOutput, fillWorkers} = window.onionSettingsUI;
-  const theme = get("settings-theme");
   const language = get("settings-language");
   const source = get("settings-unpack-to-source");
   const paths = {
@@ -14,16 +13,7 @@
     "settings-browser-cache":"resource_browser_cache_dir"
   };
   const workerFields = ["scan", "card", "scene"].map(group => [group, get(`settings-${group}-workers`)]);
-  const themeVars = {
-    canvas:["--canvas"], sidebar:["--theme-sidebar"], panel:["--white", "--paper", "--theme-panel"],
-    field:["--theme-field"], text:["--ink"], muted:["--muted"], border:["--line"],
-    accent:["--accent", "--accent-dark"], accentSoft:["--accent-soft"], button:["--pink-soft"],
-    buttonText:["--pink-ink"], pink:["--pink", "--pink-line"]
-  };
   let current;
-  let loadedTheme;
-  let themeStamp = 0;
-  let themeFont;
   let settingsRead = 0;
   let writePending = Promise.resolve();
   const errorMessage = error => error?.message || String(error);
@@ -290,144 +280,6 @@
     });
   });
 
-  const backgroundPages = {unpack:"unpack_pack", cards:"card_browser", editor:"koi_editor", share:"koi_share",
-    repository:"koi_zipmod", completion:"mod_completion", upgrade:"mod_upgrade", plugins:"plugin_manager",
-    scenes:"koi_scene", checkin:"checkin", logs:"log", settings:"settings", about:"about"};
-  const originalTitles = new WeakMap();
-
-  function styleTitleSegment(element, segment) {
-    const style = element.style;
-    if (segment.color) style.color = segment.color;
-    if (segment.weight) style.fontWeight = segment.weight;
-    if (segment.italic) style.fontStyle = "italic";
-    if (segment.underline) style.textDecoration = "underline";
-    if (segment.outline?.color) style.webkitTextStroke = `${segment.outline.width}px ${segment.outline.color}`;
-    if (segment.glow?.color) style.textShadow = `0 0 ${segment.glow.radius}px color-mix(in srgb, ${segment.glow.color} ${segment.glow.alpha * 100}%, transparent)`;
-    if (segment.gradient?.from && segment.gradient.to) {
-      const angle = {vertical:180, diagonal:135, horizontal:90}[segment.gradient.direction] || 90;
-      style.backgroundImage = `linear-gradient(${angle}deg, ${segment.gradient.from}, ${segment.gradient.to})`;
-      style.backgroundClip = "text";
-      style.color = "transparent";
-    }
-    if (segment.animation) {
-      const {type, speed, intensity} = segment.animation;
-      element.dataset.animation = type;
-      style.setProperty("--title-motion-period", `${(type === "breath" ? Math.PI * 2 : 1.6) / speed}s`);
-      style.setProperty("--title-motion-opacity", Math.max(.2, 1 - intensity));
-      style.setProperty("--title-motion-brightness", 1 + intensity);
-      style.setProperty("--title-motion-offset", `${intensity * 6}px`);
-    }
-  }
-
-  function applyThemeTitles(theme, module) {
-    for (const part of ["title", "subtitle"]) {
-      const element = get(`page-${part}`);
-      const active = element.firstElementChild?.classList.contains("theme-title-segment");
-      if (!active) originalTitles.set(element, element.textContent);
-      const segments = theme.richTitles?.[`page.${backgroundPages[module]}.${part}`];
-      if (!segments?.length) {
-        if (active) element.textContent = originalTitles.get(element);
-        continue;
-      }
-      element.replaceChildren(...segments.map(segment => {
-        const piece = document.createElement("span");
-        piece.className = "theme-title-segment";
-        piece.setAttribute("data-onion-literal", "");
-        piece.textContent = segment.text;
-        styleTitleSegment(piece, segment);
-        return piece;
-      }));
-    }
-  }
-
-  function applyThemeBackground(theme, module) {
-    const root = document.documentElement;
-    const key = backgroundPages[module];
-    const specific = theme.pageBackgrounds?.[key];
-    const value = specific || theme;
-    const suffix = specific ? `&page=${encodeURIComponent(key)}` : "";
-    const url = value.wallpaper ? `/settings/theme-asset/wallpaper?v=${themeStamp}${suffix}` : "";
-    root.style.setProperty("--theme-wallpaper", url ? `url("${url}")` : "none");
-    root.style.setProperty("--theme-wallpaper-fit", value.fit || "cover");
-    const overlay = value.overlay ? `color-mix(in srgb, ${value.overlay} ${100 * (value.overlayOpacity || 0)}%, transparent)` : "transparent";
-    root.style.setProperty("--theme-wallpaper-tint", overlay);
-    root.style.setProperty("--theme-panel-opacity", `${100 * (value.panelOpacity ?? .92)}%`);
-    void window.onionSetWallpaper?.({url, fit:value.fit, tint:overlay, motion:value.motion, transition:value.transition});
-  }
-
-  window.addEventListener("onion:page", ({detail}) => {
-    if (loadedTheme) {
-      applyThemeBackground(loadedTheme, detail);
-      applyThemeTitles(loadedTheme, detail);
-    }
-  });
-  window.addEventListener("onion:locale", () => {
-    if (loadedTheme) applyThemeTitles(loadedTheme, get("app-shell").dataset.activeModule);
-  });
-
-  function applyTheme(value) {
-    const root = document.documentElement;
-    const stamp = ++themeStamp;
-    const asset = kind => `/settings/theme-asset/${kind}?v=${stamp}`;
-    loadedTheme = value;
-    root.classList.toggle("custom-theme", Boolean(value.colors));
-    for (const [key, properties] of Object.entries(themeVars)) {
-      for (const prop of properties) {
-        const color = value.colors?.[key];
-        if (color) root.style.setProperty(prop, color);
-        else root.style.removeProperty(prop);
-      }
-    }
-    applyThemeBackground(value, get("app-shell").dataset.activeModule);
-    applyThemeTitles(value, get("app-shell").dataset.activeModule);
-    root.style.removeProperty("--theme-font");
-    if (themeFont) document.fonts.delete(themeFont);
-    themeFont = undefined;
-    if (value.font) {
-      const font = new FontFace("Onion Theme", `url("${asset("font")}")`);
-      void font.load().then(loaded => {
-        if (stamp !== themeStamp) return;
-        themeFont = loaded;
-        document.fonts.add(loaded);
-        root.style.setProperty("--theme-font", '"Onion Theme"');
-      }).catch(() => { if (stamp === themeStamp) feedback(theme, "主题颜色已应用，字体无法加载。"); });
-    }
-    const name = themeName(value);
-    if (!Array.from(theme.options).some(option => option.value === value.ref)) theme.add(new Option(name, value.ref));
-    theme.value = value.ref;
-    const summary = window.onionSettingText?.("settings.theme.current") || "当前外观：{name}";
-    feedback(theme, summary.replace("{name}", name) + (value.description ? "\n" + value.description : ""));
-  }
-
-  const themeName = item => window.onionSettingText?.(`theme.${item.ref.replace("builtin:", "")}.name`) || item.name;
-
-  async function refreshThemes() {
-    const themes = await api.SettingsThemes();
-    const selected = loadedTheme?.ref || theme.value;
-    theme.replaceChildren(...themes.map(item => new Option(themeName(item), item.ref)));
-    if (Array.from(theme.options).some(option => option.value === selected)) theme.value = selected;
-  }
-
-  theme.addEventListener("change", () => {
-    const next = theme.value;
-    void save(theme, async () => {
-      try { applyTheme(await api.SettingsSetTheme(next)); }
-      catch (error) {
-        theme.value = loadedTheme?.ref || "builtin:mahiro_rust_pastel";
-        throw error;
-      }
-    });
-  });
-  get("settings-themes-refresh").onclick = () => save(theme, refreshThemes);
-  get("settings-themes-folder").onclick = () => save(theme, () => api.SettingsOpenThemeFolder());
-  get("settings-theme-import").onclick = () => save(theme, async () => {
-    const imported = await api.SettingsImportTheme();
-    if (imported) {
-      applyTheme(imported);
-      await refreshThemes();
-    }
-  });
-
   const member = get("settings-cloud-member");
   const memberStatus = get("settings-member-status");
   const tierNames = {free:"普通用户", paid:"月费会员", lifetime:"永久会员", pioneer:"先锋测试者", admin:"管理员"};
@@ -473,10 +325,7 @@
   window.addEventListener("onion:page", ({detail}) => {
     if (detail === "settings") {
       void readSettings();
-      void refreshThemes().catch(error => feedback(theme, errorMessage(error)));
     }
   });
   get("settings-mod-overrides").hidden = false;
-  void Promise.all([api.SettingsActiveTheme(), window.onionSettingsLocaleReady]).then(([value]) => applyTheme(value))
-    .catch(error => feedback(theme, errorMessage(error)));
 })();

@@ -27,7 +27,6 @@
 .about-status[data-tone="ok"] { color: #287453; }
 .about-status[data-tone="warn"] { color: #926013; }
 .about-status[data-tone="missing"] { color: var(--pink-ink); }
-.custom-theme .about-status[data-tone="ok"] { color: var(--accent); }
 
 .about-actions {
   display: flex;

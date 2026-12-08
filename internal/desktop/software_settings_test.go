@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"net/http"
@@ -147,73 +146,24 @@ func TestSoftwareSettingsReachExistingConsumers(t *testing.T) {
 	}
 }
 
-func TestSoftwareThemePackageAssets(t *testing.T) {
-	root := t.TempDir()
-	app := &App{software: softwareState{file: filepath.Join(root, "software-settings.json")}}
-	ref := filepath.Join(root, "测试主题.optheme")
-	var bytesZIP bytes.Buffer
-	writer := zip.NewWriter(&bytesZIP)
-	for name, data := range map[string]string{
-		"目录/theme.json": `{
-			"schema_version":2,"name":"测试主题","palette":{"midnight":"#141428"},
-			"semantic":{"panel_bg":"{palette.midnight}"},"background":{"image":"preview.png"},
-			"background_tokens":{"collection":{"image":"cards.gif","fit":"contain","panel_alpha":0.76,"transition":"slide","motion":"drift"}},
-			"background_transitions":{"slide":{"type":"slide_fade","direction":"from_left","duration_ms":440}},
-			"background_motions":{"drift":{"type":"slow_drift","amount":500,"smooth":0.25}},
-			"page_backgrounds":{"card_browser":"collection","koi_editor":{"token":"collection","panel_alpha":0.4},"about":{"image":"../../not-an-asset.png"}},
-			"rich_text":{"page.unpack_pack.title":[{"text":"动态标题","role":"animated"}]},
-			"rich_text_roles":{"animated":{"color":"panel_bg","effect":"title_effect"}},
-			"text_effects":{"title_effect":{"animation":{"type":"breath","speed":0.5},"glow":{"color":"{palette.midnight}","radius":3}}},
-			"fonts":{"family_file":"../../outside.woff2"}
-		}`,
-		"目录/preview.png": "sample image fixture",
-		"目录/cards.gif":   "page image fixture",
-		"outside.woff2":  "unrelated fixture",
-	} {
-		entry, err := writer.Create(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := entry.Write([]byte(data)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := writer.Close(); err != nil {
+func TestSoftwarePreferencesIgnoreOldTheme(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "software-settings.json")
+	if err := os.WriteFile(file, []byte(`{"language":"ja-JP","theme":"custom.optheme","resource_browser_scan_workers":5}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ref, bytesZIP.Bytes(), 0o600); err != nil {
+	app := &App{software: softwareState{file: file}}
+	if err := app.SettingsSetLanguage("en-US"); err != nil {
 		t.Fatal(err)
 	}
-	theme, err := app.SettingsSetTheme(ref)
-	if err != nil || !theme.Wallpaper || theme.Font || theme.Colors["panel"] != "#141428" {
-		t.Fatalf("loaded theme: %+v, %v", theme, err)
+	var saved map[string]json.RawMessage
+	if err := readJSON(file, &saved); err != nil {
+		t.Fatal(err)
 	}
-	cards := theme.PageBackgrounds["card_browser"]
-	if !cards.Wallpaper || cards.Fit != "contain" || cards.PanelOpacity == nil || *cards.PanelOpacity != 0.76 {
-		t.Fatalf("named page wallpaper: %+v", cards)
+	if _, ok := saved["theme"]; ok {
+		t.Fatal("retired theme was saved again")
 	}
-	if cards.Transition == nil || cards.Transition.Direction != "from_left" || cards.Transition.DurationMS != 440 ||
-		cards.Motion == nil || cards.Motion.Type != "slow_drift" || cards.Motion.Amount != 60 || cards.Motion.Smooth != .25 {
-		t.Fatalf("V2 wallpaper motion tokens: %+v %+v", cards.Transition, cards.Motion)
-	}
-	if text := theme.RichTitles["page.unpack_pack.title"]; len(text) != 1 || text[0].Text != "动态标题" ||
-		text[0].Color != "#141428" || text[0].Animation == nil || text[0].Animation.Type != "breath" || text[0].Glow == nil {
-		t.Fatalf("V2 title animation: %+v", text)
-	}
-	if editor := theme.PageBackgrounds["koi_editor"]; !editor.Wallpaper || editor.PanelOpacity == nil || *editor.PanelOpacity != 0.4 || theme.PageBackgrounds["about"].Wallpaper {
-		t.Fatalf("page wallpaper override: %+v", theme.PageBackgrounds)
-	}
-	pageAsset := httptest.NewRecorder()
-	app.settingsThemeAsset(pageAsset, httptest.NewRequest(http.MethodGet, "/settings/theme-asset/wallpaper?page=card_browser", nil))
-	if pageAsset.Code != http.StatusOK || pageAsset.Header().Get("Content-Type") != "image/gif" || pageAsset.Body.String() != "page image fixture" {
-		t.Fatalf("page wallpaper response: %d %s", pageAsset.Code, pageAsset.Body.String())
-	}
-	for key, expected := range map[string]int{"wallpaper": http.StatusOK, "font": http.StatusNotFound} {
-		result := httptest.NewRecorder()
-		app.settingsThemeAsset(result, httptest.NewRequest(http.MethodGet, "/settings/theme-asset/"+key, nil))
-		if result.Code != expected || (key == "wallpaper" && (result.Header().Get("Content-Type") != "image/png" || result.Body.String() != "sample image fixture")) {
-			t.Fatalf("unexpected %s response: %d %q", key, result.Code, result.Body.String())
-		}
+	if string(saved["language"]) != `"en-US"` || string(saved["resource_browser_scan_workers"]) != "5" {
+		t.Fatalf("other preferences were lost: %v", saved)
 	}
 }
 

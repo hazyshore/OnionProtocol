@@ -13,22 +13,18 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const defaultSoftwareTheme = "builtin:mahiro_rust_pastel"
-
 type softwarePreferences struct {
 	Language     string            `json:"language"`
-	Theme        string            `json:"theme"`
 	BrowserCache string            `json:"resource_browser_cache_dir"`
 	ScanWorkers  int               `json:"resource_browser_scan_workers"`
 	Tools        map[string]string `json:"tool_paths"`
 }
 
 type softwareState struct {
-	mu             sync.Mutex
-	file           string
-	legacy         []string
-	startLanguage  string
-	sharedThemeDir string
+	mu            sync.Mutex
+	file          string
+	legacy        []string
+	startLanguage string
 }
 
 type SoftwareSettings struct {
@@ -43,7 +39,6 @@ type SoftwareSettings struct {
 	WorkerLimits   [3]int            `json:"workerLimits"`
 	Language       string            `json:"language"`
 	ActiveLanguage string            `json:"activeLanguage"`
-	Theme          string            `json:"theme"`
 }
 
 var softwareLanguages = map[string]bool{"zh-CN": true, "zh-TW": true, "en-US": true, "ja-JP": true, "ko-KR": true, "ru-RU": true}
@@ -63,23 +58,19 @@ var settingsGameSubdirs = []struct{ key, path string }{
 }
 
 func (s *softwareState) preferencesLocked() (softwarePreferences, error) {
-	prefs := softwarePreferences{Language: "zh-CN", Theme: defaultSoftwareTheme, ScanWorkers: 6, Tools: map[string]string{}}
+	prefs := softwarePreferences{Language: "zh-CN", ScanWorkers: 6, Tools: map[string]string{}}
 	if s.file == "" {
 		return prefs, nil
 	}
 	if err := readJSON(s.file, &prefs); errors.Is(err, os.ErrNotExist) {
 		var old struct {
 			Language string                     `json:"language"`
-			Theme    string                     `json:"theme"`
 			Tools    map[string]string          `json:"tool_paths"`
 			Paths    map[string]json.RawMessage `json:"koi_paths"`
 		}
 		readArchiveLegacy(s.legacy, &old)
 		if softwareLanguages[old.Language] {
 			prefs.Language = old.Language
-		}
-		if old.Theme != "" {
-			prefs.Theme = old.Theme
 		}
 		for key, value := range old.Tools {
 			prefs.Tools[key] = value
@@ -97,9 +88,6 @@ func (s *softwareState) preferencesLocked() (softwarePreferences, error) {
 	}
 	if !softwareLanguages[prefs.Language] {
 		prefs.Language = "zh-CN"
-	}
-	if prefs.Theme == "" {
-		prefs.Theme = defaultSoftwareTheme
 	}
 	if !filepath.IsAbs(prefs.BrowserCache) {
 		prefs.BrowserCache = ""
@@ -186,7 +174,7 @@ func (a *App) SettingsRead() (SoftwareSettings, error) {
 	return SoftwareSettings{Paths: paths, PathExists: exists, GameStatus: games, UnpackToSource: archive.Source, IndexActive: active,
 		DetectedTools: detected, ManualTools: manual,
 		Workers: [3]int{prefs.ScanWorkers, rules.Workers, rules.SceneWorkers}, WorkerLimits: [3]int{8, limits[0], limits[1]},
-		Language: prefs.Language, ActiveLanguage: upgradeFirst(a.software.startLanguage, prefs.Language), Theme: prefs.Theme}, nil
+		Language: prefs.Language, ActiveLanguage: upgradeFirst(a.software.startLanguage, prefs.Language)}, nil
 }
 
 func settingsDirectory(path string, create bool) (string, error) {

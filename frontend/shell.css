@@ -13,7 +13,7 @@
   --pink-line: #f7b6c5;
   --pink-soft: #ffe8f0;
   --pink-ink: #7a3152;
-  --theme-sidebar: #f4f9ff;
+  --sidebar-bg: #f4f9ff;
   --heading-ink: #5796df;
   --brand-accent: #ec6f9d;
   --nav-ink: #344765;
@@ -81,7 +81,7 @@ h1, h2, h3, p, dl { margin: 0; }
 #window-close span::before, #window-close span::after { content: ""; position: absolute; top: 5px; inset-inline: -1px; border-top: 1.5px solid; transform: rotate(45deg); }
 #window-close span::after { transform: rotate(-45deg); }
 
-.app-sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; padding: 11px 9px; background: var(--theme-sidebar); border-right: 1px solid var(--line); }
+.app-sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; padding: 11px 9px; background: var(--sidebar-bg); border-right: 1px solid var(--line); }
 #module-navigation { display: flex; flex: 1; flex-direction: column; gap: 2px; }
 #navigation-toggle { flex: none; margin-bottom: 9px; }
 .module-link { width: 100%; position: relative; display: flex; flex: none; align-items: center; overflow: hidden; gap: 9px; min-height: 37px; padding: 6px 9px; border: 1px solid transparent; border-radius: var(--control-radius); text-align: left; background: transparent; color: var(--nav-ink); font-weight: 650; }

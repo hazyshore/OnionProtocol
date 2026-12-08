@@ -146,8 +146,6 @@
 #rb-input-content label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 6px; }
 #rb-operation-progress { width: 100%; accent-color: var(--pink); }
 #rb-input-content input[type="text"] { min-height: 31px; padding: 4px 8px; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; background: var(--share-field); }
-.custom-theme :is(.rb-detail-name,.rb-search,.rb-tag-content input) { background: var(--theme-field, var(--paper)); border-color: var(--line); }
-.custom-theme .card-browser { --rb-outline: var(--accent); }
 #cards-page { --wails-drop-target: drop; }
 #cards-page.wails-drop-target-active .rb-results { outline: 2px dashed var(--pink); outline-offset: -4px; }
 
