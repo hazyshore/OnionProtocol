@@ -9,7 +9,6 @@
     ["upgrade", "Mod 升级", "读取 KKManager 官方清单，预览并安全更新 Modpack"],
     ["plugins", "插件管理器", "静态扫描 BepInEx 插件，检查依赖并安全安装、启停和归档"],
     ["scenes", "场景卡工具", "分析 KK/KKS Studio 场景卡与 Timeline，提取内嵌角色"],
-    ["checkin", "签到助手", "管理论坛签到与水帖配置"],
     ["logs", "运行日志", "查看环境检测、目录变更、任务进度与输出验证记录"],
     ["settings", "软件设置", "管理游戏路径和应用偏好"],
     ["about", "关于", "洋葱协议版本信息"],
@@ -23,7 +22,7 @@
   let activePage;
   let logsFromRepository = false;
   const pageKeys = {unpack:"unpack_pack", cards:"card_browser", editor:"koi_editor", share:"koi_share", repository:"koi_zipmod",
-    completion:"mod_completion", upgrade:"mod_upgrade", plugins:"plugin_manager", scenes:"koi_scene", checkin:"checkin", logs:"log", settings:"settings", about:"about"};
+    completion:"mod_completion", upgrade:"mod_upgrade", plugins:"plugin_manager", scenes:"koi_scene", logs:"log", settings:"settings", about:"about"};
   const pageText = (id, part, fallback) => window.onionSettingText?.(`page.${pageKeys[id]}.${part}`) || fallback;
 
   function setCollapsed(next) {
@@ -57,11 +56,10 @@
     get("upgrade-page").hidden = id !== "upgrade";
     get("plugins-page").hidden = id !== "plugins";
     get("scenes-page").hidden = id !== "scenes";
-    get("checkin-page").hidden = id !== "checkin";
     get("logs-page").hidden = id !== "logs";
     get("repository-settings").hidden = id !== "settings";
     get("about-page").hidden = id !== "about";
-    get("pending-page").hidden = id === "unpack" || id === "cards" || id === "editor" || id === "share" || id === "repository" || id === "completion" || id === "upgrade" || id === "plugins" || id === "scenes" || id === "checkin" || id === "logs" || id === "about" || id === "settings";
+    get("pending-page").hidden = id === "unpack" || id === "cards" || id === "editor" || id === "share" || id === "repository" || id === "completion" || id === "upgrade" || id === "plugins" || id === "scenes" || id === "logs" || id === "about" || id === "settings";
     get("pending-name").textContent = title;
     for (const item of navigation.children) {
       if (item.dataset.module === id) item.setAttribute("aria-current", "page");

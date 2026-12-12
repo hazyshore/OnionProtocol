@@ -434,8 +434,9 @@ func (a *App) CompletionCheckCloud(id string, ids []string, selected bool) (_ Co
 	var guids, shaders []completionCloudKey
 	shaderLabels := map[string]string{}
 	propertyLabels := map[completionCloudKey]string{}
+	inScope := completionScope(ids, selected)
 	for _, row := range report.Rows {
-		if !row.cloudCheckable() || !completionScoped(row.ID, ids, selected) {
+		if !row.cloudCheckable() || !inScope(row.ID) {
 			continue
 		}
 		key := row.cloudKey()
@@ -517,7 +518,7 @@ func (a *App) CompletionCheckCloud(id string, ids []string, selected bool) (_ Co
 	}
 	for i := range report.Rows {
 		row := &report.Rows[i]
-		if !row.cloudCheckable() || !completionScoped(row.ID, ids, selected) {
+		if !row.cloudCheckable() || !inScope(row.ID) {
 			continue
 		}
 		key := row.cloudKey()
@@ -847,9 +848,10 @@ func (a *App) CompletionDownloadSelection(id string, ids []string, selected bool
 	result := CompletionResult{Warnings: []string{}}
 	var jobs []completionDownloadJob
 	byKey := map[string]int{}
+	inScope := completionScope(ids, selected)
 	for i := range report.Rows {
 		row := &report.Rows[i]
-		if !row.cloudCheckable() || len(row.cloudCandidates) == 0 || !completionScoped(row.ID, ids, selected) {
+		if !row.cloudCheckable() || len(row.cloudCandidates) == 0 || !inScope(row.ID) {
 			continue
 		}
 		if ctx.Err() != nil {

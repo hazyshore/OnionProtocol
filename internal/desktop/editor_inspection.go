@@ -133,7 +133,8 @@ func (c *editorCard) editSummary() map[string]any {
 	}
 }
 
-type editorOverview struct {
+// EditorBlockOverview describes the block without including its payload.
+type EditorBlockOverview struct {
 	Name       string `json:"name"`
 	Version    string `json:"version"`
 	RawSize    int    `json:"raw_size"`
@@ -143,8 +144,8 @@ type editorOverview struct {
 	Changed    bool   `json:"changed"`
 }
 
-func (c *editorCard) blockOverview() []editorOverview {
-	out := make([]editorOverview, 0, len(c.blocks))
+func (c *editorCard) blockOverview() []EditorBlockOverview {
+	out := make([]EditorBlockOverview, 0, len(c.blocks))
 	for _, b := range c.blocks {
 		typ, count := "raw", 0
 		if data := b.data; data != nil {
@@ -168,7 +169,7 @@ func (c *editorCard) blockOverview() []editorOverview {
 				}
 			}
 		}
-		out = append(out, editorOverview{b.name, b.version, len(b.raw), typ, count, b.parseError, b.changed})
+		out = append(out, EditorBlockOverview{b.name, b.version, len(b.raw), typ, count, b.parseError, b.changed})
 	}
 	return out
 }

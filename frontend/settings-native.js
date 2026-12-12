@@ -13,6 +13,7 @@
     "settings-browser-cache":"resource_browser_cache_dir"
   };
   const workerFields = ["scan", "card", "scene"].map(group => [group, get(`settings-${group}-workers`)]);
+  const loadError = get("settings-load-error");
   let current;
   let settingsRead = 0;
   let writePending = Promise.resolve();
@@ -62,20 +63,20 @@
 
   function showPathSummary() {
     const summary = get("settings-path-summary");
-    if (!current?.pathExists) return;
-    const heading = (str, className) => {
+    const overview = get("settings-path-overview");
+    overview.hidden = !current?.pathExists;
+    if (overview.hidden) return;
+    const textLine = (text) => {
       const line = document.createElement("div");
-      if (className) line.className = className;
-      line.textContent = str;
+      line.textContent = text;
       return line;
     };
-    const lines = [];
     const empty = settingText("common.not_set", "未设置");
-    const lineFor = (key, label, item = false) => {
+    const pathLine = (key, label) => {
       const path = current.paths[key];
       const exists = current.pathExists[key];
       const status = path ? exists ? settingText("path.status.found", "已找到") : settingText("path.status.missing", "未找到") : empty;
-      const line = heading(`${item ? "- " : ""}${label}：${status} | `, item ? "settings-derived-path" : "");
+      const line = textLine(`${label}：${status}`);
       if (path) {
         const link = document.createElement("a");
         link.className = "settings-path-link";
@@ -85,32 +86,56 @@
           event.preventDefault();
           void save(summary, () => api.SettingsOpenPath(key));
         };
-        line.append(link);
-      } else line.append(empty);
-      lines.push(line);
-    };
-    for (const game of ["kk", "kks"]) {
-      lines.push(heading(`${game.toUpperCase()}：${current.gameStatus?.[game] || empty}`));
-      for (const [subdir, label] of [["mods","Mods"], ["bepinex","BepInEx"], ["female","女性角色卡"], ["male","男性角色卡"], ["coordinate","服装卡"], ["scene","场景卡"]]) {
-        lineFor(`${game}_${subdir}`, settingText(`settings.paths.${subdir}`, label), true);
+        line.append(" · ", link);
       }
+      return line;
+    };
+    const groups = [];
+    for (const game of ["kk", "kks"]) {
+      const group = document.createElement("div");
+      group.className = "settings-path-group";
+      const title = document.createElement("h3");
+      const name = game.toUpperCase();
+      const status = current.gameStatus?.[game] || empty;
+      title.textContent = status === name ? name : `${name} · ${status}`;
+      group.append(title);
+      for (const [subdir, label] of [["mods","Mods"], ["bepinex","BepInEx"], ["female","女性角色卡"], ["male","男性角色卡"], ["coordinate","服装卡"], ["scene","场景卡"]]) {
+        group.append(pathLine(`${game}_${subdir}`, settingText(`settings.paths.${subdir}`, label)));
+      }
+      groups.push(group);
     }
+    const shared = document.createElement("div");
+    shared.className = "settings-path-shared";
     for (const [key, label] of [["mod_repository","外部 Mod 仓库"], ["mod_repository_2","外部 Mod 仓库 2"],
       ["zipmod_index_dir","Mod 索引目录"], ["resource_browser_cache_dir","资源浏览器缓存目录"]]) {
       if (key === "resource_browser_cache_dir" && !current.paths[key]) {
-        lines.push(heading(settingText("settings.paths.cache_default", "资源浏览器缓存目录：默认 | 所选文件夹下 .onion_resource_cache")));
+        shared.append(textLine(settingText("settings.paths.cache_default", "资源浏览器缓存目录：默认 | 所选文件夹下 .onion_resource_cache")));
       } else {
         const id = Object.keys(paths).find(field => paths[field] === key);
-        lineFor(key, get(id)?.labels[0]?.textContent || label);
+        shared.append(pathLine(key, get(id)?.labels[0]?.textContent || label));
       }
     }
     const [scan, regular, scene] = current.workers;
-    lines.push(heading(settingText("settings.paths.scan_line", "资源浏览器扫描线程数：{count} | 下次扫描生效", {count:scan})));
-    lines.push(heading(settingText("settings.paths.regular_workers", "普通卡检查并发数：{count} | 本机系统上限 {limit}", {count:regular, limit:current.workerLimits[1]})));
-    lines.push(heading(settingText("settings.paths.scene_workers", "场景卡进程上限：{count} | 本机系统上限 {limit}", {count:scene, limit:current.workerLimits[2]})));
-    lineFor("koi_scene_extract_dir", settingText("settings.paths.scene_extract_dir", "场景角色输出目录"));
-    summary.replaceChildren(...lines);
-    summary.hidden = false;
+    shared.append(
+      textLine(settingText("settings.paths.scan_line", "资源浏览器扫描线程数：{count} | 下次扫描生效", {count:scan})),
+      textLine(settingText("settings.paths.regular_workers", "普通卡检查并发数：{count} | 本机系统上限 {limit}", {count:regular, limit:current.workerLimits[1]})),
+      textLine(settingText("settings.paths.scene_workers", "场景卡进程上限：{count} | 本机系统上限 {limit}", {count:scene, limit:current.workerLimits[2]})),
+      pathLine("koi_scene_extract_dir", settingText("settings.paths.scene_extract_dir", "场景角色输出目录"))
+    );
+    summary.replaceChildren(...groups, shared);
+  }
+
+  function showGameStatus() {
+    for (const game of ["kk", "kks"]) {
+      const mark = get(`settings-${game}-status`);
+      const status = current.gameStatus?.[game];
+      const configured = Boolean(current.paths[game + "_root"]);
+      const valid = status === game.toUpperCase();
+      mark.dataset.state = valid ? "ready" : configured ? "warning" : "empty";
+      mark.textContent = valid ? settingText("settings.status.ready", "目录正常")
+        : configured ? status || settingText("path.status.missing", "未找到")
+        : settingText("common.not_set", "未设置");
+    }
   }
 
   async function readSettings() {
@@ -121,6 +146,7 @@
       const snapshot = await api.SettingsRead();
       if (id !== settingsRead || page.hidden) return;
       current = snapshot;
+      loadError.hidden = true;
       for (const [field, key] of Object.entries(paths)) {
         const input = get(field);
         if (input !== document.activeElement) input.value = snapshot.paths[key] || "";
@@ -136,10 +162,17 @@
         if (caption) caption.textContent = settingText(`settings.workers.${keys[i]}`, fallback[i], {limit:snapshot.workerLimits[i]}) + " ";
       }
       language.value = snapshot.language;
+      showGameStatus();
       showToolDetails();
       showPathSummary();
     } catch (error) {
-      if (id === settingsRead) feedback(language, errorMessage(error));
+      if (id === settingsRead && !page.hidden) {
+        loadError.hidden = false;
+        loadError.textContent = `${settingText("settings.status.read_failed", "无法读取设置")} · ${errorMessage(error)}`;
+        if (!current) {
+          for (const game of ["kk", "kks"]) get(`settings-${game}-status`).textContent = settingText("settings.paths.not_loaded", "路径设置未加载");
+        }
+      }
     }
   }
 

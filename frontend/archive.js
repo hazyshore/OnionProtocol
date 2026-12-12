@@ -10,6 +10,9 @@
   const queues = new Map();
   const images = new Map();
   const imageControls = new Map();
+  const tabs = [...page.querySelectorAll("[data-archive-tab]")];
+  let selectedMode = "unpack";
+  let archiveSettings;
   let preferencesLoaded = false;
   let loadingPreferences = false;
   let saveTimer;
@@ -21,7 +24,47 @@
   const passwordActions = ["password-cancel-task", "password-skip", "password-submit"].map(field);
 
   function status(mode, message) {
-    field(mode + "-status").textContent = (mode === "pack" ? "伪装进度" : "解包进度") + "：" + message;
+    const node = field(mode + "-status");
+    const text = window.onionModuleText?.(message) || message;
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function selectMode(mode) {
+    if (working || selectedMode === mode) return;
+    selectedMode = mode;
+    selectTab(tabs, tabs.find(tab => tab.dataset.archiveTab === mode));
+    page.scrollTop = 0;
+    page.dispatchEvent(new Event("archive:mode"));
+  }
+
+  function selectTab(group, active) {
+    for (const tab of group) {
+      const selected = tab === active;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      get(tab.getAttribute("aria-controls")).hidden = !selected;
+    }
+  }
+
+  function bindTabs(group, activate) {
+    for (const [index, tab] of group.entries()) {
+      tab.onclick = () => activate(tab);
+      tab.onkeydown = event => {
+        const {key} = event;
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) return;
+        event.preventDefault();
+        const step = key === "ArrowLeft" ? -1 : 1;
+        const next = key === "Home" ? 0 : key === "End" ? group.length - 1 : (index + step + group.length) % group.length;
+        activate(group[next]);
+        group[next].focus();
+      };
+    }
+  }
+
+  bindTabs(tabs, tab => selectMode(tab.dataset.archiveTab));
+  for (const group of page.querySelectorAll(".archive-setting-tabs")) {
+    const options = [...group.querySelectorAll("button")];
+    bindTabs(options, selected => selectTab(options, selected));
   }
 
   function notice(title, message) {
@@ -251,58 +294,204 @@
     };
   }
 
+  const entryKey = path => path.replaceAll("/", "\\").toLowerCase();
+  const entryStates = {idle:"待处理", working:"处理中", processed:"已处理", done:"已完成", partial:"部分完成", failed:"失败", skipped:"未处理"};
+
+  function formatSize(bytes) {
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    const unit = bytes > 0 ? Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1) : 0;
+    return (bytes / 1024 ** unit).toLocaleString(document.documentElement.lang, {maximumFractionDigits:unit ? 1 : 0}) + " " + units[unit];
+  }
+
+  function queueIcon(name) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "archive-icon");
+    svg.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS(ns, "use");
+    use.setAttribute("href", "#archive-icon-" + name);
+    svg.append(use);
+    return svg;
+  }
+
+  function setEntryState(row, state) {
+    if (!row || row.dataset.state === state) return;
+    row.dataset.state = state;
+    const icon = {
+      idle:"clock", working:"clock", processed:"check", done:"check",
+      partial:"warning", failed:"warning", skipped:"clock"
+    };
+    row.querySelector(".archive-entry-state").replaceChildren(queueIcon(icon[state]), entryStates[state]);
+  }
+
+  function entryType(item) {
+    if (item.directory) return "文件夹";
+    if (/\.(?:\d{3,}|[rz]\d{2,3}|part\d+\.rar)$/i.test(item.name)) return "分卷";
+    const suffix = item.name.match(/\.([a-z0-9]{1,8})$/i)?.[1].toLowerCase();
+    if (suffix === "onion") return "洋葱包";
+    return suffix === "7z" ? suffix : suffix?.toUpperCase() || "文件";
+  }
+
+  function selectQueueEntry(queue, key) {
+    const previous = queue.rows.get(queue.selected);
+    if (previous) {
+      previous.removeAttribute("data-selected");
+      previous.querySelector(".archive-entry").setAttribute("aria-pressed", "false");
+    }
+    queue.selected = key;
+    const item = queue.entries.get(key);
+    queue.selection.hidden = !item;
+    if (!item) return;
+    const row = queue.rows.get(key);
+    row.dataset.selected = "true";
+    row.querySelector(".archive-entry").setAttribute("aria-pressed", "true");
+    const fields = queue.selectionFields;
+    fields.name.textContent = item.name;
+    fields.name.title = item.name;
+    fields.size.textContent = Number.isFinite(item.size) ? formatSize(item.size) : "—";
+    fields.type.textContent = entryType(item);
+    fields.path.textContent = item.path;
+    fields.state.textContent = entryStates[row.dataset.state];
+    queue.selection.querySelector(".archive-entry-icon").replaceChildren(queueIcon(item.directory ? "folder" : "file"));
+  }
+
+  function filterQueue(queue) {
+    const term = queue.search.value.trim().toLowerCase();
+    let firstMatch;
+    for (const [key, row] of queue.rows) {
+      row.hidden = !queue.entries.get(key).name.toLowerCase().includes(term);
+      if (!row.hidden) firstMatch ??= key;
+    }
+    queue.searchEmpty.hidden = Boolean(firstMatch);
+    const selected = queue.rows.get(queue.selected);
+    selectQueueEntry(queue, selected && !selected.hidden ? queue.selected : firstMatch);
+  }
+
+  function resetQueueResult(queue) {
+    for (const item of queue.entries.values()) delete item.result;
+    percentage(queue.mode, 0);
+    status(queue.mode, "等待任务");
+    field(queue.mode + "-status").removeAttribute("title");
+  }
+
   function addEntries(queue, rows) {
+    let added = false;
     for (const item of rows || []) {
       if (!item.path || (queue.mode === "pack" && !item.directory)) continue;
-      const id = item.path.replaceAll("/", "\\").toLowerCase();
-      if (!queue.entries.has(id)) queue.entries.set(id, item);
+      const id = entryKey(item.path);
+      if (queue.entries.has(id)) continue;
+      queue.entries.set(id, item);
+      added = true;
     }
-    renderQueue(queue);
+    if (added) {
+      queue.search.value = "";
+      resetQueueResult(queue);
+      renderQueue(queue);
+    }
+    return added;
   }
 
   function renderQueue(queue) {
     const fragment = document.createDocumentFragment();
+    queue.rows.clear();
+    const scrollTop = queue.list.scrollTop;
+    let bytes = 0;
+    let knownSizes = 0;
     for (const [key, item] of queue.entries) {
       const row = document.createElement("li");
       row.title = item.path;
-      const name = document.createElement("span");
-      name.textContent = item.path;
+      const entry = document.createElement("button");
+      entry.type = "button";
+      entry.className = "archive-entry";
+      entry.setAttribute("aria-pressed", "false");
+      entry.onclick = () => selectQueueEntry(queue, key);
+      const icon = document.createElement("span");
+      icon.className = "archive-entry-icon";
+      icon.append(queueIcon(item.directory ? "folder" : "file"));
+      const copy = document.createElement("span");
+      copy.className = "archive-entry-copy";
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      name.dataset.onionLiteral = "";
+      const type = document.createElement("small");
+      type.textContent = entryType(item);
+      copy.append(name, type);
+      entry.append(icon, copy);
+      const size = document.createElement("span");
+      size.className = "archive-entry-size";
+      size.textContent = "—";
+      if (Number.isFinite(item.size)) {
+        knownSizes++;
+        bytes += item.size;
+        size.textContent = formatSize(item.size);
+      }
+      const state = document.createElement("span");
+      state.className = "archive-entry-state";
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "archive-remove";
       remove.textContent = "×";
       remove.setAttribute("aria-label", "移除 " + item.name);
+      remove.disabled = Boolean(working);
       remove.onclick = () => {
         queue.entries.delete(key);
+        resetQueueResult(queue);
         renderQueue(queue);
         queue.element.querySelector("[data-pick-archive]").focus();
       };
-      row.append(remove, name);
+      row.append(entry, size, state, remove);
+      setEntryState(row, item.result || "idle");
+      queue.rows.set(key, row);
       fragment.append(row);
     }
     queue.list.replaceChildren(fragment);
+    queue.list.scrollTop = scrollTop;
+    const count = queue.entries.size;
+    queue.count.textContent = `${count} 项`;
+    if (count && knownSizes === count) queue.count.append(" · " + formatSize(bytes));
+    queue.tab.querySelector(".archive-tab-count").textContent = count;
+    queue.table.hidden = !count;
+    if (!count) queue.search.value = "";
+    queue.search.disabled = !count || Boolean(working);
+    queue.element.classList.toggle("has-items", Boolean(count));
+    filterQueue(queue);
+    syncQueueControls(queue);
+  }
+
+  function syncQueueControls(queue) {
+    queue.clear.disabled = Boolean(working) || !queue.entries.size;
+    queue.start.disabled = queue.clear.disabled;
+    for (const row of queue.rows.values()) row.querySelector(".archive-remove").disabled = Boolean(working);
   }
 
   async function loadQueue(queue, load, reportEmpty = false) {
     const revision = queue.revision;
     try {
       const rows = await load();
-      if (revision !== queue.revision) return;
-      if (rows?.length) {
-        addEntries(queue, rows);
-        status(queue.mode, "等待任务");
-      } else if (reportEmpty) {
+      if (working || revision !== queue.revision) return;
+      if (rows?.length) addEntries(queue, rows);
+      else if (reportEmpty) {
         status(queue.mode, queue.mode === "pack" ? "请拖入待打包的文件夹。" : "没有可加入解包队列的文件或文件夹。");
       }
     } catch (error) {
-      if (revision === queue.revision) status(queue.mode, error?.message || String(error));
+      if (!working && revision === queue.revision) status(queue.mode, error?.message || String(error));
     }
   }
 
   for (const element of page.querySelectorAll("[data-archive-queue]")) {
     const mode = element.dataset.archiveQueue;
-    const queue = {mode, element, list:element.querySelector(".archive-list"), entries:new Map(), revision:0};
+    const selection = field("panel-" + mode).querySelector(".archive-selection");
+    const queue = {
+      mode, element, list:element.querySelector(".archive-list"), table:element.querySelector(".archive-queue-table"),
+      search:element.querySelector('input[type="search"]'), searchEmpty:element.querySelector(".archive-search-empty"),
+      selection, selectionFields:Object.fromEntries([...selection.querySelectorAll("[data-selection]")].map(node => [node.dataset.selection, node])),
+      count:page.querySelector('[data-archive-count="' + mode + '"]'), tab:field("tab-" + mode),
+      start:page.querySelector('[data-archive-start="' + mode + '"]'), clear:page.querySelector('[data-clear-archive="' + mode + '"]'),
+      entries:new Map(), rows:new Map(), revision:0
+    };
     queues.set(mode, queue);
+    renderQueue(queue);
+    queue.search.oninput = () => filterQueue(queue);
     for (const button of element.querySelectorAll("[data-pick-archive]")) {
       const picker = element.querySelector('[data-archive-picker="' + button.dataset.pickArchive + '"]');
       const folder = button.dataset.pickArchive === "folder";
@@ -313,7 +502,7 @@
       picker.onchange = () => {
         const rows = Array.from(picker.files, file => {
           const name = folder ? file.webkitRelativePath.split("/")[0] : file.name;
-          return {path:name, name, directory:folder};
+          return {path:name, name, directory:folder, size:folder ? undefined : file.size};
         });
         addEntries(queue, rows);
         picker.value = "";
@@ -322,7 +511,7 @@
     element.addEventListener("dragover", event => {
       if (!event.dataTransfer.types.includes("Files")) return;
       event.preventDefault();
-      element.classList.add("is-dragging");
+      if (!working) element.classList.add("is-dragging");
     });
     element.addEventListener("dragleave", event => {
       if (!element.contains(event.relatedTarget)) element.classList.remove("is-dragging");
@@ -330,12 +519,12 @@
     element.addEventListener("drop", event => {
       event.preventDefault();
       element.classList.remove("is-dragging");
-      if (nativeDrop) return;
+      if (nativeDrop || working) return;
       const rows = Array.from(event.dataTransfer.items).map(item => {
         const entry = item.webkitGetAsEntry?.();
-        if (entry) return {path:entry.fullPath, name:entry.name, directory:entry.isDirectory};
         const file = item.getAsFile();
-        return file ? {path:file.name, name:file.name, directory:false} : null;
+        if (entry) return {path:entry.fullPath, name:entry.name, directory:entry.isDirectory, size: entry.isFile ? file?.size : undefined};
+        return file ? {path:file.name, name:file.name, directory:false, size:file.size} : null;
       }).filter(Boolean);
       addEntries(queue, rows);
     });
@@ -351,8 +540,9 @@
       const queue = queues.get(button.dataset.clearArchive);
       queue.revision++;
       queue.entries.clear();
+      resetQueueResult(queue);
       renderQueue(queue);
-      status(queue.mode, "等待任务");
+      queue.element.querySelector("[data-pick-archive]").focus();
     };
   }
 
@@ -362,13 +552,24 @@
         notice("打开输出目录", "输出目录将在接入后端后由设置提供。");
         return;
       }
-      try { await api.ArchiveOpenOutput(button.dataset.archiveOutput); }
-      catch (error) { notice("打开输出目录失败", error?.message || String(error)); }
+      try {
+        const mode = button.dataset.archiveOutput;
+        if (mode === "unpack" && archiveSettings?.unpack_output_to_source) {
+          const parents = [...queues.get(mode).entries.values()].map(item => item.path.replace(/[^/\\]+$/, ""));
+          if (parents[0] && parents.every(path => entryKey(path) === entryKey(parents[0]))) {
+            await api.ShareOpenFolder(parents[0]);
+          } else {
+            notice("输出位置", "解包结果将写入各源文件所在的文件夹。");
+          }
+          return;
+        }
+        await api.ArchiveOpenOutput(mode);
+      } catch (error) { notice("打开输出目录失败", error?.message || String(error)); }
     };
   }
   for (const button of page.querySelectorAll("[data-archive-help]")) {
     button.onclick = () => {
-      const pack = button.dataset.archiveHelp === "pack";
+      const pack = selectedMode === "pack";
       const steps = pack
         ? "1. 选择或拖入要打包的文件夹。\n2. 按需选择密钥方式、分卷和压缩等级。\n3. 长按「开始伪装」确认。"
         : "1. 选择或拖入待解包的文件或文件夹。\n2. 按需填写密码或选择原始图片密钥。\n3. 长按「开始解包」确认。";
@@ -457,6 +658,7 @@
       if (event.key === "Enter" || event.key === " ") {event.preventDefault();stop();}
     });
     window.addEventListener("blur", () => stop());
+    page.addEventListener("archive:mode", () => stop(true));
     window.addEventListener("onion:page", ({detail}) => {if (detail !== "unpack") stop(true);});
   }
 
@@ -465,13 +667,34 @@
   const settingsError = field("settings-error");
   const location = kind => field("dir-" + kind);
   settingsButton.hidden = !nativeJobs;
+  let settingsRevision = 0;
+
+  function showOutputLocations(current) {
+    archiveSettings = current;
+    for (const mode of queues.keys()) {
+      const source = mode === "unpack" && current.unpack_output_to_source;
+      const path = !source && current["out_" + mode];
+      const label = field(mode + "-output");
+      label.toggleAttribute("data-onion-literal", Boolean(path));
+      label.textContent = source ? "源文件所在位置" : (path || "未设置");
+      label.title = path || "";
+    }
+  }
+
+  async function readArchiveSettings() {
+    const revision = ++settingsRevision;
+    const current = await api.ArchiveGetSettings();
+    if (revision === settingsRevision) showOutputLocations(current);
+    return current;
+  }
+
   function settingsMessage(message = "") {
     settingsError.hidden = !message;
     settingsError.textContent = message;
   }
   settingsButton.onclick = async () => {
     try {
-      const current = await api.ArchiveGetSettings();
+      const current = await readArchiveSettings();
       location("unpack").value = current.out_unpack;
       location("pack").value = current.out_pack;
       location("media").value = current.media_pool;
@@ -498,10 +721,12 @@
     if (save.disabled) return;
     save.disabled = true;
     try {
-      await api.ArchiveSaveSettings({
+      const saved = await api.ArchiveSaveSettings({
         out_unpack:location("unpack").value, out_pack:location("pack").value,
         media_pool:location("media").value, unpack_output_to_source:location("source").checked
       });
+      settingsRevision++;
+      showOutputLocations(saved);
       settingsDialog.close();
     } catch (error) {
       settingsMessage(error?.message || String(error));
@@ -593,8 +818,12 @@
   }
 
   if (nativeJobs) {
-    window.addEventListener("onion:page", ({detail}) => {if (detail === "unpack") void restorePreferences();});
-    for (const form of page.querySelectorAll(".archive-keys, .archive-options, .archive-rules")) {
+    window.addEventListener("onion:page", ({detail}) => {
+      if (detail !== "unpack") return;
+      void restorePreferences();
+      void readArchiveSettings().catch(() => {});
+    });
+    for (const form of page.querySelectorAll(".archive-inspector")) {
       form.addEventListener("change", event => {if (event.target.type !== "file") scheduleRemember();});
     }
   }
@@ -602,38 +831,44 @@
   function percentage(mode, value) {
     const task = field(mode+"-status").parentElement;
     task.querySelector("progress").value = value;
-    task.querySelector(".archive-progress span").textContent = value + "%";
+    task.querySelector("span").textContent = value + "%";
   }
 
   function showResult(mode, state, summary) {
     const button = page.querySelector('[data-archive-start="' + mode + '"]');
-    const title = button.querySelector(".archive-start-title span");
+    const title = button.querySelector(".archive-start-title");
     const initial = mode === "pack" ? "开始伪装" : "开始解包";
     clearTimeout(resultTimers.get(mode));
+    button.title = summary;
     button.dataset.result = state;
-    title.textContent = summary;
+    const labels = {success:"已完成", partial:"部分完成", failed:"任务失败", cancelled:"任务已取消"};
+    title.textContent = labels[state];
     resultTimers.set(mode, setTimeout(() => {
       if (button.dataset.result === state) {
         title.textContent = initial;
         delete button.dataset.result;
+        button.removeAttribute("title");
       }
     }, state === "success" ? 3000 : 4200));
   }
 
   async function execute(mode) {
     if (working) return;
+    const queue = queues.get(mode);
+    resetQueueResult(queue);
+    renderQueue(queue);
     const parameters = request(mode);
     const pendingSave = remember();
     working = mode;
     const cancel = page.querySelector('[data-archive-cancel="' + mode + '"]');
+    const returnFocus = page.contains(document.activeElement);
     const controls = Array.from(page.querySelectorAll("button,input,textarea,select"), node => [node,node.disabled]);
     for (const [node] of controls) node.disabled = true;
-    cancel.disabled = false;
-    cancel.hidden = false;
-    percentage(mode, 0);
+    for (const item of queues.values()) item.revision++;
     status(mode, "正在准备任务");
     let polling = false;
     let active = true;
+    let activeKeys = new Set();
     const timer = setInterval(async () => {
       if (polling) return;
       polling = true;
@@ -643,21 +878,53 @@
           const progress = current.total ? Math.floor(current.current * 100 / current.total) : 0;
           percentage(mode, progress);
           status(mode, current.password ? "等待输入解包密码" : current.phase);
+          const nextKeys = new Set((current.paths || []).map(entryKey));
+          for (const key of activeKeys) {
+            if (!nextKeys.has(key)) setEntryState(queue.rows.get(key), "processed");
+          }
+          for (const key of nextKeys) {
+            const row = queue.rows.get(key);
+            setEntryState(row, "working");
+            if (row && !row.hidden && !page.hidden && !activeKeys.has(key)) {
+              const bounds = queue.list.getBoundingClientRect();
+              const item = row.getBoundingClientRect();
+              if (item.bottom > bounds.bottom) queue.list.scrollTop += item.bottom - bounds.bottom;
+            }
+          }
+          activeKeys = nextKeys;
+          const selected = queue.rows.get(queue.selected);
+          if (selected) {
+            const state = entryStates[selected.dataset.state];
+            const label = window.onionModuleText?.(state) || state;
+            if (queue.selectionFields.state.textContent !== label) queue.selectionFields.state.textContent = label;
+          }
           if (mode === "unpack" && api.ArchiveAnswerPassword) showPasswordRequest(current.password);
         }
       } catch {} finally {polling = false;}
     }, 300);
     try {
       await pendingSave;
-      const result = await api.ArchiveExecute(parameters);
+      const processing = api.ArchiveExecute(parameters);
+      cancel.disabled = false;
+      cancel.hidden = false;
+      if (returnFocus && !page.hidden) cancel.focus();
+      const result = await processing;
+      active = false;
       const rows = result.items || [];
       const state = result.status || (result.cancelled ? "cancelled" : !result.completed ? "failed" : result.completed < rows.length ? "partial" : "success");
       if (!result.cancelled) percentage(mode, 100);
       const summary = "完成 " + result.completed + " / " + rows.length + " 项";
       status(mode, result.cancelled ? "已取消，" + summary : summary);
+      for (const item of queue.entries.values()) item.result = "skipped";
+      for (const row of rows) {
+        const outcome = row.error ? "failed" : row.partial ? "partial" : "done";
+        for (const path of row.paths || []) {
+          const item = queue.entries.get(entryKey(path));
+          if (item) item.result = outcome;
+        }
+      }
       if (mode === "unpack" && field("clear-when-done").checked && ["success","partial"].includes(state)) {
-        queues.get(mode).entries.clear();
-        renderQueue(queues.get(mode));
+        queue.entries.clear();
       }
       const detail = rows.map(item => [item.input, item.output, item.warning, item.error].filter(Boolean).join(" · ")).join("\n");
       const titles = mode === "unpack"
@@ -679,8 +946,11 @@
       working = "";
       showPasswordRequest(null);
       answeredPassword = "";
+      const restoreFocus = document.activeElement === cancel;
       for (const [node, old] of controls) node.disabled = old;
+      renderQueue(queue);
       cancel.hidden = true;
+      if (restoreFocus && !page.hidden) (queue.start.disabled ? queue.element.querySelector("[data-pick-archive]") : queue.start).focus();
     }
   }
 

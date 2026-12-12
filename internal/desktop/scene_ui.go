@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,14 +21,16 @@ type sceneState struct {
 	result     *sceneAnalysis
 	progress   ModProgress
 	lastFolder string
+	source     *sceneSource
 }
 
 type SceneView struct {
-	ID             string `json:"id"`
-	Path           string `json:"path"`
-	Report         string `json:"report"`
-	Timeline       string `json:"timeline"`
-	CharacterCount int    `json:"characterCount"`
+	ID             string       `json:"id"`
+	Path           string       `json:"path"`
+	Report         string       `json:"report"`
+	Timeline       string       `json:"timeline"`
+	CharacterCount int          `json:"characterCount"`
+	Details        sceneDetails `json:"details"`
 }
 
 type SceneExtraction struct {
@@ -94,7 +97,10 @@ func (a *App) SceneAnalyze(path string) (_ SceneView, logErr error) {
 	} else if len(info.Warnings) > 0 {
 		a.logs.add("场景卡工具", "未识别为场景卡：%s", info.Warnings[0])
 	}
-	return SceneView{info.id, info.Path, info.report(), info.Timeline.summary(), info.EmbeddedCharacterCount}, nil
+	return SceneView{
+		ID: info.id, Path: info.Path, Report: info.report(), Timeline: info.Timeline.summary(),
+		CharacterCount: info.EmbeddedCharacterCount, Details: info.details(),
+	}, nil
 }
 
 func (a *App) SceneProgress() ModProgress {
@@ -220,12 +226,16 @@ func (a *App) SceneExtractSelected(source string) (_ SceneExtraction, logErr err
 	}
 	task := a.logs.start("场景卡工具", "提取内嵌角色")
 	defer task.finish(a.sceneContext(), &logErr)
-	rememberErr := a.rememberSceneExtractDirectory(folder)
 	info, err := sceneInputCharacters(a.sceneContext(), input)
 	if err != nil {
 		return SceneExtraction{}, err
 	}
-	out, err := extractSceneCharacters(a.sceneContext(), info, folder)
+	return a.writeSelectedSceneCharacters(info, info.EmbeddedCharacters, folder)
+}
+
+func (a *App) writeSelectedSceneCharacters(info *sceneAnalysis, cards []sceneEmbeddedCharacter, folder string) (SceneExtraction, error) {
+	rememberErr := a.rememberSceneExtractDirectory(folder)
+	out, err := extractSceneCharacterCards(a.sceneContext(), info, cards, folder)
 	if rememberErr != nil {
 		out.Warning = strings.TrimSpace(out.Warning + " 输出目录未能保存：" + rememberErr.Error())
 	}
@@ -236,6 +246,44 @@ func (a *App) SceneExtractSelected(source string) (_ SceneExtraction, logErr err
 		}
 	}
 	return out, err
+}
+
+// SceneExtractCharacters writes the selected cards from the current analysis.
+// A nil or empty selection requests all the embedded cards.
+func (a *App) SceneExtractCharacters(id string, indices []int) (_ SceneExtraction, logErr error) {
+	if !a.scene.work.TryLock() {
+		return SceneExtraction{}, errors.New("请等待当前场景卡操作结束")
+	}
+	defer a.scene.work.Unlock()
+	info, err := a.sceneResult(id)
+	if err != nil {
+		return SceneExtraction{}, err
+	}
+	cards := info.EmbeddedCharacters
+	if len(indices) > 0 {
+		selected := make([]bool, len(cards))
+		for _, index := range indices {
+			if index < 0 || index >= len(cards) {
+				return SceneExtraction{}, errors.New("内嵌角色已变化，请重新分析场景卡")
+			}
+			selected[index] = true
+		}
+		cards = slices.DeleteFunc(slices.Clone(cards), func(card sceneEmbeddedCharacter) bool { return !selected[card.Index] })
+	}
+	if len(cards) == 0 {
+		return SceneExtraction{Files: []string{}}, nil
+	}
+	<-a.ready
+	folder, err := a.chooseSceneExtractDirectory(info.Path)
+	if err != nil {
+		return SceneExtraction{}, err
+	}
+	if folder == "" {
+		return SceneExtraction{Cancelled: true}, nil
+	}
+	task := a.logs.start("场景卡工具", "提取内嵌角色")
+	defer task.finish(a.sceneContext(), &logErr)
+	return a.writeSelectedSceneCharacters(info, cards, folder)
 }
 
 func sceneInputCharacters(ctx context.Context, input shareInputFile) (*sceneAnalysis, error) {
@@ -325,8 +373,12 @@ func checkSceneInput(input shareInputFile, file *os.File) error {
 }
 
 func extractSceneCharacters(ctx context.Context, info *sceneAnalysis, folder string) (SceneExtraction, error) {
+	return extractSceneCharacterCards(ctx, info, info.EmbeddedCharacters, folder)
+}
+
+func extractSceneCharacterCards(ctx context.Context, info *sceneAnalysis, cards []sceneEmbeddedCharacter, folder string) (SceneExtraction, error) {
 	out := SceneExtraction{Files: []string{}, Folder: folder}
-	if len(info.EmbeddedCharacters) == 0 {
+	if len(cards) == 0 {
 		return out, nil
 	}
 	file, err := info.input.open()
@@ -339,7 +391,7 @@ func extractSceneCharacters(ctx context.Context, info *sceneAnalysis, folder str
 	}
 	payload := io.NewSectionReader(file, info.PNGSize, info.ExtraSize)
 	stem := strings.TrimSuffix(info.FileName, filepath.Ext(info.FileName))
-	for _, item := range info.EmbeddedCharacters {
+	for _, item := range cards {
 		target, err := writeSceneCharacter(ctx, info.input, file, payload, item, folder, stem)
 		if err != nil {
 			if len(out.Files) == 0 {

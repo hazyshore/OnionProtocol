@@ -16,26 +16,27 @@ import (
 )
 
 type EditorView struct {
-	Path          string          `json:"path"`
-	Token         string          `json:"token"`
-	Title         string          `json:"title"`
-	Fullname      string          `json:"fullname"`
-	Game          string          `json:"game"`
-	Header        string          `json:"header"`
-	Version       string          `json:"version"`
-	Width         int             `json:"width"`
-	Height        int             `json:"height"`
-	Preview       []byte          `json:"preview"`
-	Fields        EditorFields    `json:"fields"`
-	Personalities []EditorChoice  `json:"personalities"`
-	Plugins       []EditorPlugin  `json:"plugins"`
-	Textures      []EditorTexture `json:"textures"`
-	Report        string          `json:"report"`
-	Details       string          `json:"details"`
-	Face          string          `json:"face"`
-	HasKKEx       bool            `json:"hasKKEx"`
-	ReadableKKEx  bool            `json:"readableKKEx"`
-	KKExSummary   string          `json:"kkexSummary"`
+	Path          string                `json:"path"`
+	Token         string                `json:"token"`
+	Title         string                `json:"title"`
+	Fullname      string                `json:"fullname"`
+	Game          string                `json:"game"`
+	Header        string                `json:"header"`
+	Version       string                `json:"version"`
+	Width         int                   `json:"width"`
+	Height        int                   `json:"height"`
+	Preview       []byte                `json:"preview"`
+	Fields        EditorFields          `json:"fields"`
+	Personalities []EditorChoice        `json:"personalities"`
+	Blocks        []EditorBlockOverview `json:"blocks"`
+	Plugins       []EditorPlugin        `json:"plugins"`
+	Textures      []EditorTexture       `json:"textures"`
+	Report        string                `json:"report"`
+	Details       string                `json:"details"`
+	Face          string                `json:"face"`
+	HasKKEx       bool                  `json:"hasKKEx"`
+	ReadableKKEx  bool                  `json:"readableKKEx"`
+	KKExSummary   string                `json:"kkexSummary"`
 }
 
 type EditorQueueItem struct {
@@ -141,7 +142,7 @@ func (a *App) EditorRead(path string) (EditorView, error) {
 	a.editorMediaMu.Unlock()
 	kkex := card.block("KKEx")
 	return EditorView{Path: card.path, Token: card.token, Title: title, Fullname: fullname, Game: card.game, Header: card.header, Version: card.version,
-		Width: card.width, Height: card.height, Preview: preview, Fields: fields, Personalities: choices,
+		Width: card.width, Height: card.height, Preview: preview, Fields: fields, Personalities: choices, Blocks: card.blockOverview(),
 		Plugins: card.plugins(), Textures: textures, Report: report, Details: detail, Face: face, HasKKEx: kkex != nil, ReadableKKEx: kkex != nil && kkex.data != nil,
 		KKExSummary: card.kkexReport(textures).summary()}, nil
 }

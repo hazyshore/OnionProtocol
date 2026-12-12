@@ -26,12 +26,17 @@
     messages = await window.onionSettingsMessages(locale);
     document.documentElement.lang = locale;
     if (locale === "zh-CN") return;
+    for (const element of page.querySelectorAll("[data-settings-text]")) {
+      text(element, element.dataset.settingsText);
+    }
+    for (const game of ["kk", "kks"]) text(get(`settings-${game}-status`), "status.checking");
     const sections = {paths:"paths", tools:"tools", output:"output", index:"index", cloud:"cloud", performance:"performance", language:"language"};
     for (const [id, key] of Object.entries(sections)) {
       const heading = get(`settings-${id}-title`);
       text(heading, `${key}.${id === "language" ? "card_title" : "title"}`);
       text(heading.nextElementSibling, `${key}.hint`);
     }
+    text(get("settings-paths-title"), "section.roots_title");
 
     const fields = {
       "upgrade-kk-root":"paths.kk_root", "upgrade-kks-root":"paths.kks_root", "settings-source-mod_repository":"paths.mod_repository",
@@ -53,6 +58,7 @@
       if (!row.dataset.placeholder) input.placeholder = messages["settings.path.not_set"] || input.placeholder;
       if (row.dataset.placeholder === "自动检测") input.placeholder = messages["settings.path.auto_detect"] || input.placeholder;
     }
+    text(get("settings-path-overview-label"), "paths.overview");
     const buttons = {"settings-cloud-paste":"cloud.paste", "settings-cloud-clear":"cloud.clear", "settings-cloud-member":"cloud.check",
       "settings-member-status":"cloud.unchecked", "settings-unpack-source-hint":"output.source_tooltip"};
     for (const [id, key] of Object.entries(buttons)) text(get(id), key);

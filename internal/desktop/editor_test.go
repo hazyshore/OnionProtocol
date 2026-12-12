@@ -95,6 +95,11 @@ func TestEditorReadWriteAndBackup(t *testing.T) {
 	if err != nil || view.Title != "林 初" || view.Fields.Answers["animal"] || len(view.Plugins) != 3 || !strings.Contains(view.Face, "shapeValueFace 数量：2") {
 		t.Fatalf("view=%+v, err=%v", view, err)
 	}
+	if len(view.Blocks) != 3 || !slices.ContainsFunc(view.Blocks, func(block EditorBlockOverview) bool {
+		return block.Name == "KKEx" && block.Version == "3" && block.RawSize > 0 && block.ItemCount == len(view.Plugins)
+	}) {
+		t.Fatalf("block overview = %+v", view.Blocks)
+	}
 	name := "悠"
 	request := EditorWriteRequest{Path: file, Token: view.Token, Fields: EditorFields{Firstname: &name, Answers: map[string]bool{"animal": true, "unknown": true}}}
 	diff, err := app.EditorPreviewDiff(request)

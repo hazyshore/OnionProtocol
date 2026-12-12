@@ -4,9 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -212,34 +212,50 @@ func compatibilityForScan(scan modScanSource) ModCompatibility {
 	return report
 }
 
+func readModCompatibilityReports(ctx context.Context, db *sql.DB) ([]ModCompatibility, error) {
+	reports := []ModCompatibility{}
+	rows, err := db.QueryContext(ctx, `SELECT payload FROM zipmod_global_compatibility ORDER BY source_key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var payload string
+		var rep ModCompatibility
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		if json.Unmarshal([]byte(payload), &rep) == nil {
+			reports = append(reports, rep)
+		}
+	}
+	return reports, rows.Err()
+}
+
+func (r *modRepository) reviewSummary(ctx context.Context) ([]ModCompatibility, error) {
+	db, err := r.connection()
+	if err != nil {
+		return nil, err
+	}
+	reports, err := readModCompatibilityReports(ctx, db)
+	for i := range reports {
+		reports[i].Issues = nil
+	}
+	return reports, err
+}
+
 func (r *modRepository) review(ctx context.Context) (ModReview, error) {
 	response := ModReview{Reports: []ModCompatibility{}, Duplicates: []ModDuplicate{}}
 	db, err := r.connection()
 	if err != nil {
 		return response, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT payload FROM zipmod_global_compatibility ORDER BY source_key`)
+	response.Reports, err = readModCompatibilityReports(ctx, db)
 	if err != nil {
 		return response, err
 	}
-	for rows.Next() {
-		var payload string
-		var rep ModCompatibility
-		if err := rows.Scan(&payload); err != nil {
-			rows.Close()
-			return response, err
-		}
-		if json.Unmarshal([]byte(payload), &rep) == nil {
-			response.Reports = append(response.Reports, rep)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return response, err
-	}
-	rows.Close()
 	if len(response.Reports) == 0 {
-		return response, errors.New("尚未建立全局索引")
+		return response, nil
 	}
 	groups := make(map[string][]ModDuplicateFile)
 	labels := make(map[string]string)
@@ -294,7 +310,22 @@ func (r *modRepository) review(ctx context.Context) (ModReview, error) {
 		return response, err
 	}
 	dups.Close()
-	rows, err = db.QueryContext(ctx, `SELECT source_key,primary_guid,name,version,author,path,file_size,game,relative_path,total_uncompressed_size,sha256,coalesce(json_extract(payload,'$.content_flags'),'[]') FROM zipmod_global_index WHERE guid=primary_guid`)
+	if len(groups) == 0 && len(byPath) == 0 && len(byGUID) == 0 {
+		return response, nil
+	}
+	keys := make([][2]string, 0, len(groups))
+	for key := range groups {
+		source, guid, _ := strings.Cut(key, "\x00")
+		keys = append(keys, [2]string{source, guid})
+	}
+	rows, err := db.QueryContext(ctx, `WITH duplicate_keys AS MATERIALIZED (
+		SELECT value->>0 AS source_key, value->>1 AS guid FROM json_each(?)
+	)
+	SELECT i.source_key,i.primary_guid,i.name,i.version,i.author,i.path,i.file_size,i.game,i.relative_path,i.total_uncompressed_size,i.sha256,
+		CASE WHEN d.guid IS NULL THEN '[]' ELSE coalesce(json_extract(i.payload,'$.content_flags'),'[]') END
+	FROM zipmod_global_index i
+	LEFT JOIN duplicate_keys d ON d.source_key=i.source_key AND d.guid=i.guid
+	WHERE i.guid=i.primary_guid`, rawModJSON(keys))
 	if err != nil {
 		return response, err
 	}

@@ -53,6 +53,8 @@ type ModRow struct {
 	File     string `json:"file"`
 	Relative string `json:"relative"`
 	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	Issue    string `json:"issue,omitempty"`
 	Root     string `json:"-"`
 }
 
@@ -353,22 +355,28 @@ func (r *modRepository) preview(ctx context.Context, query string, defaultRows b
 		return result, nil
 	}
 	args = append(args, modPreviewLimit)
-	rows, err := db.QueryContext(ctx, `SELECT i.source_key, coalesce(s.source_label,i.source_key), i.guid, i.primary_guid, i.name, i.version, i.author, i.enabled, i.file_name, i.relative_path, i.path FROM zipmod_global_index i LEFT JOIN zipmod_global_sources s ON s.source_key=i.source_key`+clause+` ORDER BY i.source_key,i.guid LIMIT ?`, args...)
+	rows, err := db.QueryContext(ctx, `SELECT `+modBrowseColumns+`, '' FROM `+modBrowseIndex+clause+` ORDER BY i.source_key,i.guid LIMIT ?`, args...)
 	if err != nil {
 		return result, err
 	}
+	result.Rows, err = readModRows(rows)
+	return result, err
+}
+
+func readModRows(rows *sql.Rows) ([]ModRow, error) {
 	defer rows.Close()
+	result := []ModRow{}
 	for rows.Next() {
 		var row ModRow
 		var key string
-		if err := rows.Scan(&key, &row.Source, &row.GUID, &row.Primary, &row.Name, &row.Version, &row.Author, &row.Enabled, &row.File, &row.Relative, &row.Path); err != nil {
-			return result, err
+		if err := rows.Scan(&key, &row.Source, &row.GUID, &row.Primary, &row.Name, &row.Version, &row.Author, &row.Enabled, &row.File, &row.Relative, &row.Path, &row.Size, &row.Issue); err != nil {
+			return nil, err
 		}
 		if key == "kk_mods" || key == "kks_mods" {
-			row.Source += "（游戏中）"
+			row.Source += "（游戏目录）"
 		}
 		row.ID = base64.RawURLEncoding.EncodeToString([]byte(key + "\x00" + row.GUID))
-		result.Rows = append(result.Rows, row)
+		result = append(result, row)
 	}
 	return result, rows.Err()
 }

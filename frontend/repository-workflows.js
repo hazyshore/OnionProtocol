@@ -1,12 +1,35 @@
 (() => {
-  const { el, dom, api, words, button, dialog, closeButton, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker } = window.modRepositoryUI;
+  const { el, dom, api, words, button, dialog, closeButton, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker, workspace, startWorkspace, humanModBytes, factList } = window.modRepositoryUI;
   const stateName = {ok:"正常",warning:"存在兼容性警告",critical:"存在严重问题",unavailable:"不可用"};
   const issueName = {scan_unavailable:"无法判断",suspicious_path:"路径异常",invalid_zipmod:"索引/manifest 异常",game_mismatch:"游戏标记不匹配",mixed_content:"内容类型混合",studio_csv_invalid:"Studio CSV 格式异常",duplicate_guid:"重复 GUID"};
   const itemState = {movable:"可整理",unreferenced:"未发现引用",referenced:"已发现引用",protected:"受保护",unknown:"无法判断",index_error:"索引异常"};
   const categories = {Characters:"角色",Maps:"地图",Studio:"场景",Animations:"动画 / 姿势",Shaders:"Shader",protected:"受保护",mixed:"混合资源",unknown:"未知"};
   const archiveState = {complete:"已归档",partial:"部分归档",cancelled:"已取消",restored:"已恢复",restore_partial:"部分恢复",restore_cancelled:"恢复已取消",pending:"未完成"};
   const date = new Intl.DateTimeFormat("zh-CN", { dateStyle:"short", timeStyle:"medium" });
-  const close = () => closeButton("mod-dialog");
+  const planCount = new Intl.NumberFormat("zh-CN");
+  const planTabs = new Map();
+  let planTabsRevision = 0;
+
+  function clearPlanTabs() {
+    ++planTabsRevision;
+    planTabs.clear();
+  }
+
+  function leavePlanTabs() {
+    if ([...planTabs.values()].some(({content}) => content[0].isConnected)) actions.back();
+    else clearPlanTabs();
+  }
+
+  function invalidatePlanPreviews() {
+    for (const tab of planTabs.values()) tab.invalidate();
+  }
+
+  el("repository-page").addEventListener("onion:mod-workspace-closed", clearPlanTabs);
+  window.addEventListener("onion:mod-index-changed", leavePlanTabs);
+  window.addEventListener("onion:mod-sources-changed", leavePlanTabs);
+  window.addEventListener("onion:page", ({detail}) => {
+    if (detail !== "repository" && detail !== "logs") leavePlanTabs();
+  });
 
   function transparentBlock() {
     const element = dom("div");
@@ -96,7 +119,7 @@
         const column=dom("section",undefined,"mod-compare-column");
         const label=dom("label",side===0?"左侧候选：":"右侧候选：");
         label.append(select);
-        const candidate=dom("pre","","mod-candidate");
+        const candidate=dom("div",undefined,"mod-candidate");
         panes.push(candidate);
         column.append(label,candidate);
         columns.append(column);
@@ -129,21 +152,25 @@
       const rightArchive=button("归档右侧 Mod",()=>chooseArchive(1,false));
       const next=button("下一个重复组",()=>{chooser.selectedIndex=position+1;showGroup();});
       next.disabled=position+1>=groups.length;
-      const describe=(file,result={},list=[])=>{
+      const describe=(pane,file,result={},list=[])=>{
         const total=file.uncompressed||0;
-        const lines=[`Mod 名称：${file.name || "-"}`,`版本：${file.version || "-"}`,`作者：${file.author || "-"}`,`GUID：${group.guid}`,
-          `SHA256：${result.sha256||file.sha256||"未记录"}`,`压缩包大小：${humanModBytes(file.size)}`,`解压后大小：${total?humanModBytes(total):"-"}`,
-          `压缩率：${total?(file.size/total*100).toFixed(1)+"%":"-"}`,`目标游戏：${file.game||"-"}`,`内容类型：${file.flags?.join(", ")||"-"}`,
-          `相对路径：${file.relative||"-"}`,`完整路径：${file.path}`];
-        if (result.zip) lines.push(`ZIP 内容指纹：${result.zip}`);
-        if (result.deep || result.unity) lines.push(`Unity 对象：${result.objects} 个`,`内容指纹：${result.deep || result.unity}`);
-        if (result.deepError || result.error) lines.push(result.deepError || result.error);
-        if (list?.length) lines.push("",...list);
-        return lines.join("\n");
+        const facts = [
+          ["版本", file.version], ["作者", file.author], ["来源", file.label || file.source], ["GUID", group.guid],
+          ["SHA256", result.sha256 || file.sha256 || "未记录"], ["压缩包大小", humanModBytes(file.size)],
+          ["解压后大小", total ? humanModBytes(total) : "—"],
+          ["压缩率", total ? (file.size / total * 100).toFixed(1) + "%" : "—"],
+          ["目标游戏", file.game], ["内容类型", file.flags?.join(", ")], ["相对路径", file.relative], ["完整路径", file.path],
+        ];
+        if (result.zip) facts.push(["ZIP 内容指纹", result.zip]);
+        if (result.deep || result.unity) facts.push(["Unity 对象", `${result.objects} 个`], ["内容指纹", result.deep || result.unity]);
+        pane.replaceChildren(dom("h3", file.name || file.relative || group.guid), factList(facts));
+        const error = result.deepError || result.error;
+        if (error) pane.append(dom("p", error, "mod-hint"));
+        if (list?.length) pane.append(dom("pre", list.join("\n")));
       };
       function paint(results=[]) {
         const lists=[advice.leftList,advice.rightList];
-        for (const [index,file] of files().entries()) panes[index].textContent=describe(file,results[index],lists[index]);
+        for (const [index,file] of files().entries()) describe(panes[index],file,results[index],lists[index]);
       }
       async function refreshAdvice() {
         const id=++revision;
@@ -193,12 +220,6 @@
     };
     chooser.addEventListener("change",showGroup);
     showGroup();
-  }
-
-  function humanModBytes(value) {
-    if (!value) return "0 B";
-    const unit=Math.min(3,Math.floor(Math.log(value)/Math.log(1024)));
-    return `${(value/1024**unit).toFixed(unit?2:0)} ${["B","KB","MB","GB"][unit]}`;
   }
 
   function deepEntrySummary(left,right) {
@@ -348,47 +369,123 @@
   }
 
   actions.review = async (tabIndex=0, group) => {
-    const result = await api.ModRepositoryReview();
-    const t=await words;
-    const reports = result.reports;
-    const summary = reports.map((s) => [s.source_label, s.game.toUpperCase(), stateName[s.status] || s.status, s.valid_mods, s.severe_count, s.warning_count, s.duplicate_guid_count, s.root]);
-    const counts = {kk: 0, kks: 0, repository: 0, critical: 0, warning: 0};
-    for (const source of reports) {
-      const game = source.source_key === "kk_mods" ? "kk" : source.source_key === "kks_mods" ? "kks" : source.game;
-      counts[game === "kk" || game === "kks" ? game : "repository"] += source.valid_mods;
-      for (const issue of source.issues || []) {
-        if (issue.severity === "critical" || issue.severity === "warning") counts[issue.severity]++;
-      }
-    }
+    const ticket = startWorkspace();
+    const overview = dom("div", undefined, "mod-review-overview");
+    const countsLabel = dom("p", "", "mod-hint");
+    const help = button("?", () => run(async () => {
+      const t = await words;
+      dialog("mod-notice", t["compatibility_review.help_title"], [
+        dom("p", t["compatibility_review.help_intro"]), dom("pre", t["compatibility_review.help_body"]),
+      ], [closeButton("mod-notice", "知道了")], "help");
+    }));
+    help.setAttribute("aria-label", "兼容性检查帮助");
+    help.title = "兼容性检查帮助";
+    overview.append(countsLabel, help);
+
     const tabs = dom("div", undefined, "mod-dialog-tabs");
-    const contents = transparentBlock();
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "索引与兼容性");
+    const contents = dom("div", undefined, "mod-review-tab-panel");
+    contents.id = "mod-review-panel";
+    contents.setAttribute("role", "tabpanel");
+    let summaryRequest;
+    let detailsRequest;
+    let detailedResult;
     let issuePanel;
-    const show = (index) => {
-      for (const [i, tab] of Array.from(tabs.children).entries()) tab.setAttribute("aria-selected", String(i === index));
-      if (index === 0) contents.replaceChildren(dataTable(["来源", "游戏", "状态", "有效 Mod", "严重问题", "警告", "重复 GUID", "完整路径"], summary));
-      if (index === 1) {
-        issuePanel ??= compatibilityIssues(reports);
-        contents.replaceChildren(issuePanel);
+    let revision = 0;
+
+    function loadSummary() {
+      if (detailedResult) return Promise.resolve(detailedResult.reports);
+      return summaryRequest ??= api.ModRepositoryReviewSummary().catch((error) => {
+        summaryRequest = undefined;
+        throw error;
+      });
+    }
+
+    function loadDetails() {
+      return detailsRequest ??= api.ModRepositoryReview().then((result) => {
+        detailedResult = result;
+        return result;
+      }).catch((error) => {
+        detailsRequest = undefined;
+        throw error;
+      });
+    }
+
+    function showCounts(reports, duplicateCount) {
+      const counts = {kk: 0, kks: 0, repository: 0, critical: 0, warning: 0};
+      for (const source of reports) {
+        const game = source.source_key === "kk_mods" ? "kk" : source.source_key === "kks_mods" ? "kks" : source.game;
+        counts[game === "kk" || game === "kks" ? game : "repository"] += source.valid_mods;
+        counts.critical += source.severe_count;
+        counts.warning += source.warning_count;
       }
-      if (index === 2) renderDuplicateGroups(contents,result.duplicates || [],group);
+      const total = counts.kk + counts.kks + counts.repository;
+      const sources = `索引 Mod：共 ${planCount.format(total)} · KK：${planCount.format(counts.kk)} · KKS：${planCount.format(counts.kks)} · 仓库：${planCount.format(counts.repository)}`;
+      const issues = `严重问题：${planCount.format(counts.critical)} · 警告：${planCount.format(counts.warning)}`;
+      countsLabel.textContent = sources + "\n" + issues + (duplicateCount === undefined ? "" : ` · 重复 GUID 组：${planCount.format(duplicateCount)}`);
+    }
+
+    const show = async (index) => {
+      const id = ++revision;
+      for (const [i, tab] of Array.from(tabs.children).entries()) {
+        tab.setAttribute("aria-selected", String(i === index));
+        tab.tabIndex = i === index ? 0 : -1;
+      }
+      contents.setAttribute("aria-labelledby", tabs.children[index].id);
+      const loading = dom("p", ["正在读取索引来源…", "正在读取问题 Mod…", "正在读取重复 GUID…"][index], "mod-review-feedback mod-hint");
+      loading.setAttribute("role", "status");
+      contents.replaceChildren(loading);
+      contents.setAttribute("aria-busy", "true");
+      try {
+        const result = index === 0 ? null : await loadDetails();
+        const reports = result ? result.reports : await loadSummary();
+        if (id !== revision || !contents.isConnected) return;
+        showCounts(reports, detailedResult?.duplicates?.length);
+        if (index === 0) {
+          const summary = reports.map((source) => [source.source_label, source.game.toUpperCase(), stateName[source.status] || source.status,
+            source.valid_mods, source.severe_count, source.warning_count, source.duplicate_guid_count, source.root]);
+          const table = summary.length ? dataTable(["来源", "游戏", "状态", "有效 Mod", "严重问题", "警告", "重复 GUID", "完整路径"], summary)
+            : dom("p", "索引中尚无兼容性记录。建立全局索引后，可查看各来源的扫描状态。", "mod-hint");
+          const settings = dom("div", undefined, "mod-actions");
+          settings.append(button("来源设置", () => document.querySelector('[data-module="settings"]')?.click()));
+          contents.replaceChildren(settings, table);
+        } else if (index === 1) {
+          issuePanel ??= compatibilityIssues(reports);
+          contents.replaceChildren(issuePanel);
+        } else {
+          renderDuplicateGroups(contents, result.duplicates || [], group);
+        }
+      } catch (error) {
+        if (id !== revision || !contents.isConnected) return;
+        const controls = dom("div", undefined, "mod-actions");
+        const message = dom("p", `读取兼容性数据失败：${error?.message || error}`, "mod-hint");
+        message.setAttribute("role", "alert");
+        controls.append(button("重试", () => show(index)));
+        contents.replaceChildren(message, controls);
+      } finally {
+        if (id === revision) contents.removeAttribute("aria-busy");
+      }
     };
     for (const [index, title] of ["索引来源", "问题 Mod", "重复 GUID 对比"].entries()) {
-      const tab = dom("button", title);
-      tab.type = "button";
-      tab.addEventListener("click", () => show(index));
+      const tab = button(title, () => show(index));
+      tab.className = "";
+      tab.id = `mod-review-tab-${index}`;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", contents.id);
+      tab.addEventListener("keydown", (event) => {
+        const count = tabs.children.length;
+        const next = {ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1}[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        show(next);
+        tabs.children[next].focus();
+      });
       tabs.append(tab);
     }
-    const help=button("?",()=>dialog("mod-notice",t["compatibility_review.help_title"],[dom("p",t["compatibility_review.help_intro"]),dom("pre",t["compatibility_review.help_body"])],[closeButton("mod-notice","知道了")],"help"));
-    help.setAttribute("aria-label",t["compatibility_review.help_button_tooltip"]);
-    help.title = t["compatibility_review.help_button_tooltip"];
-    const overview = dom("div", undefined, "mod-review-overview");
-    const countText = "索引 Mod：共 " + (counts.kk + counts.kks + counts.repository) + " · KK：" + counts.kk + " · KKS：" + counts.kks + " · 仓库：" + counts.repository;
-    const issueText = "严重问题：" + counts.critical + " · 警告：" + counts.warning + " · 重复 GUID 组：" + result.duplicates.length;
-    overview.append(dom("p", countText + "\n" + issueText, "mod-hint"), help);
-    dialog("mod-dialog", "全局索引状态与 Mod 兼容性体检", [
+    if (workspace(ticket, "索引与兼容性", [
       overview, dom("p", "以下内容来自全局索引缓存，只用于查看问题，不会删除或移动 Mod。", "mod-hint"), tabs, contents,
-    ], [close()], "review");
-    show(tabIndex);
+    ])) await show(tabIndex);
   };
 
   actions.settings = async () => {
@@ -409,15 +506,38 @@
     }
   };
 
+  function manageNavigation(current) {
+    const navigation = dom("nav", undefined, "mod-dialog-tabs mod-manage-tabs");
+    navigation.setAttribute("aria-label", "整理与归档");
+    for (const [name, title, action] of [
+      ["author", "按作者整理", () => configurePlan("author")],
+      ["unused", "未引用 Mod", () => configurePlan("unused")],
+      ["history", "归档历史", () => history()],
+    ]) {
+      const tab = button(title, () => { if (name !== current) run(action); });
+      tab.className = "";
+      if (name === current) tab.setAttribute("aria-current", "page");
+      navigation.append(tab);
+    }
+    return navigation;
+  }
+
   async function history(duplicate = false) {
+    const ticket = duplicate ? null : startWorkspace();
     const batches = await (duplicate ? api.ModRepositoryDuplicateHistory() : api.ModRepositoryHistory());
     let selected;
     const restore = button("恢复选中批次", () => {
       if (!selected) return;
-      el("mod-notice").close();
+      if (duplicate) el("mod-notice").close();
       confirm("恢复归档批次", `将批次 ${selected.batch_id} 的 Mod 恢复到原位置？`, async () => {
-        const result = await during("恢复归档批次", () => duplicate ? api.ModRepositoryRestoreDuplicate(selected.batch_id) : api.ModRepositoryRestore(selected.batch_id));
+        let result;
+        try {
+          result = await during("恢复归档批次", () => duplicate ? api.ModRepositoryRestoreDuplicate(selected.batch_id) : api.ModRepositoryRestore(selected.batch_id));
+        } finally {
+          invalidatePlanPreviews();
+        }
         await browse();
+        if (!duplicate) await history();
         resultNotice("恢复归档批次", result, (r) => `已恢复 ${r.count} 个 Mod。`);
       }, "恢复");
     }, true);
@@ -427,10 +547,33 @@
       selected = batches[index];
       restore.disabled = !selected.items?.some((item) => ["archived", "restore_failed", "restore_conflict", "pending"].includes(item.status));
     });
-    dialog("mod-notice", duplicate ? "重复 Mod 归档历史" : "未引用 Mod 归档历史", [table], [restore, closeButton("mod-notice")], "wide");
+    if (duplicate) {
+      dialog("mod-notice", "重复 Mod 归档历史", [table], [restore, closeButton("mod-notice")], "wide");
+    } else {
+      const content = [manageNavigation("history")];
+      if (batches.length) {
+        const heading = dom("div", undefined, "mod-history-heading");
+        heading.append(dom("h3", "归档批次"), dom("span", `${planCount.format(batches.length)} 批`, "mod-count"));
+        table.classList.add("mod-history-table");
+        content.push(heading, table);
+      } else {
+        const empty = dom("div", undefined, "mod-history-empty");
+        empty.append(dom("h3", "暂无归档批次"), dom("p", "归档未引用 Mod 后，可在这里查看批次并恢复文件。", "mod-hint"),
+          button("扫描未引用 Mod", () => run(() => configurePlan("unused"))));
+        content.push(empty);
+      }
+      workspace(ticket, "整理与归档", content, batches.length ? [restore] : []);
+    }
   }
 
   async function configurePlan(kind) {
+    const ticket = startWorkspace();
+    const cached = planTabs.get(kind);
+    if (cached) {
+      workspace(ticket, "整理与归档", cached.content, cached.footer);
+      return;
+    }
+    const revision = planTabsRevision;
     const t = await words;
     const author = kind === "author";
     const title = author ? t["author_organize.title"] : "扫描未引用 Mod";
@@ -441,30 +584,56 @@
     const checked = new Set();
     const controls = dom("div", undefined, "mod-dialog-toolbar");
     const toolbar = dom("div", undefined, "mod-dialog-toolbar");
-    const summary = dom("p", "", "mod-hint");
+    const summary = dom("div", undefined, "mod-plan-filters");
+    summary.setAttribute("role", "group");
+    summary.setAttribute("aria-label", "按预览状态筛选");
+    const pending = dom("p", "", "mod-hint");
+    pending.setAttribute("role", "status");
     const notes = dom("p", "", "mod-hint mod-dialog-footer-text");
-    const filter = selectBox(Object.entries({all:"全部状态",...itemState}), "状态筛选");
-    const search = input("search", "搜索 Mod 名称、GUID、作者或路径");
+    const search = input("search", "搜索名称、GUID、作者或路径");
+    search.setAttribute("aria-label", "搜索预览结果");
     const results = transparentBlock();
-    const cells = ["状态", "来源", "Mod 名称", "GUID", "作者", "资源类别", "相对路径", "目标路径 / 说明"];
-    if (!author) cells.unshift("选择");
+    const pagination = dom("div", undefined, "mod-plan-pagination");
+    const columns = [
+      ["state", "状态"], ["identity", "Mod 名称 / GUID"], ["author", "作者"],
+      ["source", "来源 / 类别"], ["path", "相对路径 / 去向或说明"],
+    ];
+    if (!author) columns.unshift(["select", "选择"]);
     let plan;
     let selectedRow;
+    let status = "all";
+    let unusedView;
 
     const scan = button(author ? t["author_organize.refresh_preview"] : "开始扫描", () => run(async () => {
       invalidate();
       plan = await during(title, () => api.ModRepositoryPlan(kind, rules, extra));
       if (!plan) return;
-      summary.textContent = Object.entries(plan.counts).map(([key, n]) => `${itemState[key] || key} ${n}`).join(" · ");
+      renderStatusFilters();
       notes.textContent = (plan.warnings || []).slice(0, 6).join("\n");
+      notes.hidden = !notes.textContent;
+      pending.hidden = true;
+      if (unusedView) {
+        unusedView.setup.open = false;
+        unusedView.results.hidden = false;
+        unusedView.selection.hidden = false;
+        unusedView.empty.hidden = true;
+        apply.hidden = false;
+        scan.textContent = "重新扫描";
+      }
       render();
-    }));
+    }), !author);
     const apply = button(author ? t["author_organize.start"] : "归档选中 Mod", () => {
       if (!plan) return;
       const amount = author ? plan.counts.movable : checked.size;
+      const planID = plan.id;
+      const selectedIDs = [...checked];
       confirm(title, `即将${author ? "整理" : "归档"} ${amount} 个 Mod。确认后会移动文件。${author ? "目标目录已有完全相同的文件时，原重复件会送入回收站。" : ""}`, async () => {
-        const result = await during(title, () => api.ModRepositoryApply(plan.id, [...checked]));
-        invalidate();
+        let result;
+        try {
+          result = await during(title, () => api.ModRepositoryApply(planID, selectedIDs));
+        } finally {
+          invalidatePlanPreviews();
+        }
         await browse();
         resultNotice(title, result, (r) => `已处理 ${r.count} 个 Mod。${r.recycled ? `已将 ${r.recycled} 个重复件送入回收站。` : ""}`);
       }, author ? "开始整理" : "归档");
@@ -472,39 +641,138 @@
     const reveal = button("在文件夹中显示", () => run(async () => {
       if (selectedRow) await api.ModRepositoryRevealFromSource(selectedRow.sourceKey, selectedRow.path);
     }));
-    reveal.disabled = true;
+    const details = button("查看详情", () => {
+      const item = selectedRow;
+      if (!item) return;
+      dialog("mod-notice", item.name || item.guid || "Mod 整理详情", [factList([
+        ["状态", itemState[item.status]], ["来源", item.source], ["GUID", item.guid], ["作者", item.author],
+        ["资源类别", categories[item.category] || item.category], ["相对路径", item.relative],
+        ["目标路径", item.destination], ["说明", item.reason],
+      ])], [closeButton("mod-notice")]);
+    });
+
+    function selectPlanRow(item) {
+      selectedRow = item;
+      reveal.disabled = !item?.path;
+      details.disabled = !item;
+    }
 
     function invalidate() {
       plan = undefined;
-      selectedRow = undefined;
+      selectPlanRow();
       checked.clear();
-      apply.disabled = true;
-      reveal.disabled = true;
-      summary.textContent = author ? t["author_organize.preview_pending"] : "等待扫描";
+      updateApply();
+      summary.replaceChildren();
+      summary.hidden = true;
+      pending.hidden = false;
+      pending.textContent = author ? t["author_organize.preview_pending"] : "等待扫描";
+      if (unusedView) {
+        unusedView.results.hidden = true;
+        unusedView.selection.hidden = true;
+        unusedView.empty.hidden = false;
+        apply.hidden = true;
+        scan.textContent = "开始扫描";
+      }
+      notes.hidden = true;
       notes.textContent = "";
-      results.replaceChildren(dataTable(cells, []));
+      pagination.replaceChildren();
+      pagination.hidden = true;
+      results.replaceChildren();
+    }
+
+    function renderStatusFilters() {
+      if (status !== "all" && !plan.counts[status]) status = "all";
+      const primary = author ? "movable" : "unreferenced";
+      const keys = [primary, ...Object.keys(itemState).filter((key) => key !== primary)];
+      const counts = [["all", "全部", plan.items.length],
+        ...keys.filter((key) => plan.counts[key]).map((key) => [key, itemState[key], plan.counts[key]])];
+      summary.replaceChildren(...counts.map(([key, label, count]) => {
+        const filter = button(`${label} ${planCount.format(count)}`, () => {
+          status = key;
+          for (const entry of summary.children) entry.setAttribute("aria-pressed", String(entry === filter));
+          render();
+        });
+        filter.dataset.status = key;
+        filter.setAttribute("aria-pressed", String(key === status));
+        return filter;
+      }));
+      summary.hidden = false;
     }
 
     function visibleItems() {
       const needle = search.value.trim().toLowerCase();
-      return (plan?.items || []).filter((item) => (filter.value === "all" || filter.value === item.status) && (!needle || [item.name,item.author,item.guid,item.relative].join(" ").toLowerCase().includes(needle)));
+      const visible = (plan?.items || []).filter((item) => (status === "all" || status === item.status) &&
+        (!needle || [item.name, item.author, item.guid, item.relative, item.destination].join(" ").toLowerCase().includes(needle)));
+      if (status === "all") {
+        const actionable = author ? "movable" : "unreferenced";
+        visible.sort((a, b) => Number(b.status === actionable) - Number(a.status === actionable));
+      }
+      return visible;
+    }
+
+    function updateApply() {
+      const amount = author ? plan?.counts.movable || 0 : checked.size;
+      const label = author ? t["author_organize.start"] : "归档选中 Mod";
+      apply.disabled = !amount;
+      apply.textContent = amount ? `${label}（${planCount.format(amount)}）` : label;
+      if (unusedView) {
+        unusedView.selected.textContent = `已选 ${planCount.format(amount)} 个`;
+        unusedView.clear.disabled = amount === 0;
+      }
+    }
+
+    function stackedCell(primary, secondary, mono = false) {
+      const cell = dom("div", undefined, "mod-plan-cell");
+      const first = dom("span", primary || "—");
+      cell.append(first);
+      first.title = first.textContent;
+      if (secondary) {
+        const second = dom(mono ? "code" : "small", secondary);
+        second.title = secondary;
+        cell.append(second);
+      }
+      return cell;
+    }
+
+    function planRow(item) {
+      const state = dom("span", itemState[item.status] || item.status, "mod-plan-state");
+      state.dataset.status = item.status;
+      const values = [
+        state,
+        stackedCell(item.name || item.guid, item.guid, true),
+        stackedCell(item.author),
+        stackedCell(item.source, categories[item.category] || item.category),
+        stackedCell(item.relative, item.destination ? `去向 · ${item.destination}` : item.reason),
+      ];
+      if (author) return values;
+      const box = input("checkbox");
+      box.disabled = item.status !== "unreferenced";
+      box.checked = checked.has(item.id);
+      box.setAttribute("aria-label", `选择 ${item.name}`);
+      box.addEventListener("change", () => {
+        if (box.checked) checked.add(item.id); else checked.delete(item.id);
+        updateApply();
+      });
+      return [box, ...values];
     }
 
     function render() {
-      apply.disabled = !plan || (author ? !plan.counts.movable : !checked.size);
-      paged(results, visibleItems(), (items) => dataTable(cells, items.map((item) => {
-        const values = [itemState[item.status],item.source,item.name,item.guid,item.author,categories[item.category],item.relative,item.destination || item.reason];
-        if (author) return values;
-        const box = input("checkbox");
-        box.disabled = item.status !== "unreferenced";
-        box.checked = checked.has(item.id);
-        box.setAttribute("aria-label", `选择 ${item.name}`);
-        box.addEventListener("change", () => {
-          if (box.checked) checked.add(item.id); else checked.delete(item.id);
-          apply.disabled = !checked.size;
-        });
-        return [box, ...values];
-      }), (index) => { selectedRow = items[index]; reveal.disabled = false; }));
+      updateApply();
+      if (!plan) return;
+      const visible = visibleItems();
+      if (unusedView) unusedView.selectAll.disabled = !visible.some((item) => item.status === "unreferenced");
+      paged(results, pagination, visible, (items) => {
+        selectPlanRow();
+        if (!items.length) return dom("p", "没有符合当前条件的 Mod。", "mod-hint mod-plan-empty");
+        const holder = dataTable(columns.map(([,label]) => label), items.map(planRow), (index) => selectPlanRow(items[index]));
+        holder.classList.add("mod-plan-frame");
+        const grid = holder.firstElementChild;
+        grid.setAttribute("aria-label", author ? "Mod 整理预览" : "未引用 Mod 扫描结果");
+        const colgroup = dom("colgroup");
+        for (const [key] of columns) colgroup.append(dom("col", undefined, `mod-plan-col-${key}`));
+        grid.prepend(colgroup);
+        return holder;
+      });
     }
 
     function option(label, key) {
@@ -548,26 +816,46 @@
       invalidate();
     })));
     showRules();
-    filter.addEventListener("change", render);
     search.addEventListener("input", render);
-    toolbar.append(filter, search, reveal);
-    const extraBar = dom("div", undefined, "mod-dialog-toolbar");
+    toolbar.classList.add("mod-plan-toolbar");
+    toolbar.append(search);
+    if (author) toolbar.append(scan);
+    toolbar.append(details, reveal);
+    const advanced = dom("details");
+    advanced.append(dom("summary", "高级规则"), ruleBar, ruleList);
+    const roots = dom("details");
+    roots.append(dom("summary", "查看来源目录"), dom("p", sources.filter((s) => s.root).map((s) => `${s.label}：${s.root}`).join("\n") || "尚未配置来源目录。", "mod-dialog-footer-text"));
+    const settings = dom("div", undefined, "mod-plan-settings");
+    settings.append(controls, roots, advanced);
+    const main = dom("div", undefined, "mod-plan-main");
+    const tools = dom("div", undefined, "mod-plan-tools");
+    tools.append(summary, toolbar);
+    const footer = [pagination, apply];
     if (!author) {
       const limits = await api.ModRepositoryWorkerLimits();
       rules.cardTypes ||= ["character","coordinate","scene"];
-      for (const [type,label] of [["character","角色卡"],["coordinate","服装卡"],["scene","场景卡"]]) {
+      const cardTypes = [["character","角色卡"],["coordinate","服装卡"],["scene","场景卡"]];
+      const scope = dom("span", "", "mod-hint mod-unused-scope");
+      const updateScope = () => {
+        const labels = cardTypes.filter(([type]) => rules.cardTypes.includes(type)).map(([,label]) => label);
+        if (extra.length) labels.push(`${planCount.format(extra.length)} 个附加目录`);
+        scope.textContent = labels.join(" · ");
+      };
+      for (const [type,label] of cardTypes) {
         const checkbox=input("checkbox");
         checkbox.checked=rules.cardTypes.includes(type);
         checkbox.addEventListener("change", () => {
           if (checkbox.checked) rules.cardTypes.push(type);
           else if (rules.cardTypes.length>1) rules.cardTypes=rules.cardTypes.filter((entry) => entry!==type);
           else {checkbox.checked=true;return;}
+          updateScope();
           invalidate();
         });
         const labelNode=dom("label");
         labelNode.append(checkbox,dom("span",label));
         controls.append(labelNode);
       }
+      const workers = dom("div", undefined, "mod-dialog-toolbar");
       for (const [index,key,label] of [[0,"workers","普通卡并发数"],[1,"sceneWorkers","场景卡并发数"]]) {
         const labelNode=dom("label",label);
         const available=Array.from({length:limits[index]},(_,i)=>[String(i+1),String(i+1)]);
@@ -575,22 +863,58 @@
         select.value=String(rules[key]);
         select.addEventListener("change",()=>{rules[key]=Number(select.value);invalidate();});
         labelNode.append(select);
-        extraBar.append(labelNode);
+        workers.append(labelNode);
       }
-      const roots = dom("div", undefined, "mod-dialog-toolbar");
+      advanced.append(workers);
+      const extraBar = dom("div", undefined, "mod-dialog-toolbar mod-unused-folders");
+      const extraRoots = dom("div", undefined, "mod-dialog-toolbar mod-unused-added");
       const game = selectBox([["both","KK / KKS"],["kk","KK"],["kks","KKS"]], "附加卡片目录的游戏");
-      const renderRoots = () => roots.replaceChildren(...extra.map((entry, index) => button(`${entry.path} ×`, () => { extra.splice(index, 1); renderRoots(); invalidate(); })));
-      extraBar.append(game, button("添加卡片目录", () => run(async () => {
+      const renderRoots = () => {
+        extraRoots.replaceChildren(...extra.map((entry, index) => {
+          const remove = button(`${entry.path} ×`, () => { extra.splice(index, 1); renderRoots(); invalidate(); });
+          remove.title = entry.path;
+          remove.setAttribute("aria-label", `移除卡片目录 ${entry.path}`);
+          return remove;
+        }));
+        extraRoots.hidden = !extra.length;
+        updateScope();
+      };
+      extraBar.append(dom("span", "附加卡片目录", "mod-hint"), game, button("添加卡片目录", () => run(async () => {
         const path = await api.ModRepositoryChooseFolder();
         if (path) { extra.push({path, game:game.value}); renderRoots(); invalidate(); }
-      })), roots, button("归档历史", () => run(history)));
-      toolbar.append(button("全选筛选结果", () => {
+      })), extraRoots);
+      renderRoots();
+      const selectAll = button("全选可归档结果", () => {
         for (const item of visibleItems()) if (item.status === "unreferenced") checked.add(item.id);
         render();
-      }), button("清除选择", () => { checked.clear(); render(); }));
+      });
+      const clear = button("清除选择", () => { checked.clear(); render(); });
+      const selected = dom("span", "", "mod-hint");
+      selected.setAttribute("role", "status");
+      const selection = dom("div", undefined, "mod-unused-selection");
+      selection.append(selected, selectAll, clear);
+      const setup = dom("details", undefined, "mod-unused-options");
+      setup.open = true;
+      const setupHeading = dom("summary");
+      setupHeading.append(dom("strong", "扫描范围"), scope);
+      setup.append(setupHeading, settings, extraBar);
+      const setupPanel = dom("section", undefined, "mod-unused-setup");
+      setupPanel.append(setup, scan);
+      const empty = dom("div", undefined, "mod-unused-pending");
+      pending.className = "";
+      empty.append(pending, dom("p", "选择卡片范围后开始扫描。结果会按引用状态分组，勾选未发现引用的 Mod 后即可归档。", "mod-hint"));
+      const resultPanel = dom("section", undefined, "mod-unused-results");
+      resultPanel.append(dom("h3", "扫描结果"), tools, notes, results);
+      unusedView = {setup, results:resultPanel, selection, selected, selectAll, clear, empty};
+      footer.splice(1, 0, selection);
+      main.append(setupPanel, empty, resultPanel);
+    } else {
+      main.append(settings, tools, pending, notes, results);
     }
     invalidate();
-    dialog("mod-dialog", title, [dom("p", sources.filter((s) => s.root).map((s) => `${s.label}：${s.root}`).join("\n"), "mod-dialog-footer-text"), controls, ruleBar, ruleList, extraBar, toolbar, summary, notes, results], [scan, apply, close()]);
+    const content = [manageNavigation(kind), main];
+    if (revision !== planTabsRevision || !workspace(ticket, "整理与归档", content, footer)) return;
+    planTabs.set(kind, {content, footer, invalidate});
     if (author) scan.click();
   }
 

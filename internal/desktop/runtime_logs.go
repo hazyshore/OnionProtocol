@@ -28,9 +28,10 @@ type runtimeLog struct {
 }
 
 type RuntimeLogChunk struct {
-	Next  uint64 `json:"next"`
-	Reset bool   `json:"reset"`
-	Text  string `json:"text"`
+	Next       uint64 `json:"next"`
+	Reset      bool   `json:"reset"`
+	Text       string `json:"text"`
+	EntryLines []int  `json:"entryLines,omitempty"`
 }
 
 func runtimeLogMessage(message string) string {
@@ -81,7 +82,11 @@ func (l *runtimeLog) snapshot(after uint64) ([]string, uint64, bool) {
 
 func (l *runtimeLog) read(after uint64) RuntimeLogChunk {
 	lines, next, reset := l.snapshot(after)
-	return RuntimeLogChunk{Next: next, Reset: reset, Text: strings.Join(lines, "\n")}
+	entryLines := make([]int, len(lines))
+	for i, line := range lines {
+		entryLines[i] = strings.Count(line, "\n") + 1
+	}
+	return RuntimeLogChunk{Next: next, Reset: reset, Text: strings.Join(lines, "\n"), EntryLines: entryLines}
 }
 
 func (l *runtimeLog) clear() RuntimeLogChunk {

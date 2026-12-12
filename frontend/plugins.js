@@ -5,7 +5,7 @@
   const workspaceStatus = get("plugin-workspace-status");
   const tabs = Array.from(page.querySelectorAll('[role="tab"]'));
   const submissionDirectory = get("plugin-submission-directory");
-  const submissionDetail = get("plugin-submission-detail");
+  const submissionHint = get("plugin-submission-detail").querySelector(".plugin-note");
   const requirements = new Map();
   const native = Boolean(window.onionDesktopApp?.PluginScan);
 
@@ -33,7 +33,7 @@
     });
   });
 
-  const submissionHint = "扫描后，这里会逐项显示识别到的插件 GUID 和版本。";
+  const emptySubmission = submissionHint.textContent;
   const workspaceHint = workspaceStatus.textContent;
   const gameName = () => game.value.toUpperCase();
   if (!native) {
@@ -42,7 +42,7 @@
     workspaceStatus.textContent = workspaceHint;
     if (submissionDirectory.value) {
       submissionDirectory.value = "";
-      submissionDetail.firstElementChild.textContent = submissionHint;
+      submissionHint.textContent = emptySubmission;
       get("plugin-submission-status").textContent = "游戏已切换，请重新选择插件目录。";
     }
   });
@@ -67,7 +67,7 @@
     const folder = directoryPicker.files[0]?.webkitRelativePath.split("/")[0];
     if (folder) {
       submissionDirectory.value = folder;
-      submissionDetail.firstElementChild.textContent = "已选择目录。接入后端后可扫描插件并查看 GUID 和版本。";
+      submissionHint.textContent = "已选择目录。接入后端后可扫描插件并查看 GUID 和版本。";
     }
     directoryPicker.value = "";
   });
@@ -100,11 +100,20 @@
   });
 
   const requirementStatus = get("plugin-requirements-status");
+  const queueList = get("plugin-queue-list");
+  const cardName = path => path.split(/[\\/]/).pop();
   function updateRequirements() {
     const count = requirements.size;
-    get("plugin-requirements-count").textContent = "队列中有 " + count + " 张卡片";
+    get("plugin-requirements-count").textContent = count + " 张";
     get("plugin-requirements-check").disabled = count === 0;
     get("plugin-requirements-clear").disabled = count === 0;
+    queueList.replaceChildren(...Array.from(requirements.values(), path => {
+      const li = document.createElement("li");
+      li.textContent = cardName(path);
+      li.title = path;
+      li.dataset.onionLiteral = "";
+      return li;
+    }));
   }
   function enqueueCard(path) {
     const key = path.replaceAll("/", "\\").toLowerCase();
@@ -112,7 +121,7 @@
     requirements.set(key,path);
     selectTab(get("plugin-tab-requirements"));
     updateRequirements();
-    requirementStatus.textContent = isNew ? "已加入 " + path.split(/[\\/]/).pop() : "这张卡片已在队列中。";
+    requirementStatus.textContent = isNew ? "已加入 " + cardName(path) : "这张卡片已在队列中。";
     if (isNew) page.dispatchEvent(new Event("onion:plugin-queue"));
   }
   if (!native) get("plugin-requirements-check").addEventListener("click", () => {
@@ -124,7 +133,8 @@
     requirementStatus.textContent = "队列已清空。";
     page.dispatchEvent(new Event("onion:plugin-queue"));
   });
-  window.onionPluginUI = { enqueueCard, paths:()=>Array.from(requirements.values()), removeCards(paths) {
+  get("plugin-queue-browse").addEventListener("click", () => document.querySelector('#module-navigation [data-module="cards"]').click());
+  window.onionPluginUI = { enqueueCard, paths:()=>Array.from(requirements.values()), openCloud:()=>selectTab(get("plugin-tab-cloud"), true), removeCards(paths) {
     for (const path of paths) requirements.delete(path.replaceAll("/", "\\").toLowerCase());
     updateRequirements();
     page.dispatchEvent(new Event("onion:plugin-queue"));
@@ -170,27 +180,16 @@
     });
   }
 
-  const widths = {
-    local: [88, 120, 220, 260, 92, 110, 110, 180, 170, 300],
-    cloud: [240, 100, 100, 100, 100, null],
-    requirements: ["74%", "7%", "8%", "11%"]
-  };
   for (const table of page.querySelectorAll("[data-plugin-table]")) {
     const cols = Array.from(table.querySelectorAll("col"));
     const headers = Array.from(table.tHead.rows[0].cells);
-    const preferred = widths[table.dataset.pluginTable];
-    preferred.forEach((width, i) => {
-      if (width) cols[i].style.width = typeof width === "number" ? width + "px" : width;
-    });
-    const minimum = table.dataset.pluginTable === "local" ? preferred.reduce((total, width) => total + width, 0)
-      : table.dataset.pluginTable === "cloud" ? 740 : 600;
-    table.style.setProperty("--plugin-table-width", minimum + "px");
     for (const [i, header] of headers.entries()) {
-      header.firstElementChild?.addEventListener("click", () => {
+      header.querySelector("button[data-sort]")?.addEventListener("click", () => {
         const order = header.getAttribute("aria-sort") === "ascending" ? "descending" : "ascending";
         for (const other of headers) other.removeAttribute("aria-sort");
         header.setAttribute("aria-sort", order);
       });
+      if (cols[i].matches(".plugin-select-column, .plugin-switch-column")) continue;
       const grip = document.createElement("span");
       grip.className = "plugin-column-grip";
       grip.setAttribute("aria-hidden", "true");
@@ -199,9 +198,11 @@
       onDrag(grip, event => {
         startX = event.clientX;
         startingWidths = headers.map(cell => Math.round(cell.getBoundingClientRect().width));
-        startingWidths.forEach((width, column) => { cols[column].style.width = width + "px"; });
+        startingWidths.forEach((width, column) => {
+          if (width) cols[column].style.width = width + "px";
+        });
       }, event => {
-        const width = Math.max(56, startingWidths[i] + event.clientX - startX);
+        const width = Math.max(76, startingWidths[i] + event.clientX - startX);
         cols[i].style.width = width + "px";
         const total = startingWidths.reduce((sum, value) => sum + value, 0);
         table.style.setProperty("--plugin-table-width", total + width - startingWidths[i] + "px");

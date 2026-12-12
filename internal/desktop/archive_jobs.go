@@ -27,15 +27,17 @@ type ArchiveJobProgress struct {
 	Current  int                     `json:"current"`
 	Total    int                     `json:"total"`
 	Phase    string                  `json:"phase"`
+	Paths    []string                `json:"paths,omitempty"`
 	Password *ArchivePasswordRequest `json:"password,omitempty"`
 }
 
 type ArchiveJobItem struct {
-	Input   string `json:"input"`
-	Output  string `json:"output"`
-	Error   string `json:"error"`
-	Warning string `json:"warning"`
-	Partial bool   `json:"partial,omitempty"`
+	Input   string   `json:"input"`
+	Output  string   `json:"output"`
+	Error   string   `json:"error"`
+	Warning string   `json:"warning"`
+	Partial bool     `json:"partial,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
 }
 type ArchiveJobResult struct {
 	Mode      string           `json:"mode"`
@@ -86,11 +88,12 @@ func (a *App) requestArchiveClose() bool {
 	return true
 }
 
-func (a *App) archiveReport(task *runtimeLogTask, current, total int, phase, name string) {
+func (a *App) archiveReport(task *runtimeLogTask, current, total int, phase, name string, paths []string) {
 	a.archive.mu.Lock()
 	a.archive.progress.Current = current
 	a.archive.progress.Total = total
 	a.archive.progress.Phase = phase
+	a.archive.progress.Paths = paths
 	a.archive.mu.Unlock()
 	task.progress(ModProgress{Phase: phase, Current: current, Total: total, File: name})
 }
@@ -186,7 +189,7 @@ func (a *App) ArchiveExecute(request ArchiveRequest) (value ArchiveJobResult, re
 		if value.Cancelled {
 			message = "任务已取消，" + message
 		}
-		a.archiveReport(&task, value.Completed, len(value.Items), message, "")
+		a.archiveReport(&task, value.Completed, len(value.Items), message, "", nil)
 	}
 	return value, err
 }
@@ -236,8 +239,8 @@ func (a *App) executeArchivePack(ctx context.Context, task *runtimeLogTask, resu
 			break
 		}
 		name := filepath.Base(path)
-		a.archiveReport(task, index, len(paths), "正在压缩和校验", name)
-		item := ArchiveJobItem{Input: name}
+		item := ArchiveJobItem{Input: name, Paths: []string{path}}
+		a.archiveReport(task, index, len(paths), "正在压缩和校验", name, item.Paths)
 		info, err := os.Lstat(path)
 		if err != nil || !info.IsDir() {
 			a.recordArchiveItem(&result, item, errors.New("待打包文件夹不可用"))
@@ -267,8 +270,11 @@ func (a *App) executeArchiveUnpack(ctx context.Context, task *runtimeLogTask, re
 			break
 		}
 		name := group.files[0].rel
-		a.archiveReport(task, index, len(groups), "正在识别分卷和解包", name)
-		item := ArchiveJobItem{Input: name}
+		item := ArchiveJobItem{Input: name, Paths: make([]string, 0, len(group.files))}
+		for _, file := range group.files {
+			item.Paths = append(item.Paths, file.path())
+		}
+		a.archiveReport(task, index, len(groups), "正在识别分卷和解包", name, item.Paths)
 		target := group.directory
 		if !settings.Source {
 			if group.relative != "" {

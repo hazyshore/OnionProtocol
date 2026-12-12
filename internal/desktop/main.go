@@ -29,7 +29,6 @@ type App struct {
 	upgrade          upgradeState
 	plugins          pluginState
 	scene            sceneState
-	checkin          checkinState
 	archive          archiveState
 	software         softwareState
 	about            aboutState
@@ -56,7 +55,6 @@ func Run() {
 	app := &App{
 		library:       newLibrary(filepath.Join(profile, "CardBrowser")),
 		repository:    newModRepository(filepath.Join(profile, "V3"), filepath.Join(profile, "cache"), legacyModConfig(profile)),
-		checkin:       checkinState{file: filepath.Join(profile, "V3", "checkin.json"), legacyFiles: legacyConfigFiles(profile)},
 		archive:       archiveState{file: filepath.Join(profile, "V3", "archive.json"), legacy: legacyConfigFiles(profile)},
 		software:      softwareState{file: filepath.Join(profile, "V3", "software-settings.json"), legacy: legacyConfigFiles(profile)},
 		about:         aboutState{file: filepath.Join(profile, "V3", "update-check.json")},
@@ -66,7 +64,7 @@ func Run() {
 	if *folder != "" {
 		app.startupModule = "cards"
 	}
-	app.library.logs, app.repository.logs, app.share.logs, app.checkin.logs = &app.logs, &app.logs, &app.logs, &app.logs
+	app.library.logs, app.repository.logs, app.share.logs = &app.logs, &app.logs, &app.logs
 	preferences, _ := app.software.preferences()
 	app.software.startLanguage = preferences.Language
 	app.library.configureScan(preferences.BrowserCache, preferences.ScanWorkers)
@@ -76,6 +74,7 @@ func Run() {
 	mux.HandleFunc("/mods/unity/", app.repository.unityThumbnail)
 	mux.HandleFunc("/mods/deep/", app.repository.deepBundle)
 	mux.HandleFunc(upgradeHashPrefix, app.upgradeContent)
+	mux.HandleFunc(scenePreviewPrefix, app.scenePreview)
 	err = wails.Run(&options.App{
 		Title:            app.uiText("洋葱协议 V3"),
 		Width:            1380,
@@ -84,7 +83,7 @@ func Run() {
 		MinHeight:        540,
 		Frameless:        true,
 		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true},
-		BackgroundColour: &options.RGBA{R: 243, G: 248, B: 255, A: 255},
+		BackgroundColour: &options.RGBA{R: 239, G: 248, B: 255, A: 255},
 		AssetServer:      &assetserver.Options{Assets: frontend, Handler: mux},
 		OnStartup: func(ctx context.Context) {
 			app.ctx = ctx
@@ -121,7 +120,6 @@ func Run() {
 		},
 		OnShutdown: func(context.Context) {
 			app.ArchiveCancel()
-			app.stopCheckin()
 			app.stopPluginStartupScans()
 			app.stopUpgradeSeeds()
 			app.closePluginDrafts()

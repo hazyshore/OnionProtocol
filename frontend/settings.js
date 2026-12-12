@@ -26,6 +26,15 @@
     caption.htmlFor = input.id;
     caption.textContent = label;
 
+    if (gameRoot && native) {
+      const status = document.createElement("span");
+      status.id = `settings-${gameRoot}-status`;
+      status.className = "settings-game-status";
+      status.textContent = "正在检测…";
+      caption.after(status);
+      input.setAttribute("aria-describedby", status.id);
+    }
+
     const choose = row.querySelector('[data-path-action="choose"]');
     choose.setAttribute("aria-label", "选择 " + label);
     if (gameRoot && !native) choose.dataset.upgradeRoot = gameRoot;

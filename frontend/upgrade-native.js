@@ -3,43 +3,122 @@
   if (!api?.UpgradeCheck) return;
 
   const get = id => document.getElementById(id);
+  const page = get("upgrade-page");
   const game = get("upgrade-game");
   const node = get("upgrade-node");
+  const p2p = get("upgrade-p2p");
   const status = get("upgrade-status");
-  const history = get("upgrade-history");
-  const historyList = get("upgrade-history-items");
+  const diagnostics = get("upgrade-diagnostics");
+  const search = get("upgrade-search");
   const taskRows = get("upgrade-task-rows");
   const fileRows = get("upgrade-file-rows");
+  const fileScroll = get("upgrade-file-scroll");
+  const fileFilters = Array.from(page.querySelectorAll("[data-upgrade-filter]"));
+  const selectVisible = get("upgrade-select-visible");
+  const backupExtras = get("upgrade-backup-extra");
   const progress = get("upgrade-progress");
-  const checkChanged = get("upgrade-only-changed");
-  const extraToggle = get("upgrade-backup-extra");
+  const progressLabel = get("upgrade-progress-label");
   const pause = get("upgrade-pause");
+  const cancel = get("upgrade-cancel");
   const retry = get("upgrade-retry");
+  const history = get("upgrade-history");
+  const historyList = get("upgrade-history-list");
+  const labels = {completed:"已完成", partial:"部分完成", failed:"失败", cancelled:"已取消", restored:"已恢复", pending:"待处理"};
+  const actionLabels = {new:"新增", update:"更新", extra:"清单外"};
+  const selected = new Set();
+  const packViews = new Map();
+  const fileViews = new Map();
   let options;
   let plan;
   let activeTask;
-  let selected = new Set();
+  let fileFilter = "all";
+  let changedOnly = false;
+  let checkFailed = false;
+  let revision = 0;
+  let settingsRequest = 0;
+  let lockedOptions = false;
+  let job;
+  let openFile;
+  let visibleFiles = [];
   let batches = [];
-  let busy = false;
+  let selectedBatch;
 
   get("upgrade-game-settings").hidden = false;
-  const p2p = get("upgrade-p2p");
-  p2p.disabled = true;
-  const labels = {completed:"已完成", partial:"部分完成", failed:"失败", cancelled:"已取消", restored:"已恢复", pending:"待处理"};
-  const actionLabels = {new:"需要下载", update:"需要更新", extra:"本地多出"};
+  const gameValue = () => game.querySelector("input:checked").value;
+  const currentGame = () => options?.games?.find(config => config.game === gameValue());
+  const tasks = () => plan?.tasks || [];
+  const filesOf = task => task.items || [];
+  const items = () => tasks().flatMap(filesOf);
+  const isExtra = file => file.action === "extra";
+  const downloadable = file => file.safe && !isExtra(file);
   const stamp = seconds => seconds > 0 ? new Date(seconds * 1000).toLocaleString("sv-SE").slice(0, 16) : "—";
-  const isPressed = control => control.getAttribute("aria-pressed") === "true";
-  const currentGame = () => options?.games?.find(value => value.game === game.value);
-  const items = () => plan?.tasks?.flatMap(task => task.items || []) || [];
+  const totalBytes = files => files.reduce((sum, file) => sum + Math.max(0, file.remoteSize), 0);
 
+  function element(tag, className, text) {
+    const result = document.createElement(tag);
+    if (className) result.className = className;
+    if (text != null) result.textContent = text;
+    return result;
+  }
+  function literal(node) {
+    node.setAttribute("data-onion-literal", "");
+    return node;
+  }
+  function icon(name, className = "") {
+    const result = element("i", ("upgrade-icon " + className).trim());
+    result.dataset.icon = name;
+    result.setAttribute("aria-hidden", "true");
+    return result;
+  }
+  function button(className, text, onClick) {
+    const result = element("button", className, text);
+    result.type = "button";
+    result.onclick = onClick;
+    return result;
+  }
+  function badge(label, style) {
+    return element("span", style ? "upgrade-badge is-" + style : "upgrade-badge", label);
+  }
+  function checkbox(label, onChange) {
+    const result = element("input");
+    result.type = "checkbox";
+    result.setAttribute("aria-label", label);
+    result.onchange = () => onChange(result.checked);
+    return result;
+  }
+  function facts(entries) {
+    const list = element("dl", "upgrade-facts");
+    for (const [label, value, full = false] of entries) {
+      const entry = element("div", full ? "upgrade-full" : "");
+      const detail = element("dd", full ? "upgrade-mono" : "", value);
+      if (full) literal(detail);
+      entry.append(element("dt", "", label), detail);
+      list.append(entry);
+    }
+    return list;
+  }
+  function empty(container, heading, detail, symbol = "info", action) {
+    const contents = [icon(symbol), element("strong", "", heading)];
+    if (detail) contents.push(element("p", "", detail));
+    if (action) contents.push(action);
+    container.replaceChildren(...contents);
+  }
   function size(bytes) {
     if (bytes < 0) return "未知";
-    const unit = bytes > 0 ? Math.min(3, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
-    return (unit ? (bytes / 1024 ** unit).toFixed(1) : bytes) + " " + ["B", "KB", "MB", "GB"][unit];
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    const unit = bytes > 0 ? Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
+    return (unit ? (bytes / 1024 ** unit).toFixed(1) : bytes) + " " + units[unit];
   }
-  function note(message, error = false) {
-    status.textContent = message;
+
+  function note(message, error = false, symbol = error ? "warning" : "info") {
+    const lines = (Array.isArray(message) ? message : [message]).filter(Boolean);
+    status.replaceChildren(...lines.flatMap((line, index) => {
+      const span = element("span", "", line);
+      return index ? [document.createElement("br"), span] : [span];
+    }));
+    diagnostics.hidden = true;
     status.classList.toggle("is-error", error);
+    get("upgrade-status-icon").dataset.icon = symbol;
   }
   function run(callback) {
     return async () => {
@@ -47,315 +126,639 @@
       catch (error) { note(String(error?.message || error), true); }
     };
   }
-  function clearPlan() {
-    plan = undefined;
-    activeTask = undefined;
-    selected.clear();
-    extraToggle.setAttribute("aria-pressed", "false");
-    paint();
-  }
+
   function renderPaths() {
     const config = currentGame();
     for (const [field, id] of [["root", "upgrade-game-root"], ["mods", "upgrade-mods-root"]]) {
       const control = get(id);
-      control.textContent = config?.[field] || "未配置";
-      control.title = config?.[field] || "";
+      const value = config?.[field];
+      control.toggleAttribute("data-onion-literal", Boolean(value));
+      control.textContent = value || "未配置";
+      control.title = value || "";
     }
     if (!api.SettingsRead) {
-      for (const root of options?.games || []) get("upgrade-" + root.game + "-root").value = root.root || "";
+      for (const root of options?.games || []) {
+        const input = get("upgrade-" + root.game + "-root");
+        if (input) input.value = root.root || "";
+      }
     }
+  }
+  function readyNote() {
+    note(currentGame()?.ready ? "点击「检查 Mod 更新」查看可更新内容。" : "请先在软件设置中配置 " + gameValue().toUpperCase() + " 游戏目录。");
   }
   async function readSettings(showReady) {
-    const previous = currentGame()?.root;
-    options = await api.UpgradeSettings();
+    const request = ++settingsRequest;
+    const next = await api.UpgradeSettings();
+    if (request !== settingsRequest) return;
+    const previous = currentGame();
+    options = next;
     node.value = options.downloadNode;
-    p2p.setAttribute("aria-pressed", String(Boolean(options.p2p)));
+    p2p.setAttribute("aria-checked", String(Boolean(options.p2p)));
     p2p.title = options.torrentReady ? "通过 MonoTorrent 下载可用的 Torrent。失败时尝试直连。" : "找不到 MonoTorrent 运行组件。";
     renderPaths();
-    controls();
-    if (previous && previous !== currentGame()?.root) clearPlan();
-    if (showReady && !plan && !busy) {
-      note(currentGame()?.ready ? "点击「检查 Mod 更新」查看可更新内容。" : "请先在软件设置中配置 " + game.value.toUpperCase() + " 游戏目录。");
+    if (previous && (previous.root !== currentGame()?.root || previous.mods !== currentGame()?.mods || previous.ready !== currentGame()?.ready)) {
+      resetPreview();
     }
+    controls();
+    if (showReady && !plan && !job && !checkFailed) readyNote();
   }
+
+  function resetPreview() {
+    revision += 1;
+    plan = undefined;
+    activeTask = undefined;
+    fileFilter = "all";
+    checkFailed = false;
+    search.value = "";
+    selected.clear();
+    retry.hidden = true;
+    renderPacks();
+  }
+
   function controls() {
-    for (const id of ["upgrade-game", "upgrade-node", "upgrade-check", "upgrade-refresh", "upgrade-history-open", "upgrade-sources-open", "upgrade-only-changed", "upgrade-backup-extra"]) {
-      get(id).disabled = busy;
-    }
-    node.disabled = busy || !options;
-    p2p.disabled = busy || !options?.torrentReady;
-    get("upgrade-select-safe").disabled = busy || !items().some(item => item.safe && item.action !== "extra");
-    get("upgrade-clear-selection").disabled = busy || !selected.size;
-    get("upgrade-apply").disabled = busy || !selected.size;
-    for (const checkbox of taskRows.querySelectorAll("input")) checkbox.disabled = busy || checkbox.dataset.selectable === "false";
-    for (const checkbox of fileRows.querySelectorAll("input")) checkbox.disabled = busy || checkbox.dataset.selectable === "false";
+    const disabled = Boolean(job) || lockedOptions;
+    for (const id of ["upgrade-game", "upgrade-check", "upgrade-refresh", "upgrade-history-open", "upgrade-sources-open"]) get(id).disabled = disabled;
+    retry.disabled = disabled;
+    node.disabled = disabled || !options;
+    p2p.disabled = disabled || !options?.torrentReady;
+    search.disabled = get("upgrade-all-packs").disabled = get("upgrade-only-changed").disabled = !plan;
+    for (const control of fileFilters) control.disabled = !activeTask;
+    syncSelection();
   }
-  async function working(message, mode, callback) {
-    if (busy) return;
-    busy = true;
+
+  function syncSelection() {
+    const disabled = Boolean(job) || lockedOptions;
+    const chosen = [];
+    let safeUpdates = 0;
+    let availableExtras = 0;
+    for (const task of tasks()) {
+      const view = packViews.get(task.id);
+      let eligible = 0;
+      let checked = 0;
+      const downloads = [];
+      for (const file of filesOf(task)) {
+        if (downloadable(file)) {
+          eligible += 1;
+          if (selected.has(file.id)) checked += 1;
+        }
+        if (file.safe && isExtra(file)) availableExtras += 1;
+        if (!selected.has(file.id)) continue;
+        chosen.push(file);
+        if (!isExtra(file)) downloads.push(file);
+      }
+      safeUpdates += eligible;
+      if (!view) continue;
+      view.checkbox.disabled = disabled || !eligible;
+      view.checkbox.checked = eligible > 0 && checked === eligible;
+      view.checkbox.indeterminate = checked > 0 && checked < eligible;
+      view.size.textContent = downloads.length ? (downloads.some(file => file.remoteSize < 0) ? "未知" : size(totalBytes(downloads))) : "";
+    }
+    for (const [file, checkbox] of fileViews) {
+      checkbox.checked = selected.has(file.id);
+      checkbox.disabled = disabled || !file.safe;
+    }
+    const eligible = bulkFiles();
+    const visibleChecked = eligible.filter(file => selected.has(file.id)).length;
+    selectVisible.disabled = disabled || !eligible.length;
+    selectVisible.checked = eligible.length > 0 && visibleChecked === eligible.length;
+    selectVisible.indeterminate = visibleChecked > 0 && visibleChecked < eligible.length;
+    const downloads = chosen.filter(file => !isExtra(file));
+    const extras = chosen.length - downloads.length;
+    backupExtras.disabled = disabled || !availableExtras;
+    backupExtras.checked = availableExtras > 0 && extras === availableExtras;
+    backupExtras.indeterminate = extras > 0 && extras < availableExtras;
+    get("upgrade-select-safe").disabled = disabled || !safeUpdates;
+    get("upgrade-clear-selection").disabled = disabled || !chosen.length;
+    get("upgrade-apply").disabled = disabled || !chosen.length;
+    get("upgrade-chosen").textContent = "已选 " + chosen.length + " 个文件";
+    const downloadText = downloads.some(file => file.remoteSize < 0)
+      ? "已知下载量 " + size(totalBytes(downloads))
+      : "预计下载 " + size(totalBytes(downloads));
+    const extraText = extras ? "备份 " + extras + " 个清单外文件" : "";
+    const summary = get("upgrade-download-size");
+    summary.replaceChildren(...(chosen.length ? [element("span", "", downloadText)] : [element("span", "", "勾选文件后可开始更新。")]));
+    if (extraText) summary.append(" · ", element("span", "", extraText));
+    const reveal = get("upgrade-reveal-file");
+    if (reveal) reveal.disabled = disabled;
+  }
+  function bulkFiles() {
+    if (fileFilter === "extra") return visibleFiles.filter(file => file.safe);
+    return visibleFiles.filter(file => downloadable(file) || file.safe && selected.has(file.id));
+  }
+  function updateSelection(files, checked) {
+    for (const file of files) {
+      if (!file.safe) continue;
+      if (checked) selected.add(file.id);
+      else selected.delete(file.id);
+    }
+    syncSelection();
+  }
+
+
+  function renderPacks() {
+    const query = search.value.trim().toLowerCase();
+    const visible = tasks().filter(task =>
+      (!changedOnly || filesOf(task).length) &&
+      [task.name, task.path, task.id].some(value => value?.toLowerCase().includes(query)));
+    if (!visible.some(task => task.id === activeTask?.id)) {
+      activeTask = visible.find(task => filesOf(task).length) || visible[0];
+      fileFilter = "all";
+      fileScroll.scrollTop = 0;
+    }
+    get("upgrade-all-packs").setAttribute("aria-pressed", String(!changedOnly));
+    get("upgrade-only-changed").setAttribute("aria-pressed", String(changedOnly));
+    const count = get("upgrade-task-count");
+    count.hidden = !plan;
+    count.textContent = visible.length + " 个";
+    packViews.clear();
+    if (!visible.length) {
+      const panel = element("div", "upgrade-empty");
+      if (job?.mode === "check") {
+        const loading = element("div", "upgrade-skeleton");
+        loading.setAttribute("aria-hidden", "true");
+        loading.append(element("span"), element("span"), element("span"));
+        taskRows.replaceChildren(loading);
+      } else {
+        if (checkFailed) {
+          empty(panel, "清单读取失败", "检查清单来源或重新获取最新清单。", "warning",
+            button("upgrade-button upgrade-small", "重新获取最新清单", run(() => check(true))));
+        } else if (!plan) {
+          empty(panel, "还没有检查结果", "点击「检查 Mod 更新」生成文件差异。", "search");
+        } else if (!tasks().length) {
+          empty(panel, "没有发现需要更新的内容。", "", "check");
+        } else {
+          empty(panel, "没有匹配的 Modpack", "调整筛选或清除搜索条件。", "search",
+            button("upgrade-button upgrade-small", "清除筛选", () => {
+              changedOnly = false;
+              search.value = "";
+              renderPacks();
+              search.focus();
+            }));
+        }
+        taskRows.replaceChildren(panel);
+      }
+    } else {
+      const list = document.createDocumentFragment();
+      for (const task of visible) list.append(renderPack(task));
+      taskRows.replaceChildren(list);
+    }
+    renderFiles();
+  }
+  function renderPack(task) {
+    const files = filesOf(task);
+    const row = element("div", "upgrade-pack-row");
+    row.dataset.active = String(task === activeTask);
+    const open = button("upgrade-pack-open", "", () => {
+      openPack(task);
+      if (getComputedStyle(get("upgrade-workspace")).display === "flex") {
+        const heading = get("upgrade-files-title");
+        heading.scrollIntoView({block:"start"});
+        heading.focus({preventScroll:true});
+      }
+    });
+    open.setAttribute("aria-pressed", row.dataset.active);
+    const box = checkbox("选择 " + task.name, checked => {
+      openPack(task);
+      updateSelection(files.filter(downloadable), checked);
+    });
+    const name = element("span", "upgrade-pack-name");
+    const nameText = literal(element("span", "upgrade-ellipsis", task.name));
+    nameText.title = task.name;
+    name.append(icon("package"), nameText);
+    const caption = files.length ? badge("有变化", "update") : badge("无需更新");
+    const path = element("span", "upgrade-pack-path upgrade-mono upgrade-ellipsis", task.path || "游戏目录");
+    if (task.path) literal(path).title = task.path;
+    const download = element("span", "upgrade-pack-size");
+    const stats = element("span", "upgrade-pack-stats");
+    for (const [action, label] of Object.entries(actionLabels)) {
+      const count = files.filter(file => file.action === action).length;
+      if (count) stats.append(element("span", "", count + " " + label));
+    }
+    if (task.source) stats.append(element("span", "", task.source));
+    open.append(name, task.error ? badge("清单异常", "error") : caption, path, download, stats);
+    row.append(box, open);
+    packViews.set(task.id, {row, open, checkbox:box, size:download});
+    return row;
+  }
+  function openPack(task) {
+    if (activeTask === task) return;
+    const previous = packViews.get(activeTask?.id);
+    if (previous) {
+      previous.row.dataset.active = "false";
+      previous.open.setAttribute("aria-pressed", "false");
+    }
+    activeTask = task;
+    const view = packViews.get(task.id);
+    view.row.dataset.active = "true";
+    view.open.setAttribute("aria-pressed", "true");
+    fileFilter = "all";
+    renderFiles();
+    fileScroll.scrollTop = 0;
+  }
+
+  function renderFiles() {
+    const files = activeTask ? filesOf(activeTask) : [];
+    visibleFiles = fileFilter === "all" ? files : files.filter(file => file.action === fileFilter);
+    openFile = undefined;
+    fileViews.clear();
+    const emptyPanel = get("upgrade-file-empty");
+    const hasFiles = visibleFiles.length > 0;
+    get("upgrade-files").hidden = !hasFiles;
+    emptyPanel.hidden = hasFiles;
+    get("upgrade-file-count").hidden = get("upgrade-active-pack").hidden = !activeTask;
+    get("upgrade-file-count").textContent = visibleFiles.length + " 项";
+    const manifest = get("upgrade-manifest");
+    manifest.hidden = !(activeTask?.source || plan?.source);
+    manifest.lastElementChild.textContent = activeTask?.source || plan?.source || "";
+    get("upgrade-active-name").textContent = activeTask?.name || "";
+    const path = get("upgrade-active-path");
+    path.toggleAttribute("data-onion-literal", Boolean(activeTask?.path));
+    path.textContent = activeTask?.path || "游戏目录";
+    for (const control of fileFilters) control.setAttribute("aria-pressed", String(control.dataset.upgradeFilter === fileFilter));
+    if (!hasFiles) {
+      if (job?.mode === "check") {
+        empty(emptyPanel, "正在读取更新清单…", "检查完成后，这里会显示文件差异。", "refresh");
+      } else if (!activeTask) {
+        empty(emptyPanel, "选择 Modpack 后查看文件差异。", "", "file");
+      } else if (activeTask.error) {
+        empty(emptyPanel, "无法生成文件差异", activeTask.error, "warning");
+      } else if (files.length) {
+        empty(emptyPanel, "此筛选下没有文件", "", "file",
+          button("upgrade-button upgrade-small", "查看全部差异", () => {
+            fileFilter = "all";
+            renderFiles();
+            fileFilters[0].focus();
+          }));
+      } else {
+        empty(emptyPanel, "无需更新", "此 Modpack 的文件已同步。", "check");
+      }
+    }
+    const content = document.createDocumentFragment();
+    for (const file of visibleFiles) content.append(renderFile(file));
+    fileRows.replaceChildren(content);
     controls();
-    const cancel = get("upgrade-cancel");
-    progress.hidden = false;
-    progress.removeAttribute("value");
-    cancel.hidden = false;
+  }
+  function renderFile(file) {
+    const row = element("tr");
+    const path = file.path.replaceAll("\\", "/");
+    const separator = path.lastIndexOf("/");
+    const name = path.slice(separator + 1);
+    const folder = separator >= 0 ? path.slice(0, separator) : "";
+    const box = checkbox("选择 " + file.path, checked => updateSelection([file], checked));
+    row.insertCell().append(box);
+    fileViews.set(file, box);
+    const open = button("upgrade-file-open", "", () => toggleFile(file, row, open));
+    open.setAttribute("aria-expanded", "false");
+    const nameCopy = literal(element("span", "upgrade-ellipsis"));
+    nameCopy.title = file.path;
+    nameCopy.append(element("span", "upgrade-ellipsis", name));
+    if (folder) nameCopy.append(element("small", "upgrade-ellipsis", folder));
+    open.append(icon("file"), nameCopy, icon("chevron", "upgrade-disclosure"));
+    row.insertCell().append(open);
+    const action = actionLabels[file.action] || file.action;
+    const change = badge(file.safe ? action : "已忽略", file.safe ? file.action : "");
+    if (file.reason) change.title = file.reason;
+    row.insertCell().append(change);
+    const compare = element("div", "upgrade-compare");
+    compare.append(element("span", "", file.action === "new" ? "—" : size(file.localSize)), icon("arrow"),
+      element("span", "", isExtra(file) ? "—" : size(file.remoteSize)));
+    row.insertCell().append(compare);
+    const method = row.insertCell();
+    method.className = "upgrade-method";
+    method.textContent = file.method || "—";
+    if (api.UpgradeRevealFile && file.action !== "new") {
+      row.oncontextmenu = event => {
+        if (job || lockedOptions) return;
+        event.preventDefault();
+        void revealFile(file)();
+      };
+    }
+    return row;
+  }
+  function revealFile(file) {
+    return run(() => api.UpgradeRevealFile(plan.id, file.id));
+  }
+  function toggleFile(file, row, open) {
+    if (openFile) {
+      openFile.detail.remove();
+      openFile.row.dataset.expanded = "false";
+      openFile.open.setAttribute("aria-expanded", "false");
+      const sameFile = openFile.open === open;
+      openFile = undefined;
+      if (sameFile) return;
+    }
+    const detail = element("tr", "upgrade-file-detail");
+    const cell = detail.insertCell();
+    cell.colSpan = 5;
+    cell.append(facts([
+      ["完整路径", file.target || file.path, true],
+      ["本地时间", stamp(file.localTime)], ["远端时间", isExtra(file) ? "—" : stamp(file.remoteTime)],
+      ["处理方式", actionLabels[file.action] || file.action], ["判断依据", file.method || "—"],
+      ["原因", file.reason || "—"]
+    ]));
+    if (api.UpgradeRevealFile && file.action !== "new") {
+      const reveal = button("upgrade-button upgrade-small", "显示文件位置", revealFile(file));
+      reveal.id = "upgrade-reveal-file";
+      reveal.disabled = Boolean(job) || lockedOptions;
+      cell.append(reveal);
+    }
+    row.after(detail);
+    row.dataset.expanded = "true";
+    open.setAttribute("aria-expanded", "true");
+    openFile = {row, open, detail};
+  }
+
+  async function working(message, mode, callback) {
+    if (job || lockedOptions) return;
+    const current = {mode, polling:false};
+    job = current;
+    progress.hidden = cancel.hidden = false;
+    progressLabel.hidden = true;
     cancel.disabled = false;
+    progress.removeAttribute("value");
     pause.hidden = mode !== "apply";
+    pause.disabled = false;
     pause.textContent = "暂停";
     pause.setAttribute("aria-pressed", "false");
-    note(message);
-    let polling = false;
-    const tick = setInterval(async () => {
-      if (polling) return;
-      polling = true;
+    note(message, false, mode === "check" ? "refresh" : "download");
+    if (mode === "check") renderPacks();
+    else controls();
+    const timer = setInterval(async () => {
+      if (current.polling || cancel.disabled || pause.getAttribute("aria-pressed") === "true") return;
+      current.polling = true;
       try {
         const state = await api.ModRepositoryProgress();
-        if (cancel.disabled || isPressed(pause) || !busy) return;
+        if (job !== current || cancel.disabled || pause.getAttribute("aria-pressed") === "true") return;
         if (state.total > 0) {
           progress.max = state.total;
           progress.value = state.current;
+          progressLabel.hidden = false;
+          progressLabel.textContent = Math.round(progress.position * 100) + "%";
         } else {
+          progressLabel.hidden = true;
           progress.removeAttribute("value");
         }
-        if (state.phase) note([state.phase, state.file].filter(Boolean).join(" · "));
-      } catch { /* A task result also reports any error. */ }
-      finally { polling = false; }
+        if (state.phase) note([state.phase, state.file].filter(Boolean).join(" · "), false, mode === "check" ? "refresh" : "download");
+      } catch { /* The job result reports operation errors. */ }
+      finally { current.polling = false; }
     }, 220);
     try { return await callback(); }
     finally {
-      clearInterval(tick);
-      busy = false;
-      progress.hidden = cancel.hidden = pause.hidden = true;
+      clearInterval(timer);
+      job = undefined;
+      progress.hidden = progressLabel.hidden = cancel.hidden = pause.hidden = true;
       controls();
     }
   }
-  function changeSelection(ids, checked) {
-    for (const id of ids) {
-      if (checked) selected.add(id);
-      else selected.delete(id);
+
+  async function check(force, after = []) {
+    if (job || lockedOptions) return;
+    if (!currentGame()?.ready) {
+      note("请先在软件设置中配置游戏安装目录。", true);
+      return;
     }
-    paint();
-  }
-  function cell(row, text) {
-    row.insertCell().textContent = String(text ?? "");
-  }
-  function addCheckbox(row, label, checked, permitted, onChange) {
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.checked = checked;
-    box.dataset.selectable = String(permitted);
-    box.setAttribute("aria-label", label);
-    box.addEventListener("click", event => event.stopPropagation());
-    box.addEventListener("change", () => onChange(box.checked));
-    row.insertCell().append(box);
-  }
-  function paint() {
-    const tasks = (plan?.tasks || []).filter(task => !isPressed(checkChanged) || task.items?.length);
-    if (activeTask && !tasks.some(task => task.id === activeTask)) activeTask = undefined;
-    const body = document.createDocumentFragment();
-    for (const task of tasks) {
-      const files = task.items || [];
-      const eligible = files.filter(item => item.safe && item.action !== "extra");
-      const row = document.createElement("tr");
-      row.tabIndex = 0;
-      row.title = [task.name, task.path, task.error].filter(Boolean).join("\n");
-      row.setAttribute("aria-selected", String(task.id === activeTask));
-      row.onclick = () => { activeTask = task.id; paint(); };
-      row.onkeydown = event => {
-        if (event.target === row && (event.key === " " || event.key === "Enter")) {
-          event.preventDefault();
-          activeTask = task.id;
-          paint();
-          taskRows.querySelector('[aria-selected="true"]')?.focus();
-        }
-      };
-      addCheckbox(row, "选择 " + task.name, files.some(item => selected.has(item.id)), eligible.length > 0, checked => {
-        activeTask = task.id;
-        changeSelection(eligible.map(item => item.id), checked);
-      });
-      const count = action => files.filter(item => item.action === action).length;
-      cell(row, task.name);
-      cell(row, task.path || "游戏目录");
-      cell(row, task.source);
-      cell(row, count("new"));
-      cell(row, count("update"));
-      cell(row, count("extra"));
-      cell(row, size(files.filter(item => item.action !== "extra" && selected.has(item.id)).reduce((sum, item) => sum + Math.max(0, item.remoteSize), 0)));
-      cell(row, task.error ? "清单异常" : files.length ? "有可更新内容" : "无需更新");
-      body.append(row);
+    resetPreview();
+    const checkRevision = revision;
+    let next;
+    try {
+      next = await working("正在读取更新清单…", "check", () => api.UpgradeCheck(gameValue(), force));
+    } catch (error) {
+      if (checkRevision === revision) {
+        checkFailed = !cancel.disabled;
+        renderPacks();
+      }
+      throw error;
     }
-    taskRows.replaceChildren(body);
-    const task = tasks.find(task => task.id === activeTask);
-    const detail = document.createDocumentFragment();
-    get("upgrade-file-hint").textContent = task ? task.error || task.name : "选择 Modpack 后查看文件差异。";
-    for (const file of task?.items || []) {
-      const row = document.createElement("tr");
-      row.title = [file.target, file.reason].filter(Boolean).join("\n");
-      row.oncontextmenu = event => {
-        if (busy || !api.UpgradeRevealFile) return;
-        event.preventDefault();
-        void run(() => api.UpgradeRevealFile(plan.id, file.id))();
-      };
-      addCheckbox(row, "选择 " + file.path, selected.has(file.id), file.safe, checked => changeSelection([file.id], checked));
-      for (const value of [file.path, size(file.localSize), file.action === "extra" ? "—" : size(file.remoteSize),
-        stamp(file.localTime), stamp(file.remoteTime), actionLabels[file.action] || file.action, file.method || "—"]) cell(row, value);
-      detail.append(row);
+    if (!next || checkRevision !== revision) {
+      renderPacks();
+      return;
     }
-    fileRows.replaceChildren(detail);
-    controls();
+    plan = next;
+    for (const item of items()) if (item.safe && item.selected) selected.add(item.id);
+    const changed = tasks().filter(task => filesOf(task).length).length;
+    const failed = tasks().filter(task => task.error).length;
+    const summary = changed ? "检查完成 · " + changed + " 个 Modpack 有文件变化。" : failed ? "部分 Modpack 的清单不可用。" : "没有发现需要更新的内容。";
+    const reminders = [...after.slice(1), ...(plan.warnings || [])];
+    if (changed && failed) reminders.unshift("部分 Modpack 的清单不可用。");
+    note([...after.slice(0, 1), summary], failed > 0 && !changed, failed || reminders.length ? "warning" : "check");
+    diagnostics.open = false;
+    diagnostics.hidden = !reminders.length;
+    diagnostics.querySelector("ul").replaceChildren(...reminders.map(text => element("li", "", text)));
+    renderPacks();
   }
-  function confirm(title, message) {
+
+
+  function confirm(title, message, summary, action = "确认") {
     const dialog = get("upgrade-confirm");
     get("upgrade-confirm-title").textContent = title;
     get("upgrade-confirm-text").textContent = message;
+    get("upgrade-confirm-apply").textContent = action;
+    const details = get("upgrade-confirm-summary");
+    details.hidden = !summary;
+    details.replaceChildren(...(summary ? [summary] : []));
     dialog.returnValue = "cancel";
     return new Promise(resolve => {
       dialog.addEventListener("close", () => resolve(dialog.returnValue === "apply"), {once:true});
       dialog.showModal();
     });
   }
-  async function check(force, after = "") {
-    if (!currentGame()?.ready) {
-      note("请先在软件设置中配置游戏安装目录。", true);
-      return;
-    }
-    clearPlan();
-    retry.hidden = true;
-    const next = await working("正在读取更新清单…", "check", () => api.UpgradeCheck(game.value, force));
-    if (!next) return;
-    plan = next;
-    for (const item of items()) if (item.safe && item.selected) selected.add(item.id);
-    const changed = (plan.tasks || []).filter(task => task.items?.length).length;
-    const failed = (plan.tasks || []).filter(task => task.error).length;
-    note([after, plan.source, changed ? "检查完成 · " + changed + " 个 Modpack 有文件变化。" : failed ? "部分 Modpack 的清单不可用。" : "没有发现需要更新的内容。",
-      ...(plan.warnings || []).slice(0, 3)].filter(Boolean).join("\n"), failed > 0);
-    paint();
-  }
   function batchMessage(batch, prefix) {
-    const state = labels[batch.status] || batch.status;
     const details = [...(batch.errors || []), ...(batch.warnings || [])].slice(0, 5);
-    note([prefix + " · " + state, ...details].join("\n"), details.length > 0 || batch.status === "failed");
+    const lines = [prefix + " · " + (labels[batch.status] || batch.status), ...details];
+    const problem = details.length > 0 || batch.status === "failed";
+    note(lines, problem, problem ? "warning" : "check");
+    return lines;
   }
   async function apply() {
-    if (!plan || !selected.size) return;
+    if (!plan || !selected.size || job || lockedOptions) return;
+    const current = plan;
     const chosen = items().filter(item => selected.has(item.id));
-    const downloads = chosen.filter(item => item.action !== "extra");
+    const downloads = chosen.filter(item => !isExtra(item));
     const extras = chosen.length - downloads.length;
-    const bytes = downloads.reduce((total, item) => total + Math.max(0, item.remoteSize), 0);
-    const details = ["将下载 " + downloads.length + " 个文件，共 " + size(bytes) + (downloads.some(item => item.remoteSize < 0) ? "（部分文件大小未知）" : "") + "。",
-      extras ? "另有 " + extras + " 个未列入清单的文件将移入本批次备份。" : ""].filter(Boolean).join("\n");
-    if (!(await confirm("确认升级", details))) return;
-    const result = await working("正在准备升级…", "apply", () => api.UpgradeApply(plan.id, [...selected], Boolean(extras)));
+    const bytes = size(totalBytes(downloads));
+    const download = downloads.some(item => item.remoteSize < 0) ? bytes + "（部分文件大小未知）" : bytes;
+    const summary = facts([
+      ["游戏目录", current.root || currentGame()?.root, true],
+      ["下载文件", String(downloads.length)], ["预计下载量", download],
+      ["备份未列入清单的文件", String(extras)]
+    ]);
+    if (!(await confirm("确认升级", "下载并校验后写入游戏目录，替换前会备份本地原文件。", summary, "确认并开始更新"))) return;
+    if (current !== plan) {
+      note("更新计划已失效，请重新检查", true);
+      return;
+    }
+    const result = await working("正在准备升级…", "apply", () => api.UpgradeApply(current.id, chosen.map(item => item.id), Boolean(extras)));
     if (!result) return;
-    clearPlan();
-    retry.hidden = result.status === "completed";
-    batchMessage(result, "升级结果");
-    if (result.status === "completed") {
-      const finalText = status.textContent;
-      try { await check(false, finalText); }
-      catch (error) { note(finalText + "\n复查失败 · " + String(error?.message || error), true); }
+    const sameTarget = current.game === gameValue() && currentGame()?.root === current.root;
+    resetPreview();
+    retry.hidden = result.status === "completed" || !sameTarget;
+    const lines = batchMessage(result, "升级结果");
+    if (result.status === "completed" && sameTarget) {
+      try { await check(false, lines); }
+      catch (error) { note([...lines, "复查失败 · " + String(error?.message || error)], true); }
     }
   }
+
+  function historySelection() {
+    for (const row of historyList.querySelectorAll("button")) {
+      row.setAttribute("aria-pressed", String(row.value === selectedBatch?.batch_id));
+    }
+    const detail = get("upgrade-history-detail");
+    get("upgrade-history-restore").disabled = !selectedBatch?.items?.length;
+    get("upgrade-history-resume").disabled = !selectedBatch?.recoverable;
+    get("upgrade-history-cleanup").disabled = !selectedBatch;
+    if (!selectedBatch) {
+      detail.replaceChildren(element("p", "upgrade-note", "选择批次后查看详情。"));
+      return;
+    }
+    const {items = [], status, batch_id, started_at, finished_at} = selectedBatch;
+    const entries = items || [];
+    const bytes = entries.reduce((sum, item) => sum + (item.backup_path ? item.old_size : 0), 0);
+    const body = facts([
+      ["批次", batch_id, true], ["状态", labels[status] || status], ["文件数", String(entries.length)],
+      ["开始时间", stamp(started_at)], ["结束时间", stamp(finished_at)], ["备份大小", size(bytes)]
+    ]);
+    const messages = [...(selectedBatch.errors || []), ...(selectedBatch.warnings || [])];
+    detail.replaceChildren(body, ...messages.slice(-5).map(text => element("p", "upgrade-note", text)));
+  }
   function renderHistory() {
-    historyList.replaceChildren(...batches.map(batch => new Option([
-      batch.batch_id, batch.game.toUpperCase(), labels[batch.status] || batch.status, (batch.items || []).length + " 个文件"
-    ].join("  |  "), batch.batch_id)));
-    historyList.hidden = !batches.length;
-    get("upgrade-history-list").hidden = Boolean(batches.length);
-    get("upgrade-history-list").textContent = "暂无更新记录。";
-    historyList.selectedIndex = -1;
+    get("upgrade-history-caption").textContent = gameValue().toUpperCase() + " · " + batches.length + " 个批次";
+    selectedBatch = batches[0];
+    historyList.replaceChildren(...batches.map(batch => {
+      const row = button("upgrade-batch", "", () => {
+        selectedBatch = batch;
+        historySelection();
+      });
+      row.value = batch.batch_id;
+      row.append(literal(element("strong", "upgrade-mono", batch.batch_id)),
+        badge(labels[batch.status] || batch.status, batch.status === "completed" || batch.status === "restored" ? "success" : batch.status === "failed" ? "error" : "warning"),
+        element("small", "", stamp(batch.started_at) + " · " + (batch.items || []).length + " 个文件"));
+      return row;
+    }));
+    if (!batches.length) historyList.append(element("p", "upgrade-note", "暂无更新记录。"));
     historySelection();
   }
-  function historySelection() {
-    const batch = batches.find(entry => entry.batch_id === historyList.value);
-    const detail = get("upgrade-history-detail");
-    get("upgrade-history-restore").disabled = !batch?.items?.length;
-    get("upgrade-history-resume").disabled = !batch?.recoverable;
-    get("upgrade-history-cleanup").disabled = !batch;
-    if (batch) {
-      const bytes = (batch.items || []).reduce((sum, item) => sum + (item.backup_path ? item.old_size : 0), 0);
-      detail.textContent = ["批次 " + batch.batch_id, "备份 " + size(bytes), ...(batch.errors || []).slice(-3)].join("\n");
-    } else detail.textContent = "批次详情";
-  }
   async function manage(action) {
-    const batch = batches.find(entry => entry.batch_id === historyList.value);
+    const batch = selectedBatch;
     if (!batch) return;
     const titles = {restore:"恢复此批次", resume:"继续提交", cleanup:"清理备份"};
     const message = action === "cleanup" ? "将永久删除批次 " + batch.batch_id + " 的升级备份和记录。"
       : "批次 " + batch.batch_id + " 将在游戏关闭时" + (action === "restore" ? "恢复备份。" : "继续提交已校验的文件。");
     history.close();
-    if (!(await confirm(titles[action], message))) { history.showModal(); return; }
-    const result = await working(titles[action] + "…", action, () => api.UpgradeManageBatch(game.value, batch.batch_id, action));
+    if (!(await confirm(titles[action], message, null, titles[action]))) { history.showModal(); return; }
+    const result = await working(titles[action] + "…", action, () => api.UpgradeManageBatch(gameValue(), batch.batch_id, action));
     if (!result) return;
-    if (action === "cleanup") note("已清理批次 " + batch.batch_id + " 的备份。");
-    else { clearPlan(); batchMessage(result, titles[action]); }
+    if (action === "cleanup") note("已清理批次 " + batch.batch_id + " 的备份。", false, "check");
+    else { resetPreview(); batchMessage(result, titles[action]); }
   }
+
+  async function updateOptions(save, message, onError) {
+    if (job || lockedOptions) return;
+    lockedOptions = true;
+    controls();
+    try {
+      await save();
+      resetPreview();
+      note(message, false, "check");
+    } catch (error) {
+      if (onError) onError();
+      throw error;
+    } finally {
+      lockedOptions = false;
+      controls();
+    }
+  }
+
   get("upgrade-check").onclick = run(() => check(false));
   get("upgrade-refresh").onclick = run(() => check(true));
   get("upgrade-apply").onclick = run(apply);
   retry.onclick = run(async () => {
-    const pending = await api.UpgradeRetryPlan(game.value);
-    clearPlan();
+    if (job || lockedOptions) return;
+    const retryRevision = revision;
+    let pending;
+    lockedOptions = true;
+    controls();
+    try { pending = await api.UpgradeRetryPlan(gameValue()); }
+    finally {
+      lockedOptions = false;
+      controls();
+    }
+    if (retryRevision !== revision) return;
+    resetPreview();
     plan = pending;
     for (const item of items()) if (item.safe && item.selected) selected.add(item.id);
-    activeTask = plan.tasks?.[0]?.id;
-    retry.hidden = true;
-    paint();
+    renderPacks();
     note("已选中失败或未提交的文件，可确认重试。");
     await apply();
   });
-  get("upgrade-cancel").onclick = run(async () => {
-    get("upgrade-cancel").disabled = true;
+  cancel.onclick = run(async () => {
+    cancel.disabled = pause.disabled = true;
     note("正在取消…");
-    if (api.UpgradeCancel) await api.UpgradeCancel();
-    else await api.ModRepositoryCancel();
-  });
-  pause.onclick = run(async () => {
-    const paused = !isPressed(pause);
-    await api.UpgradePause(paused);
-    pause.setAttribute("aria-pressed", String(paused));
-    pause.textContent = paused ? "继续" : "暂停";
-    if (paused) note("下载已暂停。");
-  });
-  checkChanged.addEventListener("click", paint);
-  extraToggle.addEventListener("click", () => changeSelection(items().filter(item => item.safe && item.action === "extra").map(item => item.id), isPressed(extraToggle)));
-  get("upgrade-select-safe").onclick = () => changeSelection(items().filter(item => item.safe && item.action !== "extra").map(item => item.id), true);
-  get("upgrade-clear-selection").onclick = () => {
-    extraToggle.setAttribute("aria-pressed", "false");
-    selected.clear();
-    paint();
-  };
-  game.addEventListener("change", () => {
-    clearPlan();
-    retry.hidden = true;
-    renderPaths();
-    note(currentGame()?.ready ? "点击「检查 Mod 更新」查看可更新内容。" : "请先在软件设置中配置游戏安装目录。");
-  });
-  node.addEventListener("change", run(async () => {
-    const value = node.value;
     try {
-      await api.UpgradeSaveOptions(value, options?.sources || []);
-      options.downloadNode = value;
-      clearPlan();
-      note("下载节点已保存。");
+      if (api.UpgradeCancel) await api.UpgradeCancel();
+      else await api.ModRepositoryCancel();
     } catch (error) {
-      node.value = options?.downloadNode || "auto";
+      cancel.disabled = pause.disabled = false;
       throw error;
     }
+  });
+  pause.onclick = run(async () => {
+    const current = job;
+    const paused = pause.getAttribute("aria-pressed") !== "true";
+    pause.disabled = true;
+    try {
+      await api.UpgradePause(paused);
+      if (job !== current) return;
+      pause.setAttribute("aria-pressed", String(paused));
+      pause.textContent = paused ? "继续" : "暂停";
+      if (paused) note("下载已暂停。");
+    } finally {
+      if (job === current && !cancel.disabled) pause.disabled = false;
+    }
+  });
+  search.oninput = renderPacks;
+  get("upgrade-all-packs").onclick = () => { changedOnly = false; renderPacks(); };
+  get("upgrade-only-changed").onclick = () => { changedOnly = !changedOnly; renderPacks(); };
+  for (const filter of fileFilters) {
+    filter.onclick = () => {
+      fileFilter = filter.dataset.upgradeFilter;
+      renderFiles();
+      fileScroll.scrollTop = 0;
+    };
+  }
+  selectVisible.onchange = () => updateSelection(bulkFiles(), selectVisible.checked);
+  backupExtras.onchange = () => updateSelection(items().filter(isExtra), backupExtras.checked);
+  get("upgrade-select-safe").onclick = () => updateSelection(items().filter(downloadable), true);
+  get("upgrade-clear-selection").onclick = () => { selected.clear(); syncSelection(); };
+
+  game.addEventListener("change", () => {
+    resetPreview();
+    renderPaths();
+    readyNote();
+  });
+  node.addEventListener("change", run(() => {
+    const value = node.value;
+    return updateOptions(async () => {
+      await api.UpgradeSaveOptions(value, options?.sources || []);
+      options.downloadNode = value;
+    }, "下载节点已保存。", () => { node.value = options?.downloadNode || "auto"; });
   }));
-  p2p.onclick = run(async () => {
-    const enabled = !isPressed(p2p);
-    await api.UpgradeSetP2P(enabled);
-    options.p2p = enabled;
-    p2p.setAttribute("aria-pressed", String(enabled));
-    clearPlan();
-    note(enabled ? "已启用 P2P（MonoTorrent）。" : "已关闭 P2P 与后台做种。");
+  p2p.onclick = run(() => {
+    const enabled = p2p.getAttribute("aria-checked") !== "true";
+    return updateOptions(async () => {
+      await api.UpgradeSetP2P(enabled);
+      options.p2p = enabled;
+      p2p.setAttribute("aria-checked", String(enabled));
+    }, enabled ? "已启用 P2P（MonoTorrent）。" : "已关闭 P2P 与后台做种。");
   });
   get("upgrade-history-open").onclick = run(async () => {
-    batches = (await api.UpgradeHistory(game.value)) || [];
+    const target = gameValue();
+    const entries = await api.UpgradeHistory(target);
+    if (page.hidden || job || target !== gameValue() || history.open) return;
+    batches = entries || [];
     renderHistory();
     history.showModal();
   });
-  historyList.onchange = historySelection;
   for (const action of ["restore", "resume", "cleanup"]) get("upgrade-history-" + action).onclick = run(() => manage(action));
   for (const button of document.querySelectorAll("[data-upgrade-root]")) {
     button.onclick = async () => {
@@ -371,9 +774,10 @@
     if (detail === "upgrade" || detail === "settings") void run(() => readSettings(detail === "upgrade"))();
   });
   window.addEventListener("onion:upgrade-options-changed", () => {
-    clearPlan();
+    resetPreview();
     void run(() => readSettings(false))();
   });
+
   const bundleWorkers = new Map();
   window.runtime?.EventsOn?.("upgrade:sb3u", (token, size) => {
     const worker = new Worker("vendor/modthumb/worker.js", {type:"module"});
@@ -392,5 +796,5 @@
     bundleWorkers.delete(token);
   });
   note("正在读取游戏路径…");
-  controls();
+  renderPacks();
 })();

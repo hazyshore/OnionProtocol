@@ -379,7 +379,7 @@ func (a *App) CompletionCheck(cards []CompletionCard) (_ CompletionReport, logEr
 	if err := writeCompletionCache(ctx, db, newCache); err != nil && ctx.Err() == nil {
 		out.Warnings = append(out.Warnings, "卡片缓存写入失败 · "+err.Error())
 	}
-	a.repository.report("正在查询共用索引", 0, len(parsed), "")
+	a.repository.report("正在查询共用索引", 0, 0, "")
 	catalog, err := a.completionCatalog(ctx, hasShaders)
 	if err != nil {
 		return CompletionReport{}, modErr("查询共用索引", err)
@@ -479,8 +479,18 @@ func (a *App) completionCurrentReport(id string) (*CompletionReport, error) {
 	return &a.completion.report, nil
 }
 
-func completionScoped(id string, ids []string, selected bool) bool {
-	return !selected || slices.Contains(ids, id)
+func completionScope(ids []string, selected bool) func(string) bool {
+	if !selected {
+		return func(string) bool { return true }
+	}
+	included := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		included[id] = struct{}{}
+	}
+	return func(id string) bool {
+		_, ok := included[id]
+		return ok
+	}
 }
 func (a *App) CompletionExport(id, target string) (_ int, logErr error) {
 	task := a.logs.start("Mod 缺失补全", "导出缺失 Mod 清单")
@@ -748,9 +758,10 @@ func (a *App) CompletionCopy(id string, ids []string, selected bool) (_ Completi
 		Manifest modManifest
 	}
 	copied := map[string]copiedMod{}
+	inScope := completionScope(ids, selected)
 	for i := range report.Rows {
 		row := &report.Rows[i]
-		if !row.copyable() || !completionScoped(row.ID, ids, selected) {
+		if !row.copyable() || !inScope(row.ID) {
 			continue
 		}
 		if ctx.Err() != nil {

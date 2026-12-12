@@ -1,5 +1,5 @@
 (() => {
-  const {get, api, run, setFeedback, buildTable, organizeTables, ledgerTotalColumns,
+  const {get, api, run, setFeedback, setBaseline, buildTable, organizeTables, ledgerTotalColumns,
     ledgerDiffColumns, showThumbnail, updateFolderField, rules, setRules, paths,currentPath} = window.onionShareUI;
   const work = get("share-work-dialog");
   const confirmDialog = get("share-confirm-dialog");
@@ -15,7 +15,7 @@
   const on = (id, action) => get(id).addEventListener("click", () => run(action));
   const value = (id) => get(id).value.trim();
   const checked = (id) => get(id).checked;
-  const parentPath=(path)=>path.slice(0,Math.max(path.lastIndexOf("\\"),path.lastIndexOf("/"))+1);
+  const parentPath=(path = "")=>path.slice(0,Math.max(path.lastIndexOf("\\"),path.lastIndexOf("/"))+1);
   function updateOutputButtons(output) {
     if (output) lastOutput=output;
     const exists=Boolean(lastOutput || currentPath());
@@ -100,6 +100,11 @@
       installed: checked("share-repository-fill"), repository: checked("share-repository-fill"),
       excludeBaseline: checked("share-organize-exclusion"), baseline: value("share-organize-baseline"), owner: ""};
   }
+  for (const input of document.querySelectorAll('[name="share-package-layout"]')) {
+    input.addEventListener("change", () => {
+      get("share-package-structure").textContent = input.value === "grouped" ? "角色名/card/　·　角色名/mods/" : "cards/　·　mods/";
+    });
+  }
 
   on("share-package-generate", async () => {
     const options = packageOptions();
@@ -115,23 +120,34 @@
 
   function renderImport(plan) {
     const details = get("share-import-info");
+    const summary = get("share-import-summary");
     const thumbs = get("share-import-thumbs");
     const preview = get("share-import-preview");
     thumbs.replaceChildren();
+    summary.hidden = !plan;
+    get("share-import-details").hidden = !plan?.entries.length;
     if (!plan) {
-      details.textContent = "分享包统计、导入计划和跳过项会显示在这里。";
       preview.textContent = "选择分享包或分类文件夹后，卡片会显示在这里。";
+      get("share-import-status").textContent = "请选择或拖入分享包。";
       preview.hidden = false;
       thumbs.hidden = true;
       return;
     }
-    const info = ["卡片 " + plan.cards + " 张 · Mod " + plan.mods + " 个 · 可导入 " + plan.ready + " 项"];
-    for (const item of plan.entries.slice(0, 60)) {
-      info.push(item.name + " → " + (item.status === "ignored" ? item.reason || "未选择此类型" : item.target || item.reason || "不可导入"));
-    }
-    if (plan.entries.length > 60) info.push("其余 " + (plan.entries.length - 60) + " 项");
-    details.textContent = info.join("\n");
     const kinds = new Set(["character","coordinate","scene"]);
+    const counts = [["卡片", plan.cards, 0, 0], ["Mod", plan.mods, 0, 0]];
+    for (const item of plan.entries) {
+      const count = kinds.has(item.kind) ? counts[0] : item.kind === "mod" ? counts[1] : null;
+      if (!count) continue;
+      if (item.target_exists) count[3]++;
+      else if (item.status === "pending") count[2]++;
+    }
+    buildTable(summary, [["内容",100],["包内",85],["将导入",85],["已存在",85]], false, counts);
+    const rows = plan.entries.slice(0, tableLimit).map(item => [item.name, item.reason || item.target || "不可导入", importEntryStatus(item)]);
+    buildTable(details, [["文件",170],["目标或跳过原因",330],["状态",110]], false, rows);
+    const suffix = plan.entries.length > tableLimit ? " · 表格显示前 " + tableLimit + " 项" : "";
+    const existing = counts[0][3] + counts[1][3];
+    get("share-import-status").textContent = "可导入 " + (plan.ready - existing) + " 项" +
+      (existing ? " · 已存在 " + existing + " 项" : "") + suffix;
     const cards = plan.entries.filter((item) => kinds.has(item.kind)).slice(0, 40);
     thumbs.hidden = !cards.length;
     preview.hidden = Boolean(cards.length);
@@ -144,6 +160,7 @@
       thumb.textContent = item.category;
       const name = document.createElement("span");
       name.className = "share-queue-name";
+      name.setAttribute("data-onion-literal", "");
       name.textContent = item.name;
       name.title = item.name;
       row.append(thumb, name);
@@ -156,6 +173,11 @@
         await showThumbnail(node.firstElementChild, cards[index].source).catch(() => {});
       }
     })();
+  }
+
+  function importEntryStatus(item) {
+    if (item.target_exists) return "已存在";
+    return {pending:"待导入", skipped:"已存在", ignored:"已忽略", unavailable:"目标不可用"}[item.status] || item.status;
   }
 
   async function refreshImport() {
@@ -173,11 +195,14 @@
     get(id).addEventListener("change", () => run(refreshImport));
   }
   on("share-import-run", async () => {
-    if (!importPlan || !await confirmOperation("执行导入", "将导入 " + importPlan.ready + " 项。已有文件会跳过。")) return;
+    if (!importPlan) return;
+    const expected = importPlan.ready - importPlan.entries.filter(item => item.target_exists).length;
+    if (!await confirmOperation("执行导入", "预计导入 " + expected + " 项。已有文件会跳过。")) return;
     const result = await working("正在导入…", () => api.ShareApplyPlan(importPlan.id), true);
     importPlan = undefined;
     get("share-import-run").disabled = true;
     if (result.output && value("share-import-mode")==="folder") updateOutputButtons(result.output);
+    get("share-import-status").textContent = result.cancelled ? "已取消" : result.errors ? "部分项目处理失败" : "导入完成";
     summarize(result, "导入完成");
   });
   on("share-import-open",openRecentOutput);
@@ -201,6 +226,15 @@
 
   const statuses = {pending:"待处理", ignored:"已忽略", unavailable:"目标不可用", stale:"来源已改变", copied:"已复制", moved:"已移动", normalized:"已规范化",review:"待确认",skipped:"已跳过", error:"失败"};
   const filename = (path) => path?.split(/[\\/]/).at(-1) || "";
+  const organizeDetails = get("share-organize-details");
+  function renderOrganizationDetails() {
+    if (!organizeDetails.open || !organizePlan?.entries) return;
+    const rows = organizePlan.entries.slice(0, tableLimit).map((item) => mode() === "cleanup"
+      ? [filename(item.source),item.category,item.game || "共享",item.generation === "shared" ? "共享" : item.generation,item.author || item.name,item.reason,item.target,number.format(item.size_bytes),statuses[item.status] || item.status,item.error]
+      : [filename(item.source),item.category,item.name,item.target ? (organizePlan.move ? "整理" : "复制") : item.reason,number.format(item.size_bytes),statuses[item.status] || item.status,item.source]);
+    buildTable(get("share-organize-results"), organizeTables[mode()], true, rows);
+  }
+  organizeDetails.addEventListener("toggle", renderOrganizationDetails);
   function updateOrganization(plan) {
     organizePlan = plan;
     const options = organizationOptions();
@@ -209,16 +243,32 @@
     get("share-repository-run").disabled = !(plan?.kind === "repository" && plan.ready);
     get("share-cleanup-run").disabled = !(plan?.kind === "cleanup" && plan.ready);
     const entries = plan?.entries || [];
-    const columns = organizeTables[mode()];
-    const rows = entries.slice(0, tableLimit).map((item) => mode() === "cleanup"
-      ? [filename(item.source),item.category,item.game || "共享",item.generation === "shared" ? "共享" : item.generation,item.author || item.name,item.reason,item.target,number.format(item.size_bytes),statuses[item.status] || item.status,item.error]
-      : [filename(item.source),item.category,item.name,item.target ? (plan.move ? "整理" : "复制") : item.reason,number.format(item.size_bytes),statuses[item.status] || item.status,item.source]);
-    buildTable(get("share-organize-results"), columns, true, rows);
+    const move = plan?.kind === "cleanup" ? options.move_source_files : plan?.move;
+    const rows = entries.slice(0, tableLimit).map(item => {
+      let operation = statuses[item.status] || item.status;
+      if (item.status === "pending") {
+        if (item.kind === "garbage" && options.clean_garbage) operation = "移入回收站";
+        else if (item.kind === "mod_dir" && options.normalize_mods) operation = "修复并打包 Mod";
+        else if (item.target) operation = move ? "移动" : "复制";
+      }
+      return [filename(item.source), item.target || item.reason || "—", operation];
+    });
+    const preview = get("share-organize-preview");
+    preview.hidden = !rows.length;
+    if (rows.length) buildTable(preview, [["文件",155],["拟输出到",255],["处理",95]], true, rows);
+    organizeDetails.hidden = !rows.length;
+    renderOrganizationDetails();
+    get("share-organize-empty").hidden = !!rows.length;
+    get("share-organize-empty").textContent = plan ? "没有可整理的文件。" : "尚未扫描";
+    get("share-organize-source-path").textContent = options.source_root;
     get("share-organize-count").textContent = number.format(entries.length) + " 项" + (entries.length > tableLimit ? " · 显示前 " + tableLimit + " 项" : "");
     get("share-cleanup-status").textContent = plan ? "可整理 " + plan.ready + " 项" : "尚未扫描";
   }
   get("share-organize").addEventListener("change", (event) => {
-    if (event.target.id === "share-cleanup-move") return;
+    if (event.target.id === "share-cleanup-move") {
+      updateOrganization(organizePlan);
+      return;
+    }
     if (event.target.id === "share-repository-output" && event.target.value && organizePlan?.kind==="repository" && organizePlan.ready) {
       const current=organizePlan;
       organizePlan=undefined;
@@ -231,6 +281,8 @@
   for (const id of ["share-cleanup-source","share-cleanup-output"]) get(id).addEventListener("input", () => updateOrganization());
   for (const id of ["share-package-baseline","share-organize-baseline"]) get(id).addEventListener("change", () => updateOrganization());
   get("share-organize").addEventListener("onion:share-rules", () => updateOrganization());
+  renderImport();
+  updateOrganization();
 
   async function scanOrganization() {
     const options = organizationOptions();
@@ -247,8 +299,13 @@
     const plan = await working("正在读取整理清单…", () => api.ShareRestoreCleanup(files[0]));
     if (plan.restored_options) {
       const opts=plan.restored_options;
-      get("share-cleanup-source").value=plan.source;
-      get("share-cleanup-output").value=opts.output_parent || plan.output.slice(0,Math.max(plan.output.lastIndexOf("\\"),plan.output.lastIndexOf("/")));
+      updateFolderField(get("share-cleanup-source"), plan.source);
+      updateFolderField(get("share-cleanup-output"), opts.output_parent || parentPath(plan.output));
+      for (const [key, id] of Object.entries(cleanupPrefs)) {
+        if (key in opts) get("share-cleanup-" + id).checked = Boolean(opts[key]);
+      }
+      get("share-cleanup-move").checked = false;
+      get("share-cleanup-recycle").checked = false;
       get("share-author-grouping").value=opts.author_grouping || "none";
       get("share-edit-author-rules").hidden=get("share-author-grouping").value!=="rules";
       setRules(opts.author_rules || "");
@@ -326,10 +383,7 @@
     for (const [key,id] of [["queue_source","share-repository-source"],["queue_output","share-repository-output"]]) {
       for (const path of data.recent?.[key] || []) get(id).add(new Option(path,path));
     }
-    for (const id of ["share-package-baseline","share-organize-baseline"]) {
-      get(id).value=data.baseline || "";
-      get(id).title=data.baseline || "";
-    }
+    setBaseline(data.baseline || "");
     get("share-organize-mode").value=data.organize?.mode==="cleanup"?"cleanup":"repository";
     get("share-organize-mode").dispatchEvent(new Event("change",{bubbles:true}));
     prefsLoaded=true;
@@ -338,17 +392,18 @@
   get("share-organize").addEventListener("onion:share-rules",savePreferences);
   get("share-package-baseline").addEventListener("change",savePreferences);
 
-  function renderLedgerDifference(rows) {
+  function renderLedgerDifference(rows, recipient, toRecipient = []) {
     const frame=get("share-diff-results");
     buildTable(frame,ledgerDiffColumns,false);
     const body=frame.querySelector("tbody");
     const groups=new Map();
     const local=[];
     for (const item of rows) {
-      if (item.status!=="我缺") { local.push(item); continue; }
+      if (item.status!=="我缺") { if (!recipient) local.push(item); continue; }
       const owners=item.otherOwners?.length ? item.otherOwners : [{holderId:item.owners,name:item.owners}];
       const seen=new Set();
       for (const owner of owners) {
+        if (recipient && recipient.value !== owner.key) continue;
         if (seen.has(owner.holderId)) continue;
         seen.add(owner.holderId);
         if (!groups.has(owner.holderId)) groups.set(owner.holderId,{label:owner.name+"（我缺）",rows:[]});
@@ -357,6 +412,7 @@
     }
     const ordered=[...groups.values()].sort((a,b)=>b.rows.length-a.rows.length || a.label.localeCompare(b.label,"zh-CN"));
     if (local.length) ordered.push({label:"我（我有）",rows:local,collapsed:ordered.length>0});
+    if (toRecipient.length) ordered.push({label:recipient.text + "（对方缺少）",rows:toRecipient});
     let rendered=0;
     for (const group of ordered) {
       if (rendered>=tableLimit) break;
@@ -377,7 +433,7 @@
       for (const file of group.rows) {
         if (rendered++>=tableLimit) break;
         const row=body.insertRow();
-        for (const value of [file.status,file.guid,file.name,file.version,file.owners,file.file]) {
+        for (const value of [file.name || file.guid,file.status,file.owners,file.guid,file.version,file.file]) {
           const td=row.insertCell();
           td.textContent=value || "";
           td.title=td.textContent;
@@ -391,7 +447,7 @@
   function renderLedger(result, compare) {
     ledger = result;
     analyzed = compare;
-    const total = result.rows.slice(0, tableLimit).map((item) => [item.status,item.guid,item.name,item.version,item.author,item.game,item.owners,item.file]);
+    const total = result.rows.slice(0, tableLimit).map((item) => [item.name || item.guid,item.owners,item.status,item.guid,item.version,item.author,item.game,item.file]);
     buildTable(get("share-total-results"), ledgerTotalColumns, true, total);
     renderLedgerDifference(result.diff);
     const suffix = result.rows.length > tableLimit || result.diff.length > tableLimit ? " · 表格显示前 " + tableLimit + " 项" : "";
@@ -402,6 +458,9 @@
     get("share-ledger-report").disabled = !compare;
     const owners = result.owners;
     const recipients=result.recipients || owners.filter((owner)=>owner.holderId!==identity?.holder_id);
+    const recipientFilter = get("share-ledger-recipient");
+    recipientFilter.replaceChildren(new Option("全部持有人", ""), ...recipients.map(owner => new Option(owner.name, owner.key)));
+    get("share-ledger-recipient-field").hidden = !compare || !recipients.length;
     get("share-ledger-missing").disabled = !compare || !recipients.some(owner=>owner.missing===undefined || owner.missing>0);
     const ownerSelect = get("share-package-owner");
     const current = ownerSelect.value;
@@ -410,6 +469,25 @@
     ownerSelect.value = owners.some((owner) => owner.key === current) ? current : "";
     ownerSelect.disabled = !owners.length;
   }
+
+  let recipientRevision = 0;
+  get("share-ledger-recipient").addEventListener("change", () => run(async () => {
+    if (!ledger || !analyzed) return;
+    const current = ledger;
+    const recipient = get("share-ledger-recipient").selectedOptions[0];
+    const key = recipient.value;
+    const revision = ++recipientRevision;
+    if (!key) {
+      renderLedgerDifference(current.diff);
+      return;
+    }
+    renderLedgerDifference(current.diff, recipient);
+    const preview = await api.SharePreviewMissing(value("share-ledger-owner"), {owners:[key], mode:"manifest", minimum:1, top:0});
+    if (current !== ledger || revision !== recipientRevision) return;
+    const rows = preview.rows.map(item => ({name:item.name, guid:item.guid, version:item.version, file:item.file_name,
+      owners:item.missing_people.join("、"), status:"对方缺少"}));
+    renderLedgerDifference(current.diff, recipient, rows);
+  }));
 
   function displayIdentity(result) {
     identity = result;
@@ -453,7 +531,7 @@
     const owners=selection();
     const mode=value("share-missing-mode");
     const range=value("share-missing-range");
-    const limit=Math.max(1,Number(value("share-missing-limit")) || 1);
+    const limit=Math.max(1,Math.floor(Number(value("share-missing-limit"))) || 1);
     return {owners,mode,minimum:range==="common"?owners.length:range==="minimum"?limit:1,top:range==="top"?limit:0};
   }
   const missingColumns=[["Mod",200],["版本",75],["缺失人数",82],["缺失的人",230],["大小",90],["状态",106]];
@@ -475,11 +553,14 @@
       try {
         const data=await api.SharePreviewMissing(value("share-ledger-owner"),options);
         if (revision!==missingRevision || !missingDialog.open) return;
-        const size = number.format(data.bytes/(1024*1024))+" MB";
-        const rows=data.rows.map(item=>[item.name || item.file,item.version,item.missing_people.length,
-          item.missing_people.join("、"),number.format(item.size),item.file_exists?"可导出":"本机文件未找到"]);
+        const bytes = options.mode === "person" && data.rows.length === data.total
+          ? data.rows.reduce((sum, item) => sum + item.size * item.missing_people.length, 0) : data.bytes;
+        const size = number.format(bytes/(1024*1024))+" MB";
+        const manifest = options.mode === "manifest";
+        const rows=data.rows.map(item=>[item.name || item.file_name || item.guid,item.version,item.missing_people.length,
+          item.missing_people.join("、"),number.format(item.size),manifest ? "列入清单" : item.file_exists ? "可导出" : "本机文件未找到"]);
         buildTable(get("share-missing-preview"),missingColumns,false,rows);
-        status.textContent="将导出 "+data.available+"/"+data.total+" 个文件，约 "+size;
+        status.textContent = manifest ? "清单包含 " + data.total + " 个 Mod" : "将导出 " + data.available + "/" + data.total + " 个文件，约 " + size;
         button.disabled=data.total===0;
       } catch (error) {
         if (revision===missingRevision) status.textContent=String(error?.message || error);
@@ -511,7 +592,9 @@
   }
   people.addEventListener("change",refreshMissingPreview);
   get("share-missing-range").addEventListener("change", () => {
-    get("share-missing-limit").hidden = !["minimum","top"].includes(value("share-missing-range"));
+    const range = value("share-missing-range");
+    get("share-missing-limit-field").hidden = !["minimum","top"].includes(range);
+    get("share-missing-limit-label").textContent = range === "minimum" ? "最少缺失人数" : "最多导出的 Mod 数量";
     refreshMissingPreview();
   });
   get("share-missing-limit").addEventListener("input",refreshMissingPreview);

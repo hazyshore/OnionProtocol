@@ -75,6 +75,11 @@ func TestNativeModIndexSearchExportAndClear(t *testing.T) {
 	if err != nil || page.Total != 2 || len(page.Rows) != 2 {
 		t.Fatalf("alias search = %+v %v", page, err)
 	}
+	summary, err := r.reviewSummary(ctx)
+	if err != nil || len(summary) != 2 || summary[0].Mismatches != 1 || summary[1].Severe != 1 ||
+		len(summary[0].Issues) != 0 || len(summary[1].Issues) != 0 {
+		t.Fatalf("compatibility summary = %+v %v", summary, err)
+	}
 	review, err := r.review(ctx)
 	if err != nil || len(review.Reports) != 2 || review.Reports[0].Mismatches != 1 || review.Reports[1].Severe != 1 {
 		t.Fatalf("review = %+v %v", review, err)

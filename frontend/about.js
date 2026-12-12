@@ -9,6 +9,7 @@
   const skip = get("about-update-skip");
   const versionLabel = get("product-version");
   const dialog = get("about-update-dialog");
+  const release = get("about-update-release");
   let information;
   let update;
   let updateRevision = 0;
@@ -17,6 +18,11 @@
 
   function message(key, fallback, values = {}) {
     return (window.onionSettingText?.(key) || fallback).replace(/\{(\w+)\}/g, (match, id) => values[id] ?? match);
+  }
+
+  function channelName(channel) {
+    if (channel === "dev") return message("about.app.dev_channel", "开发预览");
+    return channel ? message(`release.channel.${channel}`, channel) : message("release.channel.unknown", "未知通道");
   }
 
   function refresh() {
@@ -42,6 +48,13 @@
       const text = window.onionSettingText?.(node.dataset.aboutText);
       if (text) node.textContent = text;
     }
+    const name = message("app.display_name", "洋葱协议（OnionProtocol）").replace(/\s*[（(]OnionProtocol[）)]$/i, "");
+    get("about-app-title").textContent = name;
+    get("about-app-wordmark").hidden = name.toLowerCase() === "onionprotocol";
+    for (const control of page.querySelectorAll(".about-copy")) {
+      const toolName = control.closest("[data-about-tool]").querySelector("h3").textContent;
+      control.setAttribute("aria-label", `${control.textContent} (${toolName})`);
+    }
     refresh();
     if (information) paintInformation(information);
     if (update) paintUpdate(update);
@@ -49,47 +62,56 @@
 
   function paintInformation(value) {
     information = value;
-    const name = message("app.display_name", "洋葱协议（OnionProtocol）");
-    get("about-app-title").textContent = `${name} V${value.version.replace(/^v/i, "")}`;
-    if (value.releaseDate) {
-      get("about-release-date").textContent = message("about.update.release_date", "发布日期：{date}", {date:value.releaseDate});
-    }
-    for (const [key, tool] of Object.entries(value.tools)) {
-      const status = get(`about-${key}-status`);
-      const detail = get(`about-${key}-detail`);
-      if (!status || !detail) continue;
-      const path = message("about.tools.path", "路径：{path}", {path:tool.path});
-      status.dataset.tone = tool.status === "ok" || tool.status === "missing" ? tool.status : "warn";
+    get("about-build-version").textContent = `V${value.version.replace(/^v/i, "")}`;
+    get("about-build-channel").textContent = channelName(value.channel);
+    get("about-release-date").textContent = value.releaseDate || "—";
+    for (const row of page.querySelectorAll("[data-about-tool]")) {
+      const tool = value.tools[row.dataset.aboutTool];
+      if (!tool) continue;
+      const status = row.querySelector(".about-status");
+      const version = row.querySelector("[data-version]");
+      const detail = row.querySelector(".about-tool-warning");
+      const path = row.querySelector(".about-tool-path");
+      status.dataset.tone = tool.status === "ok" ? "ok" : tool.status === "missing" ? "bad" : "warn";
+      version.textContent = tool.version;
+      version.hidden = !tool.version || tool.status === "missing";
+      path.querySelector("code").textContent = tool.path;
+      path.hidden = !tool.path || tool.status === "missing";
+      let label;
+      let warning = "";
       if (tool.status === "missing") {
-        status.textContent = message("common.not_detected", "未检测到");
-        detail.textContent = message("about.tools.restricted", "功能受限，请安装后重启软件。");
+        label = message("common.not_detected", "未检测到");
+        warning = message("about.tools.restricted", "功能受限，请安装后重启软件。");
       } else if (tool.status === "unknown") {
-        const version = message("about.tools.version_unknown", "无法读取");
-        status.textContent = message("about.tools.version_update", "版本 {version} · 建议更新", {version});
-        detail.textContent = message("report.detect_tool_version.text_1c87b75114", "无法读取 {value1} 版本", {value1:tool.name}) + "\n" + path;
-      } else {
-        const old = tool.status === "old";
-        status.textContent = message(old ? "about.tools.version_update" : "about.tools.version_ok", old ? "版本 {version} · 建议更新" : "版本 {version} · 正常", tool);
-        const warning = message("report.detect_tool_version.text_3f26602c0a", "{value1} 版本偏旧：{value2}，建议至少更新到 {value3} 或更新版本", {
+        label = message("about.tools.version_unknown", "无法读取");
+        warning = message("report.detect_tool_version.text_1c87b75114", "无法读取 {value1} 版本", {value1:tool.name});
+      } else if (tool.status === "old") {
+        label = message("about.tools.recommended", "建议更新");
+        warning = message("report.detect_tool_version.text_3f26602c0a", "{value1} 版本偏旧：{value2}，建议至少更新到 {value3} 或更新版本", {
           value1:tool.name, value2:tool.version, value3:tool.minimum
         });
-        detail.textContent = old ? warning + "\n" + path : path;
+      } else {
+        label = message("about.tools.ready", "正常");
       }
+      status.lastElementChild.textContent = label;
+      detail.textContent = warning;
+      detail.hidden = !warning;
     }
   }
 
   function paintUpdate(state) {
+    if (state.version !== update?.version) release.open = false;
     update = state;
-    const channel = message(`release.channel.${state.channel}`, state.channel === "dev" ? "开发预览" : state.channel);
+    const channel = channelName(state.channel);
     const version = state.displayVersion || state.version;
     let text = message("about.update.current", "当前版本");
-    let detail = `${state.current} · ${channel}`;
-    let tone = "ok";
+    let detail = state.current ? `${state.current} · ${channel}` : channel;
+    let tone = "info";
+    const releaseLines = [];
     switch (state.status) {
       case "checking":
         text = message("about.update.checking", "正在检查");
         detail = message("about.update.connecting", "正在连接更新清单…");
-        tone = "warn";
         break;
       case "disabled":
         text = message("about.update.disabled", "已关闭");
@@ -98,41 +120,46 @@
         break;
       case "unconfigured":
         text = message("about.update.unconfigured", "未配置更新源");
-        detail = "在 V3 的 update-check.json 中填写 manifest_url 后可检查更新。";
+        detail = message("about.update.unconfigured_detail", "在 V3 的 update-check.json 中填写 manifest_url 后可检查更新。");
         tone = "warn";
         break;
       case "error":
         text = message("about.update.failed", "检查失败");
         detail = state.error || message("about.update.failed_detail", "暂时无法检查更新。");
-        tone = "warn";
+        tone = "bad";
         break;
       case "up_to_date":
         text = message("about.update.latest", "已是最新");
         detail = message("about.update.current_channel", "当前 {version}，通道 {channel}。", {version:state.current, channel});
+        tone = "ok";
         break;
       case "available":
       case "ignored": {
         const ignored = state.status === "ignored";
         text = message(ignored ? "about.update.ignored" : "about.update.available", ignored ? "已忽略 {version}" : "发现新版 {version}", {version});
-        tone = ignored ? "ok" : "warn";
+        tone = ignored ? "ok" : state.mandatory ? "warn" : "info";
         const notes = state.notes || [];
         const lines = [state.title];
-        if (state.releaseDate) lines.push(message("about.update.release_date", "发布日期：{date}", {date:state.releaseDate}));
         if (state.mandatory) lines.push(message("about.update.mandatory", "这是必要更新。"));
-        lines.push(...notes.slice(0, 4).map(note => `- ${note}`));
-        if (notes.length > 4) lines.push("…");
-        if (state.sha256) lines.push("SHA256：" + state.sha256);
         if (ignored) lines.push(message("about.update.ignore_note", "已设置为不再提醒这个版本，手动检查仍会显示。"));
         detail = lines.filter(Boolean).join("\n") || message("about.update.version_pair", "当前 {current}，最新 {latest}。", {current:state.current, latest:version});
+        if (state.releaseDate) releaseLines.push(message("about.update.release_date", "发布日期：{date}", {date:state.releaseDate}));
+        releaseLines.push(...notes.map(note => `- ${note}`));
+        if (state.sha256) releaseLines.push("SHA256 · " + state.sha256);
         break;
       }
     }
     const status = get("about-update-status");
-    status.textContent = text;
+    status.lastElementChild.textContent = text;
     status.dataset.tone = tone;
     get("about-update-detail").textContent = detail;
-    check.disabled = state.status === "checking" || actionBusy;
-    check.textContent = state.status === "checking" ? message("about.update.checking_button", "检查中…") : message("about.update.check", "检查更新");
+    get("about-update-release-detail").textContent = releaseLines.join("\n");
+    release.hidden = !releaseLines.length;
+    if (release.hidden) release.open = false;
+    const checking = state.status === "checking";
+    check.setAttribute("aria-disabled", String(checking || actionBusy));
+    check.setAttribute("aria-busy", String(checking));
+    check.lastElementChild.textContent = checking ? message("about.update.checking_button", "检查中…") : message("about.update.check", "检查更新");
     download.hidden = !state.canDownload;
     download.disabled = actionBusy;
     skip.hidden = !state.canSkip;
@@ -177,7 +204,7 @@
 
     const title = message("update.title.check", "检查更新");
     if (state.status === "up_to_date") {
-      const channel = message(`release.channel.${state.channel}`, state.channel === "dev" ? "开发预览" : state.channel);
+      const channel = channelName(state.channel);
       await showUpdateDialog(title, message("update.message.up_to_date", "当前已是最新版本。\n当前版本：{version}\n通道：{channel}", {version:state.current, channel}));
     } else if (state.status === "disabled") {
       await showUpdateDialog(title, message("update.message.disabled", "配置中已关闭更新检查。"));
@@ -190,7 +217,29 @@
   }
 
   function feedback(control, text) {
-    control.closest(".about-card").querySelector(".about-feedback").textContent = text;
+    control.closest(".about-feedback-group").querySelector(".about-feedback").textContent = text;
+  }
+
+  for (const control of page.querySelectorAll(".about-copy")) {
+    control.addEventListener("click", async () => {
+      const path = control.closest(".about-tool-path").querySelector("code");
+      feedback(control, "");
+      try {
+        if (window.runtime?.ClipboardSetText) {
+          if ((await window.runtime.ClipboardSetText(path.textContent)) === false) throw new Error("Clipboard write failed");
+        } else {
+          await navigator.clipboard.writeText(path.textContent);
+        }
+        feedback(control, message("about.tools.path_copied", "已复制路径。"));
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(path);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        feedback(control, message("about.tools.copy_fallback", "已选中路径，按 Ctrl+C 复制。"));
+      }
+    });
   }
 
   function publishUpdate(state) {
@@ -211,7 +260,7 @@
     try {
       const value = await api.AboutInformation();
       if (informationRevision === revision) paintInformation(value);
-    } catch (error) { feedback(check, error?.message || String(error)); }
+    } catch (error) { feedback(get("about-tools-title"), error?.message || String(error)); }
   }
 
   if (native) {
@@ -233,21 +282,27 @@
         if (update) paintUpdate(update);
       }
     };
-    check.onclick = () => runUpdate(check, async () => {
-      publishUpdate({status:"checking", current:update?.current || information?.version || "V3", channel:update?.channel || information?.channel || "dev"});
-      const revision = updateRevision;
-      let state;
-      try {
-        state = await api.AboutCheckUpdate();
-      } catch (error) {
-        state = {status:"error", current:information?.version || "V3", error:error?.message || String(error)};
-      }
-      if (state.status !== "checking" || revision === updateRevision || update?.status === "checking") publishUpdate(state);
-      if (state.status !== "checking") await showManualResult(state);
-    });
+    check.onclick = () => {
+      if (check.getAttribute("aria-disabled") === "true") return;
+      return runUpdate(check, async () => {
+        const current = update?.current || information?.version || "V3";
+        const channel = update?.channel || information?.channel || "dev";
+        publishUpdate({status:"checking", current, channel});
+        const revision = updateRevision;
+        let state;
+        try {
+          state = await api.AboutCheckUpdate();
+        } catch (error) {
+          state = {status:"error", current, channel, error:error?.message || String(error)};
+        }
+        if (state.status !== "checking" || revision === updateRevision || update?.status === "checking") publishUpdate(state);
+        if (state.status !== "checking") await showManualResult(state);
+      });
+    };
     skip.onclick = () => runUpdate(skip, async () => {
       if (update) paintUpdate(update);
       publishUpdate(await api.AboutSkipUpdate(update.version));
+      check.focus();
     });
     download.onclick = () => runUpdate(download, async () => {
       if (update) paintUpdate(update);
@@ -257,7 +312,7 @@
     void loadUpdate();
   } else {
     for (const control of page.querySelectorAll("[data-about-preview]")) {
-      control.addEventListener("click", () => feedback(control, control.dataset.aboutPreview));
+      control.addEventListener("click", () => feedback(control, message("about.preview.unavailable", "请在桌面应用中使用此功能。")));
     }
   }
   window.addEventListener("onion:locale", localize);

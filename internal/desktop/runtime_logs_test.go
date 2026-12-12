@@ -171,3 +171,21 @@ func TestRuntimeLogHistoryAndRedaction(t *testing.T) {
 		t.Fatal("new logs did not resume after clearing")
 	}
 }
+
+func TestRuntimeLogEntryLinesPreserveMultilineRecords(t *testing.T) {
+	var log runtimeLog
+	log.add("测试", "多行记录\r\n[12:34:56] [样例] 续行\n")
+	first := log.read(0)
+	if len(first.EntryLines) != 1 || first.EntryLines[0] != 3 {
+		t.Fatalf("multiline entry boundaries: %v", first.EntryLines)
+	}
+	log.add("测试", "下一条")
+	all := log.read(0)
+	if len(all.EntryLines) != 2 || all.EntryLines[0] != 3 || all.EntryLines[1] != 1 {
+		t.Fatalf("snapshot entry boundaries: %v", all.EntryLines)
+	}
+	delta := log.read(first.Next)
+	if len(delta.EntryLines) != 1 || delta.EntryLines[0] != 1 || !strings.HasSuffix(delta.Text, "下一条") {
+		t.Fatalf("invalid incremental entry: %+v", delta)
+	}
+}

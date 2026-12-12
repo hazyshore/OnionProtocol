@@ -21,12 +21,19 @@
   const cloudActions = {install:"安装",upgrade:"升级",downgrade:"降级",reinstall:"重新安装",switch:"切换版本"};
   const cloudChannels = {stable:"稳定版",beta:"测试版",legacy:"旧版"};
   const releaseStatuses = {active:"可用",deprecated:"已弃用",withdrawn:"已撤回",security_blocked:"安全封禁",hidden:"隐藏"};
-  let inventory, catalog, pickedCloud, pickedRequirement, plan, draft;
+  let inventory, catalog, pickedLocal, pickedCloud, pickedRequirement, plan, draft;
   let cloudChoices = {}, cloudSequence = 0;
+  let cloudQueryGuid;
+  let cloudLoading = false;
+  let cloudChoicesReady = false;
   let environment;
   let requirements = [];
+  let requirementWarnings = [];
+  let checkedRequirements = false;
   let selected = new Set();
   let localAnchor;
+  let localMode = "all";
+  let visibleLocal = [];
   let uploadEnabled = false;
   let uploadChecked = false;
   let busy = false;
@@ -43,6 +50,74 @@
   const records = () => inventory?.records || [];
   const bytes = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : (n / 1024).toFixed(1) + " KB";
   const cell = (row, value) => { const td = row.insertCell(); td.textContent = value ?? ""; return td; };
+  const fileName = path => path.split(/[\\/]/).pop();
+  const node = (tag, text = "", className = "") => {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    return el;
+  };
+  const literal = (tag, text, className) => {
+    const el = node(tag, text, className);
+    el.dataset.onionLiteral = "";
+    return el;
+  };
+  function icon(name) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "plugin-icon");
+    svg.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS(ns, "use");
+    use.setAttribute("href", "#plugin-icon-" + name);
+    svg.append(use);
+    return svg;
+  }
+  function marker(label, tone = "", glyph = "") {
+    const badge = node("span", label, "plugin-state");
+    badge.dataset.tone = tone;
+    if (glyph) badge.prepend(icon(glyph));
+    return badge;
+  }
+  function objectTitle(name, subtitle, glyph) {
+    const header = node("div", "", "plugin-object");
+    const picture = node("span", "", "plugin-object-icon");
+    picture.append(icon(glyph));
+    const text = node("div");
+    text.append(literal("h4", name), literal("p", subtitle, "plugin-note"));
+    header.append(picture, text);
+    return [header, text];
+  }
+  function rowTitle(name, id, glyph, version) {
+    const title = node("div", "", "plugin-row-object");
+    const text = node("span");
+    const meta = literal("span", id, "plugin-row-id plugin-mono");
+    if (version) meta.prepend(node("span", version + " · ", "plugin-inline-version"));
+    text.append(literal("strong", name, "plugin-row-name"), meta);
+    title.append(icon(glyph), text);
+    return title;
+  }
+  function facts(entries) {
+    const list = node("dl", "", "plugin-facts");
+    for (const [label, value, code] of entries) {
+      if (!value) continue;
+      const row = node("div");
+      row.append(node("dt", label), literal("dd", value, code ? "plugin-mono" : ""));
+      list.append(row);
+    }
+    return list;
+  }
+  function section(title, glyph, ...content) {
+    const group = node("section", "", "plugin-detail-section");
+    const heading = node("h4", title, "plugin-section-title");
+    heading.prepend(icon(glyph));
+    group.append(heading, ...content);
+    return group;
+  }
+  function emptyState(title, note, glyph) {
+    const empty = node("div", "", "plugin-empty");
+    empty.append(icon(glyph), node("strong", title), node("p", note, "plugin-note"));
+    return empty;
+  }
   function detail(id, text) {
     const pre = document.createElement("pre");
     pre.className = "plugin-native-detail";
@@ -112,6 +187,7 @@
 
   function inventoryStatus() {
     report(inventory?.bepinex || "BepInEx", get("plugin-path"));
+    get("plugin-path").title = inventory?.bepinex || "";
     if (!inventory?.ready) report(inventory?.problem || "请先配置游戏目录。");
     else if (!inventory.scanned) report("插件目录未扫描。");
     else report("已扫描 " + records().length + " 个 DLL，其中 " + records().filter(problem).length + " 个存在问题。");
@@ -135,9 +211,15 @@
   }
   const logicalPlugin = p => p.relativePath.toLowerCase().replace(/\.dll\.disabled$|\.dl_$/, ".dll");
   function useResult(result, label, retainSelection = false) {
-    const selection = retainSelection ? new Set(records().filter(p=>selected.has(p.id)).map(logicalPlugin)) : new Set();
+    const oldRecords = records();
+    const selection = retainSelection ? new Set(oldRecords.filter(p=>selected.has(p.id)).map(logicalPlugin)) : new Set();
+    const oldPicked = oldRecords.find(p=>p.id===pickedLocal);
+    generation++;
     inventory = result.inventory;
     selected = new Set(records().filter(p=>selection.has(logicalPlugin(p))).map(p=>p.id));
+    if (oldPicked && !records().some(p=>p.id===pickedLocal)) {
+      pickedLocal = records().find(p=>logicalPlugin(p)===logicalPlugin(oldPicked))?.id;
+    }
     localAnchor = undefined;
     paintLocal();paintRequirements();refreshCloudChoices();
     const batch = result.batch;
@@ -145,36 +227,70 @@
     report([label + " · " + state,...(batch.errors || []).slice(0,4)].join("\n"));
   }
 
-  function localValues(p) {
-    const deps = p.processMismatch ? "进程不匹配" : p.missing?.length ? "缺失 " + p.missing.length + " 项" : p.duplicates?.length ? "重复 GUID " + p.duplicates.length + " 项" : p.usedBy?.length ? p.usedBy.slice(0,3).join("、") + (p.usedBy.length > 3 ? " 等 " + p.usedBy.length + " 个" : "") : "正常";
-    const kind = p.kind === "managed_unknown" && p.usedBy?.length ? "插件依赖库" : kinds[p.kind] || p.kind;
-    return [p.enabled ? "启用" : "禁用",kind,p.name,p.guid || "—",p.version || "—",compatibility[p.compatibility] || "无法确认",loaded[p.load] || p.load,p.fileName,deps,p.relativePath];
+  const localKind = p => p.kind === "managed_unknown" && p.usedBy?.length ? "插件依赖库" : kinds[p.kind] || p.kind;
+  const filters = {all:()=>true, enabled:p=>p.enabled, disabled:p=>!p.enabled, problem};
+  const sortValue = {
+    enabled: p => Number(p.enabled),
+    name: p => p.name,
+    kind: localKind,
+    version: p => p.version,
+    status: p => localStatus(p)[0],
+  };
+  function localStatus(p) {
+    if (p.load === "failed") return ["加载失败", "danger", "warn"];
+    if (p.error) return ["解析失败", "danger", "warn"];
+    if (p.missing?.length) return ["缺少依赖", "warning", "warn"];
+    if (p.processMismatch) return ["进程不匹配", "warning", "warn"];
+    if (p.duplicates?.length) return ["重复 GUID", "warning", "warn"];
+    if (problem(p)) return [compatibility[p.compatibility] || "有问题", "warning", "warn"];
+    if (!p.enabled) return ["已禁用"];
+    return p.compatibility === "compatible" ? ["兼容", "good", "check"] : ["待确认"];
   }
+
   function paintLocal() {
+    const all = records();
     const query = get("plugin-local-search").value.trim().toLowerCase();
-    const mode = get("plugin-local-filter").value;
-    const visible = records().filter(p => [p.name,p.guid,p.fileName,p.relativePath].some(value => (value || "").toLowerCase().includes(query)) &&
-      (mode === "all" || mode === "enabled" && p.enabled || mode === "disabled" && !p.enabled || mode === "problem" && problem(p) || mode === p.kind));
+    const kind = get("plugin-local-filter").value;
+    visibleLocal = all.filter(p => (kind === "all" || kind === p.kind) && filters[localMode](p) &&
+      [p.name,p.guid,p.fileName,p.relativePath,p.path,...(p.declarations || []).map(d=>d.guid)].some(value => (value || "").toLowerCase().includes(query)));
     const sorted = get("plugin-local-table").querySelector("th[aria-sort]");
     if (sorted) {
-      const column = sorted.cellIndex, order = sorted.getAttribute("aria-sort") === "ascending" ? 1 : -1;
-      visible.sort((a,b) => collator.compare(localValues(a)[column],localValues(b)[column])*order);
+      const value = sortValue[sorted.querySelector("button").dataset.sort];
+      const order = sorted.getAttribute("aria-sort") === "ascending" ? 1 : -1;
+      visibleLocal.sort((a,b) => collator.compare(value(a) ?? "", value(b) ?? "") * order);
     }
-    selected = new Set([...selected].filter(id=>visible.some(p=>p.id===id)));
+    if (!visibleLocal.some(p=>p.id===pickedLocal)) pickedLocal = (visibleLocal.find(problem) || visibleLocal[0])?.id;
+    get("plugin-local-total").textContent = inventory?.scanned ? all.length + " 项" : "";
+    for (const button of get("plugin-local-filters").querySelectorAll("[data-filter]")) {
+      const key = button.dataset.filter;
+      button.setAttribute("aria-pressed", String(key === localMode));
+      button.querySelector(".plugin-filter-count").textContent = all.filter(filters[key]).length;
+    }
+
+    const focus = document.activeElement;
+    const oldRow = localRows.contains(focus) ? focus.closest("tr") : null;
     const rows = document.createDocumentFragment();
-    visible.forEach((p,i) => {
-      const row = interactiveRow(selected.has(p.id), event => {
-        if (event.shiftKey && localAnchor) {
-          const start = visible.findIndex(item => item.id === localAnchor);
-          if (start >= 0) for (const item of visible.slice(Math.min(start,i), Math.max(start,i)+1)) selected.add(item.id);
-        } else if (event.ctrlKey || event.metaKey) {
-          if (selected.has(p.id)) selected.delete(p.id); else selected.add(p.id);
-        } else selected = new Set([p.id]);
-        localAnchor = p.id;
-        paintLocal();
+    let restoreFocus;
+    visibleLocal.forEach((p, index) => {
+      const row = interactiveRow(pickedLocal===p.id, event => {
+        pickedLocal = p.id;
+        if (event.shiftKey || event.ctrlKey || event.metaKey) {
+          batchSelect(p, !selected.has(p.id), index, event.shiftKey);
+        } else localAnchor = p.id;
+        for (const item of localRows.rows) item.setAttribute("aria-selected", String(item===row));
+        paintLocalDetail();
       });
+      row.dataset.pluginId = p.id;
       row.title = p.path;
-      const box = document.createElement("input");
+      const pick = cell(row, "").appendChild(document.createElement("input"));
+      pick.type = "checkbox";
+      pick.checked = selected.has(p.id);
+      pick.setAttribute("aria-label", "批量选择 " + p.name);
+      pick.onclick = event => {
+        event.stopPropagation();
+        batchSelect(p, pick.checked, index, event.shiftKey);
+      };
+      const box = cell(row, "").appendChild(document.createElement("input"));
       box.type = "checkbox";
       box.className = "plugin-switch";
       const pending = pendingToggles.get(logicalPlugin(p));
@@ -186,30 +302,140 @@
         event.stopPropagation();
         void toggle(p, box).catch(e => report(failure(e)));
       };
-      cell(row,"").append(box);
-      for (const value of localValues(p).slice(1)) cell(row,value);
+      cell(row, "").append(rowTitle(p.name, p.guid || p.fileName, p.kind === "patcher" ? "file" : "puzzle", p.version));
+      cell(row, localKind(p)).className = "plugin-type-column";
+      const version = cell(row, p.version || "—");
+      version.className = "plugin-version-column plugin-mono";
+      version.dataset.onionLiteral = "";
+      const statusCell = cell(row, "");
+      statusCell.append(marker(...localStatus(p)));
+      statusCell.title = [compatibility[p.compatibility], loaded[p.load]].filter(Boolean).join(" · ");
+      if (oldRow?.dataset.pluginId === p.id) restoreFocus = focus === oldRow ? row : focus.classList.contains("plugin-switch") ? box : pick;
       rows.append(row);
     });
     localRows.replaceChildren(rows);
+    restoreFocus?.focus({preventScroll:true});
+    const empty = !visibleLocal.length;
+    get("plugin-local-empty").hidden = !empty;
+    if (empty) {
+      const filtered = (query || kind !== "all" || localMode !== "all") && all.length;
+      get("plugin-local-empty-title").textContent = filtered ? "没有符合条件的插件" :
+        inventory?.scanned ? "没有扫描到 DLL" : "等待扫描插件";
+      get("plugin-local-empty-note").textContent = filtered ? "调整关键词、类型或启用状态。" : inventory?.scanned ?
+        "确认当前游戏的 BepInEx 目录后重新扫描。" : inventory?.problem || "扫描后可查看版本、依赖和最近一次加载状态。";
+      get("plugin-local-reset").hidden = !filtered;
+    }
+    paintLocalSelection();
+    paintLocalDetail();
+  }
+
+  function batchSelect(record, checked, index, range) {
+    const anchor = range ? visibleLocal.findIndex(p=>p.id===localAnchor) : -1;
+    const group = anchor < 0 ? [record] : visibleLocal.slice(Math.min(anchor,index), Math.max(anchor,index)+1);
+    for (const p of group) {
+      if (checked) selected.add(p.id);
+      else selected.delete(p.id);
+    }
+    localAnchor = record.id;
+    paintLocalSelection();
+  }
+
+  function paintLocalSelection() {
+    const visibleSelected = visibleLocal.filter(p=>selected.has(p.id)).length;
+    const all = get("plugin-local-select-all");
+    all.disabled = !visibleLocal.length;
+    all.checked = visibleSelected > 0 && visibleSelected === visibleLocal.length;
+    all.indeterminate = visibleSelected > 0 && !all.checked;
+    for (const row of localRows.rows) row.cells[0].firstElementChild.checked = selected.has(row.dataset.pluginId);
     const chosen = records().filter(p=>selected.has(p.id));
-    const p = visible.find(item=>item.id===localAnchor && selected.has(item.id)) || chosen.at(-1);
-    get("plugin-local-detail-title").textContent = p?.name || "选择一个物理 DLL 查看详情";
-    detail("plugin-local-detail", p ? [
-      "文件 "+p.path,p.sha256 && "SHA256 "+p.sha256,"类型 "+localValues(p)[1],p.author && "作者 " + p.author,p.description,p.error,
-      p.extDataGuids?.length && "扩展数据 GUID "+p.extDataGuids.join("、"),p.configs?.length && "配置 "+p.configs.join("、"),
-      ...(p.declarations || []).map(s=>["["+s.name+"]",s.guid,s.version,s.processes?.length && "  进程 "+s.processes.join("、"),s.website && "  主页 "+s.website,...(s.dependencies || []).map(d=>"  "+(d.kind==="soft"?"可选依赖":"硬依赖")+" "+d.guid+(d.minimumVersion?" ≥ "+d.minimumVersion:""))].filter(Boolean).join("\n")),
-      p.missing?.length && "缺少硬依赖 "+p.missing.join("、"),p.duplicates?.length && "重复 GUID "+p.duplicates.join("、"),
-      p.hardUsedBy?.length && "硬依赖此 DLL 的插件 "+p.hardUsedBy.join("、"),p.softUsedBy?.length && "软依赖此 DLL 的插件 "+p.softUsedBy.join("、"),
-      p.assemblyReferences?.length && "程序集引用 "+p.assemblyReferences.join("、"),"兼容性 "+(compatibility[p.compatibility] || "无法确认"),...(p.issues || []),
-      "最近加载 "+(loaded[p.load] || p.load),p.logPath && "加载日志 "+p.logPath,p.loadMessage
-    ].filter(Boolean).join("\n") : "");
+    const hidden = chosen.length - visibleSelected;
+    report("显示 "+visibleLocal.length+" / "+records().length+" 项" +
+      (chosen.length ? " · 已选 "+chosen.length+" 项" : "") + (hidden ? "（"+hidden+" 项在当前筛选外）" : ""), get("plugin-local-count"));
+    get("plugin-local-bulk").hidden = !chosen.length;
     get("plugin-enable").disabled = !chosen.some(p=>!p.enabled);
     get("plugin-disable").disabled = !chosen.some(p=>p.enabled);
-    get("plugin-archive").disabled = !p;
-    get("plugin-open-config").disabled = !p?.configs?.length;
-    get("plugin-reveal-file").disabled = !p;
-    get("plugin-open-website").disabled = !p?.declarations?.some(decl=>decl.website);
-    get("plugin-copy-guid").disabled = !p?.guid;
+    get("plugin-archive").disabled = !chosen.length;
+  }
+
+  function cloudLookup(guid) {
+    const button = node("button", "在云端查找依赖", "plugin-button plugin-quiet plugin-compact");
+    button.type = "button";
+    button.prepend(icon("cloud"));
+    button.title = guid;
+    button.onclick = () => {
+      cloudQueryGuid = guid.toLowerCase();
+      pickedCloud = undefined;
+      get("plugin-cloud-search").value = guid;
+      queue.openCloud();
+      paintCloud();
+      get("plugin-cloud-search").focus();
+    };
+    return button;
+  }
+
+  function paintLocalDetail() {
+    const p = currentRecord();
+    const panel = get("plugin-local-detail");
+    get("plugin-local-actions").hidden = !p;
+    if (!p) {
+      panel.replaceChildren(emptyState("选择一个插件","查看依赖、版本、日志和文件信息。","panel"));
+      return;
+    }
+    const sameRecord = panel.dataset.pluginId === p.id;
+    const detailsOpen = sameRecord && panel.querySelector("details")?.open;
+    panel.dataset.pluginId = p.id;
+    const [header, title] = objectTitle(p.name, p.fileName, p.kind === "patcher" ? "file" : "puzzle");
+    const state = node("div", "", "plugin-row");
+    state.append(marker(...localStatus(p)), node("span", (p.enabled ? "已启用" : "已禁用") + " · " + localKind(p), "plugin-note"));
+    title.append(state);
+
+    const missing = new Set((p.missing || []).map(guid=>guid.toLowerCase()));
+    const deps = node("ul", "", "plugin-list plugin-dependencies");
+    const seen = new Set();
+    for (const decl of p.declarations || []) {
+      for (const dep of decl.dependencies || []) {
+        const key = [dep.guid.toLowerCase(),dep.kind,dep.minimumVersion].join("|");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const li = node("li");
+        li.append(literal("span", dep.guid + (dep.minimumVersion ? " ≥ "+dep.minimumVersion : ""), "plugin-mono"),
+          missing.has(dep.guid.toLowerCase()) ? marker("缺失", "danger", "warn") : marker(dep.kind === "soft" ? "可选" : "必需"));
+        deps.append(li);
+      }
+    }
+    const missingLabels = new Set((p.missing || []).map(guid=>"缺少硬依赖："+guid));
+    const issues = node("ul", "", "plugin-issues");
+    issues.replaceChildren(...(p.issues || []).filter(issue=>!missingLabels.has(issue)).map(issue=>node("li",issue)));
+    const dependency = section("依赖检查","link", deps.children.length ? deps : node("p","没有声明插件依赖。","plugin-note"));
+    if (issues.children.length) dependency.firstElementChild.after(issues);
+    if (p.missing?.length) dependency.append(cloudLookup(p.missing[0]));
+    const impact = facts([
+      ["硬依赖",p.hardUsedBy?.join("、")],["软依赖",p.softUsedBy?.join("、")],
+      ["使用此文件",p.usedBy?.filter(name=>!p.hardUsedBy?.includes(name) && !p.softUsedBy?.includes(name)).join("、")],
+    ]);
+    if (impact.children.length) dependency.append(impact);
+
+    const files = node("details", "", "plugin-detail-section");
+    files.open = Boolean(detailsOpen);
+    files.append(node("summary","文件信息"), facts([
+      ["完整路径",p.path,true],["相对路径",p.relativePath,true],["SHA256",p.sha256,true],
+      ["程序集",p.assemblyName],["文件版本",p.fileVersion,true],["配置",p.configs?.join("\n"),true],
+      ["扩展 GUID",p.extDataGuids?.join("\n"),true],["程序集引用",p.assemblyReferences?.join("\n")],
+      ["插件声明",(p.declarations || []).map(d=>[d.name,d.guid,d.version,d.processes?.join("、"),d.website].filter(Boolean).join(" · ")).join("\n")],
+    ]));
+    const load = section("加载状态","scan", node("p", [loaded[p.load] || p.load, p.loadMessage].filter(Boolean).join("\n"), "plugin-note"));
+    if (p.logPath) load.append(literal("code",p.logPath,"plugin-mono plugin-note"));
+    const meta = facts([["版本",p.version || "—",true],["GUID",p.guid || "—",true],["作者",p.author]]);
+    panel.replaceChildren(header, meta);
+    if (p.description) panel.append(literal("p",p.description,"plugin-note"));
+    if (p.error && !p.issues?.length) panel.append(literal("p",p.error,"plugin-note"));
+    panel.append(dependency, load, files);
+    if (!sameRecord) panel.scrollTop = 0;
+    get("plugin-open-config").disabled = !p.configs?.length;
+    get("plugin-reveal-file").disabled = false;
+    get("plugin-open-website").disabled = !p.declarations?.some(decl=>decl.website);
+    get("plugin-copy-guid").disabled = !p.guid;
+    get("plugin-archive-current").disabled = false;
   }
   function browseLink(raw) {
     if (!raw) return;
@@ -217,7 +443,7 @@
     if (!["https:","http:"].includes(link.protocol) || link.username || link.password) throw new Error("外部地址无效。");
     window.runtime?.BrowserOpenURL?.(link.href);
   }
-  const currentRecord = () => records().find(p=>selected.has(p.id) && p.id===localAnchor) || records().filter(p=>selected.has(p.id)).at(-1);
+  const currentRecord = () => records().find(p=>p.id===pickedLocal);
   async function toggle(p, box) {
     if (busy || pendingToggles.has(logicalPlugin(p))) {box.checked = p.enabled;return;}
     const enabled = !p.enabled;
@@ -252,6 +478,7 @@
     if (!get("plugin-cloud").hidden && !catalog) await loadCloud(false);
   }
   async function change(action, chosen = records().filter(p=>selected.has(p.id))) {
+    if (action !== "archive") chosen = chosen.filter(p=>p.enabled !== (action === "enable"));
     if (!chosen.length) return;
     const title = {enable:"启用插件",disable:"禁用插件",archive:"归档移除"}[action];
     const dependents = action === "enable" ? [] : [...new Set(chosen.flatMap(p=>p.usedBy || []))];
@@ -340,70 +567,137 @@
       .map(choice=>({...choice,release:byID.get(choice.id)}))
       .filter(item=>item.release && (item.release.channel!=="beta" || item.installed || get("plugin-cloud-beta").checked));
   }
+  function cloudBadge(release, action) {
+    if (release.status !== "active") return marker(releaseStatuses[release.status] || release.status, downloadable(release) ? "warning" : "danger");
+    if (!inventory?.scanned) return marker("待扫描");
+    if (action === "reinstall") return marker("当前版本", "good", "check");
+    if (action === "upgrade") return marker("可升级", "info");
+    return marker(action === "install" ? "未安装" : "可切换", action === "install" ? "" : "info");
+  }
+
   function paintCloud() {
     const query = get("plugin-cloud-search").value.toLowerCase().trim();
-    const rows = document.createDocumentFragment();
-    let picked, count = 0;
+    const matches = [];
     for (const pkg of packages().slice().sort((a,b)=>collator.compare(a.name,b.name))) {
       const searchFields = [pkg.package_id,pkg.primary_guid,pkg.name,pkg.author,pkg.description,pkg.website,pkg.source_url,
         ...(pkg.releases || []).flatMap(r=>[...(r.guids || []),...(r.owned_paths || [])])];
       if (query && !searchFields.some(value=>(value || "").toLowerCase().includes(query))) continue;
       const entries = cloudEntries(pkg);
       if (!entries.length) continue;
-      count++;
-      const local = cloudChoices[pkg.package_id];
       const latestStable = entries.find(stable);
       const target = entries.find(item=>item.id===chosenTargets.get(pkg.package_id)) || latestStable ||
         entries.find(item=>downloadable(item.release)) || entries.find(item=>item.release.status!=="hidden") || entries[0];
-      const {release} = target;
-      const active = pkg.package_id===pickedCloud;
-      const row = interactiveRow(active,()=>{pickedCloud=pkg.package_id;paintCloud();});
-      for (const value of [pkg.name,local.version || "未安装",release.version,cloudChannels[release.channel],cloudSize(release.artifact.size),releaseStatuses[release.status]]) cell(row,value);
-      rows.append(row);
-      if (active) picked = {pkg,local,entries,target,latestStable};
+      matches.push({pkg, local:cloudChoices[pkg.package_id], entries, target, latestStable});
     }
-    cloudRows.replaceChildren(rows);
-    if (!picked) pickedCloud = undefined;
-    report(picked?.pkg.name || "选择一个云端插件查看版本详情",get("plugin-cloud-detail-title"));
-    cloudTarget.replaceChildren(...(picked?.entries || []).map(({release,installed,id})=>{
-      const marks = [id===picked.latestStable?.id && "最新稳定版",installed && "当前已安装"].filter(Boolean);
-      const option = new Option([release.version,cloudChannels[release.channel],releaseStatuses[release.status],...marks].join(" · "),id);
+    const exact = cloudQueryGuid && matches.find(({pkg})=>[pkg.primary_guid,
+      ...(pkg.releases || []).flatMap(release=>release.guids || [])].some(guid=>guid?.toLowerCase()===cloudQueryGuid));
+    const picked = exact || matches.find(({pkg})=>pkg.package_id===pickedCloud) || matches[0];
+    if (cloudChoicesReady) pickedCloud = picked?.pkg.package_id;
+    const focused = cloudRows.contains(document.activeElement) ? document.activeElement.dataset.pluginId : "";
+    cloudRows.replaceChildren(...matches.map(item=>{
+      const {pkg, local, target} = item;
+      const {release} = target;
+      const row = interactiveRow(item===picked,()=>{
+        cloudQueryGuid = undefined;
+        pickedCloud = pkg.package_id;
+        paintCloud();
+      });
+      row.dataset.pluginId = pkg.package_id;
+      cell(row,"").append(rowTitle(pkg.name, pkg.primary_guid || pkg.package_id, "cloud"));
+      for (const value of [local.version || (inventory?.scanned ? "未安装" : "未扫描"),release.version]) {
+        cell(row,value).className = "plugin-mono";
+      }
+      cell(row,"").append(cloudBadge(release, target.action));
+      return row;
+    }));
+    if (focused) Array.from(cloudRows.rows).find(row=>row.dataset.pluginId===focused)?.focus({preventScroll:true});
+    get("plugin-cloud-empty").hidden = Boolean(matches.length);
+    if (!matches.length) {
+      get("plugin-cloud-empty-title").textContent = cloudLoading || catalog && !cloudChoicesReady ? "正在读取云端版本" :
+        !catalog ? "等待加载云端索引" : query ? "没有匹配的云端插件" : "当前游戏没有可列出的版本";
+      get("plugin-cloud-empty-note").textContent = cloudLoading || catalog && !cloudChoicesReady ? "正在核对索引与本地版本。" :
+        !catalog ? "可通过「刷新索引」重新加载。" : query ? "尝试其他插件名称、GUID 或文件名。" : "可切换游戏或查看测试版。";
+    }
+    paintCloudDetail(picked);
+    if (catalog && cloudChoicesReady) {
+      report(["显示 "+matches.length+" 个插件",catalog.cached?"已验签缓存":"在线索引",catalog.announcement].filter(Boolean).join(" · "),get("plugin-cloud-status"));
+    }
+    updateEnvironment();
+  }
+
+  function paintCloudDetail(picked) {
+    get("plugin-cloud-selection").hidden = !picked;
+    get("plugin-cloud-detail-empty").hidden = Boolean(picked);
+    get("plugin-cloud-actions").hidden = !picked;
+    cloudTarget.disabled = !picked;
+    if (!picked) {
+      cloudTarget.replaceChildren();
+      return;
+    }
+    const {pkg, local, entries, target, latestStable} = picked;
+    const release = target.release;
+    const action = cloudActions[target.action];
+    const [header] = objectTitle(pkg.name, pkg.primary_guid || pkg.package_id, "cloud");
+    get("plugin-cloud-object").replaceChildren(header, facts([
+      ["本地版本",local.version || (inventory?.scanned ? "未安装" : "未扫描")],["作者", cloudText(pkg.author)],["许可证",pkg.license],
+    ]));
+    cloudTarget.replaceChildren(...entries.map(({release,installed,id})=>{
+      const marks = [id===latestStable?.id && "最新稳定版",installed && "当前已安装"].filter(Boolean);
+      const option = new Option([release.version,cloudChannels[release.channel],releaseStatuses[release.status],...marks].filter(Boolean).join(" · "),id);
       option.disabled = !downloadable(release);
       return option;
     }));
-    cloudTarget.value = picked?.target.id || "";
-    cloudTarget.disabled = !picked;
-    const release = picked?.target.release;
-    const action = cloudActions[picked?.target.action];
-    const pkg = picked?.pkg;
-    report(picked ? "本地版本 "+(picked.local.version || "未安装")+" · 目标版本 "+release.version+" · "+action : "",get("plugin-cloud-version-summary"));
-    detail("plugin-cloud-detail",picked ? [
-      "作者 "+(cloudText(pkg.author) || "—"),"许可证 "+(pkg.license || "—"),"GUID "+(release.guids || []).join("、"),
-      "依赖",...(release.dependencies || []).map(d=>"  "+d.guid+" · "+(d.kind==="soft"?"软依赖":"硬依赖")+(d.minimum_version?" ≥ "+d.minimum_version:"")),
-      "",cloudText(pkg.description),"",cloudNotes(release.changelog)
-    ].join("\n").trim() : "");
+    cloudTarget.value = target.id;
+    report([action,cloudSize(release.artifact.size)].filter(Boolean).join(" · "),get("plugin-cloud-version-summary"));
+    const dependencies = node("ul", "", "plugin-list plugin-dependencies");
+    for (const d of release.dependencies || []) {
+      const li = node("li");
+      li.append(literal("span",d.guid+(d.minimum_version?" ≥ "+d.minimum_version:""),"plugin-mono"),marker(d.kind==="soft"?"可选":"必需"));
+      dependencies.append(li);
+    }
+    const details = get("plugin-cloud-detail");
+    details.replaceChildren(section("版本说明", "file", literal("p", cloudNotes(release.changelog), "plugin-note")));
+    const description = cloudText(pkg.description);
+    if (description) details.append(section("插件说明", "puzzle", literal("p", description, "plugin-note")));
+    if (dependencies.children.length) details.append(section("版本依赖", "link", dependencies));
+    if (release.guids?.length) details.append(section("包内 GUID", "layers", facts([["GUID",release.guids.join("\n"),true]])));
+    if (!inventory?.scanned) details.append(node("p","扫描本地插件后可以准备安装。","plugin-note"));
     const install = get("plugin-cloud-install");
-    install.textContent = action || "安装所选版本";
+    install.textContent = action ? action+"所选版本" : "安装所选版本";
     install.disabled = !downloadable(release) || !inventory?.scanned || !catalog?.serviceEnabled;
     install.title = catalog && !catalog.serviceEnabled ? catalog.announcement || "云端下载服务暂不可用" : "";
-    get("plugin-cloud-restore").disabled = !picked?.local.version || !inventory?.ready;
-    get("plugin-cloud-homepage").disabled = !/^https?:\/\//i.test(pkg?.website || "");
-    get("plugin-cloud-source").disabled = !/^https?:\/\//i.test(pkg?.source_url || "");
-    if (catalog) report(["显示 "+count+" 个插件",catalog.cached?"已验签缓存":"在线索引",catalog.announcement].filter(Boolean).join(" · "),get("plugin-cloud-status"));
-    updateEnvironment();
+    get("plugin-cloud-restore").disabled = !local.version || !inventory?.ready;
+    get("plugin-cloud-homepage").disabled = !/^https?:\/\//i.test(pkg.website || "");
+    get("plugin-cloud-source").disabled = !/^https?:\/\//i.test(pkg.source_url || "");
   }
+
   function refreshCloudChoices() {
     if (!catalog) {paintCloud();return;}
     const sequence = ++cloudSequence;
     void api.PluginCloudChoices(game.value).then(choices=>{
       if (sequence !== cloudSequence) return;
       cloudChoices = choices || {};
+      cloudChoicesReady = true;
       paintCloud();
-    }).catch(error=>report(failure(error),get("plugin-cloud-status")));
+    }).catch(error=>{
+      if (sequence !== cloudSequence) return;
+      cloudChoicesReady = true;
+      paintCloud();
+      report(failure(error),get("plugin-cloud-status"));
+    });
   }
   async function loadCloud(force) {
-    catalog = await working("正在刷新云端插件库",()=>api.PluginCloudRefresh(force));
-    refreshCloudChoices();
+    if (cloudLoading) return;
+    cloudLoading = true;
+    paintCloud();
+    try {
+      catalog = await working("正在刷新云端插件库",()=>api.PluginCloudRefresh(force));
+      cloudChoicesReady = false;
+      refreshCloudChoices();
+    } finally {
+      cloudLoading = false;
+      paintCloud();
+    }
   }
   on("plugin-cloud-refresh",()=>loadCloud(true),get("plugin-cloud-status"));
   on("plugin-cloud-install",async()=>{
@@ -428,7 +722,7 @@
   on("plugin-cloud-source",()=>browseLink(packages().find(item=>item.package_id===pickedCloud)?.source_url),get("plugin-cloud-status"));
   cloudTarget.onchange = () => {chosenTargets.set(pickedCloud,cloudTarget.value);paintCloud();cloudTarget.focus();};
   get("plugin-cloud-beta").onchange = paintCloud;
-  get("plugin-cloud-search").oninput = paintCloud;
+  get("plugin-cloud-search").oninput = () => {cloudQueryGuid=undefined;paintCloud();};
 
   const envStatus = get("plugin-environment-status");
   function updateEnvironment() {
@@ -454,7 +748,7 @@
       if (state === environment) {
         const items = result.items || [];
         const issues = items.filter(item=>item.status!=="healthy");
-        report("推荐环境："+(items.length-issues.length)+"/"+items.length+" 个组件正常 · 核心异常 "+issues.filter(item=>item.importance==="core").length+" · 全部异常 "+issues.length,envStatus);
+        report((items.length-issues.length)+"/"+items.length+" 个组件正常 · 核心异常 "+issues.filter(item=>item.importance==="core").length+" · 全部异常 "+issues.length,envStatus);
       }
       return result;
     }).catch(error=>{
@@ -482,7 +776,6 @@
     const present = installPaths();
     const batch = document.createDocumentFragment();
     requirements.forEach((r,i)=>{
-      const state = !inventory?.scanned ? "插件目录未扫描" : present.has(r.guid.toLowerCase()) ? "已安装" : "缺失";
       const row = interactiveRow(pickedRequirement===i,()=>{
         pickedRequirement=i;
         requirementRows.querySelector('tr[aria-selected="true"]')?.setAttribute("aria-selected","false");
@@ -491,23 +784,73 @@
       });
       row.title = r.cards.join("\n");
       row.ondblclick = () => {if (!reportDialog.open) showReport("引用卡片 · "+r.guid,r.cards.join("\n"));};
-      for (const value of [r.guid,r.kind==="explicit"?"明确":"推测",state,r.cards.length]) cell(row,value);
+      const guid = cell(row,r.guid);
+      guid.className = "plugin-mono";
+      guid.dataset.onionLiteral = "";
+      cell(row,r.kind==="explicit"?"明确":"推测");
+      cell(row,"").append(!inventory?.scanned ? marker("未扫描") : present.has(r.guid.toLowerCase()) ?
+        marker("已安装","good","check") : marker("缺失","danger","warn"));
+      cell(row,r.cards.length+" 张");
       batch.append(row);
     });
     requirementRows.replaceChildren(batch);
+    get("plugin-requirements-empty").hidden = Boolean(requirements.length);
+    if (!requirements.length) {
+      const queued = queue.paths().length;
+      report(checkedRequirements ? "未找到插件依赖" : queued ? "等待检查卡片依赖" : "卡片队列为空",get("plugin-requirements-empty-title"));
+      report(checkedRequirements ? "可加入其他卡片后重新检查。" : queued ? "开始检查后会列出明确和推测的依赖。" :
+        "从卡片浏览器发送卡片后可以开始检查。",get("plugin-requirements-empty-note"));
+    }
     paintRequirementActions(present);
+    if (checkedRequirements) {
+      const missing = requirements.filter(r=>r.kind==="explicit"&&!present.has(r.guid.toLowerCase())).length;
+      report(["检查完成 · "+requirements.length+" 个依赖项",inventory?.scanned && "明确缺失 "+missing+" 项",
+        ...requirementWarnings.slice(0,3)].filter(Boolean).join(" · "),reqStatus);
+    }
   }
   function paintRequirementActions(present) {
-    for (const id of ["plugin-requirements-remove","plugin-requirements-reveal","plugin-requirements-copy"]) get(id).disabled=!requirements[pickedRequirement];
+    const current = requirements[pickedRequirement];
+    const detail = get("plugin-requirements-detail");
+    detail.hidden = !current;
+    get("plugin-requirements-reference-actions").hidden = !current;
+    for (const id of ["plugin-requirements-remove","plugin-requirements-reveal","plugin-requirements-copy"]) get(id).disabled=!current;
     get("plugin-requirements-export").disabled = !inventory?.scanned || !requirements.some(r=>r.kind==="explicit"&&!present.has(r.guid.toLowerCase()));
+    if (!current) {
+      detail.replaceChildren();
+      return;
+    }
+    const cards = node("ul", "", "plugin-list");
+    cards.replaceChildren(...current.cards.map(path=>{
+      const item = literal("li", fileName(path));
+      item.title = path;
+      item.prepend(icon("file"));
+      return item;
+    }));
+    const reference = section("引用此插件的卡片","link", facts([["GUID",current.guid,true]]), cards);
+    if (inventory?.scanned && !present.has(current.guid.toLowerCase())) reference.append(cloudLookup(current.guid));
+    detail.replaceChildren(reference);
   }
   const reqStatus = get("plugin-requirements-status");
-  page.addEventListener("onion:plugin-queue",()=>{requirements=[];pickedRequirement=undefined;paintRequirements();});
+  function resetRequirements() {
+    requirements = [];
+    requirementWarnings = [];
+    pickedRequirement = undefined;
+    checkedRequirements = false;
+    paintRequirements();
+  }
+  page.addEventListener("onion:plugin-queue",resetRequirements);
   async function checkCards() {
-    if (!queue.paths().length) {report("请先从卡片浏览器添加卡片。",reqStatus);return;}
-    const result = await working("检查卡片插件依赖",()=>api.PluginCheckCards(game.value,queue.paths()));
-    requirements = result.rows || [];pickedRequirement=undefined;paintRequirements();
-    report(["检查完成 · "+requirements.length+" 个依赖项",...(result.warnings || []).slice(0,3)].join(" · "),reqStatus);
+    const paths = queue.paths();
+    if (!paths.length) {report("请先从卡片浏览器添加卡片。",reqStatus);return;}
+    const result = await working("检查卡片插件依赖",()=>api.PluginCheckCards(game.value,paths));
+    if (paths.join("\n") !== queue.paths().join("\n")) return;
+    requirements = result.rows || [];
+    requirementWarnings = result.warnings || [];
+    checkedRequirements = true;
+    const present = installPaths();
+    const missing = inventory?.scanned ? requirements.filter(r=>r.kind==="explicit"&&!present.has(r.guid.toLowerCase())) : [];
+    pickedRequirement = requirements.length ? (missing.length ? requirements.indexOf(missing[0]) : 0) : undefined;
+    paintRequirements();
   }
   on("plugin-requirements-check",checkCards,reqStatus);
   on("plugin-requirements-remove",async()=>{
@@ -529,6 +872,37 @@
     get("plugin-submission-agreement").disabled = !draft || !uploadEnabled;
     get("plugin-submission-submit").disabled = !draft || !uploadEnabled || !get("plugin-submission-agreement").checked;
   }
+  function paintSubmission(result) {
+    const list = get("plugin-submission-files");
+    const detail = get("plugin-submission-detail");
+    if (result) {
+      const ids = result.ids || [];
+      const receipt = node("ul", "", "plugin-list");
+      receipt.replaceChildren(...ids.map(id=>literal("li",id,"plugin-mono")));
+      detail.replaceChildren(section("提交结果","check",
+        node("p","已提交 "+ids.length+" 个版本，跳过 "+result.skipped+" 个。","plugin-note"),receipt));
+      if (result.warnings?.length) detail.append(section("待处理项目","warn",
+        literal("p",result.warnings.join("\n"),"plugin-note")));
+      return;
+    }
+    get("plugin-submission-directory").value = draft?.directory || "";
+    list.replaceChildren(...(draft?.items || []).map(item=>{
+      const li = node("li");
+      const name = literal("strong",item.name,"plugin-grow");
+      name.title = item.file || item.name;
+      li.append(icon("file"),name,literal("span",bytes(item.size),"plugin-mono plugin-note"));
+      return li;
+    }));
+    if (!draft) {
+      detail.replaceChildren(emptyState("等待选择插件目录","扫描后可核对插件的 GUID、版本和目标游戏。","upload"));
+      return;
+    }
+    detail.replaceChildren(facts([["目标游戏",draft.game.toUpperCase()],["审核包",draft.items.length+" 项"]]),
+      ...draft.items.map(item=>section(item.name,"puzzle", facts([
+        ["游戏",(item.game || draft.game).toUpperCase()],["GUID",item.guids.join("\n"),true],["版本",item.versions.join("、"),true],
+      ]))));
+    if (draft.ignored?.length) detail.append(section("已跳过","file",literal("p",draft.ignored.join("\n"),"plugin-note")));
+  }
   async function capability() {
     uploadEnabled = await api.PluginSubmissionReady();
     uploadChecked = true;
@@ -536,16 +910,27 @@
     submissionState();
   }
   on("plugin-submission-recheck",capability,uploadStatus);
-  on("plugin-submission-choose",async()=>{
-    const folder=await api.PluginChooseSource(true);
+  async function prepareSubmission(folder) {
     if (!folder) return;
     draft = await working("扫描插件投稿目录",()=>api.PluginPrepareUpload(game.value,folder));
-    get("plugin-submission-directory").value = draft.directory;
-    detail("plugin-submission-detail", [...draft.items.map(p=>p.name+" · "+(p.game || draft.game).toUpperCase()+" · "+p.guids.join("、")+" · "+p.versions.join("、")+" · "+bytes(p.size)),
-      ...(draft.ignored || []).map(name=>"跳过 "+name)].join("\n"));
+    paintSubmission();
     get("plugin-submission-agreement").checked = false;
     submissionState();
-  },uploadStatus);
+  }
+  on("plugin-submission-choose",async()=>prepareSubmission(await api.PluginChooseSource(true)),uploadStatus);
+  const submissionSource = get("plugin-submission-source");
+  submissionSource.addEventListener("dragover",event=>{
+    if (Array.from(event.dataTransfer?.types || []).includes("Files")) submissionSource.classList.add("is-dragging");
+  });
+  submissionSource.addEventListener("dragleave",event=>{
+    if (!submissionSource.contains(event.relatedTarget)) submissionSource.classList.remove("is-dragging");
+  });
+  submissionSource.addEventListener("drop",()=>submissionSource.classList.remove("is-dragging"));
+  page.addEventListener("onion:plugin-submission-drop",({detail:paths})=>{
+    submissionSource.classList.remove("is-dragging");
+    if (paths.length !== 1) {report("请一次拖入一个插件目录。",uploadStatus);return;}
+    void prepareSubmission(paths[0]).catch(error=>report(failure(error),uploadStatus));
+  });
   get("plugin-submission-agreement").onchange = submissionState;
   on("plugin-submission-submit", async()=>{
     if (!draft || !uploadEnabled || !get("plugin-submission-agreement").checked) return;
@@ -555,23 +940,55 @@
     const summary = ["已提交 "+ids.length+" 个版本，跳过 "+result.skipped+" 个。",...ids,...(result.warnings || [])].join("\n");
     report(summary,uploadStatus);
     if (ids.length || result.warnings?.length) showReport("插件投稿结果",summary,ids.join("\n"));
-    if (!result.warnings?.length) {draft=undefined;submissionState();}
+    paintSubmission(result);
+    if (!result.warnings?.length) {
+      draft=undefined;
+      get("plugin-submission-agreement").checked=false;
+      submissionState();
+    }
   },uploadStatus);
 
-  on("plugin-scan",async()=>{inventory=await working("扫描本地插件",()=>api.PluginScan(game.value));selected.clear();inventoryStatus();paintLocal();paintRequirements();refreshCloudChoices();});
+  on("plugin-scan",async()=>{
+    generation++;
+    inventory=await working("扫描本地插件",()=>api.PluginScan(game.value));
+    selected.clear();localAnchor=undefined;
+    inventoryStatus();paintLocal();paintRequirements();refreshCloudChoices();
+  });
   on("plugin-open-dir",()=>api.PluginOpen(game.value,"","directory"));
   on("plugin-install",async()=>prepare(await api.PluginChooseSource(false)));
   page.addEventListener("onion:plugin-package-drop",({detail:paths})=>{void prepare(paths[0]).catch(error=>report(failure(error)));});
   on("plugin-enable",()=>change("enable"));
   on("plugin-disable",()=>change("disable"));
   on("plugin-archive",()=>change("archive"));
+  on("plugin-archive-current",()=>change("archive",currentRecord() ? [currentRecord()] : []));
   on("plugin-reveal-file",()=>api.PluginOpen(game.value,currentRecord()?.id,"file"));
   on("plugin-open-config",()=>api.PluginOpen(game.value,currentRecord()?.id,"config"));
   on("plugin-copy-guid",()=>window.runtime?.ClipboardSetText?.(currentRecord()?.guid));
   on("plugin-open-website",()=>browseLink(currentRecord()?.declarations?.find(d=>d.website)?.website));
   get("plugin-local-search").oninput=paintLocal;
   get("plugin-local-filter").onchange=paintLocal;
-  get("plugin-local-table").querySelectorAll("th button").forEach(button=>button.addEventListener("click",paintLocal));
+  get("plugin-local-filters").addEventListener("click",event=>{
+    const button=event.target.closest("[data-filter]");
+    if (!button) return;
+    localMode=button.dataset.filter;
+    paintLocal();
+  });
+  get("plugin-local-select-all").addEventListener("change",event=>{
+    for (const p of visibleLocal) {
+      if (event.target.checked) selected.add(p.id);
+      else selected.delete(p.id);
+    }
+    localAnchor=undefined;
+    paintLocalSelection();
+  });
+  on("plugin-local-reset",()=>{
+    localMode="all";
+    get("plugin-local-search").value="";
+    get("plugin-local-filter").value="all";
+    paintLocal();
+    get("plugin-local-search").focus();
+  });
+  get("plugin-local-table").querySelectorAll("th button[data-sort]").forEach(button=>button.addEventListener("click",paintLocal));
   on("plugin-history-open",async()=>{
     const batches=await api.PluginHistory(game.value);
     const list=get("plugin-history-list");
@@ -597,10 +1014,15 @@
   });
   game.onchange=()=>{
     if(draft)void api.PluginDiscardUpload(draft.id);
-    draft=undefined;get("plugin-submission-directory").value="";detail("plugin-submission-detail","游戏已切换，请重新选择插件目录。");submissionState();
+    draft=undefined;
+    get("plugin-submission-agreement").checked=false;
+    paintSubmission();submissionState();
     cloudSequence++;
-    cloudChoices={};chosenTargets.clear();inventory=undefined;
-    paintLocal();paintCloud();paintRequirements();
+    cloudChoices={};cloudChoicesReady=false;chosenTargets.clear();inventory=undefined;
+    pickedLocal=undefined;selected.clear();localAnchor=undefined;
+    resetRequirements();
+    if (queue.paths().length) report("游戏已切换，请重新检查卡片依赖。",reqStatus);
+    paintLocal();paintCloud();
     void readInventory().catch(error=>report(failure(error)));
   };
   page.addEventListener("onion:plugin-tab",({detail:tab})=>{

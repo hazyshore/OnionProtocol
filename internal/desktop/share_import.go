@@ -37,6 +37,7 @@ type ShareEntry struct {
 	SourceGroup       string   `json:"source_group,omitempty"`
 	Context           string   `json:"context,omitempty"`
 	Target            string   `json:"target"`
+	TargetExists      bool     `json:"target_exists,omitempty"`
 	Bytes             int64    `json:"size_bytes"`
 	Reason            string   `json:"reason"`
 	Status            string   `json:"status"`
@@ -386,8 +387,45 @@ func (a *App) SharePreviewImport(options ShareImportOptions) (_ SharePlanView, l
 			addShareDestination(plan, next)
 		}
 	}
+	if err := markShareImportTargets(ctx, plan.Entries); err != nil {
+		return SharePlanView{}, err
+	}
 	keep = true
 	return a.putSharePlan(plan), nil
+}
+
+func markShareImportTargets(ctx context.Context, entries []ShareEntry) error {
+	roots := make(map[string]*os.Root)
+	defer func() {
+		for _, root := range roots {
+			if root != nil {
+				_ = root.Close()
+			}
+		}
+	}()
+	for i := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		item := &entries[i]
+		if item.Status != "pending" || item.dest == "" {
+			continue
+		}
+		target, valid := shareLocal(item.relativeTarget)
+		if !valid {
+			continue
+		}
+		root, checked := roots[item.dest]
+		if !checked {
+			root, _ = os.OpenRoot(item.dest)
+			roots[item.dest] = root
+		}
+		if root != nil {
+			_, err := root.Lstat(target)
+			item.TargetExists = err == nil
+		}
+	}
+	return nil
 }
 
 func shareImportModGames(item ShareEntry, games map[string]bool, groups map[string]string, repository *modRepository) []string {

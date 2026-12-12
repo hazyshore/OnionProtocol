@@ -8,6 +8,7 @@
   const queueList = get("share-queue-list");
   const queueChooser = get("share-choose-cards");
   const feedback = get("share-feedback");
+  const feedbackArea = get("share-feedback-area");
   let currentCard;
   let queueRevision = 0;
   let thumbnailWork = Promise.resolve();
@@ -40,8 +41,12 @@
 
   function setFeedback(message) {
     feedback.textContent = message;
-    feedback.hidden = !message;
+    feedbackArea.hidden = !message;
   }
+  get("share-dismiss-feedback").addEventListener("click", () => {
+    setFeedback("");
+    tabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.focus();
+  });
 
   async function run(action) {
     setFeedback("");
@@ -57,12 +62,16 @@
   function updateQueue() {
     const count = queue.size;
     const card = queue.get(currentCard);
-    get("share-queue-count").textContent = card
-      ? count + " 张｜当前：" + card.name
-      : "队列：" + count + " 张 PNG 卡片";
-    queueChooser.hidden = count > 0;
+    get("share-queue-count").textContent = count + " 张";
+    get("share-package-status").textContent = count ? "队列：" + count + " 张 PNG 卡片" : "尚未添加卡片";
     queueList.hidden = count === 0;
     get("share-package-generate").disabled = count === 0;
+    get("share-clear-queue").disabled = count === 0;
+    get("share-card-detail").hidden = !card;
+    if (card) {
+      get("share-card-detail-name").textContent = card.name;
+      get("share-card-detail-path").textContent = card.path;
+    }
     page.dispatchEvent(new Event("onion:share-queue"));
   }
 
@@ -95,7 +104,9 @@
       const card = queue.get(entry.target.dataset.pathKey);
       if (card) thumbnailWork = thumbnailWork.then(() => showThumbnail(entry.target, card.path)).catch(() => {});
     }
-  }, {root: queueList});
+  }, {root: queueList.closest(".share-content")});
+
+  const cardKind = (kind) => ({character: "角色卡", coordinate: "服装卡", scene: "场景卡"}[kind] || "PNG");
 
   function addQueueItem(card, key) {
     const row = document.createElement("li");
@@ -110,27 +121,20 @@
     const thumb = document.createElement("span");
     thumb.className = "share-queue-thumb";
     thumb.dataset.pathKey = key;
-    thumb.textContent = {character: "角色卡", coordinate: "服装卡", scene: "场景卡"}[card.kind] || "PNG";
+    thumb.textContent = cardKind(card.kind);
+    thumb.setAttribute("aria-hidden", "true");
+    const caption = document.createElement("span");
+    caption.className = "share-queue-caption";
     const name = document.createElement("span");
     name.className = "share-queue-name";
+    name.setAttribute("data-onion-literal", "");
     name.textContent = card.name;
-    select.append(thumb, name);
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "share-button share-queue-remove";
-    remove.textContent = "×";
-    remove.setAttribute("aria-label", "从队列中移除 " + card.name);
-    remove.addEventListener("click", () => {
-      const next = row.nextElementSibling || row.previousElementSibling;
-      thumbnails.unobserve(thumb);
-      row.remove();
-      queue.delete(key);
-      if (currentCard === key) currentCard = undefined;
-      updateQueue();
-      (next?.firstElementChild || queueChooser).focus();
-    });
-    row.append(select, remove);
-    queue.set(key, {...card, thumb, select});
+    const type = document.createElement("small");
+    type.textContent = cardKind(card.kind) + (card.game ? " · " + card.game.toUpperCase() : "");
+    caption.append(name, type);
+    select.append(thumb, caption);
+    row.append(select);
+    queue.set(key, {...card, row, thumb, select});
     queueList.append(row);
     thumbnails.observe(thumb);
   }
@@ -149,13 +153,37 @@
         added++;
       }
     }
-    updateQueue();
+    if (!currentCard && queue.size) selectCard(queue.keys().next().value);
+    else updateQueue();
     if (!get("share-package").hidden) {
       setFeedback(added ? "" : cards.length ? "这些卡片已在队列中。" : "未找到可识别的 KK / KKS PNG 卡片。");
     }
   }
 
-  queueChooser.addEventListener("click", () => run(async () => addCards(await api.ShareChooseFiles("cards"))));
+  const chooseCards = () => run(async () => addCards(await api.ShareChooseFiles("cards")));
+  queueChooser.addEventListener("click", chooseCards);
+  get("share-add-cards").addEventListener("click", chooseCards);
+  get("share-add-card-folder").addEventListener("click", () => run(async () => {
+    const path = await api.ShareChooseFolder("选择要加入分享队列的文件夹");
+    if (path) await addCards([path]);
+  }));
+  const viewButtons = [get("share-view-grid"), get("share-view-list")];
+  for (const button of viewButtons) button.addEventListener("click", () => {
+    queueList.dataset.view = button === viewButtons[1] ? "list" : "grid";
+    for (const item of viewButtons) item.setAttribute("aria-pressed", String(item === button));
+  });
+  get("share-remove-card").addEventListener("click", () => {
+    const card = queue.get(currentCard);
+    if (!card) return;
+    const next = card.row.nextElementSibling || card.row.previousElementSibling;
+    thumbnails.unobserve(card.thumb);
+    card.row.remove();
+    queue.delete(currentCard);
+    currentCard = undefined;
+    if (next) next.firstElementChild.click();
+    else updateQueue();
+    (next?.firstElementChild || queueChooser).focus();
+  });
   get("share-clear-queue").addEventListener("click", () => {
     queueRevision++;
     thumbnails.disconnect();
@@ -164,7 +192,9 @@
     currentCard = undefined;
     setFeedback("");
     updateQueue();
+    queueChooser.focus();
   });
+  updateQueue();
 
   async function selectImportSource(path) {
     const input = get("share-import-source");
@@ -180,6 +210,22 @@
     input.title = paths.join("\n");
   }
 
+  function setBaseline(path, notify = false) {
+    for (const id of ["share-package-baseline", "share-organize-baseline"]) {
+      const input = get(id);
+      input.value = path;
+      input.title = path;
+      if (notify) input.dispatchEvent(new Event("change"));
+    }
+    for (const button of page.querySelectorAll("[data-share-reset-baseline]")) button.hidden = !path;
+  }
+  for (const button of page.querySelectorAll("[data-share-reset-baseline]")) {
+    button.addEventListener("click", () => {
+      setBaseline("", true);
+      button.parentElement.querySelector('[data-share-files="baseline"]').focus();
+    });
+  }
+
   for (const button of page.querySelectorAll("[data-share-files]")) {
     button.addEventListener("click", () => run(async () => {
       const purpose = button.dataset.shareFiles;
@@ -187,12 +233,7 @@
       if (!paths?.length) return;
       if (purpose === "baseline") {
         await api.ShareValidateBaseline(paths[0]);
-        for (const id of ["share-package-baseline", "share-organize-baseline"]) {
-          const input = get(id);
-          input.value = paths[0];
-          input.title = paths[0];
-          input.dispatchEvent(new Event("change"));
-        }
+        setBaseline(paths[0], true);
       } else if (purpose === "package") await selectImportSource(paths[0]);
       else await selectLedgerFiles(paths);
     }));
@@ -260,7 +301,9 @@
     }
     const plugins = document.getElementById("plugins-page");
     if (!plugins.hidden && paths?.length) {
-      plugins.dispatchEvent(new CustomEvent("onion:plugin-package-drop", {detail: paths}));
+      const submission = document.elementFromPoint(x, y)?.closest("#plugin-submission-source");
+      const event = submission ? "onion:plugin-submission-drop" : "onion:plugin-package-drop";
+      plugins.dispatchEvent(new CustomEvent(event, {detail: paths}));
       return;
     }
     const completion = document.getElementById("completion-page");
@@ -284,10 +327,9 @@
 
   const importMode = get("share-import-mode");
   importMode.addEventListener("change", () => {
-    const disabled = importMode.value !== "folder";
-    const target = get("share-import-target");
-    target.disabled = disabled;
-    page.querySelector('[data-share-folder="share-import-target"]').disabled = disabled;
+    const game = importMode.value === "game";
+    get("share-import-target-field").hidden = game;
+    get("share-import-mode-hint").textContent = game ? "按卡片类型放入对应的游戏目录。" : "保留原分享包的文件夹结构。";
   });
 
   function buildTable(frame, columns, sortable, rows = []) {
@@ -366,14 +408,14 @@
   const organizeMode = get("share-organize-mode");
   function changeOrganizeMode() {
     const mode = organizeMode.value;
-    get("share-organize-repository").hidden = mode !== "repository";
-    get("share-organize-cleanup").hidden = mode !== "cleanup";
-    buildTable(get("share-organize-results"), organizeTables[mode], true);
+    for (const id of ["share-organize-repository", "share-repository-actions"]) get(id).hidden = mode !== "repository";
+    for (const id of ["share-organize-cleanup", "share-cleanup-actions"]) get(id).hidden = mode !== "cleanup";
+    get("share-organize-source-label").textContent = mode === "cleanup" ? "下载目录" : "卡片文件夹";
   }
   organizeMode.addEventListener("change", changeOrganizeMode);
   changeOrganizeMode();
-  const ledgerTotalColumns = [["状态",88],["GUID",190],["名称",220],["版本",86],["作者",130],["游戏",76],["持有人",260],["文件名",260]];
-  const ledgerDiffColumns = [["差异 / 分组",210],["GUID",190],["名称",230],["版本",86],["持有人 / 来源",240],["文件名",230]];
+  const ledgerTotalColumns = [["名称",175],["持有人",130],["状态",88],["GUID",190],["版本",86],["作者",130],["游戏",76],["文件名",260]];
+  const ledgerDiffColumns = [["名称",175],["差异 / 分组",110],["持有人 / 来源",170],["GUID",190],["版本",86],["文件名",230]];
   buildTable(get("share-total-results"), ledgerTotalColumns, true);
   buildTable(get("share-diff-results"), ledgerDiffColumns, false);
 
@@ -428,7 +470,7 @@
   ledgerToggle.addEventListener("click", () => {
     const collapse = ledgerToggle.getAttribute("aria-expanded") === "true";
     ledgerToggle.setAttribute("aria-expanded", String(!collapse));
-    ledgerToggle.textContent = collapse ? "› 显示总账本" : "‹ 隐藏总账本";
+    ledgerToggle.textContent = collapse ? "显示总账本" : "隐藏总账本";
     ledgerPanes.dataset.collapsed = String(collapse);
     get("share-ledger-total").hidden = collapse;
     ledgerDivider.hidden = collapse;
@@ -456,7 +498,7 @@
     event.preventDefault();
     resizeLedger(next);
   });
-  window.onionShareUI = {get, api, run, setFeedback, buildTable, organizeTables, ledgerTotalColumns, addCards,
+  window.onionShareUI = {get, api, run, setFeedback, setBaseline, buildTable, organizeTables, ledgerTotalColumns, addCards,
     ledgerDiffColumns, showThumbnail, updateFolderField, rules: () => rules,
     setRules: (value) => { rules = value; }, paths: () => Array.from(queue.values(), (card) => card.path),
     currentPath: () => queue.get(currentCard)?.path || queue.values().next().value?.path};

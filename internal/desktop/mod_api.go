@@ -16,6 +16,10 @@ func (a *App) ModRepositoryBrowse(query string, showDefault bool) (ModPreview, e
 	return a.repository.preview(context.Background(), query, showDefault)
 }
 
+func (a *App) ModRepositoryBrowsePage(query ModBrowseQuery) (ModBrowsePage, error) {
+	return a.repository.browsePage(context.Background(), query)
+}
+
 func (a *App) ModRepositorySources() ([]ModSource, error) {
 	db, err := a.repository.connection()
 	if err != nil {
@@ -129,6 +133,10 @@ func (a *App) ModRepositoryBuild() (_ int, logErr error) {
 
 func (a *App) ModRepositoryReview() (ModReview, error) {
 	return a.repository.review(context.Background())
+}
+
+func (a *App) ModRepositoryReviewSummary() ([]ModCompatibility, error) {
+	return a.repository.reviewSummary(context.Background())
 }
 
 func (a *App) ModRepositoryDigest(files []ModDuplicateFile) (_ []string, logErr error) {

@@ -11,33 +11,79 @@
   const frame = el("mod-table-frame");
   const table = el("mod-table");
   const search = el("mod-search");
+  const source = el("mod-source");
+  const sort = el("mod-sort");
   const thumbs = el("mod-thumbnails");
   const findButton = (name) => page.querySelector(`[data-mod-action="${name}"]`);
   const words = fetch("repository-text.json").then((response) => response.json());
-  const columns = [["", 46], ["预览", 64], ["来源", 110, "source"], ["GUID", 150, "guid"],
-    ["Mod 名称", 180, "name"], ["版本", 110, "version"], ["作者", 120, "author"],
-    ["状态", 90, "enabled"], ["文件名", 220, "file"], ["相对路径", 420, "relative"]];
+  const columns = [["Mod 名称 / GUID", "name"], ["来源", "source"], ["版本", "version"], ["状态", "status"]];
+  const glyphs = {
+    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
+    shield: '<path d="M12 22s7-3 7-10V6l-7-3-7 3v6c0 7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/>',
+    clear: '<path d="M4 7h16m-10 0V4h4v3M6 7l1 13h10l1-13m-8 4v5m4-5v5"/>',
+    folder: '<path d="M3 7V5h7l3 3h8v11H3V7Z"/>',
+    search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+    download: '<path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4m0 3h.01"/>',
+    list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+    grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+    left: '<path d="m14 6-6 6 6 6"/>', right: '<path d="m10 6 6 6-6 6"/>',
+    close: '<path d="m6 6 12 12M6 18 18 6"/>',
+    check: '<path d="m5 12 4 4 10-10"/>', disabled: '<circle cx="12" cy="12" r="8"/><path d="m6 18 12-12"/>',
+    alert: '<path d="M10.3 4.5 3 18a1.3 1.3 0 0 0 1.1 2h15.8A1.3 1.3 0 0 0 21 18L13.7 4.5a2 2 0 0 0-3.4 0ZM12 9v4m0 3h.01"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6c0-1-1-2-2-2H6C5 4 4 5 4 6v8c0 1 1 2 2 2h2"/>',
+  };
+  const countText = new Intl.NumberFormat("zh-CN");
+  const dateText = new Intl.DateTimeFormat("zh-CN", { dateStyle:"short", timeStyle:"short" });
   let selected;
-  let rows = [];
+  let result = { rows: [], total: 0, indexed: 0, sources: [], page: 0, limit: 1, updated: 0 };
+  let status = "";
+  let layout = "table";
+  let detailVisible = true;
   let loaded = false;
-  let showDefault = false;
+  let browseError = "";
   let request = 0;
   let queryTimer;
+  let thumbnailRevision = 0;
   let sortKey = "";
-  let order = 1;
+  let descending = false;
+  let workspaceRequest = 0;
+  let workspaceTrigger;
   let busy = false;
   let activeAbort;
   const unityPreviews = new Map();
   let unityQueue = Promise.resolve();
+  let unityRevision = 0;
   const thumbImages = new WeakMap();
   const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
       const img = thumbImages.get(entry.target);
-      img.src = img.dataset.src;
+      if (img?.isConnected) img.src = img.dataset.src;
       observer.unobserve(entry.target);
     }
   }, { root: frame });
+
+  function icon(node, name) {
+    node.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${glyphs[name]}</svg>`);
+    return node;
+  }
+
+  function humanModBytes(value) {
+    if (!Number.isFinite(value) || value <= 0) return "0 B";
+    const unit = Math.min(3, Math.floor(Math.log(value) / Math.log(1024)));
+    return `${(value / 1024 ** unit).toFixed(unit ? 2 : 0)} ${["B", "KB", "MB", "GB"][unit]}`;
+  }
+
+  function factList(fields) {
+    const list = dom("dl", undefined, "mod-detail-data");
+    for (const [label, value] of fields) {
+      const field = dom("div");
+      field.append(dom("dt", label), dom("dd", value || "—"));
+      list.append(field);
+    }
+    return list;
+  }
 
   function button(label, callback, primary = false) {
     const node = dom("button", label, `mod-button${primary ? " mod-primary" : ""}`);
@@ -49,7 +95,6 @@
   function dialog(id, title, children, buttons, variant = "") {
     const target = el(id);
     target.classList.toggle("mod-dialog-help", variant === "help");
-    target.classList.toggle("mod-dialog-review", variant === "review");
     target.classList.toggle("mod-dialog-small", id === "mod-notice" && variant !== "wide");
     el(`${id}-title`).textContent = title;
     el(`${id}-body`).replaceChildren(...children);
@@ -57,6 +102,39 @@
     if (!target.open) target.showModal();
   }
   const closeButton = (id, label = "关闭") => button(label, () => el(id).close());
+
+  function startWorkspace() {
+    if (el("mod-workspace").hidden) workspaceTrigger = document.activeElement;
+    return ++workspaceRequest;
+  }
+
+  function workspace(ticket, title, content, buttons = []) {
+    if (ticket !== workspaceRequest) return false;
+    const heading = el("mod-workspace-title");
+    const footer = el("mod-workspace-footer");
+    heading.textContent = title;
+    el("mod-workspace-body").replaceChildren(...content);
+    footer.replaceChildren(...buttons);
+    footer.hidden = buttons.length === 0;
+    el("mod-browser").hidden = true;
+    el("mod-workspace").hidden = false;
+    if (!page.hidden) {
+      page.scrollTop = 0;
+      heading.focus({preventScroll: true});
+    }
+    return true;
+  }
+
+  function backToBrowser() {
+    ++workspaceRequest;
+    el("mod-workspace").hidden = true;
+    el("mod-workspace-body").replaceChildren();
+    el("mod-workspace-footer").replaceChildren();
+    page.dispatchEvent(new Event("onion:mod-workspace-closed"));
+    el("mod-browser").hidden = false;
+    page.scrollTop = 0;
+    (workspaceTrigger?.isConnected && !workspaceTrigger.disabled ? workspaceTrigger : search).focus({preventScroll: true});
+  }
 
   function info(title, message) {
     dialog("mod-notice", title, [dom("p", message, "mod-dialog-footer-text")], [closeButton("mod-notice", "确定")]);
@@ -79,13 +157,18 @@
   }
 
   function resizeColumn(index, handle, event) {
-    handle.setPointerCapture(event.pointerId);
-    const original = columns[index][1];
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const headers = [...table.tHead.rows[0].cells];
+    const widths = headers.map((cell) => cell.getBoundingClientRect().width);
+    const cols = table.querySelector("colgroup").children;
+    const original = widths[index];
     const start = event.clientX;
+    handle.setPointerCapture(event.pointerId);
     const adjust = (move) => {
-      const width = Math.max(70, original + move.clientX - start);
-      columns[index][1] = width;
-      table.querySelector("colgroup").children[index].style.width = `${width}px`;
+      widths[index] = Math.max(index === 0 ? 160 : 78, original + move.clientX - start);
+      widths.forEach((width, column) => { cols[column].style.width = `${width}px`; });
+      table.style.minWidth = `${widths.reduce((sum, width) => sum + width, 0)}px`;
     };
     handle.addEventListener("pointermove", adjust);
     handle.addEventListener("lostpointercapture", () => handle.removeEventListener("pointermove", adjust), { once: true });
@@ -96,35 +179,28 @@
     const group = table.querySelector("colgroup");
     header.replaceChildren();
     group.replaceChildren();
-    for (const [index, [name, width, key]] of columns.entries()) {
-      const col = dom("col");
-      col.style.width = `${width}px`;
-      col.hidden = (index === 0 && !rows.length) || (index === 1 && !thumbs.checked);
-      group.append(col);
-      const cell = dom("th", key ? undefined : name);
+    for (const [index, [name, key]] of columns.entries()) {
+      group.append(dom("col"));
+      const cell = dom("th");
       cell.scope = "col";
-      cell.hidden = col.hidden;
-      if (key) {
-        if (sortKey === key) cell.setAttribute("aria-sort", order === 1 ? "ascending" : "descending");
-        const sort = dom("button", name);
-        sort.type = "button";
-        sort.addEventListener("click", () => { order = sortKey === key ? -order : 1; sortKey = key; renderTable(); });
-        const resize = dom("span", undefined, "mod-resize");
-        resize.addEventListener("pointerdown", (event) => resizeColumn(index, resize, event));
-        cell.append(sort, resize);
-      }
+      cell.dataset.sort = key;
+      const control = button(name, () => run(() => changeSort(key, true)));
+      control.className = "";
+      control.setAttribute("aria-label", name);
+      const resize = dom("span", undefined, "mod-resize");
+      resize.addEventListener("pointerdown", (event) => resizeColumn(index, resize, event));
+      cell.append(control, resize);
       header.append(cell);
     }
   }
 
-  function select(item) {
-    selected = item;
-    for (const row of table.tBodies[0].rows) row.setAttribute("aria-selected", String(row.dataset.id === item?.id));
-    findButton("reveal").disabled = !item;
+  function clearUnityPreviews() {
+    ++unityRevision;
+    unityPreviews.clear();
   }
 
-  function thumbnailCell(item) {
-    const cell = dom("td", undefined, "mod-thumb");
+  function thumbnail(item, lazy = false) {
+    const cell = dom("span", undefined, "mod-art");
     const fallback = dom("span", undefined, "mod-thumb-fallback");
     fallback.setAttribute("aria-hidden", "true");
     const img = dom("img");
@@ -135,7 +211,8 @@
     img.addEventListener("load", () => { img.hidden = false; fallback.hidden = true; });
     img.addEventListener("error", () => {
       if (!unityPreviews.has(item.id)) {
-        const task = unityQueue.then(() => img.isConnected && thumbs.checked ? unityThumbnail(item.id) : null);
+        const revision = unityRevision;
+        const task = unityQueue.then(() => revision === unityRevision ? unityThumbnail(item.id, revision) : null);
         unityPreviews.set(item.id, task);
         unityQueue = task.catch(() => {});
         if (unityPreviews.size > 128) unityPreviews.delete(unityPreviews.keys().next().value);
@@ -144,16 +221,21 @@
         if (!blob || !img.isConnected) return;
         const url = URL.createObjectURL(blob);
         img.addEventListener("load", () => URL.revokeObjectURL(url), { once: true });
+        img.addEventListener("error", () => URL.revokeObjectURL(url), { once: true });
         img.src = url;
       }).catch(() => {});
     }, { once:true });
     cell.append(fallback, img);
-    thumbImages.set(cell, img);
-    observer.observe(cell);
+    if (lazy) {
+      thumbImages.set(cell, img);
+      observer.observe(cell);
+    } else {
+      img.src = img.dataset.src;
+    }
     return cell;
   }
 
-  async function unityThumbnail(id) {
+  async function unityThumbnail(id, revision) {
     const route = `/mods/unity/${encodeURIComponent(id)}`;
     const listing = await fetch(route);
     if (!listing.ok) return null;
@@ -162,10 +244,12 @@
     const worker = new Worker("vendor/modthumb/worker.js", { type:"module" });
     try {
       for (const [index, part] of parts.entries()) {
+        if (revision !== unityRevision) return null;
         const response = await fetch(`${route}?part=${index}`);
         if (!response.ok) continue;
         const bytes = await response.arrayBuffer();
         const decoded = await askWorker(worker, {bytes,names:part.textures}, 6000);
+        if (revision !== unityRevision) return null;
         if (!decoded) continue;
         const content = new Uint8Array(await decoded.arrayBuffer());
         const encoded = btoa(Array.from(content, (byte) => String.fromCharCode(byte)).join(""));
@@ -193,49 +277,230 @@
     });
   }
 
-  function renderTable() {
-    observer.disconnect();
-    table.classList.toggle("hides-thumbnails", !thumbs.checked);
-    renderHeaders();
-    const ordered = rows.slice();
-    if (sortKey) ordered.sort((a, b) => order * String(a[sortKey]).localeCompare(String(b[sortKey]), "zh-CN", { numeric: true }));
-    table.tBodies[0].replaceChildren(...ordered.map((item, index) => {
-      const row = dom("tr");
-      row.dataset.id = item.id;
-      row.tabIndex = 0;
-      row.addEventListener("click", () => select(item));
-      row.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(item); }
-        if (event.key === "ArrowDown") row.nextElementSibling?.focus();
-        if (event.key === "ArrowUp") row.previousElementSibling?.focus();
-      });
-      row.append(dom("td", String(index + 1), "mod-row-number"));
-      if (thumbs.checked) row.append(thumbnailCell(item));
-      for (const [, , key] of columns.slice(2)) {
-        const value = key === "enabled" ? (item.enabled ? "启用" : "禁用") : item[key] || "-";
-        const cell = dom("td", value);
-        cell.title = key === "guid" && item.primary !== item.guid ? `${value}\n主 GUID：${item.primary}` : value;
-        row.append(cell);
-      }
-      return row;
-    }));
-    select(ordered.find((item) => item.id === selected?.id));
+  function fileStatus(item) {
+    const badge = icon(dom("span", item.enabled ? "已启用" : "已禁用", "mod-file-state"), item.enabled ? "check" : "disabled");
+    badge.toggleAttribute("data-enabled", item.enabled);
+    return badge;
   }
 
-  async function browse() {
+  function issueStatus(item) {
+    const critical = item.issue === "critical";
+    const badge = icon(dom("span", undefined, "mod-issue-state"), "alert");
+    badge.toggleAttribute("data-critical", critical);
+    badge.title = critical ? "存在严重兼容性问题" : "存在兼容性警告";
+    badge.setAttribute("aria-label", badge.title);
+    return badge;
+  }
+
+  function select(item, revealOnNarrow = false) {
+    selected = item;
+    for (const row of frame.querySelectorAll("[data-mod-id]")) {
+      if (row.dataset.modId === item?.id) row.setAttribute("aria-current", "true");
+      else row.removeAttribute("aria-current");
+    }
+    renderDetail();
+    if (item && revealOnNarrow && page.clientWidth <= 930) el("mod-detail").scrollIntoView({block: "nearest"});
+  }
+
+  function openItem(item) {
+    detailVisible = true;
+    select(item, true);
+  }
+
+  function renderTable() {
+    table.tBodies[0].replaceChildren(...result.rows.map((item) => {
+      const row = dom("tr");
+      row.dataset.modId = item.id;
+      row.tabIndex = 0;
+      row.addEventListener("click", () => openItem(item));
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openItem(item); }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          (event.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling)?.focus();
+        }
+      });
+      const name = row.insertCell();
+      const identity = dom("div", undefined, "mod-name");
+      const text = dom("div", undefined, "mod-name-text");
+      const nameText = dom("strong", item.name || item.file || item.guid);
+      const guid = dom("code", item.guid);
+      nameText.title = nameText.textContent;
+      guid.title = item.primary && item.primary !== item.guid ? `${item.guid}\n主 GUID：${item.primary}` : item.guid;
+      text.append(nameText, guid);
+      if (thumbs.checked) identity.append(thumbnail(item, true));
+      identity.append(text);
+      name.append(identity);
+      for (const value of [item.source, item.version]) {
+        const cell = row.insertCell();
+        cell.textContent = value || "—";
+        cell.title = cell.textContent;
+      }
+      const statusCell = row.insertCell();
+      statusCell.append(fileStatus(item));
+      if (item.issue) statusCell.append(issueStatus(item));
+      return row;
+    }));
+  }
+
+  function renderGrid() {
+    el("mod-cover-grid").replaceChildren(...result.rows.map((item) => {
+      const entry = dom("li");
+      const card = button("", () => openItem(item));
+      card.className = "mod-cover-card";
+      card.dataset.modId = item.id;
+      if (thumbs.checked) card.append(thumbnail(item, true));
+      card.append(dom("strong", item.name || item.file || item.guid), dom("span", item.guid), dom("span", item.source), fileStatus(item));
+      if (item.issue) card.append(issueStatus(item));
+      entry.append(card);
+      return entry;
+    }));
+  }
+
+  function renderDetail() {
+    const detail = el("mod-detail");
+    const body = el("mod-detail-body");
+    detail.hidden = !detailVisible;
+    el("mod-browse-layout").classList.toggle("mod-detail-hidden", !detailVisible);
+    findButton("showDetail").hidden = detailVisible;
+    body.replaceChildren();
+    if (!detailVisible) return;
+    const item = selected;
+    if (!item) {
+      body.append(dom("p", "选择一个 Mod 查看文件信息。", "mod-hint mod-detail-empty"));
+      return;
+    }
+    const title = item.name || item.file || item.guid;
+    if (thumbs.checked) {
+      const preview = button("", () => {
+        const image = thumbnail(item);
+        image.classList.add("mod-enlarged-preview");
+        dialog("mod-notice", title, [image], [closeButton("mod-notice")], "wide");
+      });
+      preview.className = "mod-detail-preview";
+      preview.setAttribute("aria-label", "打开 Mod 预览图");
+      preview.append(thumbnail(item));
+      body.append(preview);
+    }
+    const heading = dom("div", undefined, "mod-detail-meta");
+    heading.append(dom("h3", title), fileStatus(item));
+    const fields = [
+      ["GUID", item.guid], ["版本", item.version], ["来源", item.source],
+      ["大小", humanModBytes(item.size)], ["文件名", item.file], ["相对路径", item.relative],
+    ];
+    if (item.primary && item.primary !== item.guid) fields.splice(1, 0, ["主 GUID", item.primary]);
+    const controls = dom("div", undefined, "mod-detail-actions");
+    controls.append(icon(button("文件位置", () => run(() => api.ModRepositoryReveal(item.id))), "folder"),
+      icon(button("复制 GUID", () => run(async () => {
+        if (window.runtime?.ClipboardSetText) await window.runtime.ClipboardSetText(item.guid);
+        else await navigator.clipboard.writeText(item.guid);
+        if (selected?.id === item.id && el("mod-copy-status")) el("mod-copy-status").textContent = "已复制 GUID";
+      })), "copy"));
+    body.append(heading, dom("p", item.author || "作者未填写", "mod-hint"));
+    if (item.issue) body.append(dom("p", issueStatus(item).title, "mod-hint"));
+    const feedback = dom("p", "", "mod-copy-status");
+    feedback.id = "mod-copy-status";
+    feedback.setAttribute("role", "status");
+    body.append(factList(fields), controls, feedback);
+  }
+
+  function renderResults() {
+    observer.disconnect();
+    const empty = el("mod-empty");
+    const grid = el("mod-cover-grid");
+    const rows = browseError ? [] : result.rows;
+    frame.hidden = rows.length === 0;
+    empty.hidden = !frame.hidden;
+    table.hidden = layout !== "table";
+    grid.hidden = layout !== "grid";
+    if (frame.hidden) {
+      table.tBodies[0].replaceChildren();
+      grid.replaceChildren();
+      const title = browseError ? "无法读取 Mod 索引" : result.indexed ? "没有符合条件的 Mod" : result.updated ? "索引中没有 Mod" : "尚未建立全局索引";
+      const message = browseError || (result.indexed ? "更换关键词，或清除来源与状态筛选。" : "建立全局索引后可浏览已配置来源中的 Mod。");
+      const action = browseError ? "retry" : result.indexed ? "reset" : "build";
+      const label = browseError ? "重试" : result.indexed ? "清除筛选" : "建立全局索引";
+      empty.replaceChildren(dom("h3", title), dom("p", message, "mod-hint"), button(label, () => run(actions[action])));
+    } else if (layout === "table") {
+      grid.replaceChildren();
+      renderTable();
+    } else {
+      table.tBodies[0].replaceChildren();
+      renderGrid();
+    }
+    select(rows.find((row) => row.id === selected?.id) || rows[0]);
+  }
+
+  function renderPagination(loading = false) {
+    const fmt = (value) => countText.format(value);
+    const total = browseError ? 0 : result.total;
+    const last = Math.max(1, Math.ceil(total / result.limit));
+    const current = total ? result.page + 1 : 1;
+    const first = result.page * result.limit;
+    el("mod-result-count").textContent = `${fmt(total)} 个`;
+    el("mod-page-range").textContent = total
+      ? `显示 ${fmt(first + 1)}–${fmt(first + result.rows.length)}，共 ${fmt(total)} 个`
+      : browseError ? "" : "0 个结果";
+    el("mod-page-number").textContent = `${fmt(current)} / ${fmt(last)}`;
+    findButton("previous").disabled = loading || current === 1;
+    findButton("next").disabled = loading || current >= last;
+  }
+
+  async function browse(pageNumber = result.page) {
+    clearTimeout(queryTimer);
     const id = ++request;
-    const query = search.value.trim();
-    const data = await api.ModRepositoryBrowse(query, showDefault);
-    if (id !== request) return;
-    loaded = true;
-    rows = data.rows || [];
-    thumbs.checked = data.thumbnails;
-    el("mod-index-status").textContent = query
-      ? `搜索：${data.total} 条${data.total > rows.length ? `，显示前 ${rows.length} 条` : ""}`
-      : data.total ? `索引：${data.total} 条` : "尚未建立全局索引。";
-    findButton("author").disabled = data.total === 0;
-    frame.scrollTop = 0;
-    renderTable();
+    const sourceKey = source.value;
+    const readThumbnailRevision = thumbnailRevision;
+    frame.setAttribute("aria-busy", "true");
+    renderPagination(true);
+    try {
+      const data = await api.ModRepositoryBrowsePage({ search: search.value, source: sourceKey, status, sort: sortKey, descending, page: pageNumber });
+      if (id !== request) return;
+      result = data;
+      loaded = true;
+      browseError = "";
+      if (readThumbnailRevision === thumbnailRevision && !thumbs.disabled) thumbs.checked = data.thumbnails;
+      else data.thumbnails = thumbs.checked;
+      const sources = data.sources.map((item) => new Option(`${item.label} · ${countText.format(item.count)}`, item.key));
+      if (sourceKey && !sources.some((option) => option.value === sourceKey)) {
+        const previousLabel = source.selectedOptions[0]?.textContent || sourceKey;
+        sources.push(new Option(previousLabel.replace(/ · [\d,]+$/, "") + " · 0", sourceKey));
+      }
+      source.replaceChildren(new Option(`全部来源 · ${countText.format(data.indexed)}`, ""), ...sources);
+      source.value = sourceKey;
+      el("mod-index-status").textContent = data.updated || data.indexed
+        ? `索引就绪，${countText.format(data.indexed)} 个 Mod` : "尚未建立全局索引";
+      el("mod-index-dot").toggleAttribute("data-ready", Boolean(data.updated || data.indexed));
+      el("mod-index-time").textContent = data.updated ? `更新于 ${dateText.format(new Date(data.updated * 1000))}` : "";
+      findButton("author").disabled = !data.indexed;
+      frame.scrollTop = 0;
+      renderResults();
+    } catch (error) {
+      if (id !== request) return;
+      browseError = String(error?.message || error);
+      loaded = false;
+      findButton("author").disabled = true;
+      el("mod-index-status").textContent = "读取索引失败";
+      el("mod-index-dot").removeAttribute("data-ready");
+      el("mod-index-time").textContent = "";
+      renderResults();
+    } finally {
+      if (id === request) {
+        frame.removeAttribute("aria-busy");
+        renderPagination();
+      }
+    }
+  }
+
+  function changeSort(key, toggle = false) {
+    descending = Boolean(toggle && sortKey === key && !descending);
+    sortKey = key;
+    sort.value = key;
+    for (const cell of table.tHead.rows[0].cells) {
+      if (cell.dataset.sort === key) cell.setAttribute("aria-sort", descending ? "descending" : "ascending");
+      else cell.removeAttribute("aria-sort");
+    }
+    return browse(0);
   }
 
   async function during(title, callback) {
@@ -299,51 +564,135 @@
     return holder;
   }
 
-  function paged(parent, items, buildTable) {
+  function paged(parent, pagination, items, buildTable) {
     let offset = 0;
     const size = 160;
+    const range = dom("span", "", "mod-hint");
+    range.setAttribute("role", "status");
+    const previous = button("上一页", () => { offset -= size; paint(); });
+    const next = button("下一页", () => { offset += size; paint(); });
+    pagination.replaceChildren(...(items.length > size ? [previous, range, next] : [range]));
+    pagination.hidden = !items.length;
     const paint = () => {
       const visible = items.slice(offset, offset + size);
       parent.replaceChildren(buildTable(visible));
-      if (items.length <= size) return;
-      const toolbar = dom("div", undefined, "mod-dialog-toolbar");
-      const previous = button("上一页", () => { offset -= size; paint(); });
-      const next = button("下一页", () => { offset += size; paint(); });
       previous.disabled = !offset;
       next.disabled = offset + size >= items.length;
-      toolbar.append(previous, dom("span", `${offset + 1}–${offset + visible.length} / ${items.length}`), next);
-      parent.append(toolbar);
+      range.textContent = items.length ? `${countText.format(offset + 1)}–${countText.format(offset + visible.length)} / ${countText.format(items.length)}` : "";
     };
     paint();
   }
 
   const actions = {
-    build: async () => { const total = await during("建立全局索引", () => api.ModRepositoryBuild()); unityPreviews.clear(); showDefault = true; await browse(); if (total !== undefined) info("建立全局索引", `已建立索引，共 ${total} 条。`); },
+    build: async () => {
+      const total = await during("建立全局索引", () => api.ModRepositoryBuild());
+      if (total === undefined) return;
+      clearUnityPreviews();
+      await browse(0);
+      info("建立全局索引", `已建立索引，共 ${total} 条。`);
+    },
     help: async () => {
       const t = await words;
       dialog("mod-dialog", t["help.title"], [dom("p", t["help.intro"]), dom("p", t["help.flow"], "mod-help-flow"),
         dom("pre", ["tutorial", "actions", "preview_guide", "body"].map((key) => t[`help.${key}`]).join("\n\n"), "mod-help-text"),
       ], [closeButton("mod-dialog", t["help.close"])], "help");
     },
-    clear: () => confirm("清空索引数据", "清空本地 Mod 索引、Manifest、兼容性分析与缩略图缓存？", async () => {
+    clear: () => confirm("清空索引数据", "清空本地 Mod 索引、Manifest、兼容性分析与缩略图缓存？V2 与 V3 共用索引时，两个版本都会受到影响。", async () => {
       const total = await during("清空索引数据", () => api.ModRepositoryClear());
-      unityPreviews.clear();
-      showDefault = false;
-      await browse();
+      if (total === undefined) return;
+      clearUnityPreviews();
+      await browse(0);
       info("清空索引数据", `已清理 ${total} 条缓存记录。`);
     }, "清空"),
     export: async () => {
       const result = await during("按清单导出压缩包", () => api.ModRepositoryExport());
       if (result?.count || result?.missing || result?.warnings?.length) resultNotice("按清单导出压缩包", result, (v) => `已打包 ${v.count} 个 Mod，仍缺失 ${v.missing} 个。`);
     },
-    reveal: () => selected && api.ModRepositoryReveal(selected.id),
+    back: backToBrowser,
+    search: () => {
+      if (!el("mod-workspace").hidden) backToBrowser();
+      search.focus();
+    },
+    retry: () => browse(),
+    reset: () => {
+      search.value = source.value = status = "";
+      updateStatus();
+      return browse(0);
+    },
+    previous: async () => {
+      await browse(result.page - 1);
+      (findButton("previous").disabled ? findButton("next") : findButton("previous")).focus();
+    },
+    next: async () => {
+      await browse(result.page + 1);
+      (findButton("next").disabled ? findButton("previous") : findButton("next")).focus();
+    },
+    hideDetail: () => {
+      detailVisible = false;
+      renderDetail();
+      findButton("showDetail").focus();
+    },
+    showDetail: () => {
+      detailVisible = true;
+      renderDetail();
+      findButton("hideDetail").focus();
+    },
   };
-  window.modRepositoryUI = { el, dom, api, words, button, dialog, closeButton, info, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker };
+  window.modRepositoryUI = { el, dom, api, words, button, dialog, closeButton, info, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker, workspace, startWorkspace, humanModBytes, factList };
 
+  for (const target of page.querySelectorAll("[data-mod-icon]")) icon(target, target.dataset.modIcon);
   for (const control of page.querySelectorAll("[data-mod-action]")) control.addEventListener("click", () => run(actions[control.dataset.modAction]));
   for (const control of document.querySelectorAll("[data-close]")) control.addEventListener("click", () => el(control.dataset.close).close());
-  search.addEventListener("input", () => { clearTimeout(queryTimer); queryTimer = setTimeout(() => run(browse), 260); });
-  thumbs.addEventListener("change", () => run(async () => { await api.ModRepositorySetThumbnails(thumbs.checked); renderTable(); }));
+  const statusButtons = page.querySelectorAll("[data-mod-status]");
+  function updateStatus() {
+    for (const control of statusButtons) control.setAttribute("aria-pressed", String(control.dataset.modStatus === status));
+  }
+  for (const control of statusButtons) control.addEventListener("click", () => {
+    status = control.dataset.modStatus;
+    updateStatus();
+    run(() => browse(0));
+  });
+  const views = page.querySelectorAll("[data-mod-layout]");
+  for (const control of views) control.addEventListener("click", () => {
+    layout = control.dataset.modLayout;
+    for (const view of views) view.setAttribute("aria-pressed", String(control === view));
+    frame.scrollTop = 0;
+    renderResults();
+  });
+  renderHeaders();
+  search.addEventListener("input", () => {
+    clearTimeout(queryTimer);
+    ++request;
+    renderPagination(true);
+    queryTimer = setTimeout(() => run(() => browse(0)), 260);
+  });
+  el("mod-search-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(() => browse(0));
+  });
+  source.addEventListener("change", () => run(() => browse(0)));
+  sort.addEventListener("change", () => run(() => changeSort(sort.value)));
+  thumbs.addEventListener("change", () => run(async () => {
+    const previous = !thumbs.checked;
+    ++thumbnailRevision;
+    thumbs.disabled = true;
+    try {
+      await api.ModRepositorySetThumbnails(thumbs.checked);
+      result.thumbnails = thumbs.checked;
+    } catch (error) {
+      thumbs.checked = result.thumbnails = previous;
+      throw error;
+    } finally {
+      ++thumbnailRevision;
+      thumbs.disabled = false;
+      renderResults();
+    }
+  }));
+  document.addEventListener("keydown", (event) => {
+    if (page.hidden || document.querySelector("dialog[open]") || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+    event.preventDefault();
+    actions.search();
+  });
   function cancelOperation() {
     el("mod-cancel").disabled = true;
     activeAbort?.abort(new Error("context canceled"));
@@ -352,12 +701,13 @@
   el("mod-cancel").addEventListener("click", cancelOperation);
   el("mod-progress").addEventListener("cancel", (event) => { event.preventDefault(); cancelOperation(); });
   window.addEventListener("onion:page", ({ detail }) => {
-    if (window.runtime) window.runtime.WindowSetMinSize(detail === "repository" ? 1340 : 700, detail === "repository" ? 840 : 540);
-    if (detail === "repository" && !loaded) run(browse);
+    if (detail === "repository" && !loaded) run(() => browse());
     if (detail === "settings" && api?.ModRepositorySources && !api.SettingsRead) run(actions.settings);
   });
   window.addEventListener("onion:mod-index-changed", () => {
     loaded = false;
-    selected = null;
+    selected = undefined;
+    clearUnityPreviews();
+    if (!page.hidden) run(() => browse(0));
   });
 })();

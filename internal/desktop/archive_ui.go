@@ -14,6 +14,7 @@ type ArchiveQueueEntry struct {
 	Name      string `json:"name"`
 	Directory bool   `json:"directory"`
 	Relative  string `json:"relative,omitempty"`
+	Size      *int64 `json:"size,omitempty"`
 }
 
 func archiveModeValid(mode string) bool { return mode == "unpack" || mode == "pack" }
@@ -28,11 +29,16 @@ func archivePreviewEntries(mode string, paths []string) ([]ArchiveQueueEntry, er
 	}
 	items := make([]ArchiveQueueEntry, 0, len(paths))
 	seen := map[string]bool{}
-	appendEntry := func(path, relative string, dir bool) {
+	appendEntry := func(path, relative string, dir bool, info fs.FileInfo) {
 		key := normalizedModKey(path)
 		if !seen[key] {
 			seen[key] = true
-			items = append(items, ArchiveQueueEntry{Path: path, Name: filepath.Base(path), Directory: dir, Relative: relative})
+			item := ArchiveQueueEntry{Path: path, Name: filepath.Base(path), Directory: dir, Relative: relative}
+			if !dir && info != nil {
+				size := info.Size()
+				item.Size = &size
+			}
+			items = append(items, item)
 		}
 	}
 	for _, path := range paths {
@@ -45,7 +51,7 @@ func archivePreviewEntries(mode string, paths []string) ([]ArchiveQueueEntry, er
 			continue
 		}
 		if mode != "unpack" || !info.IsDir() {
-			appendEntry(resolved, "", info.IsDir())
+			appendEntry(resolved, "", info.IsDir(), info)
 			continue
 		}
 		err = filepath.WalkDir(resolved, func(path string, entry fs.DirEntry, err error) error {
@@ -57,7 +63,8 @@ func archivePreviewEntries(mode string, paths []string) ([]ArchiveQueueEntry, er
 				if err != nil {
 					return err
 				}
-				appendEntry(path, relative, false)
+				info, _ := entry.Info()
+				appendEntry(path, relative, false, info)
 			}
 			return nil
 		})

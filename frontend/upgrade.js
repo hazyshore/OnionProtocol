@@ -4,26 +4,29 @@
   const game = get("upgrade-game");
   const status = get("upgrade-status");
   const ready = status.textContent;
+  function note(message, error = false) {
+    status.textContent = message;
+    get("upgrade-diagnostics").hidden = true;
+    status.classList.toggle("is-error", error);
+    get("upgrade-status-icon").dataset.icon = error ? "warning" : "info";
+  }
   const api = window.onionDesktopApp;
   const native = Boolean(api?.UpgradeCheck);
 
   if (!native) {
-    game.addEventListener("change", () => { status.textContent = ready; });
+    game.addEventListener("change", () => note(ready));
     for (const [id, label] of [["upgrade-check", "检查更新"], ["upgrade-refresh", "重新获取清单"]]) {
       get(id).addEventListener("click", () => {
-        const target = game.selectedOptions[0].textContent;
-        status.textContent = target + " 的" + label + "将在后端接入后可用。";
+        const target = game.querySelector("input:checked").value.toUpperCase();
+        note(target + " 的" + label + "将在后端接入后可用。");
       });
     }
-    get("upgrade-history-open").addEventListener("click", () => get("upgrade-history").showModal());
-  }
-  for (const id of ["upgrade-p2p", "upgrade-only-changed", "upgrade-backup-extra"]) {
-    if (native && id === "upgrade-p2p") continue;
-    const button = get(id);
-    button.addEventListener("click", () => {
-      button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+    get("upgrade-history-open").addEventListener("click", () => {
+      get("upgrade-history-list").textContent = "暂无更新记录。";
+      get("upgrade-history").showModal();
     });
   }
+  if (!native) get("upgrade-p2p").disabled = true;
   get("upgrade-help-open").addEventListener("click", () => get("upgrade-tutorial").showModal());
 
   const sources = get("upgrade-sources");
@@ -32,7 +35,7 @@
   const removeSource = get("upgrade-source-remove");
   const sourceNote = get("upgrade-source-note");
   const sourceProtocols = new Set(["http:", "https:", "ftp:", "csb:", "mega:", "file:"]);
-  const sourceMessage = native ? "清单来源保存在 V3 设置中。" : sourceNote.textContent;
+  const sourceMessage = native ? "清单来源保存在 V3 设置中。" : "来源修改仅在当前窗口预览。";
   let savedSources = [];
 
   function setSourceNote(message, error = false) {
@@ -74,14 +77,16 @@
   get("upgrade-sources-open").addEventListener("click", async () => {
     if (native) {
       try { savedSources = (await api.UpgradeSettings()).sources || []; }
-      catch (error) { status.textContent = String(error?.message || error); return; }
+      catch (error) { note(String(error?.message || error), true); return; }
     }
+    if (page.hidden || sources.open) return;
     sourceList.replaceChildren(...savedSources.map(value => new Option(value, value)));
     sourceList.selectedIndex = -1;
     removeSource.disabled = true;
     sourceURL.value = "";
     setSourceNote(sourceMessage);
     get("upgrade-mega-password").value = "";
+    sources.querySelector(".upgrade-mega").open = false;
     sources.returnValue = "cancel";
     sources.showModal();
     sourceURL.focus();
@@ -94,9 +99,9 @@
     if (native) {
       try {
         await api.UpgradeSaveOptions(get("upgrade-node").value, next);
-        status.textContent = "更新来源已保存。";
+        note("更新来源已保存。");
         window.dispatchEvent(new Event("onion:upgrade-options-changed"));
-      } catch (error) { status.textContent = String(error?.message || error); return; }
+      } catch (error) { note(String(error?.message || error), true); return; }
     }
     savedSources = next;
   });
@@ -128,32 +133,4 @@
     setSourceNote(sourceMessage);
   });
 
-  for (const table of page.querySelectorAll(".upgrade-table")) {
-    const columns = Array.from(table.querySelectorAll("col:not(:last-child)"));
-    const headers = Array.from(table.querySelectorAll("th:not(:last-child)"));
-    headers.forEach((header, index) => {
-      const grip = document.createElement("span");
-      grip.className = "upgrade-column-grip";
-      grip.setAttribute("aria-hidden", "true");
-      header.append(grip);
-      let start;
-      grip.addEventListener("pointerdown", event => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        start = {id: event.pointerId, x: event.clientX, width: header.getBoundingClientRect().width};
-        grip.setPointerCapture(event.pointerId);
-        table.classList.add("is-resizing");
-      });
-      grip.addEventListener("pointermove", event => {
-        if (start?.id !== event.pointerId) return;
-        columns[index].style.width = Math.max(72, start.width + event.clientX - start.x) + "px";
-        const total = columns.reduce((width, column) => width + (Number.parseFloat(column.style.width) || 100), 100);
-        table.style.setProperty("--upgrade-min-width", total + "px");
-      });
-      grip.addEventListener("lostpointercapture", () => {
-        start = undefined;
-        table.classList.remove("is-resizing");
-      });
-    });
-  }
 })();

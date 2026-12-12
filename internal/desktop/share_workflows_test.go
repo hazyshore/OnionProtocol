@@ -51,6 +51,11 @@ func TestSharePackageAndImportRoundTrip(t *testing.T) {
 		if _, err = os.Stat(target); !os.IsNotExist(err) {
 			t.Fatal("preview created output")
 		}
+		for _, entry := range plan.Entries {
+			if entry.TargetExists {
+				t.Fatalf("new target reported as existing: %s", entry.Target)
+			}
+		}
 		applied, err := app.ShareApplyPlan(plan.ID)
 		if err != nil || applied.Copied != 2 || applied.Mods != 1 || applied.Cards != 1 {
 			t.Fatalf("apply = %+v, %v", applied, err)
@@ -61,6 +66,9 @@ func TestSharePackageAndImportRoundTrip(t *testing.T) {
 		repeat, err := app.SharePreviewImport(ShareImportOptions{Source: output, Target: target, Cards: true, Mods: true})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if len(repeat.Entries) != 2 || !repeat.Entries[0].TargetExists || !repeat.Entries[1].TargetExists {
+			t.Fatalf("repeat preview did not identify both existing files: %+v", repeat.Entries)
 		}
 		applied, err = app.ShareApplyPlan(repeat.ID)
 		if err != nil || applied.Skipped != 2 || applied.Copied != 0 {

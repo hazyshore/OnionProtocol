@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"image/color"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -147,6 +149,78 @@ func TestSceneTimelineErrorsRemainInReport(t *testing.T) {
 		if err != nil || got.Classification != test.classification || got.Present != test.present || got.DurationKnown != test.duration {
 			t.Errorf("%s: timeline = %+v, err %v", test.classification, got, err)
 		}
+	}
+}
+
+func TestSceneWorkbenchPreviewsAndSelectedExtraction(t *testing.T) {
+	dir := t.TempDir()
+	standalone, _ := makeEditorFixture(t, filepath.Join(dir, "source.png"))
+	pngSize, err := editorPNGSize(standalone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := bytes.TrimSuffix(standalone[pngSize:], []byte("test tail"))
+	cover := makeEditorPNG(t, 64, 36, color.RGBA{10, 20, 30, 255})
+	scenePath := filepath.Join(dir, "scene.png")
+	sourceData := append(bytes.Clone(cover), []byte("\x051.0.0\x00\x00\x00\x00")...)
+	sourceData = append(sourceData, []byte(`timeline sceneInfo <root name="Timeline" duration="4.5"><interpolable alias="Camera" id="camera"><keyframe time="0"/><keyframe time="2.5"/><keyframe time="NaN"/></interpolable></root>`)...)
+	sourceData = append(append(sourceData, record...), record...)
+	if err := os.WriteFile(scenePath, sourceData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{})
+	close(ready)
+	output := t.TempDir()
+	app := &App{ready: ready, scene: sceneState{lastFolder: output}}
+	source, err := app.SceneSource(scenePath)
+	if err != nil || source.Width != 64 || source.Height != 36 || source.PreviewURL == "" {
+		t.Fatalf("preview source = %+v, %v", source, err)
+	}
+	request := func(url string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		app.scenePreview(w, httptest.NewRequest(http.MethodGet, url, nil))
+		return w
+	}
+	if w := request(source.PreviewURL); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), cover) {
+		t.Fatalf("cover returned %d with %d bytes", w.Code, w.Body.Len())
+	}
+	view, err := app.SceneAnalyze(scenePath)
+	if err != nil || view.CharacterCount != 2 || len(view.Details.Characters) != 2 {
+		t.Fatalf("analyze view = %+v, %v", view, err)
+	}
+	tracks := view.Details.TimelineTracks
+	if len(tracks) != 1 || tracks[0].Name != "Camera" || tracks[0].Keyframes != 3 || !slices.Equal(tracks[0].Times, []float64{0, 2.5}) {
+		t.Fatalf("tracks = %+v", tracks)
+	}
+	portrait := view.Details.Characters[1].PreviewURL
+	if w := request(portrait); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), standalone[:pngSize]) {
+		t.Fatalf("portrait returned %d with %d bytes", w.Code, w.Body.Len())
+	}
+	if _, err := app.SceneExtractCharacters(view.ID, []int{0, 2}); err == nil {
+		t.Fatal("extraction accepted an invalid selection")
+	}
+	if entries, err := os.ReadDir(output); err != nil || len(entries) != 0 {
+		t.Fatalf("invalid selection wrote files: %v, %v", entries, err)
+	}
+	files, err := app.SceneExtractCharacters(view.ID, []int{1, 1})
+	if err != nil || len(files.Files) != 1 || !strings.Contains(filepath.Base(files.Files[0]), "_02_") {
+		t.Fatalf("selected extraction = %+v, %v", files, err)
+	}
+	want := append(bytes.Clone(standalone[:pngSize]), record...)
+	if data, err := os.ReadFile(files.Files[0]); err != nil || !bytes.Equal(data, want) {
+		t.Fatalf("selected extraction did not retain character payload, %v", err)
+	}
+	if _, err := app.SceneSource(scenePath); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(source.PreviewURL); w.Code != http.StatusNotFound {
+		t.Fatalf("stale cover returned %d", w.Code)
+	}
+	if _, err := app.SceneAnalyze(scenePath); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(portrait); w.Code != http.StatusNotFound {
+		t.Fatalf("stale portrait returned %d", w.Code)
 	}
 }
 

@@ -1,12 +1,13 @@
 (() => {
   const api=window.onionDesktopApp;
   if (!api?.EditorRead) return;
-  const {get,form,page,report,chooseTab,encodedURL,showNativeCard,addNativeQueue,setQueueStatus,showDroppedImage,clearDroppedImage,paths}=window.onionEditorUI;
+  const {get,form,page,report,chooseTab,validateForm,encodedURL,showNativeCard,addNativeQueue,setQueueStatus,showDroppedImage,clearDroppedImage,paths}=window.onionEditorUI;
   const work=get("editor-work-dialog");
   const action=get("editor-action-dialog");
   get("editor-stage").textContent="本地编辑 · 覆盖写回前自动备份";
   let active;
   let baseline=new Map();
+  let jsonLoaded=false;
   let applying=false;
   const selectedTextures=new Set();
   const replacements=new Map();
@@ -92,7 +93,7 @@
     return values;
   }
 
-  function request() {
+  function draftFields() {
     const values={};
     for (const [name,value] of fieldValues()) {
       if (value===baseline.get(name)) continue;
@@ -104,11 +105,24 @@
         else if (name==="birth_month" || name==="birth_day") values[name]=0;
       } else values[name]=value;
     }
-    return {path:active.path,token:active.token,fields:values,textures:Array.from(replacements,([id,value])=>({id,data:value.data}))};
+    return values;
+  }
+  function request() {
+    return {path:active.path,token:active.token,fields:draftFields(),textures:Array.from(replacements,([id,value])=>({id,data:value.data}))};
   }
   function draftExists() {
-    return Boolean(active && (Object.keys(request().fields).length || replacements.size));
+    return Boolean(active && (replacements.size || Object.keys(draftFields()).length));
   }
+  function updateDraftStatus() {
+    if (!active) return;
+    const fields=Object.values(draftFields()).reduce((count,value)=>count+
+      (typeof value==="object" ? Object.keys(value).length : 1),0);
+    const count=fields+replacements.size;
+    const status=get("editor-draft-status");
+    status.dataset.dirty=String(count>0);
+    status.textContent=count ? count+" 项修改未保存" : "当前无修改";
+  }
+  form.addEventListener("input",updateDraftStatus);
   function changeText(changes) {
     return changes.length ? changes.map((entry)=>entry.field+"  "+(entry.before || "∅")+" → "+(entry.after || "∅")).join("\n") : "没有字段改动。";
   }
@@ -116,12 +130,14 @@
   async function loadCard(path,replaceMessage) {
     const view=await working("正在读取角色卡…",()=>api.EditorRead(path));
     active=view;
+    jsonLoaded=false;
     await showNativeCard(view);
     baseline=fieldValues();
     renderPlugins(view.plugins,view.kkexSummary);
     renderTextures(view.textures);
     controls();
     if (replaceMessage) report(replaceMessage);
+    renderReading(view,Boolean(replaceMessage));
   }
 
   async function load(path) {
@@ -176,7 +192,7 @@
   }
 
   async function save(overwrite) {
-    if (!active || !form.reportValidity()) return;
+    if (!active || !validateForm()) return;
     const draft=request();
     const differences=await working("正在检查写回差异…",()=>api.EditorPreviewDiff(draft)) || [];
     if (overwrite && !differences.length) {report("没有需要写回的改动。");return;}
@@ -221,9 +237,13 @@
     return run(async()=>{
       const data=await inspect("json");
       get("editor-json").querySelector("p").textContent=data;
+      jsonLoaded=true;
       chooseTab(get("editor-tab-json"));
     });
   }
+  page.addEventListener("onion:editor-tab",({detail})=>{
+    if (detail==="editor-tab-json" && active && !jsonLoaded && !applying) void inspectJSON();
+  });
 
   get("editor-show-blocks").addEventListener("click",()=>run(async()=>report(await inspect("blocks"))));
   get("editor-show-compat").addEventListener("click",()=>run(async()=>{
@@ -312,6 +332,60 @@
     get("editor-batch-done").showModal();
   }));
 
+  function renderReading(view,showFeedback) {
+    const blocks=view.blocks || [];
+    const blockRows=get("editor-block-summary");
+    const pluginRows=get("editor-plugin-summary");
+    const contextRows=get("editor-context-blocks");
+    blockRows.replaceChildren();
+    pluginRows.replaceChildren();
+    contextRows.replaceChildren();
+    const appendRow=(body,values)=>{
+      const row=body.insertRow();
+      for (const value of values) {
+        const cell=row.insertCell();
+        cell.textContent=value;
+        cell.title=String(value);
+      }
+      return row;
+    };
+    for (const block of blocks) {
+      const size=block.raw_size>=1024 ? (block.raw_size/1024).toFixed(1)+" KiB" : block.raw_size+" B";
+      const row=appendRow(blockRows,[block.name,block.version || "—",size]);
+      appendRow(contextRows,[block.name,size]);
+      if (block.parse_error) row.cells[0].title=block.name+" · "+block.parse_error;
+    }
+    for (const [index,plugin] of view.plugins.entries()) {
+      const row=appendRow(pluginRows,["",plugin.version || "—",plugin.fields]);
+      const link=document.createElement("button");
+      link.type="button";
+      link.textContent=link.title=plugin.name;
+      link.setAttribute("data-onion-literal","");
+      link.addEventListener("click",()=>{
+        chooseTab(get("editor-tab-kkex"));
+        const pluginRow=get("editor-plugin-table").tBodies[0].rows[index];
+        pluginRow.focus();
+        pluginRow.click();
+      });
+      row.cells[0].append(link);
+    }
+    get("editor-block-count").textContent=blocks.length;
+    get("editor-plugin-count").textContent=view.plugins.length;
+    get("editor-image-count").textContent=view.textures.length;
+    get("editor-context-block-count").textContent=blocks.length;
+    get("editor-context-plugin-count").textContent=view.plugins.length;
+    get("editor-context-image-count").textContent=view.textures.length;
+    get("editor-context-block-frame").hidden=!blocks.length;
+    get("editor-context-overview").hidden=false;
+    get("editor-block-overview").hidden=!blocks.length;
+    get("editor-plugin-overview").hidden=!view.plugins.length;
+    get("editor-reading-detail").open=false;
+    get("editor-reading-text").textContent=view.report;
+    get("editor-report-text").hidden=!showFeedback;
+    get("editor-feedback").hidden=!showFeedback;
+    get("editor-reading").hidden=false;
+  }
+
   function renderPlugins(plugins,summary) {
     const body=get("editor-plugin-table").tBodies[0];
     body.replaceChildren();
@@ -384,6 +458,7 @@
     const total=Array.from(textures.values()).reduce((sum,record)=>sum+record.info.bytes,0);
     get("editor-texture-summary").textContent="图片 "+textures.size+" 张 · 待保存替换 "+replacements.size+" 张 · "+total+" bytes";
     controls();
+    updateDraftStatus();
   }
 
   function replaceTexture(record) {

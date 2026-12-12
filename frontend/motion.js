@@ -1,10 +1,10 @@
 (() => {
   const targets = [
     ".app-sidebar", ".module-page", ".rb-sidebar", ".rb-inspector", ".rb-results", ".rb-popover", "#rb-input-content",
-    ".archive-page", ".archive-queue", ".about-page", ".about-dialog .share-dialog-body",
+    ".archive-page", ".archive-list", ".about-page", ".about-dialog .share-dialog-body",
     ".completion-page", ".completion-queue", ".completion-table-frame", "#completion-candidate-list",
     ".editor-page", ".editor-fields", ".editor-tabs", ".editor-inspector-pane", ".editor-table-frame",
-    ".editor-action-message", ".editor-viewer-scroll", ".checkin-page", ".checkin-panel",
+    ".editor-action-message", ".editor-viewer-scroll",
     ".logs-page", ".plugins-page", ".plugin-table-frame", ".repository-page", ".mod-table-frame", ".mod-dialog-body",
     ".scene-page", ".settings-page", ".share-page", ".share-table-frame", ".share-report", ".share-missing-people",
     ".upgrade-page", "textarea"

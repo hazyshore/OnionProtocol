@@ -27,7 +27,17 @@ type SceneTimeline struct {
 	Presets         int      `json:"studio_animation_reference_count"`
 	ParseError      string   `json:"parse_error"`
 	Warnings        []string `json:"warnings"`
+	previewTracks   []sceneTimelineTrack
 }
+
+type sceneTimelineTrack struct {
+	Name      string    `json:"name"`
+	Keyframes int       `json:"keyframes"`
+	Times     []float64 `json:"times"`
+}
+
+const scenePreviewTracks = 48
+const scenePreviewKeyframes = 256
 
 func defaultSceneTimeline(presets int) SceneTimeline {
 	return SceneTimeline{Classification: "static", Confidence: "high", SFXConfidence: "low", Presets: presets, Warnings: []string{}}
@@ -89,6 +99,7 @@ func (t *SceneTimeline) unreadable(err error) {
 func (t *SceneTimeline) readXML(ctx context.Context, raw []byte, clues sceneTimelineClues) error {
 	type track struct {
 		depth, keys int
+		preview     int
 		character   bool
 		guide       bool
 	}
@@ -96,6 +107,7 @@ func (t *SceneTimeline) readXML(ctx context.Context, raw []byte, clues sceneTime
 	var hasDuration, hasTrackNodes bool
 	var duration string
 	var opened []track
+	var preview []sceneTimelineTrack
 	decoder := xml.NewDecoder(bytes.NewReader(raw))
 	depth, tracks, keys, characterTracks, guideTracks := 0, 0, 0, 0, 0
 	for i := 0; ; i++ {
@@ -123,7 +135,21 @@ func (t *SceneTimeline) readXML(ctx context.Context, raw []byte, clues sceneTime
 		case xml.StartElement:
 			depth++
 			if len(opened) > 0 && depth == opened[len(opened)-1].depth+1 {
-				opened[len(opened)-1].keys++
+				parent := &opened[len(opened)-1]
+				parent.keys++
+				if parent.preview >= 0 {
+					row := &preview[parent.preview]
+					if len(row.Times) < scenePreviewKeyframes && token.Name.Local == "keyframe" {
+						for _, attr := range token.Attr {
+							if attr.Name.Local == "time" {
+								if seconds, err := strconv.ParseFloat(attr.Value, 64); err == nil && seconds >= 0 && !math.IsInf(seconds, 0) {
+									row.Times = append(row.Times, seconds)
+								}
+								break
+							}
+						}
+					}
+				}
 			}
 			if depth == 1 {
 				for _, attr := range token.Attr {
@@ -152,7 +178,14 @@ func (t *SceneTimeline) readXML(ctx context.Context, raw []byte, clues sceneTime
 					id = attr.Value
 				}
 			}
-			opened = append(opened, track{depth: depth,
+			index := -1
+			if len(preview) < scenePreviewTracks {
+				index = len(preview)
+				name := upgradeFirst(alias, id, path, fmt.Sprintf("轨道 %d", index+1))
+				name = strings.ToValidUTF8(name[:min(256, len(name))], "")
+				preview = append(preview, sceneTimelineTrack{Name: name})
+			}
+			opened = append(opened, track{depth: depth, preview: index,
 				character: hasPath && !strings.Contains(strings.ToLower(path+" "+alias), "camera"),
 				guide:     strings.Contains(id, "guideObject")})
 		case xml.EndElement:
@@ -161,6 +194,9 @@ func (t *SceneTimeline) readXML(ctx context.Context, raw []byte, clues sceneTime
 				opened = opened[:len(opened)-1]
 				tracks++
 				keys += closed.keys
+				if closed.preview >= 0 {
+					preview[closed.preview].Keyframes = closed.keys
+				}
 				if closed.keys >= 3 && closed.character {
 					characterTracks++
 				}
@@ -176,6 +212,7 @@ func (t *SceneTimeline) readXML(ctx context.Context, raw []byte, clues sceneTime
 	}
 	t.Present, t.Classification = true, "dynamic"
 	t.Tracks, t.Keyframes, t.CharacterTracks, t.GuideTracks = tracks, keys, characterTracks, guideTracks
+	t.previewTracks = preview
 	if characterTracks >= 3 {
 		t.Classification = "animation"
 	} else if guideTracks >= 6 && (clues.movements >= 2 || clues.bodyParts >= 4) {

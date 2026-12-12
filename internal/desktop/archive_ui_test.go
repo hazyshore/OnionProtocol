@@ -21,8 +21,11 @@ func TestArchivePreviewExpandsOnlyUnpackFolders(t *testing.T) {
 	if err != nil || len(unpack) != 1 || unpack[0].Directory || unpack[0].Relative != "子目录" || unpack[0].Name != "示例.zip" {
 		t.Fatalf("unpack items = %+v, %v", unpack, err)
 	}
+	if unpack[0].Size == nil || *unpack[0].Size != int64(len("preview fixture")) {
+		t.Fatalf("unpack file size = %v", unpack[0].Size)
+	}
 	pack, err := archivePreviewEntries("pack", paths)
-	if err != nil || len(pack) != 1 || !pack[0].Directory || pack[0].Name != "待处理目录" {
+	if err != nil || len(pack) != 1 || !pack[0].Directory || pack[0].Name != "待处理目录" || pack[0].Size != nil {
 		t.Fatalf("pack items = %+v, %v", pack, err)
 	}
 }

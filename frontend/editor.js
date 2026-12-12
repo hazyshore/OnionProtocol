@@ -6,6 +6,8 @@
   const queue = new Map();
   const queueStatus = new Map();
   const queueRows = new Map();
+  const queueSearch = get("editor-queue-search");
+  const queueShortcuts = get("editor-queue-shortcuts");
   const cardImage = get("editor-card-image");
   const newImage = get("editor-new-image");
   const cardFiles = get("editor-card-files");
@@ -27,6 +29,7 @@
   let droppedImage;
 
   function chooseTab(tab) {
+    const changed = tab.getAttribute("aria-selected") !== "true";
     const list = tab.closest('[role="tablist"]');
     for (const other of list.querySelectorAll('[role="tab"]')) {
       const active = tab === other;
@@ -34,6 +37,7 @@
       other.tabIndex = active ? 0 : -1;
       get(other.getAttribute("aria-controls")).hidden = !active;
     }
+    if (changed) page.dispatchEvent(new CustomEvent("onion:editor-tab", {detail:tab.id}));
   }
 
   for (const list of page.querySelectorAll('[role="tablist"]')) {
@@ -55,9 +59,36 @@
   }
 
   function report(text, show = true) {
-    get("editor-report-text").textContent = text;
+    const feedback = get("editor-report-text");
+    feedback.textContent = text;
+    feedback.hidden = false;
+    get("editor-reading").hidden = true;
+    const firstLine = text.trim().split("\n", 1)[0];
+    get("editor-feedback-text").textContent = firstLine;
+    get("editor-feedback").hidden = !firstLine;
     if (show) chooseTab(get("editor-tab-report"));
   }
+
+  function showReport() {
+    const tab = get("editor-work-tab-inspect");
+    chooseTab(tab);
+    chooseTab(get("editor-tab-report"));
+    tab.focus();
+  }
+
+  function validateForm() {
+    if (get("editor-fields").hidden && !form.checkValidity()) chooseTab(get("editor-work-tab-fields"));
+    return form.reportValidity();
+  }
+
+  for (const id of ["editor-context-report", "editor-feedback-report"]) {
+    get(id).addEventListener("click", showReport);
+  }
+  get("editor-context-preview").addEventListener("click", () => {
+    const tab = get("editor-work-tab-preview");
+    chooseTab(tab);
+    tab.focus();
+  });
 
   async function initOptions() {
     const response = await fetch("editor-options.json");
@@ -94,7 +125,8 @@
   const primaryLabels = {lastname:"姓",firstname:"名",nickname:"昵称",personality:"性格",comment:"备注",blood:"血型",
     club:"社团",birth_month:"生日月",birth_day:"生日日",weak_point:"敏感部位"};
   get("editor-preview-diff").addEventListener("click", () => {
-    if (!form.reportValidity()) return;
+    if (!validateForm()) return;
+    showReport();
     if (native && window.onionEditorNative?.hasCard()) {
       void window.onionEditorNative.diff();
       return;
@@ -139,6 +171,22 @@
     }
   }
 
+  function showCardPreview(url, {name, width, height, game}) {
+    imagePreview(cardImage, "editor-card-placeholder", url, name);
+    const contextImage = get("editor-context-image");
+    if (url) contextImage.src = url;
+    else contextImage.removeAttribute("src");
+    contextImage.hidden = !url;
+    get("editor-context-empty").hidden = Boolean(url);
+    const filename = get("editor-context-filename");
+    filename.setAttribute("data-onion-literal", "");
+    filename.textContent = filename.title = name;
+    get("editor-context-size").textContent = width + " × " + height;
+    const format = get("editor-context-game");
+    format.textContent = game?.toUpperCase() || "";
+    format.hidden = !game;
+  }
+
   function fileKey(file) {
     if (file.path) return file.path.toLowerCase();
     return [file.name.toLowerCase(), file.size, file.lastModified].join("\n");
@@ -174,7 +222,7 @@
       imagePreview(newImage, "editor-image-placeholder");
     }
     current = {key, width: probe.naturalWidth, height: probe.naturalHeight};
-    imagePreview(cardImage, "editor-card-placeholder", url, file.name);
+    showCardPreview(url, {...current, name:file.name});
     get("editor-summary-title").textContent = file.name.replace(/\.png$/i, "");
     get("editor-summary-meta").textContent = "PNG 图片预览";
     get("editor-summary-detail").textContent = probe.naturalWidth + " × " + probe.naturalHeight + " · 角色字段未解析";
@@ -194,23 +242,29 @@
       row.setAttribute("aria-selected", String(selected === key));
       row.tabIndex = selected === key ? 0 : -1;
     }
-    if (!selected && queueRows.size) queueRows.values().next().value.tabIndex = 0;
-    get("editor-queue-load").disabled = !queue.has(selected);
-    get("editor-queue-remove").disabled = !queue.has(selected);
+    const visibleSelection = queueRows.has(selected);
+    if (!visibleSelection && queueRows.size) queueRows.values().next().value.tabIndex = 0;
+    get("editor-queue-load").disabled = !visibleSelection;
+    get("editor-queue-remove").disabled = !visibleSelection;
   }
 
   function renderQueue(focus) {
     const body = get("editor-queue-rows");
-    const keys = Array.from(queue.keys());
+    const query = queueSearch.value.trim().toLowerCase();
+    const keys = Array.from(queue.keys()).filter(key => queue.get(key).name.toLowerCase().includes(query));
     if (!focus && body.contains(document.activeElement)) focus = selected;
+    const shortcutFocus = queueShortcuts.contains(document.activeElement) ? document.activeElement.dataset.queueKey : undefined;
+    let nextShortcutFocus;
     queueRows.clear();
     body.replaceChildren();
-    for (const key of keys) {
+    queueShortcuts.replaceChildren();
+    for (const [index, key] of keys.entries()) {
       const file = queue.get(key);
+      const game = file.game?.toUpperCase() || "PNG";
       const row = body.insertRow();
       queueRows.set(key, row);
-      const status = queueStatus.get(key) || (current?.key === key ? (native ? "完成" : "已预览") : "待处理");
-    for (const text of [file.name, file.game?.toUpperCase() || "PNG", status]) {
+      const status = queueStatus.get(key) || (current?.key === key ? (native ? "编辑中" : "已预览") : "待处理");
+      for (const text of [file.name, game, status]) {
         const cell = row.insertCell();
         cell.textContent = text;
         cell.title = text;
@@ -222,7 +276,7 @@
           event.preventDefault();
           void loadCard(file);
         } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          const next = keys.indexOf(key) + (event.key === "ArrowDown" ? 1 : -1);
+          const next = index + (event.key === "ArrowDown" ? 1 : -1);
           if (keys[next]) {
             event.preventDefault();
             selectQueue(keys[next]);
@@ -232,15 +286,46 @@
           selectQueue(key);
         }
       });
+
+      const item = document.createElement("li");
+      const shortcut = document.createElement("button");
+      shortcut.type = "button";
+      shortcut.dataset.queueKey = key;
+      shortcut.title = file.name;
+      if (current?.key === key) shortcut.setAttribute("aria-current", "true");
+      const name = document.createElement("span");
+      name.className = "editor-shortcut-name";
+      name.setAttribute("data-onion-literal", "");
+      name.textContent = file.name;
+      const type = document.createElement("span");
+      type.className = "editor-shortcut-type";
+      type.textContent = game;
+      shortcut.append(name, type);
+      shortcut.addEventListener("click", () => {
+        if (current?.key !== key) void loadCard(file);
+      });
+      item.append(shortcut);
+      queueShortcuts.append(item);
+      if (shortcutFocus === key) nextShortcutFocus = shortcut;
     }
     updateQueueSelection();
-    if (focus) queueRows.get(focus)?.focus();
+    if (focus) (queueRows.get(focus) || queueRows.values().next().value || queueSearch).focus();
+    if (shortcutFocus) (nextShortcutFocus || queueSearch).focus();
     get("editor-queue-clear").disabled = !queue.size;
+    get("editor-queue-count").textContent = queue.size;
+    get("editor-context-queue-count").textContent = query ? keys.length + " / " + queue.size : queue.size;
+    const noMatch = Boolean(queue.size && query && !keys.length);
+    get("editor-queue-no-match").hidden = !noMatch;
+    const empty = get("editor-queue-shortcuts-empty");
+    empty.hidden = Boolean(keys.length);
+    empty.textContent = noMatch ? "没有符合搜索词的卡片" : "队列为空";
     const chooser = get("editor-add-to-queue");
     chooser.classList.toggle("has-items", Boolean(queue.size));
     chooser.textContent = queue.size ? "添加 PNG" : "将 PNG 拖入队列，或点击添加";
     page.dispatchEvent(new Event("onion:editor-queue"));
   }
+
+  queueSearch.addEventListener("input", () => renderQueue());
 
   async function addFiles(files) {
     let added = 0;
@@ -261,7 +346,8 @@
   get("editor-queue-remove").addEventListener("click", () => {
     if (!queue.delete(selected)) return;
     queueStatus.delete(selected);
-    selected = queue.keys().next().value;
+    queueRows.delete(selected);
+    selected = queueRows.keys().next().value;
     renderQueue(selected);
   });
   get("editor-queue-clear").addEventListener("click", () => {
@@ -282,6 +368,7 @@
     cardFiles.click();
   }
   get("editor-choose-card").addEventListener("click", () => chooseCards(false));
+  get("editor-open-card").addEventListener("click", () => chooseCards(false));
   get("editor-add-to-queue").addEventListener("click", () => chooseCards(true));
   cardFiles.addEventListener("change", () => {
     const files = Array.from(cardFiles.files);
@@ -472,6 +559,7 @@
       if (result) {
         stagedImage = result;
         imagePreview(newImage, "editor-image-placeholder", URL.createObjectURL(result), candidate.file.name);
+        chooseTab(get("editor-work-tab-preview"));
         report("已准备 " + candidate.file.name + " 的新预览图。");
       } else {
         report("无法生成裁剪预览。");
@@ -489,12 +577,21 @@
     await optionsReady;
     form.reset();
     current = {key: view.path.toLowerCase(), width:view.width, height:view.height};
+    const queued = queue.get(current.key);
+    if (queued) {
+      selected = current.key;
+      if (queued.game !== view.game) {
+        queued.game = view.game;
+        queueStatus.delete(current.key);
+      }
+    }
     stagedImage = undefined;
     imagePreview(newImage, "editor-image-placeholder");
-    imagePreview(cardImage, "editor-card-placeholder", view.preview ? encodedURL(view.preview, "image/png") : null, view.title);
+    const name = view.path.split(/[\\/]/).at(-1);
+    showCardPreview(view.preview ? encodedURL(view.preview, "image/png") : null, {name, width:view.width, height:view.height, game:view.game});
     get("editor-summary-title").textContent=view.title;
     get("editor-summary-meta").textContent=(view.game==="kks" ? "KKS / Koikatsu Sunshine" : "KK / Koikatu")+"  ·  "+view.version;
-    get("editor-summary-detail").textContent=view.width+" × "+view.height+" · "+view.path.split(/[\\/]/).at(-1);
+    get("editor-summary-detail").textContent=view.width+" × "+view.height+" · "+name;
     const personality=get("editor-personality");
     personality.replaceChildren(new Option("不修改 / 保持原值", ""));
     for (const option of view.personalities) personality.add(new Option(option.label, String(option.id)));
@@ -535,7 +632,7 @@
     return added;
   }
 
-  window.onionEditorUI={get,form,page,report,chooseTab,encodedURL,showNativeCard,addNativeQueue,
+  window.onionEditorUI={get,form,page,report,chooseTab,validateForm,encodedURL,showNativeCard,addNativeQueue,
     setQueueStatus:(path,status)=>{
       const key=path.toLowerCase();
       if (queue.has(key)) {
