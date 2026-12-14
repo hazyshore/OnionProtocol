@@ -12,6 +12,56 @@ import (
 	"testing"
 )
 
+func TestAboutLibraryUsesCompletedIndexes(t *testing.T) {
+	profile, root := t.TempDir(), t.TempDir()
+	write := indexTestWriter(t, root)
+	write("card.png", "KoiKatuChara")
+	write("image.png", "")
+	app := &App{library: newLibrary(profile), repository: newModRepository(profile, profile, nil)}
+	app.library.open(root, true)
+	waitForScan(t, app.library)
+	first := app.AboutLibraryStatus()
+	card, err := os.Stat(filepath.Join(root, "card.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Cards != 1 || first.Bytes != card.Size() || first.Scan == nil || first.Scan.Added != 1 || first.Scan.Completed == 0 {
+		t.Fatalf("unexpected library summary: %+v", first)
+	}
+	if _, err := os.Stat(app.repository.database); !os.IsNotExist(err) {
+		t.Fatalf("reading status created a Mod index: %v", err)
+	}
+	child := filepath.Join(root, "sub")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write("sub/second.png", "KoiKatuClothes")
+	app.library.refresh()
+	waitForScan(t, app.library)
+	app.library = newLibrary(profile)
+	app.library.restore("")
+	restored := app.AboutLibraryStatus()
+	if restored.Cards != 2 || restored.Scan == nil || restored.Scan.Added != 1 || restored.ScanRoot != first.ScanRoot || restored.Scanning {
+		t.Fatalf("wrong scan after restoring index: %+v", restored)
+	}
+	if err := app.library.addBrowserRoots([]string{root, child}); err != nil {
+		t.Fatal(err)
+	}
+	waitForScan(t, app.library)
+	db, err := app.repository.connection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("INSERT INTO zipmod_global_index(source_key,guid,primary_guid,updated_at,payload) VALUES('source','mod','mod',1,'{}')"); err != nil {
+		t.Fatal(err)
+	}
+	combined := app.AboutLibraryStatus()
+	if combined.Cards != 2 || combined.Bytes != restored.Bytes || combined.ModCount == nil || *combined.ModCount != 1 {
+		t.Fatalf("wrong combined totals: %+v", combined)
+	}
+}
+
 func TestAboutUsesArchiveToolAndExecutableVersion(t *testing.T) {
 	binary := testSevenZipPath()
 	if binary == "" {

@@ -399,6 +399,38 @@ func (r *modRepository) find(ctx context.Context, id string) (ModRow, error) {
 	return row, err
 }
 
+func modDuplicatePreviewID(source, guid, path string) string {
+	return "~" + base64.RawURLEncoding.EncodeToString([]byte(source+"\x00"+guid+"\x00"+path))
+}
+
+func (r *modRepository) findThumbnail(ctx context.Context, id string) (ModRow, error) {
+	if len(id) > 4096 {
+		return ModRow{}, errors.New("缩略图索引无效")
+	}
+	encoded, duplicate := strings.CutPrefix(id, "~")
+	if !duplicate {
+		return r.find(ctx, id)
+	}
+	key, err := base64.RawURLEncoding.DecodeString(encoded)
+	source, rest, _ := strings.Cut(string(key), "\x00")
+	guid, path, _ := strings.Cut(rest, "\x00")
+	if err != nil || source == "" || guid == "" || path == "" {
+		return ModRow{}, errors.New("重复候选预览无效")
+	}
+	db, err := r.connection()
+	if err != nil {
+		return ModRow{}, err
+	}
+	row := ModRow{Path: path}
+	err = db.QueryRowContext(ctx, `SELECT source_root FROM zipmod_global_index WHERE source_key=? AND guid=? AND path=?`, source, guid, path).Scan(&row.Root)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = db.QueryRowContext(ctx, `SELECT s.source_root FROM zipmod_global_sources s WHERE s.source_key=? AND EXISTS (
+			SELECT 1 FROM json_each(s.duplicates) d WHERE d.value->>'guid'=? AND d.value->>'path'=?
+		)`, source, guid, path).Scan(&row.Root)
+	}
+	return row, err
+}
+
 func sameModPath(a, b string) bool { return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) }
 
 func modRelative(root, path string) (string, error) {
@@ -441,7 +473,7 @@ func (r *modRepository) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case <-req.Context().Done():
 		return
 	}
-	row, err := r.find(req.Context(), id)
+	row, err := r.findThumbnail(req.Context(), id)
 	if err != nil {
 		http.NotFound(w, req)
 		return

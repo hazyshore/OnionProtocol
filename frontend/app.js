@@ -55,6 +55,7 @@
     return currentName(path);
   };
   const selectedIDs = () => [...selected.keys()];
+  const cardTile = id => grid.querySelector(`[data-id="${CSS.escape(id || "")}"]`);
   const registeredRoot = key => key === "." || key.endsWith("|.");
   const folderPathKey = path => path.replaceAll("\\", "/").toLowerCase();
   const favoriteFolders = () => Object.values(folderPreferences.marks).filter(mark => mark.favorite).map(mark => mark.path).slice(0, 12);
@@ -83,7 +84,7 @@
   }
 
   function adjustDensity() {
-    const available = results.clientWidth - 6;
+    const available = grid.clientWidth - 6;
     if (available < 1) return;
     const density = Number(get("rb-density").value);
     const target = densities[density] || 5;
@@ -127,10 +128,11 @@
     if (tiles.includes(active)) active.focus({preventScroll:true});
   }
 
-  function makeFolder(row, depth = 0) {
+  function makeFolder(row) {
+    const node = document.createElement("div");
+    node.className = "rb-folder-node";
     const wrapper = document.createElement("div");
     wrapper.className = "rb-folder-row";
-    wrapper.style.setProperty("--depth", depth);
     wrapper.dataset.open = String(expanded.has(row.path));
     const arrow = document.createElement("button");
     arrow.type = "button";
@@ -160,7 +162,7 @@
     wrapper.dataset.folderId = row.path;
     const select = document.createElement("button");
     select.type = "button";
-    select.className = "rb-tree-row";
+    select.className = "rb-tree-row drop-feedback";
     select.classList.toggle("active", folder === row.path);
     select.setAttribute("aria-pressed", String(folder === row.path));
     select.title = absolute(row.path);
@@ -197,8 +199,13 @@
           !(root && types.includes("application/onion-browser-root"))) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = event.ctrlKey && !types.includes("application/onion-browser-root") ? "copy" : "move";
+      select.classList.add("is-drop-target");
+    };
+    select.ondragleave = event => {
+      if (!select.contains(event.relatedTarget)) select.classList.remove("is-drop-target");
     };
     select.ondrop = event => {
+      select.classList.remove("is-drop-target");
       const dragged = event.dataTransfer.getData("application/onion-browser-root");
       const cards = event.dataTransfer.getData("application/onion-browser-cards");
       const source = event.dataTransfer.getData("application/onion-browser-folder");
@@ -229,7 +236,14 @@
       }
     };
     wrapper.append(arrow, select);
-    return [wrapper, ...(expanded.has(row.path) ? row.children.flatMap(child => makeFolder(child, depth + 1)) : [])];
+    node.append(wrapper);
+    if (expanded.has(row.path) && row.children.length) {
+      const children = document.createElement("div");
+      children.className = "rb-folder-children";
+      children.append(...row.children.map(makeFolder));
+      node.append(children);
+    }
+    return node;
   }
 
   function renderFolders() {
@@ -258,7 +272,7 @@
     const tree = get("rb-folders");
     const active = document.activeElement;
     const focused = tree.contains(active) && active.closest("[data-folder-id]")?.dataset.folderId;
-    tree.replaceChildren(...roots.flatMap(root => makeFolder(root)));
+    tree.replaceChildren(...roots.map(makeFolder));
     if (focused) {
       const selector = active.classList.contains("rb-folder-arrow") ? ".rb-folder-arrow" : ".rb-tree-row";
       tree.querySelector(`[data-folder-id="${CSS.escape(focused)}"] ${selector}`)?.focus({preventScroll:true});
@@ -296,8 +310,15 @@
     const preview = get("preview");
     const placeholder = get("preview-placeholder");
     const name = get("detail-name");
-    get("rb-clear").disabled = !items.length;
+    const clear = get("rb-clear");
+    clear.disabled = !items.length;
+    clear.hidden = !items.length;
     get("rb-import").disabled = !items.length;
+    get("rb-send").hidden = !items.length;
+    const locate = get("rb-locate");
+    locate.hidden = !card;
+    locate.disabled = !card || !cardTile(card.id);
+    locate.title = card && locate.disabled ? "当前卡片不在筛选结果中" : "";
     get("rb-open-folder").disabled = !scan.root;
     get("rb-open-folder").hidden = tags;
     get("rb-detail-tags").hidden = !card;
@@ -545,6 +566,11 @@
   window.addEventListener("onion:page", ({detail}) => {
     clearTimeout(pollTimer);
     if (detail === "cards") void run(updateScan);
+    else for (const menu of page.querySelectorAll(".rb-popover:popover-open")) menu.hidePopover();
+  });
+
+  page.addEventListener("dragend", () => {
+    get("rb-folders").querySelectorAll(".is-drop-target").forEach(target => target.classList.remove("is-drop-target"));
   });
 
   results.addEventListener("scroll", () => run(async () => {
@@ -628,6 +654,14 @@
   useNative("cancel", async () => { await api?.Cancel?.(); await updateScan(); });
   useNative("rb-clear", clearSelection);
   useNative("rb-open-folder", () => openCurrentFolder([...selected.values()][0]));
+  get("rb-locate").onclick = () => {
+    if (selected.size !== 1) return;
+    const tile = cardTile(selected.keys().next().value);
+    if (!tile) return;
+    inspector.classList.remove("is-open");
+    tile.scrollIntoView({block:"nearest", inline:"nearest"});
+    tile.focus({preventScroll:true});
+  };
   get("rb-multi").onclick = () => {
     multiple = !multiple;
     get("rb-multi").setAttribute("aria-pressed", String(multiple));
@@ -660,12 +694,13 @@
     else return;
     await updateScan();
   }));
-  for (const [button, menuID] of [["sort", "rb-sort-menu"], ["rb-cleanup", "rb-cleanup-menu"]]) {
+  for (const [button, menuID] of [["sort", "rb-sort-menu"], ["rb-cleanup", "rb-cleanup-menu"], ["rb-send", "rb-send-menu"]]) {
     const menu = get(menuID);
     menu.addEventListener("toggle", event => {
       if (event.newState !== "open") return;
       const origin = get(button).getBoundingClientRect();
-      placeMenu(menu, origin.right - menu.offsetWidth, origin.bottom + 3);
+      const top = origin.bottom + menu.offsetHeight + 7 <= innerHeight ? origin.bottom + 3 : origin.top - menu.offsetHeight - 3;
+      placeMenu(menu, origin.right - menu.offsetWidth, top);
     });
   }
   function renderSort() {
@@ -1260,10 +1295,14 @@
     get("completion-page").dispatchEvent(new CustomEvent("onion:completion-drop", {detail:paths()}));
     navigate("completion");
   });
+  const sendMenu = get("rb-send-menu");
+  sendMenu.addEventListener("click", event => {
+    if (event.target.closest("button") && sendMenu.matches(":popover-open")) sendMenu.hidePopover();
+  });
 
   get("close-detail").onclick = () => {
     inspector.classList.remove("is-open");
-    grid.querySelector(`[data-id="${CSS.escape(focusedCard || "")}"]`)?.focus();
+    cardTile(focusedCard)?.focus();
   };
   document.addEventListener("keydown", event => {
     if (page.hidden) return;
@@ -1286,7 +1325,8 @@
         }
       }
     }
-    if (event.key === "Escape" && inspector.classList.contains("is-open") && get("close-detail").getClientRects().length) get("close-detail").click();
+    if (event.key === "Escape" && !page.querySelector(".rb-popover:popover-open") &&
+        inspector.classList.contains("is-open") && get("close-detail").getClientRects().length) get("close-detail").click();
   });
 
   get("pick").disabled = !api?.ChooseFolder;

@@ -3,11 +3,13 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,22 +30,111 @@ type SceneTimeline struct {
 	ParseError      string   `json:"parse_error"`
 	Warnings        []string `json:"warnings"`
 	previewTracks   []sceneTimelineTrack
+	xmlOffset       int64
+	xmlSize         int64
+	xmlHash         [sha256.Size]byte
 }
 
 type sceneTimelineTrack struct {
 	Name      string    `json:"name"`
+	ID        string    `json:"id,omitempty"`
+	Path      string    `json:"path,omitempty"`
+	Reference *string   `json:"reference,omitempty"`
+	Target    *int      `json:"target,omitempty"`
+	Disabled  bool      `json:"disabled,omitempty"`
 	Keyframes int       `json:"keyframes"`
 	Times     []float64 `json:"times"`
 }
 
-const scenePreviewTracks = 48
+const scenePreviewTracks = 100000
 const scenePreviewKeyframes = 256
+
+// Copy original XML slices to preserve plugin-specific attributes, curve
+// precision and object indices. Drop groups left empty by the selection.
+func writeSelectedTracks(dst io.Writer, raw []byte, selected map[int]bool) error {
+	type group struct{ start, kept int }
+	var groups []group
+	decoder := xml.NewDecoder(bytes.NewReader(raw))
+	var out bytes.Buffer
+	index, kept := 0, 0
+	for {
+		start := decoder.InputOffset()
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		switch element := token.(type) {
+		case xml.StartElement:
+			switch element.Name.Local {
+			case "interpolableGroup":
+				groups = append(groups, group{out.Len(), kept})
+			case "interpolable":
+				if err := decoder.Skip(); err != nil {
+					return err
+				}
+				keep := selected[index]
+				index++
+				if !keep {
+					continue
+				}
+				kept++
+			}
+		case xml.EndElement:
+			if element.Name.Local == "interpolableGroup" {
+				last := groups[len(groups)-1]
+				groups = groups[:len(groups)-1]
+				if last.kept == kept {
+					out.Truncate(last.start)
+					continue
+				}
+			}
+		}
+		out.Write(raw[start:decoder.InputOffset()])
+	}
+	if kept == 0 || kept != len(selected) {
+		return errors.New("找不到所选轨道")
+	}
+	_, err := out.WriteTo(dst)
+	return err
+}
+
+// Timeline saves objectIndex as the zero-based rank of a key in Studio's
+// sorted object dictionary. Even one missing key can shift subsequent ranks.
+func (t *SceneTimeline) bindObjects(objects []sceneObject) {
+	if len(t.previewTracks) == 0 {
+		return
+	}
+	keys := make([]int32, len(objects))
+	positions := make(map[int32]int, len(objects))
+	for i, node := range objects {
+		if _, exists := positions[node.DictionaryKey]; exists {
+			return
+		}
+		keys[i] = node.DictionaryKey
+		positions[node.DictionaryKey] = i
+	}
+	slices.Sort(keys)
+	for i := range t.previewTracks {
+		row := &t.previewTracks[i]
+		if row.Reference == nil {
+			continue
+		}
+		index, err := strconv.Atoi(*row.Reference)
+		if err == nil && index >= 0 && index < len(keys) {
+			target := positions[keys[index]]
+			row.Target = &target
+		}
+	}
+}
 
 func defaultSceneTimeline(presets int) SceneTimeline {
 	return SceneTimeline{Classification: "static", Confidence: "high", SFXConfidence: "low", Presets: presets, Warnings: []string{}}
 }
 
-func inspectSceneTimeline(ctx context.Context, payload *io.SectionReader, presets int) (SceneTimeline, error) {
+func inspectSceneTimeline(ctx context.Context, payload *io.SectionReader, presets int, plugin *[2]int64) (SceneTimeline, error) {
 	offset, clues, err := scanSceneClues(ctx, payload)
 	out := defaultSceneTimeline(presets)
 	if err != nil {
@@ -54,12 +145,19 @@ func inspectSceneTimeline(ctx context.Context, payload *io.SectionReader, preset
 		out.SFXConfidence = "medium"
 	}
 	var raw []byte
+	// Prefer the scene's own plugin block over markers inside embedded cards.
+	length := min(payload.Size()-offset, shareTimelineMax+512)
+	decode := shareTimelineXML
+	if plugin != nil {
+		offset, length = plugin[0], plugin[1]
+		decode = sceneInfoXML
+	}
 	if offset >= 0 {
-		data, err := shareSceneRead(payload, offset, min(payload.Size()-offset, shareTimelineMax+512))
+		data, err := shareSceneRead(payload, offset, length)
 		if err != nil {
 			return out, err
 		}
-		raw, err = shareTimelineXML(data)
+		raw, err = decode(data)
 		if err != nil {
 			out.unreadable(err)
 			return out, nil
@@ -67,6 +165,9 @@ func inspectSceneTimeline(ctx context.Context, payload *io.SectionReader, preset
 		if len(raw) > shareTimelineMax {
 			out.unreadable(fmt.Errorf("Timeline XML 超过安全解析上限"))
 			return out, nil
+		}
+		if len(raw) > 0 {
+			out.xmlOffset = offset + int64(bytes.Index(data, raw))
 		}
 	}
 	if len(raw) > 0 {
@@ -76,6 +177,10 @@ func inspectSceneTimeline(ctx context.Context, payload *io.SectionReader, preset
 			}
 			out.unreadable(err)
 			return out, nil
+		}
+		if out.Present && out.Tracks > 0 {
+			out.xmlSize = int64(len(raw))
+			out.xmlHash = sha256.Sum256(raw)
 		}
 	}
 	if !out.Present && presets > 0 {
@@ -165,8 +270,13 @@ func (t *SceneTimeline) readXML(ctx context.Context, raw []byte, clues sceneTime
 			if token.Name.Local != "interpolable" {
 				continue
 			}
+			if len(opened) > 0 {
+				return errors.New("Timeline 轨道嵌套无效")
+			}
 			hasTrackNodes = true
 			var path, alias, id string
+			var reference *string
+			var disabled bool
 			var hasPath bool
 			for _, attr := range token.Attr {
 				switch attr.Name.Local {
@@ -176,6 +286,11 @@ func (t *SceneTimeline) readXML(ctx context.Context, raw []byte, clues sceneTime
 					alias = attr.Value
 				case "id":
 					id = attr.Value
+				case "objectIndex":
+					value := attr.Value
+					reference = &value
+				case "enabled":
+					disabled = strings.EqualFold(attr.Value, "false") || attr.Value == "0"
 				}
 			}
 			index := -1
@@ -183,7 +298,9 @@ func (t *SceneTimeline) readXML(ctx context.Context, raw []byte, clues sceneTime
 				index = len(preview)
 				name := upgradeFirst(alias, id, path, fmt.Sprintf("轨道 %d", index+1))
 				name = strings.ToValidUTF8(name[:min(256, len(name))], "")
-				preview = append(preview, sceneTimelineTrack{Name: name})
+				preview = append(preview, sceneTimelineTrack{
+					Name: name, ID: id, Path: path, Reference: reference, Disabled: disabled,
+				})
 			}
 			opened = append(opened, track{depth: depth, preview: index,
 				character: hasPath && !strings.Contains(strings.ToLower(path+" "+alias), "camera"),

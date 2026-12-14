@@ -82,10 +82,9 @@
 }
 .logs-filter:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .logs-filter select {
-  outline: 0; appearance: none; height: 34px; padding: 0 28px 0 0; border: 0;
+  outline: 0; height: 34px; padding: 0 8px 0 0; border: 0;
   background: transparent; color: var(--ink); cursor: pointer;
 }
-.logs-filter .logs-chevron { pointer-events: none; position: absolute; right: 9px; width: 13px; }
 .logs-view-switch { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 .logs-view-switch button {
   min-height: 28px; padding: 2px 9px; border: 1px solid transparent; border-radius: 5px;
@@ -201,8 +200,7 @@ dialog.logs-task-dialog {
   .logs-searchbox { gap: 3px; padding-left: 6px; }
   .logs-searchbox .logs-icon-button { width: 21px; }
   .logs-filter { gap: 4px; padding-left: 6px; font-size: 13px; }
-  .logs-filter select { padding-right: 19px; }
-  .logs-filter .logs-chevron { right: 3px; }
+  .logs-filter select { padding-inline-end: 5px; }
   .logs-card col.logs-time { width: 68px; }
   .logs-card col.logs-source { width: 83px; }
   .logs-card th, .logs-card td { padding-inline: 5px; }

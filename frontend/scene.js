@@ -188,27 +188,180 @@
     controls();
   }
 
-  function objectTree(objects) {
-    const roots = [];
-    const parents = [];
-    for (const object of objects) {
-      const node = {object, children: []};
-      const parent = parents[object.depth - 1];
-      (parent ? parent.children : roots).push(node);
-      parents.length = object.depth;
-      parents.push(node);
+  function objectDetails(object, data) {
+    const vector = values => values.map(value => Number(value.toFixed(4))).join("  /  ");
+    const rows = [["对象路径", data.path, true], ["直接子对象", data.children]];
+    if (object.kind === 0) {
+      rows.push(["IK", data.ik ? "开启" : "关闭"], ["FK", data.fk ? "开启" : "关闭"]);
     }
+    const card = characters()[data.cardIndex];
+    if (card) rows.push(["KKEx Mod 线索", card.modCount]);
+    if (object.original) rows.push(["原始名称", object.original, true, true]);
+    if (object.modName) rows.push(["Mod 名称", object.modName, true, true]);
+    if (object.modGuid) rows.push(["Mod GUID", object.modGuid, true, true]);
+    if (data.item) rows.push(["物件组 / 分类 / 编号", vector(data.item), true, true]);
+    if (data.animation) rows.push(["动画组 / 分类 / 编号", vector(data.animation), true, true]);
+    rows.push(["位置 XYZ", vector(data.position), true, true], ["旋转 XYZ", vector(data.rotation), true, true],
+      ["缩放 XYZ", vector(data.scale), true, true]);
+    const sourceCard = card ? '<button class="scene-button scene-quiet" type="button" data-card="' + data.cardIndex +
+      '">' + symbol("people") + '<span data-onion-literal>' + escape(card.name) + '</span>' + symbol("right") + '</button>' : "";
+    return '<div class="scene-object-info">' + sourceCard + '<dl class="scene-fields">' + fields(rows, true) + '</dl></div>';
+  }
+
+  function mountObjectTree(objects) {
+    const tree = get("scene-object-tree");
+    const search = get("scene-tree-query");
+    const filter = get("scene-tree-kind");
+    const toggle = get("scene-tree-toggle");
+    const count = get("scene-tree-count");
     const icons = ["people", "box", "light", "folder", "timeline", "camera", "box", "report"];
-    function tree(nodes) {
-      return '<ul>' + nodes.map(({object, children}) => {
-        const row = '<span class="scene-object-row">' + (children.length ? symbol("right") : "<span></span>") +
-          symbol(icons[object.kind] || "box") + '<span data-onion-literal>' + escape(object.name) + '</span><small>' +
-          escape(object.type.split(" / ").at(-1)) + '</small></span>';
-        return '<li>' + (children.length ? '<details' + (object.depth === 0 ? ' open' : '') + '><summary>' +
-          row + '</summary>' + tree(children) + '</details>' : row) + '</li>';
-      }).join("") + '</ul>';
+    const kinds = new Map();
+    const branches = new Set();
+    const open = new Set();
+    const batchSize = 200;
+    let limit = batchSize;
+    const nodes = objects.map((object, index) => {
+      const type = object.type.split(" / ").at(-1);
+      kinds.set(object.kind, type);
+      if (objects[index + 1]?.depth > object.depth) {
+        branches.add(index);
+        if (!object.depth) open.add(index);
+      }
+      const terms = [object.name, object.original, object.type, object.modGuid, object.modName].join(" ").toLowerCase();
+      return {object, type, terms};
+    });
+    for (const [kind, type] of kinds) filter.add(new Option(type, kind));
+
+    function draw() {
+      const query = search.value.trim().toLowerCase();
+      const filtering = Boolean(query || filter.value);
+      const matches = new Set();
+      const included = new Set();
+      if (filtering) {
+        // Keep ancestors as context, even when they don't match the active filter.
+        const parents = [];
+        for (const [index, {object, terms}] of nodes.entries()) {
+          parents.length = object.depth;
+          const kindMatches = !filter.value || (filter.value === "hidden" ? !object.visible : String(object.kind) === filter.value);
+          const nameMatches = /^#-?\d+$/.test(query) ? String(object.key) === query.slice(1) :
+            !query || terms.includes(query) || String(object.key) === query;
+          if (kindMatches && nameMatches) {
+            matches.add(index);
+            for (const parent of parents) included.add(parent);
+            included.add(index);
+          }
+          parents.push(index);
+        }
+      }
+      count.textContent = filtering ? matches.size + " / " + nodes.length : nodes.length;
+      toggle.hidden = filtering || !branches.size;
+      toggle.textContent = open.size === branches.size ? "全部折叠" : "全部展开";
+      const rows = [];
+      let skipDepth = Infinity;
+      for (const [index, {object, type}] of nodes.entries()) {
+        if (filtering ? !included.has(index) : object.depth > skipDepth) continue;
+        if (rows.length >= limit) {
+          rows.push('<button type="button" class="scene-button scene-quiet" id="scene-tree-more">显示更多</button>');
+          break;
+        }
+        const branch = branches.has(index);
+        const expanded = open.has(index);
+        skipDepth = branch && !expanded ? object.depth : Infinity;
+        const arrow = branch && !filtering ?
+          '<button type="button" class="scene-tree-arrow" data-branch="' + index + '" aria-expanded="' + expanded +
+          '" aria-label="' + escape(text(expanded ? "折叠" : "展开") + " " + object.name) + '">' + symbol("right") + '</button>' : "<span></span>";
+        const label = '<span class="scene-node-label" data-onion-literal title="' + escape(object.name) + '">' + escape(object.name) + '</span>';
+        const tracks = object.tracks ? '<button class="scene-node-tracks" type="button" data-tracks="' + index +
+          '" title="查看关联轨道" aria-label="' + escape(text("查看关联轨道") + " · " + object.name) + '">' +
+          symbol("timeline") + object.tracks + '</button>' : "";
+        rows.push('<div class="scene-object-row' + (filtering && !matches.has(index) ? ' scene-ancestor' : '') +
+          '">' + arrow +
+          '<button type="button" class="scene-node" data-node="' + index + '" aria-expanded="false">' +
+          symbol(icons[object.kind] || "box") + label + (!object.visible ? '<small>隐藏</small>' : '') +
+          '<small class="scene-node-key">#' + object.key + '</small><small>' + escape(type) + '</small></button>' + tracks + '</div>');
+      }
+      tree.innerHTML = rows.join("") || '<p class="scene-note">没有匹配的对象</p>';
+      for (const button of tree.querySelectorAll(".scene-node")) {
+        button.parentElement.style.setProperty("--depth", objects[button.dataset.node].depth);
+      }
     }
-    return tree(roots).replace("<ul>", '<ul class="scene-object-list">');
+
+    function resetList() {
+      limit = batchSize;
+      tree.scrollTop = 0;
+      draw();
+    }
+    search.addEventListener("input", resetList);
+    filter.addEventListener("change", resetList);
+    toggle.addEventListener("click", () => {
+      if (open.size === branches.size) open.clear();
+      else for (const index of branches) open.add(index);
+      resetList();
+    });
+    tree.addEventListener("click", async event => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (button.hasAttribute("data-tracks")) {
+        selectTab(1);
+        const scope = get("scene-track-scope");
+        if (scope.value !== button.dataset.tracks) {
+          scope.value = button.dataset.tracks;
+          scope.dispatchEvent(new Event("change"));
+        }
+        scope.focus();
+        return;
+      }
+      if (button.hasAttribute("data-card")) {
+        activeCharacter = Number(button.dataset.card);
+        characterPage = Math.floor(activeCharacter / pageSize);
+        selectTab(2);
+        renderCharacters();
+        controls();
+        page.querySelector('[data-scene-character="' + activeCharacter + '"]').focus();
+        return;
+      }
+      if (button.id === "scene-tree-more") {
+        const previous = limit;
+        limit += batchSize;
+        draw();
+        tree.querySelectorAll(".scene-node")[previous]?.focus({preventScroll:true});
+        return;
+      }
+      if (button.hasAttribute("data-branch")) {
+        const index = Number(button.dataset.branch);
+        if (open.has(index)) open.delete(index);
+        else open.add(index);
+        draw();
+        tree.querySelector('[data-branch="' + index + '"]').focus({preventScroll:true});
+        return;
+      }
+      const selected = tree.querySelector('.scene-node[aria-expanded="true"]');
+      selected?.setAttribute("aria-expanded", "false");
+      tree.querySelector(".scene-object-info")?.remove();
+      if (selected === button) return;
+      const index = Number(button.dataset.node);
+      button.setAttribute("aria-expanded", "true");
+      try {
+        const data = await api.SceneObjectDetails(result.id, index);
+        if (!button.isConnected || button.getAttribute("aria-expanded") !== "true") return;
+        button.parentElement.insertAdjacentHTML("afterend", objectDetails(objects[index], data));
+        button.parentElement.nextElementSibling.scrollIntoView({block:"nearest"});
+      } catch (error) {
+        if (!button.isConnected) return;
+        button.setAttribute("aria-expanded", "false");
+        notify(error?.message || String(error), "error");
+      }
+    });
+    tree.addEventListener("onion:locate-object", event => {
+      const index = event.detail;
+      filter.value = "";
+      search.value = "#" + objects[index].key;
+      resetList();
+      const node = tree.querySelector('[data-node="' + index + '"]');
+      node.focus();
+      node.click();
+    });
+    draw();
   }
 
   function renderOverview() {
@@ -228,15 +381,18 @@
         fields([["地图 ID", info.mapId >= 0 ? info.mapId : null], ["背景", info.background, true], ["画框", info.frame, true]]) + '</dl></details>' : "";
     panel.innerHTML = '<div class="scene-panel-head"><div><h2>场景摘要</h2><p>' + escape(info.game) +
       '</p></div><span class="scene-tag">已完成分析</span></div>' +
-      metrics([["场景版本", info.version], ["声明对象", info.objectCount >= 0 ? info.objectCount : null],
+      metrics([["场景版本", info.version], ["顶层对象", info.objectCount >= 0 ? info.objectCount : null],
         ["内嵌角色", characters().length], ["角色 Mod 线索", info.modCount]]) +
-      '<div class="scene-section-head"><h3>Studio 对象树</h3></div>' +
-      (objects.length ? '<div class="scene-tree-scroll">' + objectTree(objects) + '</div>' : '<p class="scene-note">未展开 Studio 对象树。</p>') +
-      (info.parsedObjectCount > objects.length ? '<p class="scene-note">仅显示前 ' + objects.length + ' 个对象。完整结果可导出 JSON。</p>' : "") +
+      '<div class="scene-section-head"><h3>Studio 对象树 <small id="scene-tree-count" aria-live="polite"></small></h3>' +
+      '<button type="button" class="scene-button scene-quiet" id="scene-tree-toggle" hidden></button></div>' +
+      (objects.length ? '<div class="scene-tree-tools"><input id="scene-tree-query" type="search" aria-label="搜索对象" placeholder="名称、#编号或 Mod GUID">' +
+        '<select id="scene-tree-kind" aria-label="筛选对象"><option value="">全部类型</option><option value="hidden">仅隐藏对象</option></select></div>' +
+        '<div class="scene-tree-scroll" id="scene-object-tree"></div>' : '<p class="scene-note">未展开 Studio 对象树。</p>') +
       (guids.length ? '<details class="scene-disclosure"><summary>查看角色 Mod 依赖线索</summary><ul class="scene-mono" data-onion-literal>' +
         guids.map(guid => '<li>' + escape(guid) + '</li>').join("") + '</ul>' +
         (info.modCount > guids.length ? '<p class="scene-note">仅显示前 ' + guids.length + ' 条线索。</p>' : '') + '</details>' : '') +
       environment + note;
+    if (objects.length) mountObjectTree(objects);
   }
 
   function timecode(seconds, digits = 0) {
@@ -247,18 +403,127 @@
     return String(minutes).padStart(2, "0") + ":" + remainder.padStart(digits ? digits + 3 : 2, "0");
   }
 
-  function trackPlot(rows, duration, declared) {
-    const ruler = duration > 0 ? '<div></div><div class="scene-ruler" aria-hidden="true">' +
-      [0, .25, .5, .75, 1].map(mark => '<span>' + timecode(duration * mark, duration < 60 && mark !== 0 ? 2 : 0) + '</span>').join("") +
-      '</div>' : "";
-    return '<div class="scene-track-scroll"><div class="scene-trackplot" id="scene-trackplot"' + (duration > 0 ? ' data-scrub' : '') + '>' + ruler +
-      rows.map(row => '<span class="scene-track-label" data-onion-literal>' + escape(row.name) + '</span><div class="scene-track-lane" aria-label="' +
-        escape(String(row.keyframes) + " 个关键帧") + '">' +
-        (duration > 0 ? (row.times || []).filter(at => at <= duration).map(at => '<span aria-hidden="true" class="scene-keyframe" data-time="' +
-          at + '"></span>').join("") : '<span class="scene-mono">' + row.keyframes + '</span>') +
-        '</div>').join("") +
-      (duration > 0 ? '<input class="scene-scrub" id="scene-scrub" type="range" min="0" max="1000" value="0" aria-label="时间游标" aria-valuetext="00:00.00">' : "") +
-      '</div></div>' + (!declared && duration > 0 ? '<p class="scene-note">时间轴范围取自已读取的关键帧。</p>' : "");
+  function trackScope(row) {
+    if (row.target != null) return String(row.target);
+    return row.reference == null ? "global" : "unresolved";
+  }
+
+  const trackNames = {
+    guideObjectPos:"位置", guideObjectRot:"旋转", guideObjectScale:"缩放", objectEnabled:"可见性",
+    characterMouthOpen:"张口幅度", characterMouth:"嘴型", characterEyebrows:"眉型",
+    characterEyesOpen:"睁眼幅度", characterEyes:"眼型", timeScale:"时间倍率",
+    cameraFOV:"相机视野", cameraPos:"相机位置", cameraRot:"相机旋转"
+  };
+
+  function trackLabel(row, index, objects) {
+    const object = objects[row.target];
+    const title = [row.name, row.id !== row.name ? row.id : "", row.path].filter(Boolean).join(" · ");
+    const label = row.name === row.id && Object.hasOwn(trackNames, row.id) ? text(trackNames[row.id]) : row.name;
+    const name = row.path ? label + " · " + row.path.split("/").at(-1) : label;
+    let target = row.reference == null ? '<small>全局轨道</small>' :
+      '<small>未关联 · ' + escape(row.reference) + '</small>';
+    if (object) {
+      const objectLabel = "#" + object.key + " " + object.name;
+      target = '<button type="button" data-locate="' + row.target + '" title="在对象树中定位">' +
+        '<span data-onion-literal>' + escape(objectLabel) + '</span>' + symbol("right") + '</button>';
+    }
+    return '<div class="scene-track-label"><input type="checkbox" data-track="' + index + '" aria-label="' +
+      escape((index + 1) + " · " + title) + '"><div><span data-onion-literal title="' + escape(title) + '">' +
+      escape(name) + '</span>' + (row.disabled ? '<small>已停用</small>' : '') + target + '</div></div>';
+  }
+
+  function mountTrackPlot(rows, objects, duration) {
+    const scope = get("scene-track-scope");
+    const plot = get("scene-trackplot");
+    const all = get("scene-track-all");
+    const save = get("scene-export-tracks");
+    const pager = get("scene-track-pager");
+    const selected = new Set();
+    const scopes = new Map();
+    for (const row of rows) {
+      const key = trackScope(row);
+      scopes.set(key, (scopes.get(key) || 0) + 1);
+    }
+    for (const [key, count] of scopes) {
+      const object = objects[key];
+      const label = object ? "#" + object.key + " " + object.name : text(key === "global" ? "全局轨道" : "未关联");
+      const option = new Option(label + " · " + count, key);
+      option.setAttribute("data-onion-literal", "");
+      scope.add(option);
+    }
+
+    const pageLength = 48;
+    let first = 0;
+    let matches = [];
+    function updateChecks() {
+      all.checked = selected.size === matches.length;
+      all.indeterminate = selected.size > 0 && !all.checked;
+      for (const box of plot.querySelectorAll("[data-track]")) {
+        box.checked = selected.has(Number(box.dataset.track));
+      }
+      save.hidden = !selected.size;
+      get("scene-track-selected").textContent = selected.size;
+    }
+
+    function drawPage() {
+      const end = Math.min(matches.length, first + pageLength);
+      pager.hidden = matches.length <= pageLength;
+      get("scene-track-range").textContent = (first + 1) + "–" + end + " / " + matches.length;
+      get("scene-track-prev").disabled = first === 0;
+      get("scene-track-next").disabled = end === matches.length;
+      const ruler = duration > 0 ? '<div></div><div class="scene-ruler" aria-hidden="true">' +
+        [0, .25, .5, .75, 1].map(mark => '<span>' + timecode(duration * mark, duration < 60 && mark !== 0 ? 2 : 0) + '</span>').join("") +
+        '</div>' : "";
+      plot.innerHTML = ruler + matches.slice(first, end).map(index => {
+        const row = rows[index];
+        const times = (row.times || []).filter(at => at <= duration);
+        const keys = duration > 0 && times.length ? times.map(at =>
+          '<span aria-hidden="true" class="scene-keyframe" data-time="' + at + '"></span>').join("") :
+          '<span class="scene-mono">' + row.keyframes + '</span>';
+        return trackLabel(row, index, objects) + '<div class="scene-track-lane" title="' + row.keyframes + ' 个关键帧">' + keys + '</div>';
+      }).join("");
+      for (const keyframe of plot.querySelectorAll(".scene-keyframe")) {
+        keyframe.style.left = Math.min(99.5, Math.max(.5, Number(keyframe.dataset.time) / duration * 100)) + "%";
+      }
+      plot.parentElement.scrollTop = 0;
+      updateChecks();
+    }
+
+    function filterTracks() {
+      selected.clear();
+      first = 0;
+      matches = [];
+      rows.forEach((row, index) => {
+        if (!scope.value || trackScope(row) === scope.value) matches.push(index);
+      });
+      drawPage();
+    }
+    scope.addEventListener("change", filterTracks);
+    all.addEventListener("change", () => {
+      selected.clear();
+      if (all.checked) for (const index of matches) selected.add(index);
+      updateChecks();
+    });
+    plot.addEventListener("change", event => {
+      const box = event.target;
+      const index = Number(box.dataset.track);
+      if (box.checked) selected.add(index);
+      else selected.delete(index);
+      updateChecks();
+    });
+    plot.addEventListener("click", event => {
+      const button = event.target.closest("[data-locate]");
+      if (!button) return;
+      selectTab(0);
+      get("scene-object-tree").dispatchEvent(new CustomEvent("onion:locate-object", {detail:Number(button.dataset.locate)}));
+    });
+    get("scene-track-prev").addEventListener("click", () => { first -= pageLength; drawPage(); });
+    get("scene-track-next").addEventListener("click", () => { first += pageLength; drawPage(); });
+    save.addEventListener("click", () => void run(async () => {
+      const target = await api.SceneExportTracks(result.id, [...selected]);
+      if (target) showDialog("完成", text("已导出：") + "\n" + target);
+    }, "导出失败"));
+    filterTracks();
   }
 
   function renderTimeline() {
@@ -268,6 +533,7 @@
     if (!info.isScene) { panel.innerHTML = empty("timeline", "没有 Timeline 数据", "当前文件未识别为场景卡。"); return; }
     const data = info.timeline;
     const rows = info.timelineTracks || [];
+    const characterTracks = rows.filter(row => info.objects?.[row.target]?.kind === 0).length;
     const classification = {static:"未使用 Timeline", dynamic:"非角色动态", animation:"角色动画", unknown:"未知"};
     const confidence = {low:"低", medium:"中", high:"高"};
     let last = 0;
@@ -281,22 +547,39 @@
     const hasDuration = data.duration_known && data.duration_seconds > 0;
     const scale = hasTimes ? (hasDuration ? data.duration_seconds : last) : 0;
     const warnings = [data.parse_error, ...(data.warnings || [])].filter(Boolean).map(escape).join("&#10;");
-    panel.innerHTML = '<div class="scene-panel-head"><h2>Timeline 动画信息</h2><span class="scene-tag">' + classification[data.classification] + '</span></div>' +
+    const canExport = data.timeline_present && !data.parse_error && data.interpolable_count > 0;
+    panel.innerHTML = '<div class="scene-panel-head"><h2>Timeline 动画信息</h2><div class="scene-actions"><span class="scene-tag">' +
+      classification[data.classification] + '</span>' + (canExport ?
+        '<button type="button" class="scene-button scene-primary" id="scene-export-timeline" data-scene-operation>' +
+        symbol("download") + '导出 Timeline XML</button>' : '') + '</div></div>' +
       metrics([["总时长", data.duration_known ? timecode(data.duration_seconds, 2) : null], ["动画轨道", data.interpolable_count],
-        ["关键帧", data.keyframe_count], ["角色轨道", data.character_motion_track_count]]) +
+        ["关键帧", data.keyframe_count], ["角色轨道", characterTracks]]) +
       (rows.length ? '<div class="scene-section-head"><h3>轨道与关键帧</h3>' +
         (scale > 0 ? '<output class="scene-timeline-time" id="scene-time" for="scene-scrub">00:00.00</output>' : '') +
-        '</div>' + trackPlot(rows, scale, hasDuration) : "") +
-      (data.interpolable_count > rows.length ? '<p class="scene-note">仅显示前 ' + rows.length + ' 条轨道。</p>' : "") +
+        '</div><div class="scene-track-tools"><select id="scene-track-scope" aria-label="按对象筛选轨道">' +
+        '<option value="">全部轨道</option></select><label><input type="checkbox" id="scene-track-all">全选</label>' +
+        '<button class="scene-button" type="button" id="scene-export-tracks" data-scene-operation hidden>' +
+        symbol("download") + '导出所选 <span id="scene-track-selected"></span></button></div>' +
+        '<div class="scene-track-scroll"><div class="scene-trackplot" id="scene-trackplot"' + (scale > 0 ? ' data-scrub' : '') + '></div></div>' +
+        (scale > 0 ? '<div class="scene-track-slider"><input class="scene-scrub" id="scene-scrub" type="range" min="0" max="1000" value="0" aria-label="时间游标" aria-valuetext="00:00.00"></div>' : '') +
+        (!hasDuration && scale > 0 ? '<p class="scene-note">时间轴范围取自已读取的关键帧。</p>' : '') +
+        '<div class="scene-section-head" id="scene-track-pager" hidden><span class="scene-note" id="scene-track-range"></span>' +
+        '<div class="scene-actions"><button class="scene-button" type="button" id="scene-track-prev">上一页</button>' +
+        '<button class="scene-button" type="button" id="scene-track-next">下一页</button></div></div>' : "") +
+      (canExport && (data.interpolable_count > rows.length || rows.some(row => row.keyframes > (row.times?.length || 0))) ?
+        '<p class="scene-note">预览仅显示部分轨道或关键帧，XML 包含完整数据。</p>' : "") +
+      (!canExport && !data.parse_error ? '<p class="scene-note">没有可导出的 Timeline 轨道</p>' : '') +
       '<dl class="scene-fields scene-timeline-fields">' + fields([
         ["Timeline", data.timeline_present ? "已识别" : data.parse_error ? "无法读取" : "未检出"],
         ["SFX 线索", data.sfx_detected ? "有" : "无"],
         ["分类置信度", confidence[data.classification_confidence]],
         ["Studio 预设引用", data.studio_animation_reference_count]
       ]) + '</dl>' + (warnings ? '<p class="scene-warning">' + warnings + '</p>' : "");
-    for (const keyframe of panel.querySelectorAll(".scene-keyframe")) {
-      keyframe.style.left = Math.min(99.5, Math.max(.5, Number(keyframe.dataset.time) / scale * 100)) + "%";
-    }
+    get("scene-export-timeline")?.addEventListener("click", () => void run(async () => {
+      const target = await api.SceneExportTimeline(result.id);
+      if (target) showDialog("完成", text("已导出：") + "\n" + target);
+    }, "导出失败"));
+    if (rows.length) mountTrackPlot(rows, info.objects || [], scale);
     get("scene-scrub")?.addEventListener("input", event => {
       const value = event.target.valueAsNumber / 1000;
       const label = timecode(value * scale, 2);

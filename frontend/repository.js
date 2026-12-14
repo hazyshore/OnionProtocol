@@ -235,6 +235,19 @@
     return cell;
   }
 
+  function thumbnailPreview(item, title) {
+    if (!thumbs.checked || !item.id) return null;
+    const preview = button("", () => {
+      const image = thumbnail(item);
+      image.classList.add("mod-enlarged-preview");
+      dialog("mod-notice", title, [image], [closeButton("mod-notice")], "wide");
+    });
+    preview.className = "mod-detail-preview";
+    preview.setAttribute("aria-label", "打开 Mod 预览图");
+    preview.append(thumbnail(item));
+    return preview;
+  }
+
   async function unityThumbnail(id, revision) {
     const route = `/mods/unity/${encodeURIComponent(id)}`;
     const listing = await fetch(route);
@@ -371,17 +384,8 @@
       return;
     }
     const title = item.name || item.file || item.guid;
-    if (thumbs.checked) {
-      const preview = button("", () => {
-        const image = thumbnail(item);
-        image.classList.add("mod-enlarged-preview");
-        dialog("mod-notice", title, [image], [closeButton("mod-notice")], "wide");
-      });
-      preview.className = "mod-detail-preview";
-      preview.setAttribute("aria-label", "打开 Mod 预览图");
-      preview.append(thumbnail(item));
-      body.append(preview);
-    }
+    const preview = thumbnailPreview(item, title);
+    if (preview) body.append(preview);
     const heading = dom("div", undefined, "mod-detail-meta");
     heading.append(dom("h3", title), fileStatus(item));
     const fields = [
@@ -638,7 +642,7 @@
       findButton("hideDetail").focus();
     },
   };
-  window.modRepositoryUI = { el, dom, api, words, button, dialog, closeButton, info, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker, workspace, startWorkspace, humanModBytes, factList };
+  window.modRepositoryUI = { el, dom, api, words, button, dialog, closeButton, info, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker, workspace, startWorkspace, humanModBytes, factList, thumbnailPreview };
 
   for (const target of page.querySelectorAll("[data-mod-icon]")) icon(target, target.dataset.modIcon);
   for (const control of page.querySelectorAll("[data-mod-action]")) control.addEventListener("click", () => run(actions[control.dataset.modAction]));

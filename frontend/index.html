@@ -55,15 +55,8 @@
         <h1 id="page-title">卡片浏览器</h1>
         <p id="page-subtitle">浏览 KK / KKS 的角色卡、服装卡和场景卡</p>
       </div>
-      <div class="card-browser-titlebar" id="card-browser-titlebar">
-        <button type="button" class="rb-menu-icon" aria-label="卡片浏览器菜单" disabled>☰</button>
+      <div class="card-browser-titlebar drag-region" id="card-browser-titlebar">
         <strong id="card-browser-title-status" role="status">卡片浏览器</strong>
-        <div class="rb-density" aria-label="缩略图大小">
-          <button type="button" id="rb-thumb-smaller" aria-label="缩小缩略图">−</button>
-          <input id="rb-density" type="range" min="0" max="4" step="1" value="2" aria-label="缩略图大小">
-          <button type="button" id="rb-thumb-larger" aria-label="放大缩略图">+</button>
-        </div>
-        <input id="search" class="rb-search" type="search" placeholder="搜索角色名 / 昵称 / 文件名 / 类型" aria-label="搜索角色名、昵称、文件名或类型" autocomplete="off">
       </div>
       <div class="window-controls" aria-label="窗口控制">
         <button type="button" id="window-minimize" class="window-control" aria-label="最小化" title="最小化"><span aria-hidden="true"></span></button>
@@ -96,13 +89,32 @@
 
     <section class="rb-browser" aria-label="卡片列表">
       <div class="rb-toolbar" id="rb-toolbar">
-        <button class="share-button" type="button" id="rb-clear" disabled>清空选择</button>
-        <button class="share-button" type="button" id="refresh" disabled>刷新当前文件夹</button>
-        <button class="share-button" type="button" id="rb-import" disabled>导入到游戏</button>
-        <button class="share-button rb-multi" type="button" id="rb-multi" aria-pressed="false">多选</button>
-        <button class="share-button rb-recursive" type="button" id="rb-recursive" aria-pressed="false">含子文件夹</button>
-        <button class="share-button rb-cleanup" type="button" id="rb-cleanup" popovertarget="rb-cleanup-menu">清理 ▾</button>
-        <button class="share-button rb-sort" type="button" id="sort" popovertarget="rb-sort-menu" aria-label="排序方式" title="名称排序 · 升序"><span aria-hidden="true" id="rb-sort-mark">A<br>Z</span><span aria-hidden="true" id="rb-sort-direction">↓</span></button>
+        <div class="rb-toolbar-row">
+          <div class="rb-search-box" role="search">
+            <svg class="rb-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+            <input id="search" class="rb-search" type="search" placeholder="搜索角色名 / 昵称 / 文件名 / 类型" aria-label="搜索角色名、昵称、文件名或类型" autocomplete="off">
+          </div>
+          <div class="rb-view-actions">
+            <div class="rb-density" role="group" aria-label="缩略图大小">
+              <button type="button" id="rb-thumb-smaller" aria-label="缩小缩略图">−</button>
+              <input id="rb-density" type="range" min="0" max="4" step="1" value="2" aria-label="缩略图大小">
+              <button type="button" id="rb-thumb-larger" aria-label="放大缩略图">+</button>
+            </div>
+            <button class="share-button rb-sort" type="button" id="sort" popovertarget="rb-sort-menu" aria-label="排序方式" title="名称排序 · 升序"><span aria-hidden="true" id="rb-sort-mark">A<br>Z</span><span aria-hidden="true" id="rb-sort-direction">↓</span></button>
+          </div>
+        </div>
+        <div class="rb-toolbar-row">
+          <div class="rb-view-actions">
+            <button class="share-button" type="button" id="rb-recursive" aria-pressed="false">含子文件夹</button>
+            <button class="share-button" type="button" id="rb-multi" aria-pressed="false">多选</button>
+            <button class="share-button rb-quiet" type="button" id="rb-clear" disabled hidden>清空选择</button>
+          </div>
+          <div class="rb-command-actions">
+            <button class="share-button rb-quiet" type="button" id="refresh" aria-label="刷新当前文件夹" title="刷新当前文件夹" disabled>刷新</button>
+            <button class="share-button rb-quiet rb-disclosure" type="button" id="rb-cleanup" popovertarget="rb-cleanup-menu">清理</button>
+            <button class="share-button share-primary" type="button" id="rb-import" disabled>导入到游戏</button>
+          </div>
+        </div>
       </div>
       <div id="rb-sort-menu" class="rb-popover" popover aria-label="排序方式">
         <button type="button" data-rb-sort="modified">按修改时间</button>
@@ -141,10 +153,27 @@
     </section>
 
     <aside class="rb-inspector" id="inspector" aria-label="卡片详情">
-      <button type="button" class="share-button rb-close-detail" id="close-detail" aria-label="关闭卡片详情">关闭</button>
+      <header class="rb-inspector-header">
+        <h2>卡片详情</h2>
+        <button type="button" class="share-button rb-quiet" id="rb-locate" hidden>定位到当前卡</button>
+        <button type="button" class="share-button rb-close-detail" id="close-detail" aria-label="关闭卡片详情" title="关闭卡片详情"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </header>
       <div class="rb-preview" id="preview-stage"><span id="preview-placeholder">选择资源</span><img id="preview" alt="" hidden></div>
       <div id="rb-palette" class="rb-palette" aria-label="卡片配色"></div>
       <input id="detail-name" class="rb-detail-name" type="text" value="-" readonly aria-label="文件名">
+      <div class="rb-detail-actions">
+        <button type="button" id="rb-edit-card" class="share-button share-primary rb-detail-primary" hidden>角色卡编辑</button>
+        <button type="button" id="send-card-to-scene" class="share-button share-primary rb-detail-primary" hidden>发送到场景卡工具</button>
+        <button type="button" id="rb-card-info" class="share-button" hidden>角色卡详细信息</button>
+        <button type="button" id="rb-open-folder" class="share-button" disabled>打开文件夹</button>
+        <button type="button" id="rb-send" class="share-button rb-disclosure rb-detail-send" popovertarget="rb-send-menu" hidden>发送到队列</button>
+      </div>
+      <div id="rb-send-menu" class="rb-popover" popover aria-label="发送到队列">
+        <button type="button" id="rb-send-share" hidden>发送至分享队列</button>
+        <button type="button" id="send-card-to-editor" hidden>发送至编辑队列</button>
+        <button type="button" id="rb-send-mods" hidden>发送至检查队列</button>
+        <button type="button" id="send-card-to-plugins" hidden>发送到插件检查</button>
+      </div>
       <div id="rb-detail-tags" class="rb-detail-section" hidden>
         <h3>标签</h3><div class="rb-tags-inline"><span id="rb-current-tags">未添加标签</span><button type="button" id="rb-tag-card" aria-label="给选中卡片添加标签">＋</button></div>
       </div>
@@ -152,16 +181,6 @@
         <h3 id="rb-detail-title">基本信息</h3>
         <dl id="detail-fields"></dl>
       </section>
-      <button type="button" id="rb-open-folder" class="share-button" disabled>打开文件夹</button>
-      <div class="rb-detail-actions">
-        <button type="button" id="rb-card-info" class="share-button" hidden>角色卡详细信息</button>
-        <button type="button" id="rb-edit-card" class="share-button" hidden>角色卡编辑</button>
-        <button type="button" id="send-card-to-scene" class="share-button" hidden>发送到场景卡工具</button>
-        <button type="button" id="rb-send-share" class="share-button" hidden>发送至分享队列</button>
-        <button type="button" id="send-card-to-editor" class="share-button" hidden>发送至编辑队列</button>
-        <button type="button" id="rb-send-mods" class="share-button" hidden>发送至检查队列</button>
-        <button type="button" id="send-card-to-plugins" class="share-button" hidden>发送到插件检查</button>
-      </div>
     </aside>
     <div id="rb-context-menu" class="rb-popover rb-context-menu" popover aria-label="卡片操作">
       <button type="button" id="rb-context-open">打开文件夹</button>
@@ -323,7 +342,7 @@
           </div>
         </div>
         <div class="completion-queue" id="completion-queue">
-          <button type="button" class="completion-drop" id="completion-pick-files">
+          <button type="button" class="completion-drop drop-feedback" id="completion-pick-files">
             <strong>拖入卡片或文件夹</strong><span>也可点击选择 PNG</span>
           </button>
           <div class="completion-queue-overview" id="completion-queue-overview" hidden>
@@ -586,7 +605,7 @@
       </section>
 
       <div class="plugin-browser">
-        <div class="plugin-tabs plugin-surface" role="tablist" aria-label="插件管理功能">
+        <div class="plugin-tabs plugin-surface tab-underline" role="tablist" aria-label="插件管理功能">
           <button type="button" role="tab" id="plugin-tab-local" aria-controls="plugin-local" aria-selected="true"><svg class="plugin-icon" aria-hidden="true"><use href="#plugin-icon-layers"/></svg><span>本地插件</span></button>
           <button type="button" role="tab" id="plugin-tab-cloud" aria-controls="plugin-cloud" aria-selected="false" tabindex="-1"><svg class="plugin-icon" aria-hidden="true"><use href="#plugin-icon-cloud"/></svg><span>云端插件库</span></button>
           <button type="button" role="tab" id="plugin-tab-requirements" aria-controls="plugin-requirements" aria-selected="false" tabindex="-1"><svg class="plugin-icon" aria-hidden="true"><use href="#plugin-icon-link"/></svg><span>卡片插件依赖</span></button>
@@ -758,7 +777,7 @@
             <section class="plugin-library plugin-surface" aria-labelledby="plugin-submission-title">
               <header class="plugin-panel-head"><h3 id="plugin-submission-title">选择并检查投稿文件</h3></header>
               <div class="plugin-detail-scroll">
-                <div class="plugin-source" id="plugin-submission-source">
+                <div class="plugin-source drop-feedback" id="plugin-submission-source">
                   <svg class="plugin-icon" aria-hidden="true"><use href="#plugin-icon-folder"/></svg>
                   <strong>拖入或选择插件目录</strong><p class="plugin-note">扫描目录中的 DLL，生成待审核的插件包。</p>
                   <button type="button" class="plugin-button" id="plugin-submission-choose">浏览目录</button>
@@ -799,12 +818,13 @@
           <button type="button" class="editor-button" id="editor-save-as" disabled aria-describedby="editor-stage"><svg class="editor-icon" aria-hidden="true"><use href="#editor-icon-save"/></svg>另存为新卡</button>
         </div>
       </div>
-      <div class="editor-tabs editor-work-tabs" role="tablist" aria-label="角色卡工作区">
+      <div class="editor-tabs editor-work-tabs tab-underline" role="tablist" aria-label="角色卡工作区">
         <button type="button" id="editor-work-tab-fields" role="tab" aria-controls="editor-fields" aria-selected="true"><svg class="editor-icon" aria-hidden="true"><use href="#editor-icon-edit"/></svg>角色资料</button>
         <button type="button" id="editor-work-tab-preview" role="tab" aria-controls="editor-card-preview" aria-selected="false" tabindex="-1"><svg class="editor-icon" aria-hidden="true"><use href="#editor-icon-photo"/></svg>卡面预览</button>
         <button type="button" id="editor-work-tab-inspect" role="tab" aria-controls="editor-info" aria-selected="false" tabindex="-1"><svg class="editor-icon" aria-hidden="true"><use href="#editor-icon-data"/></svg>数据检查</button>
         <button type="button" id="editor-work-tab-queue" role="tab" aria-controls="editor-queue-panel" aria-selected="false" tabindex="-1"><svg class="editor-icon" aria-hidden="true"><use href="#editor-icon-queue"/></svg>编辑队列</button>
       </div>
+      <p class="editor-readonly-warning" id="editor-readonly-warning" role="status" hidden></p>
       <div class="editor-layout" id="editor-layout">
         <div class="editor-workspace" id="editor-workspace">
           <header class="editor-card-heading">
@@ -845,7 +865,7 @@
               </section>
               <section class="editor-profile" aria-labelledby="editor-profile-title">
                 <h3 id="editor-profile-title">角色设定</h3>
-                <div class="editor-tabs" role="tablist" aria-label="角色设定">
+                <div class="editor-tabs tab-underline" role="tablist" aria-label="角色设定">
                   <button type="button" role="tab" id="editor-profile-answers" aria-selected="true" aria-controls="editor-answers">提问</button>
                   <button type="button" role="tab" id="editor-profile-attributes" aria-selected="false" aria-controls="editor-attributes" tabindex="-1">特点</button>
                   <button type="button" role="tab" id="editor-profile-adult" aria-selected="false" aria-controls="editor-adult" tabindex="-1">H 相关</button>
@@ -871,14 +891,14 @@
             <div class="editor-preview-row">
               <div class="editor-preview-column">
                 <span>当前角色卡</span>
-                <button type="button" class="editor-preview" id="editor-choose-card" data-editor-drop="card" aria-label="选择角色卡 PNG">
+                <button type="button" class="editor-preview drop-feedback" id="editor-choose-card" data-editor-drop="card" aria-label="选择角色卡 PNG">
                   <span id="editor-card-placeholder">拖入角色卡</span>
                   <img alt="当前卡片图片" id="editor-card-image" draggable="false" hidden>
                 </button>
               </div>
               <div class="editor-preview-column">
                 <span>新预览图</span>
-                <button type="button" class="editor-preview" id="editor-choose-image" data-editor-drop="image" aria-label="选择新预览图">
+                <button type="button" class="editor-preview drop-feedback" id="editor-choose-image" data-editor-drop="image" aria-label="选择新预览图">
                   <span id="editor-image-placeholder">拖入新预览图</span>
                   <img alt="待替换的预览图" id="editor-new-image" draggable="false" hidden>
                 </button>
@@ -895,7 +915,7 @@
             </header>
 
             <div class="editor-inspector">
-              <div class="editor-tabs" id="editor-info-tabs" role="tablist" aria-label="卡片信息">
+              <div class="editor-tabs tab-underline" id="editor-info-tabs" role="tablist" aria-label="卡片信息">
                 <button type="button" role="tab" id="editor-tab-report" aria-controls="editor-report" aria-selected="true">报告</button>
                 <button type="button" role="tab" id="editor-tab-detail" aria-controls="editor-detail" aria-selected="false" tabindex="-1">卡片详情</button>
                 <button type="button" role="tab" id="editor-tab-json" aria-controls="editor-json" aria-selected="false" tabindex="-1">解析 JSON</button>
@@ -973,7 +993,7 @@
                   <button type="button" class="editor-button" id="editor-texture-export" disabled aria-describedby="editor-stage">导出选中</button>
                   <p class="editor-texture-count" id="editor-texture-summary">图片 0 张 · 待保存替换 0 张 · 当前显示数据 0 bytes</p>
                 </div>
-                <div class="editor-tabs" role="tablist" aria-label="贴图类型">
+                <div class="editor-tabs tab-underline" role="tablist" aria-label="贴图类型">
                   <button type="button" role="tab" id="editor-texture-tab-embedded" aria-controls="editor-texture-embedded" aria-selected="true">卡内图片</button>
                   <button type="button" role="tab" id="editor-texture-tab-material" aria-controls="editor-texture-material" aria-selected="false" tabindex="-1">MaterialEditor 贴图</button>
                   <button type="button" role="tab" id="editor-texture-tab-ksox" aria-controls="editor-texture-ksox" aria-selected="false" tabindex="-1">KSOX 贴图</button>
@@ -993,7 +1013,7 @@
               <button type="button" class="editor-button" id="editor-batch-kk" disabled title="批量转换会处理队列中的全部角色卡" aria-describedby="editor-stage">批量转 KK</button>
               <button type="button" class="editor-button" id="editor-batch-kks" disabled title="批量转换会处理队列中的全部角色卡" aria-describedby="editor-stage">批量转 KKS</button>
             </header>
-            <div class="editor-table-frame editor-queue" id="editor-queue" data-editor-drop="queue">
+            <div class="editor-table-frame editor-queue drop-feedback" id="editor-queue" data-editor-drop="queue">
               <table class="editor-table" aria-labelledby="editor-queue-title">
                 <colgroup><col><col class="editor-queue-type"><col class="editor-queue-status"></colgroup>
                 <thead><tr><th scope="col">角色卡</th><th scope="col">类型</th><th scope="col">状态</th></tr></thead>
@@ -1007,7 +1027,7 @@
         <div class="editor-splitter editor-splitter-x" id="editor-splitter" role="separator" aria-label="调整编辑区宽度" aria-controls="editor-workspace" aria-orientation="vertical" aria-valuemin="58" aria-valuemax="81" aria-valuenow="76" tabindex="0"></div>
         <aside class="editor-context" aria-labelledby="editor-context-title">
           <div class="editor-context-heading"><h3 id="editor-context-title">当前卡片</h3><span class="editor-format-label" id="editor-context-game" hidden></span></div>
-          <button type="button" class="editor-context-preview" id="editor-context-preview" data-editor-drop="card" aria-label="打开卡面预览">
+          <button type="button" class="editor-context-preview drop-feedback" id="editor-context-preview" data-editor-drop="card" aria-label="打开卡面预览">
             <img id="editor-context-image" alt="当前卡片图片" draggable="false" hidden>
             <span id="editor-context-empty"><svg class="editor-icon" aria-hidden="true"><use href="#editor-icon-photo"/></svg><span>暂无卡面</span></span>
           </button>
@@ -1042,7 +1062,7 @@
         <symbol id="share-icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></symbol>
       </svg>
       <div class="share-workspace">
-        <div class="share-tabs" role="tablist" aria-label="分享整理导入功能">
+        <div class="share-tabs tab-underline" role="tablist" aria-label="分享整理导入功能">
           <button type="button" role="tab" id="share-tab-package" aria-controls="share-package" aria-selected="true"><svg class="share-icon" aria-hidden="true"><use href="#share-icon-box"/></svg><span>生成分享包</span></button>
           <button type="button" role="tab" id="share-tab-import" aria-controls="share-import" aria-selected="false" tabindex="-1"><svg class="share-icon" aria-hidden="true"><use href="#share-icon-import"/></svg><span>导入/恢复</span></button>
           <button type="button" role="tab" id="share-tab-organize" aria-controls="share-organize" aria-selected="false" tabindex="-1"><svg class="share-icon" aria-hidden="true"><use href="#share-icon-folder"/></svg><span>整理</span></button>
@@ -1063,7 +1083,7 @@
               </div>
             </div>
             <ul class="share-card-list" id="share-queue-list" aria-label="卡片分享队列" hidden></ul>
-            <button type="button" class="share-drop" id="share-choose-cards"><span class="share-object-icon" aria-hidden="true"><svg class="share-icon"><use href="#share-icon-import"/></svg></span><span><strong>拖入 PNG 卡片或包含卡片的文件夹，也可点击选择卡片</strong></span></button>
+            <button type="button" class="share-drop drop-feedback" id="share-choose-cards"><span class="share-object-icon" aria-hidden="true"><svg class="share-icon"><use href="#share-icon-import"/></svg></span><span><strong>拖入 PNG 卡片或包含卡片的文件夹，也可点击选择卡片</strong></span></button>
             <section class="share-file-detail" id="share-card-detail" aria-labelledby="share-card-detail-name" hidden>
               <span class="share-object-icon" aria-hidden="true"><svg class="share-icon"><use href="#share-icon-photo"/></svg></span>
               <div class="share-grow"><h3 id="share-card-detail-name" data-onion-literal></h3><p class="share-hint" id="share-card-detail-path" data-onion-literal></p></div>
@@ -1076,8 +1096,9 @@
               <label class="share-check"><input type="checkbox" id="share-package-installed" checked>包含游戏 Mods 中已安装的依赖</label>
               <label class="share-check"><input type="checkbox" id="share-package-repository" checked>包含本地仓库可补齐的依赖</label>
               <label class="share-check"><input type="checkbox" id="share-package-exclusion" checked>排除 G大整合中已有的 Mod</label>
+              <label class="share-check"><input type="checkbox" id="share-package-exclude-hf" checked>排除 HF 整合包中已有的 Mod</label>
               <details class="share-disclosure"><summary>基准与接收方</summary>
-                <div class="share-field"><input id="share-package-baseline" class="share-path" type="text" readonly aria-label="分享包 G大整合 JSON" placeholder="内置 G大整合 + HF 包基准"><div class="share-actions"><button type="button" class="share-button" data-share-files="baseline" data-share-target="share-package-baseline">选择 G大整合 JSON</button><button type="button" class="share-button share-text-button" data-share-reset-baseline hidden>恢复内置基准</button></div></div>
+                <div class="share-field"><input id="share-package-baseline" class="share-path" type="text" readonly aria-label="分享包 G大整合 JSON" placeholder="内置 G大整合基准"><div class="share-actions"><button type="button" class="share-button" data-share-files="baseline" data-share-target="share-package-baseline">选择 G大整合 JSON</button><button type="button" class="share-button share-text-button" data-share-reset-baseline hidden>恢复内置基准</button></div></div>
                 <div class="share-field"><label for="share-package-owner">对账排除</label><select id="share-package-owner" title="导入账本后可以选择接收方" disabled><option value="">不按对账账本排除</option></select></div>
               </details>
             </fieldset>
@@ -1097,7 +1118,7 @@
           <div class="share-content">
             <div class="share-section-head"><div><h2>分享包预览</h2><p class="share-hint">核对将导入的卡片、Mod 和已存在的文件。</p></div><div class="share-actions"><button type="button" class="share-button" data-share-files="package" data-share-target="share-import-source">选择分享包</button><button type="button" class="share-button" data-share-folder="share-import-source">选择分类文件夹</button></div></div>
             <div class="share-file-strip"><span class="share-object-icon" aria-hidden="true"><svg class="share-icon"><use href="#share-icon-box"/></svg></span><input id="share-import-source" class="share-path" type="text" readonly aria-label="分享包或分类文件夹" placeholder="选择或拖入 OnionProtocol 分享包 zip，也可选择分类文件夹"></div>
-            <div class="share-drop" id="share-import-preview"><span>选择分享包或分类文件夹后，卡片会显示在这里。</span></div>
+            <div class="share-drop drop-feedback" id="share-import-preview"><span>选择分享包或分类文件夹后，卡片会显示在这里。</span></div>
             <ul class="share-card-list share-import-cards" id="share-import-thumbs" aria-label="分享包卡片" hidden></ul>
             <div class="share-table-frame" id="share-import-summary" hidden></div>
             <details class="share-disclosure share-result-details" id="share-import-details" hidden><summary>导入计划与跳过项</summary><div class="share-table-frame" id="share-import-info" tabindex="0" aria-label="导入计划与跳过项"></div></details>
@@ -1134,7 +1155,8 @@
                 <label class="share-check"><input type="checkbox" id="share-repository-fill" checked>整理时补齐 Mod</label>
                 <label class="share-check"><input type="checkbox" id="share-repository-skip-scene">跳过场景卡</label>
                 <label class="share-check"><input type="checkbox" id="share-organize-exclusion" checked>排除 G大整合中已有的 Mod</label>
-                <details class="share-disclosure"><summary>整合包基准</summary><div class="share-field"><input id="share-organize-baseline" class="share-path" type="text" readonly aria-label="仓库整理 G大整合 JSON" placeholder="内置 G大整合 + HF 包基准"><div class="share-actions"><button type="button" class="share-button" data-share-files="baseline" data-share-target="share-organize-baseline">选择 G大整合 JSON</button><button type="button" class="share-button share-text-button" data-share-reset-baseline hidden>恢复内置基准</button></div></div></details>
+                <label class="share-check"><input type="checkbox" id="share-organize-exclude-hf" checked>排除 HF 整合包中已有的 Mod</label>
+                <details class="share-disclosure"><summary>整合包基准</summary><div class="share-field"><input id="share-organize-baseline" class="share-path" type="text" readonly aria-label="仓库整理 G大整合 JSON" placeholder="内置 G大整合基准"><div class="share-actions"><button type="button" class="share-button" data-share-files="baseline" data-share-target="share-organize-baseline">选择 G大整合 JSON</button><button type="button" class="share-button share-text-button" data-share-reset-baseline hidden>恢复内置基准</button></div></div></details>
               </fieldset>
               <fieldset><legend>输出结构</legend>
                 <label class="share-check"><input type="radio" name="share-organize-layout" value="grouped" checked>按角色分组</label><label class="share-check"><input type="radio" name="share-organize-layout" value="centralized">集中分类</label>
@@ -1390,9 +1412,9 @@
             <h2 id="scene-preview-title"><span data-scene-icon="image"></span>场景预览</h2>
             <button type="button" id="scene-expand" class="scene-button scene-quiet scene-icon-button" title="放大场景预览" aria-label="放大场景预览" disabled><span data-scene-icon="expand"></span></button>
           </header>
-          <div class="scene-stage">
+          <div class="scene-stage drop-feedback">
             <img id="scene-image" alt="场景卡预览" hidden>
-            <button type="button" id="scene-dropzone" class="scene-dropzone">
+            <button type="button" id="scene-dropzone" class="scene-dropzone drop-feedback">
               <span data-scene-icon="upload"></span><strong id="scene-drop-label">拖入场景卡</strong>
               <span>或点击选择 · 单张 PNG</span>
             </button>
@@ -1407,7 +1429,7 @@
           </section>
         </section>
         <section class="scene-inspect" aria-label="场景分析结果">
-          <div class="scene-tabs" role="tablist" aria-label="分析结果">
+          <div class="scene-tabs tab-underline" role="tablist" aria-label="分析结果">
             <button type="button" id="scene-tab-overview" role="tab" aria-controls="scene-overview" aria-selected="true"><span data-scene-icon="layers"></span>场景概览</button>
             <button type="button" id="scene-tab-timeline" role="tab" aria-controls="scene-timeline" aria-selected="false" tabindex="-1"><span data-scene-icon="timeline"></span>Timeline</button>
             <button type="button" id="scene-tab-characters" role="tab" aria-controls="scene-characters" aria-selected="false" tabindex="-1"><span data-scene-icon="people"></span>内嵌角色<span class="scene-tag scene-mono" id="scene-character-count" hidden></span></button>
@@ -1457,7 +1479,6 @@
               <label class="logs-filter">
                 <svg aria-hidden="true"><use href="#logs-i-filter"/></svg>
                 <select id="logs-source" aria-label="按日志来源筛选"><option value="">全部来源</option></select>
-                <svg class="logs-chevron" aria-hidden="true"><use href="#logs-i-down"/></svg>
               </label>
             </div>
             <div class="logs-view-switch" role="group" aria-label="日志显示方式">
@@ -1533,7 +1554,7 @@
       </svg>
       <div class="archive-workbench surface">
         <header class="archive-toolbar">
-          <div class="archive-tabs" role="tablist" aria-label="任务模式">
+          <div class="archive-tabs tab-underline" role="tablist" aria-label="任务模式">
             <button type="button" id="archive-tab-unpack" role="tab" aria-selected="true" aria-controls="archive-panel-unpack" data-archive-tab="unpack"><span class="archive-package package-open" aria-hidden="true"></span>解包<span class="archive-tab-count" aria-hidden="true">0</span></button>
             <button type="button" id="archive-tab-pack" role="tab" aria-selected="false" aria-controls="archive-panel-pack" data-archive-tab="pack" tabindex="-1"><span class="archive-package package-closed" aria-hidden="true"></span>伪装打包<span class="archive-tab-count" aria-hidden="true">0</span></button>
           </div>
@@ -1563,14 +1584,14 @@
                 <ul class="archive-list" aria-labelledby="archive-unpack-queue-title"></ul>
                 <p class="archive-search-empty" role="status" hidden>没有匹配的项目。</p>
               </div>
-              <div class="archive-drop">
+              <div class="archive-drop drop-feedback">
                 <span class="archive-drop-icon"><svg class="archive-icon" aria-hidden="true"><use href="#archive-icon-upload"/></svg></span>
                 <div class="archive-drop-copy"><strong>拖入文件或文件夹</strong><p>支持常见压缩包、分卷和洋葱包</p></div>
               </div>
             </section>
             <aside class="archive-inspector" aria-label="任务设置">
               <header class="archive-inspector-heading"><svg class="archive-icon" aria-hidden="true"><use href="#archive-icon-settings"/></svg><h2>任务设置</h2></header>
-              <div class="archive-setting-tabs" role="tablist" aria-label="设置分类">
+              <div class="archive-setting-tabs tab-underline" role="tablist" aria-label="设置分类">
                 <button type="button" role="tab" id="archive-credentials-tab" aria-controls="archive-credentials-panel" aria-selected="true">解包密钥</button>
                 <button type="button" role="tab" id="archive-unpack-options-tab" aria-controls="archive-unpack-options-panel" aria-selected="false" tabindex="-1">操作选项</button>
               </div>
@@ -1646,36 +1667,36 @@
                 <ul class="archive-list" aria-labelledby="archive-pack-queue-title"></ul>
                 <p class="archive-search-empty" role="status" hidden>没有匹配的项目。</p>
               </div>
-              <div class="archive-drop">
+              <div class="archive-drop drop-feedback">
                 <span class="archive-drop-icon"><svg class="archive-icon" aria-hidden="true"><use href="#archive-icon-upload"/></svg></span>
                 <div class="archive-drop-copy"><strong>拖入需要打包的文件夹</strong><p>每个文件夹作为一个打包项目</p></div>
               </div>
             </section>
             <aside class="archive-inspector" aria-label="任务设置">
               <header class="archive-inspector-heading"><svg class="archive-icon" aria-hidden="true"><use href="#archive-icon-settings"/></svg><h2>任务设置</h2></header>
-              <div class="archive-setting-tabs" role="tablist" aria-label="设置分类">
+              <div class="archive-setting-tabs tab-underline" role="tablist" aria-label="设置分类">
                 <button type="button" role="tab" id="archive-compression-tab" aria-controls="archive-compression-panel" aria-selected="true">压缩</button>
                 <button type="button" role="tab" id="archive-encryption-tab" aria-controls="archive-encryption-panel" aria-selected="false" tabindex="-1">加密</button>
                 <button type="button" role="tab" id="archive-media-options-tab" aria-controls="archive-media-options-panel" aria-selected="false" tabindex="-1">素材与输出</button>
               </div>
               <div class="archive-setting-panel" role="tabpanel" id="archive-compression-panel" aria-labelledby="archive-compression-tab">
                 <div class="archive-pack-grid">
-                  <label>伪装层数<select class="archive-field archive-select" id="archive-pack-layers">
+                  <label>伪装层数<select class="archive-field" id="archive-pack-layers">
                     <option value="1">1 层（标准）</option><option value="2">2 层</option><option value="3">3 层</option><option value="4">4 层</option>
                   </select></label>
-                  <label>单文件分卷<select class="archive-field archive-select" id="archive-pack-volume">
+                  <label>单文件分卷<select class="archive-field" id="archive-pack-volume">
                     <option>100M</option><option>500M</option><option>1G</option><option>2G</option><option selected>4G</option>
                   </select></label>
-                  <label>压缩格式<select class="archive-field archive-select" id="archive-pack-format"><option>7z</option></select></label>
-                  <label>压缩等级<select class="archive-field archive-select" id="archive-pack-level"></select></label>
+                  <label>压缩格式<select class="archive-field" id="archive-pack-format"><option>7z</option></select></label>
+                  <label>压缩等级<select class="archive-field" id="archive-pack-level"></select></label>
                 </div>
                 <details><summary>高级压缩选项</summary>
                   <div class="archive-pack-grid">
-                    <label>压缩方法<select class="archive-field archive-select" id="archive-pack-method"><option>LZMA2</option><option>LZMA</option><option>PPMd</option><option>BZip2</option></select></label>
-                    <label>压缩字典<select class="archive-field archive-select" id="archive-pack-dictionary"></select></label>
-                    <label>单词大小<select class="archive-field archive-select" id="archive-pack-word"></select></label>
-                    <label>固实数据<select class="archive-field archive-select" id="archive-pack-solid"></select></label>
-                    <label>CPU 线程数<select class="archive-field archive-select" id="archive-pack-threads"></select></label>
+                    <label>压缩方法<select class="archive-field" id="archive-pack-method"><option>LZMA2</option><option>LZMA</option><option>PPMd</option><option>BZip2</option></select></label>
+                    <label>压缩字典<select class="archive-field" id="archive-pack-dictionary"></select></label>
+                    <label>单词大小<select class="archive-field" id="archive-pack-word"></select></label>
+                    <label>固实数据<select class="archive-field" id="archive-pack-solid"></select></label>
+                    <label>CPU 线程数<select class="archive-field" id="archive-pack-threads"></select></label>
                   </div>
                 </details>
               </div>
@@ -1683,7 +1704,7 @@
                 <div class="archive-encryption">
                   <label class="archive-check archive-encryption-toggle"><input type="checkbox" id="archive-onion">启用 Onion 专属加密</label>
                   <label for="archive-key-mode">密钥方式</label>
-                  <select class="archive-field archive-select" id="archive-key-mode">
+                  <select class="archive-field" id="archive-key-mode">
                     <option value="password">密码</option><option value="image">图片</option>
                     <option value="image+password">图片 + 密码</option><option value="builtin">无密码</option>
                   </select>
@@ -1752,39 +1773,38 @@
       <div class="about-layout">
         <article class="about-sheet" aria-labelledby="about-app-title">
           <header class="about-identity">
-            <div class="about-lockup">
-              <img class="about-app-image" src="assets/onion.png" width="92" height="92" alt="">
-              <div>
+            <img class="about-app-image" src="assets/onion.png" width="48" height="48" alt="">
+            <div>
+              <div class="about-lockup">
                 <h2 id="about-app-title">洋葱协议</h2>
-                <p class="about-wordmark" id="about-app-wordmark" lang="en">OnionProtocol</p>
-                <p class="about-description" data-about-text="about.app.description">Go + Wails 版解压缩 / 恋活集成工具箱</p>
+                <span id="about-app-wordmark" lang="en">OnionProtocol</span>
               </div>
+              <p class="about-description about-muted" data-about-text="about.app.description">Go + Wails 版解压缩 / 恋活集成工具箱</p>
             </div>
-            <dl class="about-metadata">
-              <div>
-                <dt data-about-text="about.update.current">当前版本</dt>
-                <dd class="about-data" id="about-build-version">V3</dd>
-              </div>
-              <div>
-                <dt data-about-text="about.app.channel">发布通道</dt>
-                <dd id="about-build-channel" data-about-text="about.app.dev_channel">开发预览</dd>
-              </div>
-              <div>
-                <dt data-about-text="about.app.release_date">发布日期</dt>
-                <dd id="about-release-date">—</dd>
-              </div>
-            </dl>
           </header>
 
-          <section class="about-update about-feedback-group" aria-labelledby="about-update-title">
-            <div class="about-section-head">
-              <h2 id="about-update-title" data-about-text="about.update.title">软件更新</h2>
-              <span class="about-status" id="about-update-status" data-tone="pending" role="status">
-                <i class="about-state-icon" aria-hidden="true"></i>
-                <span data-about-text="about.update.current">当前版本</span>
-              </span>
-            </div>
-            <p class="about-update-copy about-muted" id="about-update-detail"></p>
+          <div class="about-update about-feedback-group">
+            <dl class="about-facts">
+              <dt data-about-text="about.update.current">当前版本</dt>
+              <dd class="about-inline">
+                <strong class="about-data" id="about-build-version">V3</strong>
+                <span id="about-build-channel" data-about-text="about.app.dev_channel">开发预览</span>
+                <span id="about-date" hidden><span data-about-text="about.app.release_date">发布日期</span> <time id="about-release-date"></time></span>
+              </dd>
+              <dt data-about-text="about.app.environment">运行环境</dt>
+              <dd class="about-data" id="about-environment">—</dd>
+              <dt id="about-credits-title" data-about-text="about.credits.developer">开发者</dt>
+              <dd class="about-inline">
+                <button type="button" class="about-link" data-about-link="developer" data-about-preview data-onion-literal>
+                  <img src="assets/developer_avatar.png" width="22" height="22" alt="">朦胧の彼岸
+                </button>
+                <span class="about-muted">© 2026</span>
+              </dd>
+            </dl>
+            <details class="about-release" id="about-update-release" hidden>
+              <summary data-about-text="about.update.release_notes">查看更新说明</summary>
+              <p class="about-muted" id="about-update-release-detail"></p>
+            </details>
             <div class="about-actions">
               <button type="button" class="primary about-button" id="about-update-check" data-about-preview>
                 <i class="about-activity" aria-hidden="true"></i>
@@ -1792,12 +1812,60 @@
               </button>
               <button type="button" class="secondary about-button" id="about-update-download" data-about-text="about.update.download" hidden>打开下载</button>
               <button type="button" class="secondary about-button" id="about-update-skip" data-about-text="about.update.skip" hidden>忽略此版本</button>
+              <button type="button" class="secondary about-button" data-about-text="about.join_qq" data-about-link="qq" data-about-preview>加入 QQ 群</button>
+              <span class="about-status" id="about-update-status" data-tone="pending" role="status" hidden>
+                <i class="about-state-icon" aria-hidden="true"></i><span></span>
+              </span>
             </div>
-            <details class="about-release" id="about-update-release" hidden>
-              <summary data-about-text="about.update.release_notes">查看更新说明</summary>
-              <p class="about-muted" id="about-update-release-detail"></p>
+            <p class="about-update-copy about-muted" id="about-update-detail"></p>
+            <p class="about-muted about-feedback" role="status"></p>
+          </div>
+
+          <section class="about-support about-feedback-group" aria-labelledby="about-support-title">
+            <div class="about-actions">
+              <button type="button" class="about-sponsor" data-about-channel="afdian" data-about-link="afdian-subscribe" data-about-preview>
+                <span class="about-sponsor-icon" aria-hidden="true"></span>
+                <span data-about-text="about.sponsor.afdian_subscribe">爱发电订阅</span>
+              </button>
+              <button type="button" class="about-link" data-about-channel="afdian" data-about-text="about.sponsor.afdian_claim" data-about-link="afdian-claim" data-about-preview>爱发电领取</button>
+              <button type="button" class="about-sponsor" data-about-channel="kofi" data-about-text="about.sponsor.kofi_subscribe" data-about-link="kofi-subscribe" data-about-preview hidden>Ko-fi 赞助</button>
+              <button type="button" class="about-link" data-about-channel="kofi" data-about-text="about.sponsor.kofi_claim" data-about-link="kofi-claim" data-about-preview hidden>Ko-fi 领取</button>
+            </div>
+            <details class="about-release">
+              <summary id="about-support-title" data-about-text="about.sponsor.service_title">云端 Mod 补全服务</summary>
+              <p class="about-muted" data-about-text="about.sponsor.description">用于补全 KK/KKS 角色卡缺失的 Mod。订阅费用用于云端存储、下载流量、索引维护和后续功能开发。会员可获得更高下载额度。云端资源覆盖范围以实际查询为准。</p>
             </details>
             <p class="about-muted about-feedback" role="status"></p>
+          </section>
+
+          <section class="about-library" aria-labelledby="about-library-title">
+            <div class="about-section-head">
+              <h2 id="about-library-title" data-about-text="about.library.title">资源库状态</h2>
+              <span class="about-status" id="about-scanning" data-about-text="about.library.scanning" hidden>正在扫描卡片…</span>
+            </div>
+            <dl class="about-facts">
+              <dt data-about-text="about.library.cards">已索引卡片</dt>
+              <dd id="about-cards">—</dd>
+              <dt data-about-text="about.library.size">卡片总大小</dt>
+              <dd id="about-size">—</dd>
+              <dt data-about-text="about.library.scanned">最近扫描</dt>
+              <dd id="about-scanned" data-onion-literal>—</dd>
+              <dt data-about-text="about.library.duration">扫描耗时</dt>
+              <dd id="about-duration">—</dd>
+              <dt data-about-text="about.library.added">本次新增</dt>
+              <dd id="about-added">—</dd>
+              <dt data-about-text="about.library.mods">已索引 Mod</dt>
+              <dd id="about-mods">—</dd>
+              <dt data-about-text="about.library.updated">Mod 索引更新</dt>
+              <dd id="about-mod-updated">—</dd>
+              <dt data-about-text="about.library.roots">卡片目录</dt>
+              <dd id="about-roots" data-onion-literal>—</dd>
+              <dt data-about-text="about.library.index">Mod 索引目录</dt>
+              <dd id="about-index-dir" data-onion-literal>—</dd>
+              <dt data-about-text="about.library.data">应用数据目录</dt>
+              <dd id="about-data-dir" data-onion-literal>—</dd>
+            </dl>
+            <p class="about-muted about-feedback" id="about-library-error" role="status"></p>
           </section>
 
           <section class="about-tools about-feedback-group" aria-labelledby="about-tools-title">
@@ -1835,43 +1903,6 @@
             </ul>
             <p class="about-tool-note" data-about-text="about.tools.hint">旧版压缩工具可能导致修复、分卷或加密包处理异常。请从官方站点下载更新。</p>
           </section>
-
-          <div class="about-community">
-            <section class="about-people about-feedback-group" aria-labelledby="about-credits-title">
-              <h2 id="about-credits-title" data-about-text="about.credits.title">开发者与特别感谢</h2>
-              <div class="about-person about-developer">
-                <img src="assets/developer_avatar.png" width="42" height="42" alt="">
-                <div class="about-person-text">
-                  <h3><button type="button" class="about-link" data-about-link="developer" data-about-preview>朦胧の彼岸</button></h3>
-                  <p><span data-about-text="about.credits.developer">开发者</span> · © 2026</p>
-                </div>
-                <button type="button" class="secondary about-button" data-about-text="about.join_qq" data-about-link="qq" data-about-preview>加入 QQ 群</button>
-              </div>
-              <div class="about-thanks about-person-text">
-                <h3 data-about-text="about.credits.special_thanks">特别感谢</h3>
-                <p class="about-thanks-name" data-about-text="about.credits.testing">内部测试伙伴：KTCCOOOOO</p>
-                <p data-about-text="about.credits.testing_role">优化建议、功能构想与内测反馈</p>
-              </div>
-              <p class="about-muted about-feedback" role="status"></p>
-            </section>
-
-            <section class="about-support about-feedback-group" aria-labelledby="about-support-title">
-              <h2 id="about-support-title" data-about-text="about.sponsor.title">支持项目</h2>
-              <div class="about-support-brand">
-                <img src="assets/afd-logo-light.png" alt="爱发电" id="about-afd-logo" data-about-channel="afdian">
-                <strong data-about-text="about.sponsor.kofi" data-about-channel="kofi" hidden>Ko-fi</strong>
-              </div>
-              <h3 data-about-text="about.sponsor.service_title">云端 Mod 补全服务</h3>
-              <p class="about-support-copy about-muted" data-about-text="about.sponsor.description">用于补全 KK/KKS 角色卡缺失的 Mod。订阅费用用于云端存储、下载流量、索引维护和后续功能开发。会员可获得更高下载额度。云端资源覆盖范围以实际查询为准。</p>
-              <div class="about-actions">
-                <button type="button" class="secondary about-button" data-about-channel="afdian" data-about-text="about.sponsor.afdian_subscribe" data-about-link="afdian-subscribe" data-about-preview>爱发电订阅</button>
-                <button type="button" class="secondary about-button" data-about-channel="afdian" data-about-text="about.sponsor.afdian_claim" data-about-link="afdian-claim" data-about-preview>爱发电领取</button>
-                <button type="button" class="secondary about-button" data-about-channel="kofi" data-about-text="about.sponsor.kofi_subscribe" data-about-link="kofi-subscribe" data-about-preview hidden>Ko-fi 赞助</button>
-                <button type="button" class="secondary about-button" data-about-channel="kofi" data-about-text="about.sponsor.kofi_claim" data-about-link="kofi-claim" data-about-preview hidden>Ko-fi 领取</button>
-              </div>
-              <p class="about-muted about-feedback" role="status"></p>
-            </section>
-          </div>
         </article>
       </div>
     </section>
@@ -2176,7 +2207,7 @@
     </div>
     <div class="completion-queue-dialog-list" id="completion-queue-dialog-list">
       <table>
-        <thead><tr><th scope="col">卡片</th><th scope="col">游戏 / 类型</th><th scope="col">检查结果</th><th scope="col">移除</th></tr></thead>
+        <thead><tr><th scope="col">缩略图</th><th scope="col">卡片</th><th scope="col">游戏 / 类型</th><th scope="col">检查结果</th><th scope="col">移除</th></tr></thead>
         <tbody id="completion-queue-dialog-rows"></tbody>
       </table>
       <p class="completion-empty" id="completion-queue-no-matches" hidden>没有符合条件的卡片。</p>
@@ -2370,7 +2401,7 @@
   </dialog>
   <dialog class="mod-dialog mod-dialog-small" id="mod-progress" aria-labelledby="mod-progress-title">
     <header><h2 id="mod-progress-title">Mod 仓库</h2></header>
-    <div class="mod-dialog-body"><p id="mod-progress-label" role="status"></p><progress id="mod-progress-bar"></progress><p class="mod-hint" id="mod-progress-file"></p></div>
+    <div class="mod-dialog-body"><p id="mod-progress-label" role="status"></p><progress id="mod-progress-bar" aria-labelledby="mod-progress-title"></progress><p class="mod-hint" id="mod-progress-file"></p></div>
     <footer><button type="button" class="mod-button" data-task-logs>查看运行日志</button><button type="button" class="mod-button" id="mod-cancel">取消</button></footer>
   </dialog>
 </body>

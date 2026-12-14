@@ -5,7 +5,64 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 )
+
+// Read only the relevant KKEx blocks. An unrelated large plugin (such as a
+// Timeline XML string) can exceed the general MessagePack decoder's limits.
+func scenePluginFields(payload *io.SectionReader, span *[2]int64) map[string]any {
+	if span == nil {
+		return nil
+	}
+	raw, err := readModCardRange(payload, span[0], span[1])
+	if err != nil {
+		return nil
+	}
+	value, _ := mpDecode(raw)
+	wrapper, _ := value.([]any)
+	if len(wrapper) < 2 {
+		return nil
+	}
+	fields, _ := wrapper[1].(map[string]any)
+	return fields
+}
+
+func readSceneObjectLabels(ctx context.Context, payload *io.SectionReader, objects []sceneObject, index shareKKExIndex) {
+	if index.nodeNames == nil && index.resolver == nil {
+		return
+	}
+	nodeData := scenePluginFields(payload, index.nodeNames)
+	rawNames, _ := nodeData["names"].([]byte)
+	decoded, _ := mpDecode(rawNames)
+	names, _ := decoded.(map[string]any)
+	items := make(map[int]*sceneObject)
+	for i := range objects {
+		node := &objects[i]
+		key := int(node.DictionaryKey)
+		name, _ := names[strconv.Itoa(key)].(string)
+		node.displayName = strings.TrimSpace(name)
+		if node.ObjectType == 1 {
+			items[key] = node
+		}
+	}
+	resolver := scenePluginFields(payload, index.resolver)
+	entries, _ := resolver["itemInfo"].([]any)
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
+		raw, _ := entry.([]byte)
+		value, _ := mpDecode(raw)
+		record, _ := value.(map[string]any)
+		key, ok := mpInt(record["SceneDicKey"])
+		node := items[key]
+		if !ok || node == nil {
+			continue
+		}
+		node.modGUID, _ = record["ModID"].(string)
+		node.modName, _ = record["Name"].(string)
+	}
+}
 
 type sceneTreeDecoder struct {
 	sceneDecoder

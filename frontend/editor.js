@@ -10,6 +10,7 @@
   const queueShortcuts = get("editor-queue-shortcuts");
   const cardImage = get("editor-card-image");
   const newImage = get("editor-new-image");
+  const contextImage = get("editor-context-image");
   const cardFiles = get("editor-card-files");
   const previewFile = get("editor-preview-file");
   const cropDialog = get("editor-crop-dialog");
@@ -19,6 +20,8 @@
   const cropRange = get("editor-crop-range");
   const imageExtensions = /\.(png|jpe?g|webp|bmp)$/i;
   const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const reveals = new WeakMap();
   let selected;
   let current;
   let loadVersion = 0;
@@ -27,6 +30,18 @@
   let stagedImage;
   let replaceAfterCrop = false;
   let droppedImage;
+
+  function reveal(element, from) {
+    if (reduceMotion.matches || element.closest("[hidden]")) return;
+    reveals.get(element)?.cancel();
+    reveals.set(element, element.animate([from, {opacity:1, translate:"none"}], {
+      duration: 165, easing: getComputedStyle(page).getPropertyValue("--motion-out-cubic").trim()
+    }));
+  }
+
+  for (const image of [cardImage, newImage, contextImage]) {
+    image.addEventListener("load", () => reveal(image, {opacity:.45}));
+  }
 
   function chooseTab(tab) {
     const changed = tab.getAttribute("aria-selected") !== "true";
@@ -37,7 +52,10 @@
       other.tabIndex = active ? 0 : -1;
       get(other.getAttribute("aria-controls")).hidden = !active;
     }
-    if (changed) page.dispatchEvent(new CustomEvent("onion:editor-tab", {detail:tab.id}));
+    if (changed) {
+      reveal(get(tab.getAttribute("aria-controls")), {opacity:.78, translate:"0 3px"});
+      page.dispatchEvent(new CustomEvent("onion:editor-tab", {detail:tab.id}));
+    }
   }
 
   for (const list of page.querySelectorAll('[role="tablist"]')) {
@@ -64,8 +82,12 @@
     feedback.hidden = false;
     get("editor-reading").hidden = true;
     const firstLine = text.trim().split("\n", 1)[0];
-    get("editor-feedback-text").textContent = firstLine;
-    get("editor-feedback").hidden = !firstLine;
+    const message = get("editor-feedback-text");
+    const banner = get("editor-feedback");
+    const newMessage = banner.hidden || message.textContent !== firstLine;
+    message.textContent = firstLine;
+    banner.hidden = !firstLine;
+    if (newMessage) reveal(banner, {opacity:.6, translate:"0 2px"});
     if (show) chooseTab(get("editor-tab-report"));
   }
 
@@ -173,7 +195,6 @@
 
   function showCardPreview(url, {name, width, height, game}) {
     imagePreview(cardImage, "editor-card-placeholder", url, name);
-    const contextImage = get("editor-context-image");
     if (url) contextImage.src = url;
     else contextImage.removeAttribute("src");
     contextImage.hidden = !url;
@@ -455,6 +476,7 @@
   installSplitter("editor-kkex-splitter","editor-kkex-layout","y","--editor-kkex-top","--editor-kkex-bottom");
 
   async function startCrop(file, commit = false) {
+    if (current?.readOnlyReason) { report(current.readOnlyReason); return; }
     const version = ++cropVersion;
     if (!imageExtensions.test(file.name)) {report("请选择 PNG、JPG、BMP 或 WebP 图片。");return;}
     const url = URL.createObjectURL(file);
@@ -576,7 +598,11 @@
   async function showNativeCard(view) {
     await optionsReady;
     form.reset();
-    current = {key: view.path.toLowerCase(), width:view.width, height:view.height};
+    const readOnly = Boolean(view.readOnlyReason);
+    current = {key: view.path.toLowerCase(), width:view.width, height:view.height, readOnlyReason:view.readOnlyReason};
+    const warning = get("editor-readonly-warning");
+    warning.textContent = view.readOnlyReason || "";
+    warning.hidden = !readOnly;
     const queued = queue.get(current.key);
     if (queued) {
       selected = current.key;
@@ -599,9 +625,12 @@
       if (!field.name) continue;
       if (field.type === "checkbox") {
         const [group,key] = field.name.split(".");
-        field.disabled = !(key in (view.fields[group] || {}));
+        const supported = key in (view.fields[group] || {});
+        field.disabled = readOnly || !supported;
+        if (group === "attributes") field.closest("label").hidden = !supported;
         field.checked = view.fields[group]?.[key] === true;
       } else {
+        field.disabled = readOnly;
         const value = view.fields[field.name];
         if (field.tagName === "SELECT" && value != null && !Array.from(field.options).some((option) => option.value === String(value))) {
           field.add(new Option(String(value), String(value)));

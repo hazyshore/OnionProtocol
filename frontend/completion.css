@@ -6,7 +6,7 @@
 }
 .completion-page {
   display: grid;
-  grid-template-rows: auto auto minmax(320px,1fr);
+  grid-template-rows: max-content max-content minmax(320px,1fr);
   gap: 10px;
   min-width: 0;
   height: 100%;
@@ -116,7 +116,7 @@
 .completion-results-header, .completion-progress-row, .completion-feedback, .completion-result-toolbar, .completion-result-footer { padding: 8px 10px; }
 .completion-results-header, .completion-progress-row, .completion-feedback { border-bottom: 1px solid var(--line); }
 .completion-progress-row, .completion-feedback { background: var(--paper); }
-.completion-progress-row progress { min-width: min(150px,100%); accent-color: var(--accent); }
+.completion-progress-row progress { min-width: min(150px,100%); }
 .completion-feedback { white-space: pre-wrap; overflow: auto; max-height: 105px; }
 .completion-workspace { display: grid; grid-template-columns: minmax(0,1fr); flex: 1; min-height: 0; min-width: 0; }
 .completion-workspace:has(.completion-inspector:not([hidden])) { grid-template-columns: minmax(0,1fr) minmax(225px,285px); }
@@ -208,9 +208,22 @@
 .completion-queue-tools { padding: 9px 12px; }
 .completion-queue-tools input[type="search"] { flex: 1; min-width: min(165px,100%); }
 .completion-queue-dialog-list { overflow: auto; max-height: 52vh; min-height: 110px; }
-.completion-queue-dialog th:first-child { width: 45%; }
-.completion-queue-dialog th:nth-child(2) { width: 23%; }
+.completion-queue-dialog table { min-width: 405px; }
+.completion-queue-dialog th:first-child { width: 84px; }
+.completion-queue-dialog th:nth-child(3), .completion-queue-dialog th:nth-child(4) { width: 22%; }
 .completion-queue-dialog th:last-child { width: 50px; }
+.completion-queue-thumbnail {
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  width: 48px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--paper);
+}
+.completion-queue-thumbnail img { display: block; width: 100%; height: 100%; object-fit: contain; }
 @container (max-width: 780px) {
   .completion-page { padding-inline: 9px; }
   .completion-workspace:has(.completion-inspector:not([hidden])) { grid-template-columns: minmax(0,1fr) minmax(165px,29%); }

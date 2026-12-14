@@ -9,9 +9,15 @@ import (
 )
 
 type SharePreferences struct {
-	Organize json.RawMessage     `json:"organize"`
-	Recent   map[string][]string `json:"recent"`
-	Baseline string              `json:"baseline"`
+	Organize json.RawMessage          `json:"organize"`
+	Recent   map[string][]string      `json:"recent"`
+	Baseline string                   `json:"baseline"`
+	Package  *SharePackagePreferences `json:"package,omitempty"`
+}
+
+type SharePackagePreferences struct {
+	ExcludeGPack  bool `json:"exclude_g_pack"`
+	ExcludeHFPack bool `json:"exclude_hf_pack"`
 }
 
 func (a *App) ShareGetPreferences() (SharePreferences, error) {
@@ -97,6 +103,10 @@ func (a *App) ShareSavePreferences(prefs SharePreferences) error {
 }
 
 func (a *App) ShareValidateBaseline(path string) error {
+	if path == "" {
+		_, err := shareBaselines(SharePackageOptions{ExcludeBaseline: true})
+		return err
+	}
 	_, err := shareGUIDBaseline(path)
 	return err
 }

@@ -22,6 +22,7 @@ type SharePackageOptions struct {
 	Installed       bool   `json:"installed"`
 	Repository      bool   `json:"repository"`
 	ExcludeBaseline bool   `json:"excludeBaseline"`
+	ExcludeHF       *bool  `json:"excludeHF,omitempty"`
 	Baseline        string `json:"baseline"`
 	Owner           string `json:"owner"`
 }
@@ -179,13 +180,9 @@ func (c shareCatalog) resolve(guid, game string, options SharePackageOptions) (s
 }
 
 func shareGUIDBaseline(path string) (map[string]bool, error) {
-	data := shareBuiltInBaseline
-	if path != "" {
-		var err error
-		data, err = shareReadJSON(path, 32<<20)
-		if err != nil {
-			return nil, err
-		}
+	data, err := shareReadJSON(path, 32<<20)
+	if err != nil {
+		return nil, err
 	}
 	out := map[string]bool{}
 	add := func(value string) {
@@ -231,6 +228,60 @@ func shareGUIDBaseline(path string) (map[string]bool, error) {
 		return nil, errors.New("G 大整合 JSON 没有可用 GUID")
 	}
 	return out, nil
+}
+
+type shareBaselineFilters struct {
+	gPack map[string]bool
+	hf    map[string]bool
+}
+
+func shareBaselines(options SharePackageOptions) (shareBaselineFilters, error) {
+	var filters shareBaselineFilters
+	useBuiltInG := options.ExcludeBaseline && options.Baseline == ""
+	// Older callers used one switch for both built-in sets. A custom JSON
+	// previously replaced the combined set in its entirety.
+	useHF := useBuiltInG
+	if options.ExcludeHF != nil {
+		useHF = *options.ExcludeHF
+	}
+	if useBuiltInG || useHF {
+		var builtIn struct {
+			GPack []string `json:"gPack"`
+			HF    []string `json:"hfPack"`
+		}
+		if err := json.Unmarshal(shareBuiltInBaseline, &builtIn); err != nil {
+			return filters, fmt.Errorf("读取内置整合包基准：%w", err)
+		}
+		if useBuiltInG {
+			filters.gPack = shareBaselineSet(builtIn.GPack)
+		}
+		if useHF {
+			filters.hf = shareBaselineSet(builtIn.HF)
+		}
+	}
+	if options.ExcludeBaseline && !useBuiltInG {
+		var err error
+		filters.gPack, err = shareGUIDBaseline(options.Baseline)
+		return filters, err
+	}
+	return filters, nil
+}
+
+func shareBaselineSet(guids []string) map[string]bool {
+	set := make(map[string]bool, len(guids))
+	for _, guid := range guids {
+		set[guid] = true
+	}
+	return set
+}
+
+func (filters shareBaselineFilters) matches(guid string, mod shareCatalogMod) (gPack, hf bool) {
+	if len(filters.gPack) == 0 && len(filters.hf) == 0 {
+		return false, false
+	}
+	primary := strings.ToLower(mod.Primary)
+	return shareMatchesGUID(filters.gPack, guid) || filters.gPack[primary],
+		shareMatchesGUID(filters.hf, guid) || filters.hf[primary]
 }
 
 func shareGender(name string) string {
@@ -298,12 +349,9 @@ func (a *App) ShareBuildPackage(paths []string, output string, options SharePack
 		}
 		result.Warnings = append(result.Warnings, catalog.warnings...)
 	}
-	baseline := map[string]bool{}
-	if options.ExcludeBaseline {
-		baseline, err = shareGUIDBaseline(options.Baseline)
-		if err != nil {
-			return result, err
-		}
+	baseline, err := shareBaselines(options)
+	if err != nil {
+		return result, err
 	}
 	excludedOwner, err := a.shareOwnerGUIDs(options.Owner)
 	if err != nil {
@@ -316,7 +364,7 @@ func (a *App) ShareBuildPackage(paths []string, output string, options SharePack
 	info := shareInfo{Schema: "onion.share_info.v1", Created: time.Now().Format(time.RFC3339), Layout: layout}
 	used, cardPaths, missed := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	err = shareZip(output, func(writer *zip.Writer) error {
-		baseExcluded, reconcileExcluded := map[string]bool{}, map[string]bool{}
+		baseExcluded, gPackMatches, hfMatches, reconcileExcluded := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 		centralMods := map[string]bool{}
 		for index, raw := range paths {
 			a.share.report("正在生成分享包", index, len(paths), filepath.Base(raw))
@@ -380,8 +428,14 @@ func (a *App) ShareBuildPackage(paths []string, output string, options SharePack
 			}
 			for _, guid := range shareKeys(guids) {
 				mod, found := catalog.resolve(guid, game, options)
-				if shareMatchesGUID(baseline, guid) || found && baseline[strings.ToLower(mod.Primary)] {
+				if gPack, hf := baseline.matches(guid, mod); gPack || hf {
 					baseExcluded[guid] = true
+					if gPack {
+						gPackMatches[guid] = true
+					}
+					if hf {
+						hfMatches[guid] = true
+					}
 					continue
 				}
 				if excludedOwner[guid] || found && excludedOwner[strings.ToLower(mod.Primary)] {
@@ -425,8 +479,8 @@ func (a *App) ShareBuildPackage(paths []string, output string, options SharePack
 		if err = shareZipFile(writer, "onion_share_info.json", bytes.NewReader(data)); err != nil {
 			return err
 		}
-		summary := fmt.Sprintf("OnionProtocol 分享包\n卡片 %d 张\nMod %d 个\n排除 G 大整合 %d 个\n账本排除 %d 个\n缺失 %d 个\n%s\n%s",
-			result.Cards, result.Mods, len(baseExcluded), len(reconcileExcluded), len(missed), strings.Join(result.Missing, "\n"), strings.Join(result.Warnings, "\n"))
+		summary := fmt.Sprintf("OnionProtocol 分享包\n卡片 %d 张\nMod %d 个\n整合包基准排除 %d 个（去重）\nG 大整合命中 %d 个\nHF 整合包命中 %d 个\n账本排除 %d 个\n缺失 %d 个\n%s\n%s",
+			result.Cards, result.Mods, len(baseExcluded), len(gPackMatches), len(hfMatches), len(reconcileExcluded), len(missed), strings.Join(result.Missing, "\n"), strings.Join(result.Warnings, "\n"))
 		return shareZipFile(writer, "README.txt", strings.NewReader(summary))
 	})
 	if errors.Is(err, context.Canceled) {

@@ -357,11 +357,12 @@ func (l *library) rebuildCardCollectionLocked() {
 		for _, card := range catalog.byName {
 			combined.byID[card.ID] = card
 			combined.byName = append(combined.byName, card)
-			key := cardBrowserPathKey(cardBrowserFullPath(card))
+			key := cardBrowserPathKey(filepath.Join(catalog.resolvedRoot, filepath.FromSlash(card.File)))
 			if seen[key] {
 				continue
 			}
 			seen[key] = true
+			combined.totalBytes += card.Bytes
 			combined.counts["all"]++
 			combined.counts[card.Kind]++
 			if card.Game != "" {

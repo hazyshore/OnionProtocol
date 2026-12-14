@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -257,6 +258,50 @@ func TestNativeModDuplicateHistoryRoundTrip(t *testing.T) {
 	}
 	if _, err := os.Stat(first); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestModDuplicatePreviewsIdentifyTheExactCandidate(t *testing.T) {
+	r, game, _, _ := modFixture(t)
+	ctx := context.Background()
+	const guid = "com.test.duplicate-preview"
+	variants := map[string][]byte{
+		"甲.zipmod": makeEditorPNG(t, 12, 12, color.RGBA{180, 30, 40, 255}),
+		"乙.zipmod": makeEditorPNG(t, 12, 12, color.RGBA{30, 50, 180, 255}),
+	}
+	for name, preview := range variants {
+		writeFixtureMod(t, filepath.Join(game, name), `<manifest><guid>`+guid+`</guid></manifest>`, map[string][]byte{
+			"preview.png":                       preview,
+			"abdata/list/characustom/item.csv":  []byte("0\n0\n0\nID,ThumbAB,ThumbTex\n1,chara/thumb/sample,sample.png\n"),
+			"abdata/chara/thumb/sample.unity3d": []byte(name),
+		})
+	}
+	if _, err := r.build(ctx); err != nil {
+		t.Fatal(err)
+	}
+	review, err := r.review(ctx)
+	if err != nil || len(review.Duplicates) != 1 || len(review.Duplicates[0].Files) != len(variants) {
+		t.Fatalf("duplicate review = %+v, %v", review.Duplicates, err)
+	}
+	for _, file := range review.Duplicates[0].Files {
+		name := filepath.Base(file.Path)
+		preview := httptest.NewRecorder()
+		r.ServeHTTP(preview, httptest.NewRequest("GET", "/mods/thumb/"+file.PreviewID, nil))
+		if preview.Code != 200 || !bytes.Equal(preview.Body.Bytes(), variants[name]) {
+			t.Fatalf("incorrect thumbnail for %s: %d", name, preview.Code)
+		}
+		unity := httptest.NewRecorder()
+		r.unityThumbnail(unity, httptest.NewRequest("GET", "/mods/unity/"+file.PreviewID+"?part=0", nil))
+		if unity.Code != 200 || unity.Body.String() != name {
+			t.Fatalf("incorrect Unity preview for %s: %d", name, unity.Code)
+		}
+	}
+	unindexed := filepath.Join(game, "other.zipmod")
+	writeFixtureMod(t, unindexed, `<manifest><guid>`+guid+`</guid></manifest>`, map[string][]byte{"preview.png": variants["甲.zipmod"]})
+	response := httptest.NewRecorder()
+	r.ServeHTTP(response, httptest.NewRequest("GET", "/mods/thumb/"+modDuplicatePreviewID("kk_mods", guid, unindexed), nil))
+	if response.Code != 404 {
+		t.Fatalf("served unindexed thumbnail: %d", response.Code)
 	}
 }
 

@@ -2,8 +2,11 @@ package desktop
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"time"
@@ -31,16 +34,87 @@ type AboutInfo struct {
 	Version     string               `json:"version"`
 	ReleaseDate string               `json:"releaseDate"`
 	Channel     string               `json:"channel"`
+	Environment string               `json:"environment"`
 	Tools       map[string]AboutTool `json:"tools"`
 }
 
 func (a *App) AboutInformation() AboutInfo {
 	sevenzip, winrar := a.archiveToolPaths()
-	return AboutInfo{Version: aboutBuildVersion, ReleaseDate: aboutBuildDate, Channel: aboutBuildChannel,
+	osVersion := windows.RtlGetVersion()
+	return AboutInfo{
+		Version: aboutBuildVersion, ReleaseDate: aboutBuildDate, Channel: aboutBuildChannel,
+		Environment: fmt.Sprintf("Windows NT %d.%d.%d · %s · %s",
+			osVersion.MajorVersion, osVersion.MinorVersion, osVersion.BuildNumber, runtime.GOARCH, runtime.Version()),
 		Tools: map[string]AboutTool{
 			"winrar":   aboutToolStatus("WinRAR", winrar, archiveWinRARMinimum),
 			"sevenzip": aboutToolStatus("7-Zip", sevenzip, archiveSevenZipMinimum),
-		}}
+		},
+	}
+}
+
+type AboutLibrary struct {
+	Roots       []string         `json:"roots"`
+	Cards       int              `json:"cards"`
+	Bytes       int64            `json:"bytes"`
+	Scanning    bool             `json:"scanning"`
+	Scan        *cardScanSummary `json:"scan,omitempty"`
+	ScanRoot    string           `json:"scanRoot,omitempty"`
+	ModCount    *int             `json:"modCount"`
+	ModUpdated  float64          `json:"modUpdated"`
+	ModIndexDir string           `json:"modIndexDir"`
+	DataDir     string           `json:"dataDir"`
+}
+
+func (l *library) aboutLibrary() AboutLibrary {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	info := AboutLibrary{Scanning: l.state.Running}
+	if current := l.visibleCatalogLocked(); current != nil {
+		info.Cards, info.Bytes = current.counts["all"], current.totalBytes
+		info.Scan, info.ScanRoot = current.scan, l.state.Root
+	}
+	if !l.managed {
+		if l.state.Root != "" {
+			info.Roots = []string{l.state.Root}
+		}
+		return info
+	}
+	info.Roots = append([]string(nil), l.roots...)
+	for _, root := range info.Roots {
+		catalog := l.rootCatalogs[root]
+		if catalog != nil && catalog.scan != nil && (info.Scan == nil || catalog.scan.Completed > info.Scan.Completed) {
+			info.Scan, info.ScanRoot = catalog.scan, root
+		}
+	}
+	return info
+}
+
+func (a *App) AboutLibraryStatus() AboutLibrary {
+	info := a.library.aboutLibrary()
+	a.repository.mu.Lock()
+	file := a.repository.database
+	info.DataDir = a.repository.profile
+	a.repository.mu.Unlock()
+	info.ModIndexDir = filepath.Dir(file)
+
+	// Opening About must not initialize or migrate an index.
+	if _, err := os.Stat(file); err != nil {
+		if os.IsNotExist(err) {
+			info.ModCount = new(int)
+		}
+		return info
+	}
+	db, err := sql.Open("sqlite", modSQLiteDSN(file, true))
+	if err != nil {
+		return info
+	}
+	defer db.Close()
+	var count int
+	const query = "SELECT (SELECT count(*) FROM zipmod_global_index), coalesce(max(updated_at), 0) FROM zipmod_global_sources"
+	if err := db.QueryRow(query).Scan(&count, &info.ModUpdated); err == nil {
+		info.ModCount = &count
+	}
+	return info
 }
 
 func aboutToolStatus(name, file, minimum string) AboutTool {

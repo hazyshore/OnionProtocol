@@ -135,12 +135,9 @@ func (a *App) planRepositoryShare(ctx context.Context, p *sharePlan) error {
 		}
 		p.Warnings = append(p.Warnings, catalog.warnings...)
 	}
-	baseline := map[string]bool{}
-	if options.Package.ExcludeBaseline {
-		baseline, err = shareGUIDBaseline(options.Package.Baseline)
-		if err != nil {
-			return err
-		}
+	baseline, err := shareBaselines(options.Package)
+	if err != nil {
+		return err
 	}
 	used, modTargets, missing := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	err = shareFiles(p.Source, options.Recursive, func(file shareInputFile) error {
@@ -198,7 +195,7 @@ func (a *App) planRepositoryShare(ctx context.Context, p *sharePlan) error {
 		}
 		for _, guid := range shareKeys(guids) {
 			mod, ok := catalog.resolve(guid, item.Game, options.Package)
-			if shareMatchesGUID(baseline, guid) || ok && baseline[strings.ToLower(mod.Primary)] {
+			if gPack, hf := baseline.matches(guid, mod); gPack || hf {
 				continue
 			}
 			if !ok {

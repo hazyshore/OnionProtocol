@@ -135,8 +135,15 @@ func shareTimelineXML(raw []byte) ([]byte, error) {
 	if offset < 0 {
 		return nil, nil
 	}
-	i := bytes.Index(raw[offset:], shareSceneInfoMarker) + offset + len(shareSceneInfoMarker)
-	raw = raw[i:]
+	return sceneInfoXML(raw[offset:])
+}
+
+func sceneInfoXML(raw []byte) ([]byte, error) {
+	i := bytes.Index(raw, shareSceneInfoMarker)
+	if i < 0 {
+		return nil, errors.New("缺少 Timeline sceneInfo")
+	}
+	raw = raw[i+len(shareSceneInfoMarker):]
 	root := bytes.Index(raw, []byte("<root"))
 	if root < 0 {
 		return nil, errors.New("缺少 Timeline XML 根元素")
@@ -238,7 +245,7 @@ func shareSceneRead(payload *io.SectionReader, at, length int64) ([]byte, error)
 	return out, err
 }
 
-type shareKKExIndex struct{ timeline, vmd *[2]int64 }
+type shareKKExIndex struct{ timeline, vmd, nodeNames, resolver *[2]int64 }
 
 func shareSceneKKEx(ctx context.Context, payload *io.SectionReader) (shareKKExIndex, bool) {
 	const chunkSize = 4 << 20
@@ -325,6 +332,12 @@ func shareSceneKKEx(ctx context.Context, payload *io.SectionReader) (shareKKExIn
 		case "kkvmdplayextsave":
 			if value[1] <= 8<<20 {
 				result.vmd = &value
+			}
+		case "org.njaecha.plugins.treenodenaming":
+			result.nodeNames = &value
+		default:
+			if isModResolverKey(mpText(key)) {
+				result.resolver = &value
 			}
 		}
 	}

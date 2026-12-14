@@ -90,15 +90,12 @@
   }
 
   function packageOptions(prefix = "package") {
-    if (prefix === "package") {
-      return {layout: document.querySelector('[name="share-package-layout"]:checked').value,
-        installed: checked("share-package-installed"), repository: checked("share-package-repository"),
-        excludeBaseline: checked("share-package-exclusion"), baseline: value("share-package-baseline"),
-        owner: value("share-package-owner")};
-    }
-    return {layout: document.querySelector('[name="share-organize-layout"]:checked').value,
-      installed: checked("share-repository-fill"), repository: checked("share-repository-fill"),
-      excludeBaseline: checked("share-organize-exclusion"), baseline: value("share-organize-baseline"), owner: ""};
+    const packaging = prefix === "package";
+    return {layout: document.querySelector(`[name="share-${prefix}-layout"]:checked`).value,
+      installed: checked(packaging ? "share-package-installed" : "share-repository-fill"),
+      repository: checked(packaging ? "share-package-repository" : "share-repository-fill"),
+      excludeBaseline: checked(`share-${prefix}-exclusion`), excludeHF: checked(`share-${prefix}-exclude-hf`),
+      baseline: value(`share-${prefix}-baseline`), owner: packaging ? value("share-package-owner") : ""};
   }
   for (const input of document.querySelectorAll('[name="share-package-layout"]')) {
     input.addEventListener("change", () => {
@@ -355,15 +352,23 @@
     const items=Array.from(select.options,option=>option.value).filter(Boolean);
     return select.value ? [select.value,...items.filter(path=>path!==select.value)].slice(0,10) : items;
   }
+  function exclusionPreferences(prefix) {
+    return {exclude_g_pack:checked(`share-${prefix}-exclusion`), exclude_hf_pack:checked(`share-${prefix}-exclude-hf`)};
+  }
+  function restoreExclusions(prefix, prefs, baseline) {
+    const excludeG = prefs?.exclude_g_pack ?? true;
+    get(`share-${prefix}-exclusion`).checked=excludeG;
+    get(`share-${prefix}-exclude-hf`).checked=prefs?.exclude_hf_pack ?? (excludeG && !baseline);
+  }
   function savePreferences() {
     if (!prefsLoaded || !api?.ShareSavePreferences) return;
     clearTimeout(saveTimer);
     saveTimer=setTimeout(()=>{
-      const queue={layout:packageOptions("organize").layout,exclude_g_pack:checked("share-organize-exclusion")};
+      const queue={layout:packageOptions("organize").layout,...exclusionPreferences("organize")};
       const cleanup={source:value("share-cleanup-source"),author_grouping:value("share-author-grouping"),author_rules:rules()};
       for (const [key,id] of Object.entries(repoPrefs)) queue[key]=checked("share-repository-"+id);
       for (const [key,id] of Object.entries(cleanupPrefs)) cleanup[key]=checked("share-cleanup-"+id);
-      api.ShareSavePreferences({baseline:value("share-package-baseline"),organize:{mode:mode()==="cleanup" ? "cleanup" : "queue",queue,cleanup},
+      api.ShareSavePreferences({baseline:value("share-package-baseline"),package:exclusionPreferences("package"),organize:{mode:mode()==="cleanup" ? "cleanup" : "queue",queue,cleanup},
         recent:{queue_source:selectedRecent("share-repository-source"),queue_output:selectedRecent("share-repository-output")}})
         .catch((error)=>setFeedback(String(error?.message || error)));
     },150);
@@ -374,7 +379,8 @@
     const cleanup=data.organize?.cleanup || {};
     for (const [key,id] of Object.entries(repoPrefs)) if (key in queue) get("share-repository-"+id).checked=Boolean(queue[key]);
     for (const [key,id] of Object.entries(cleanupPrefs)) if (key in cleanup) get("share-cleanup-"+id).checked=Boolean(cleanup[key]);
-    if ("exclude_g_pack" in queue) get("share-organize-exclusion").checked=Boolean(queue.exclude_g_pack);
+    restoreExclusions("organize",queue,data.baseline);
+    restoreExclusions("package",data.package,data.baseline);
     if (queue.layout==="centralized") document.querySelector('[name="share-organize-layout"][value="centralized"]').checked=true;
     if (cleanup.source) get("share-cleanup-source").value=cleanup.source;
     get("share-author-grouping").value=cleanup.author_grouping || (cleanup.preserve_top_level_folders?"preserve":"none");
@@ -390,7 +396,7 @@
   }
   get("share-organize").addEventListener("change",savePreferences);
   get("share-organize").addEventListener("onion:share-rules",savePreferences);
-  get("share-package-baseline").addEventListener("change",savePreferences);
+  for (const id of ["share-package-baseline","share-package-exclusion","share-package-exclude-hf"]) get(id).addEventListener("change",savePreferences);
 
   function renderLedgerDifference(rows, recipient, toRecipient = []) {
     const frame=get("share-diff-results");

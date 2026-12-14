@@ -87,13 +87,16 @@ type cardMetadata struct {
 }
 
 type catalog struct {
-	files   map[string]indexedFile
-	byID    map[string]Card
-	byName  []Card
-	byDate  []Card
-	bySize  []Card
-	counts  map[string]int
-	folders []BrowserFolder
+	scan         *cardScanSummary
+	totalBytes   int64
+	resolvedRoot string
+	files        map[string]indexedFile
+	byID         map[string]Card
+	byName       []Card
+	byDate       []Card
+	bySize       []Card
+	counts       map[string]int
+	folders      []BrowserFolder
 }
 
 type library struct {
@@ -216,7 +219,9 @@ func (l *library) openLocked(root string, remember bool) {
 		return
 	}
 	if snapshot, err := l.store.loadBrowserSnapshot(root); err == nil {
-		l.publishCatalogLocked(root, buildCatalogWithFolders(root, snapshot.Files, snapshot.Folders))
+		cached := buildCatalogWithFolders(root, snapshot.Files, snapshot.Folders)
+		cached.scan = snapshot.Scan
+		l.publishCatalogLocked(root, cached)
 		l.state.Found = len(l.current.byName)
 		l.state.Cached = true
 		l.logs.add("卡片浏览器", "已读取上次索引，包含 %d 张卡片", l.state.Found)
@@ -273,6 +278,7 @@ func (l *library) cancelScan() {
 }
 
 func (l *library) scan(ctx context.Context, id int, path string, previous map[string]indexedFile, store indexStore, workers int) {
+	started := time.Now()
 	progress := ScanStatus{}
 	var lastLog time.Time
 	publish := func() {
@@ -298,8 +304,15 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 	var saveErr error
 	if err == nil {
 		result = buildCatalogWithFolders(path, files, folders)
+		added := 0
+		for i := range result.byName {
+			if previous[result.byName[i].File].Card == nil {
+				added++
+			}
+		}
+		result.scan = &cardScanSummary{Completed: time.Now().UnixMilli(), ElapsedMS: time.Since(started).Milliseconds(), Added: added}
 		target = store.indexPath(path)
-		snapshot := indexSnapshot{Version: indexVersion, Root: path, Files: files, Folders: folders}
+		snapshot := indexSnapshot{Version: indexVersion, Root: path, Files: files, Folders: folders, Scan: result.scan}
 		staged, saveErr = stageJSON(target, snapshot)
 		if saveErr != nil && store.perFolder && store.cacheDir == "" {
 			target = store.profileIndexPath(path)
@@ -474,6 +487,12 @@ func buildCatalog(root string, files map[string]indexedFile) *catalog {
 
 func buildCatalogWithFolders(root string, files map[string]indexedFile, folders []string) *catalog {
 	c := &catalog{files: files, byID: make(map[string]Card), counts: make(map[string]int)}
+	// Legacy snapshots may use a Windows short path for a registered folder.
+	// Resolve once per catalog, keeping the stored paths and card IDs intact.
+	c.resolvedRoot, _ = filepath.EvalSymlinks(root)
+	if c.resolvedRoot == "" {
+		c.resolvedRoot = root
+	}
 	byFolder := map[string]int{}
 	for _, folder := range folders {
 		byFolder[folder] = 0
@@ -485,6 +504,7 @@ func buildCatalogWithFolders(root string, files map[string]indexedFile, folders 
 		card := makeCard(root, name, file)
 		c.byID[card.ID] = card
 		c.byName = append(c.byName, card)
+		c.totalBytes += card.Bytes
 		c.counts[card.Kind]++
 		if card.Game != "" {
 			c.counts[card.Game]++

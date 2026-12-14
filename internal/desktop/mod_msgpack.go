@@ -20,8 +20,17 @@ const (
 )
 
 type cardMPDecoder struct {
-	b   []byte
-	pos int
+	b            []byte
+	pos          int
+	blobLimit    int
+	borrowBinary bool
+}
+
+func (d *cardMPDecoder) maxBlob() int {
+	if d.blobLimit > 0 {
+		return d.blobLimit
+	}
+	return cardMPMaxBlob
 }
 
 func (d *cardMPDecoder) take(n int) ([]byte, error) {
@@ -171,7 +180,7 @@ func (d *cardMPDecoder) value(depth int) (any, error) {
 			return nil, e
 		}
 		n := uint64(binary.BigEndian.Uint32(b))
-		if n > uint64(cardMPMaxBlob) {
+		if n > uint64(d.maxBlob()) {
 			return nil, fmt.Errorf("二进制数据过大")
 		}
 		return d.bin(int(n))
@@ -226,7 +235,7 @@ func (d *cardMPDecoder) value(depth int) (any, error) {
 				return nil, e
 			}
 			nn := uint64(binary.BigEndian.Uint32(b))
-			if nn > cardMPMaxBlob {
+			if nn > uint64(d.maxBlob()) {
 				return nil, fmt.Errorf("扩展数据过大")
 			}
 			n = int(nn)
@@ -239,7 +248,7 @@ func (d *cardMPDecoder) value(depth int) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return map[string]any{"__ext__": int8(typ[0]), "data": append([]byte(nil), raw...)}, nil
+		return map[string]any{"__ext__": int8(typ[0]), "data": d.binaryValue(raw)}, nil
 	case 0xd4:
 		_, e := d.take(2)
 		return nil, e
@@ -267,11 +276,21 @@ func (d *cardMPDecoder) str(n int) (any, error) {
 	return string(b), e
 }
 func (d *cardMPDecoder) bin(n int) (any, error) {
-	if n < 0 || n > cardMPMaxBlob {
+	if n < 0 || n > d.maxBlob() {
 		return nil, fmt.Errorf("二进制数据过大")
 	}
 	b, e := d.take(n)
-	return append([]byte(nil), b...), e
+	return d.binaryValue(b), e
+}
+
+func (d *cardMPDecoder) binaryValue(value []byte) []byte {
+	if len(value) == 0 {
+		return nil
+	}
+	if d.borrowBinary {
+		return value[:len(value):len(value)]
+	}
+	return append([]byte(nil), value...)
 }
 func (d *cardMPDecoder) array(n, depth int) (any, error) {
 	if n < 0 || n > cardMPMaxContainer {

@@ -52,7 +52,7 @@ type EditorChange struct {
 }
 
 var editorAnswerKeys = strings.Fields("animal eat cook exercise study fashionable blackCoffee spicy sweet")
-var editorAttributeKeys = strings.Fields("hinnyo choroi dokusyo ukemi taida undo harapeko bitch ongaku friendly sinsyutu majime donkan mutturi kappatu kireizuki hitori likeGirls")
+var editorAttributeKeys = strings.Fields("hinnyo choroi dokusyo ukemi taida undo harapeko bitch ongaku friendly sinsyutu majime donkan mutturi kappatu kireizuki hitori likeGirls okute active info love talk nakama nonbiri lonely")
 var editorDenialKeys = strings.Fields("kiss aibu anal massage notCondom")
 var editorSkinKeys = strings.Fields("StretchedHymen HymenRegen FragileVag")
 var editorKKConversionKeys = strings.Fields("hinnyo harapeko donkan choroi bitch mutturi dokusyo ongaku kappatu ukemi friendly kireizuki taida sinsyutu hitori undo majime likeGirls ExtendedSaveData")
@@ -339,6 +339,9 @@ func editorGameLabel(game string) string {
 }
 
 func (c *editorCard) convert(target string) ([]EditorChange, error) {
+	if c.truncated {
+		return nil, errEditorTruncated
+	}
 	if target != "kk" && target != "kks" {
 		return nil, errors.New("请选择 KK 或 KKS")
 	}

@@ -297,6 +297,9 @@ func (a *App) EditorBatchConvertWithOptions(paths []string, options EditorBatchO
 			if err != nil {
 				return err
 			}
+			if card.truncated {
+				return errEditorTruncated
+			}
 			if card.game != item.Game {
 				return errors.New("卡片游戏类型在检查后发生变化")
 			}

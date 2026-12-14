@@ -89,6 +89,9 @@ type sceneObject struct {
 	Fields        map[string]any `json:"fields"`
 	ParseError    string         `json:"parse_error"`
 	Animation     *[3]int32      `json:"-"`
+	displayName   string
+	modGUID       string
+	modName       string
 }
 
 type sceneObjectLocation struct{ key, path string }
@@ -164,6 +167,13 @@ func inspectScene(ctx context.Context, path string, progress func(int, string)) 
 	progress(28, "正在解析 Studio 对象树")
 	objects, end, treeError := readFullSceneTree(ctx, payload, characters)
 	info.Objects = objects
+	plugins, indexed := shareSceneKKEx(ctx, payload)
+	if !indexed {
+		plugins = shareKKExIndex{}
+	}
+	if len(objects) > 0 {
+		readSceneObjectLabels(ctx, payload, objects, plugins)
+	}
 	if treeError != "" {
 		info.Environment.End, info.Environment.ParseError = end, treeError
 	} else {
@@ -192,9 +202,12 @@ func inspectScene(ctx context.Context, path string, progress func(int, string)) 
 	}
 
 	progress(38, "正在分析 Timeline")
-	info.Timeline, err = inspectSceneTimeline(ctx, payload, presets)
+	info.Timeline, err = inspectSceneTimeline(ctx, payload, presets, plugins.timeline)
 	if err != nil {
 		return nil, err
+	}
+	if treeError == "" {
+		info.Timeline.bindObjects(info.Objects)
 	}
 	progress(72, "正在生成分析结果")
 	info.collectNotes()

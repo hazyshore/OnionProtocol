@@ -1,6 +1,5 @@
 (() => {
   const page = document.getElementById("about-page");
-  const logo = document.getElementById("about-afd-logo");
   const get = id => document.getElementById(id);
   const api = window.onionDesktopApp;
   const native = Boolean(api?.AboutInformation && api?.AboutUpdateStatus);
@@ -11,6 +10,9 @@
   const dialog = get("about-update-dialog");
   const release = get("about-update-release");
   let information;
+  let library;
+  let libraryRevision = 0;
+  let scanTimer;
   let update;
   let updateRevision = 0;
   let informationRevision = 0;
@@ -31,16 +33,6 @@
     for (const item of page.querySelectorAll("[data-about-channel]")) {
       item.hidden = item.dataset.aboutChannel !== channel;
     }
-    const surface = getComputedStyle(page).getPropertyValue("--share-surface").trim();
-    const token = surface.match(/^#([\da-f]{3}|[\da-f]{6})$/i)?.[1];
-    let variant = "light";
-    if (token) {
-      const hex = token.length === 3 ? token.split("").map(value => value + value).join("") : token;
-      const [red, green, blue] = hex.match(/../g).map(value => parseInt(value, 16));
-      const lightness = (.2126 * red + .7152 * green + .0722 * blue) / 255;
-      if (lightness <= .58) variant = "dark";
-    }
-    logo.src = `assets/afd-logo-${variant}.png`;
   }
 
   function localize() {
@@ -57,6 +49,7 @@
     }
     refresh();
     if (information) paintInformation(information);
+    if (library) paintLibrary(library);
     if (update) paintUpdate(update);
   }
 
@@ -64,7 +57,9 @@
     information = value;
     get("about-build-version").textContent = `V${value.version.replace(/^v/i, "")}`;
     get("about-build-channel").textContent = channelName(value.channel);
-    get("about-release-date").textContent = value.releaseDate || "—";
+    get("about-date").hidden = !value.releaseDate;
+    get("about-release-date").textContent = value.releaseDate || "";
+    get("about-environment").textContent = value.environment || "—";
     for (const row of page.querySelectorAll("[data-about-tool]")) {
       const tool = value.tools[row.dataset.aboutTool];
       if (!tool) continue;
@@ -99,13 +94,55 @@
     }
   }
 
+  function paintLibrary(value) {
+    library = value;
+    const locale = document.documentElement.lang;
+    const number = new Intl.NumberFormat(locale);
+    const date = new Intl.DateTimeFormat(locale, {dateStyle:"medium", timeStyle:"medium", hour12:false});
+    const roots = value.roots || [];
+    const scan = value.scan;
+    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let size = value.bytes;
+    let unit = 0;
+    while (size >= 1024 && unit < units.length - 1) {
+      size /= 1024;
+      unit++;
+    }
+    get("about-scanning").hidden = !value.scanning;
+    get("about-cards").textContent = number.format(value.cards);
+    get("about-size").textContent = size.toLocaleString(locale, {maximumFractionDigits:2}) + " " + units[unit];
+    const scanRoot = roots.length > 1 && value.scanRoot ? " · " + value.scanRoot : "";
+    get("about-scanned").textContent = scan ? date.format(scan.completed) + scanRoot : "—";
+    get("about-duration").textContent = scan ? (scan.elapsedMs / 1000).toLocaleString(locale, {
+      style:"unit", unit:"second", maximumFractionDigits:3
+    }) : "—";
+    get("about-added").textContent = scan ? number.format(scan.added) : "—";
+    get("about-mods").textContent = value.modCount == null ? "—" : number.format(value.modCount);
+    get("about-mod-updated").textContent = value.modUpdated ? date.format(value.modUpdated * 1000) : "—";
+    get("about-roots").textContent = roots.join("\n") || "—";
+    get("about-index-dir").textContent = value.modIndexDir || "—";
+    get("about-data-dir").textContent = value.dataDir || "—";
+  }
+
+  async function loadLibrary() {
+    const revision = ++libraryRevision;
+    try {
+      const value = await api.AboutLibraryStatus();
+      if (revision !== libraryRevision) return;
+      get("about-library-error").textContent = "";
+      paintLibrary(value);
+      if (value.scanning) scanTimer = setTimeout(loadLibrary, 1500);
+    } catch (error) {
+      if (revision === libraryRevision) get("about-library-error").textContent = error?.message || String(error);
+    }
+  }
+
   function paintUpdate(state) {
     if (state.version !== update?.version) release.open = false;
     update = state;
-    const channel = channelName(state.channel);
     const version = state.displayVersion || state.version;
     let text = message("about.update.current", "当前版本");
-    let detail = state.current ? `${state.current} · ${channel}` : channel;
+    let detail = "";
     let tone = "info";
     const releaseLines = [];
     switch (state.status) {
@@ -130,7 +167,6 @@
         break;
       case "up_to_date":
         text = message("about.update.latest", "已是最新");
-        detail = message("about.update.current_channel", "当前 {version}，通道 {channel}。", {version:state.current, channel});
         tone = "ok";
         break;
       case "available":
@@ -150,6 +186,7 @@
       }
     }
     const status = get("about-update-status");
+    status.hidden = !state.status || state.status === "current";
     status.lastElementChild.textContent = text;
     status.dataset.tone = tone;
     get("about-update-detail").textContent = detail;
@@ -317,8 +354,11 @@
   }
   window.addEventListener("onion:locale", localize);
   window.addEventListener("onion:page", ({detail}) => {
+    clearTimeout(scanTimer);
+    libraryRevision++;
     if (detail === "about") {
       refresh();
+      if (api?.AboutLibraryStatus) void loadLibrary();
       if (native) {
         void loadUpdate();
         void loadInformation();

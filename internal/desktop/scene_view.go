@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 	"image/png"
 	"io"
@@ -26,10 +27,62 @@ type sceneSource struct {
 }
 
 type sceneObjectView struct {
-	Name  string `json:"name"`
-	Type  string `json:"type"`
-	Kind  int32  `json:"kind"`
-	Depth int    `json:"depth"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Kind     int32  `json:"kind"`
+	Depth    int    `json:"depth"`
+	Key      int32  `json:"key"`
+	Visible  bool   `json:"visible"`
+	Original string `json:"original,omitempty"`
+	ModGUID  string `json:"modGuid,omitempty"`
+	ModName  string `json:"modName,omitempty"`
+	Tracks   int    `json:"tracks,omitempty"`
+}
+
+type sceneObjectDetails struct {
+	Path      string     `json:"path"`
+	Position  [3]float64 `json:"position"`
+	Rotation  [3]float64 `json:"rotation"`
+	Scale     [3]float64 `json:"scale"`
+	Children  int        `json:"children"`
+	Item      *[3]int32  `json:"item,omitempty"`
+	Animation *[3]int32  `json:"animation,omitempty"`
+	CardIndex *int       `json:"cardIndex,omitempty"`
+	IK        bool       `json:"ik"`
+	FK        bool       `json:"fk"`
+}
+
+func (a *App) SceneObjectDetails(id string, index int) (sceneObjectDetails, error) {
+	info, err := a.sceneResult(id)
+	if err != nil {
+		return sceneObjectDetails{}, err
+	}
+	if index < 0 || index >= len(info.Objects) {
+		return sceneObjectDetails{}, errors.New("找不到所选场景对象")
+	}
+	node := &info.Objects[index]
+	details := sceneObjectDetails{
+		Path: node.Path, Position: node.Position, Rotation: node.Rotation, Scale: node.Scale,
+		Children: node.ChildCount, Animation: node.Animation,
+	}
+	if node.ObjectType == 1 {
+		details.Item = &[3]int32{node.ItemGroup, node.ItemCategory, node.ItemNumber}
+	}
+	if node.ObjectType == 0 {
+		character, _ := node.Fields["character"].(map[string]any)
+		details.IK, _ = character["enable_ik"].(bool)
+		details.FK, _ = character["enable_fk"].(bool)
+		embedded, _ := character["embedded_card"].(map[string]any)
+		if offset, ok := embedded["offset"].(int64); ok {
+			for i, card := range info.EmbeddedCharacters {
+				if card.Offset == offset {
+					details.CardIndex = &i
+					break
+				}
+			}
+		}
+	}
+	return details, nil
 }
 
 type sceneCharacterView struct {
@@ -65,11 +118,29 @@ func (info *sceneAnalysis) details() sceneDetails {
 		MapID: info.Environment.MapID, Background: info.Environment.Background, Frame: info.Environment.Frame,
 		Warnings: info.Warnings, Timeline: info.Timeline, TimelineTracks: info.Timeline.previewTracks,
 	}
-	for _, object := range info.Objects[:min(500, len(info.Objects))] {
+	view.Objects = make([]sceneObjectView, 0, len(info.Objects))
+	for _, object := range info.Objects {
+		original := upgradeFirst(object.Name, object.CharacterName)
+		name := upgradeFirst(object.displayName, original, object.modName, object.modGUID)
+		if name == "" {
+			name, _, _ = strings.Cut(object.TypeLabel, " / ")
+			if object.ObjectType == 1 {
+				name = fmt.Sprintf("%s %d", name, object.ItemNumber)
+			}
+		}
+		if original == name {
+			original = ""
+		}
 		view.Objects = append(view.Objects, sceneObjectView{
-			Name: upgradeFirst(object.Name, object.CharacterName, fmt.Sprintf("%s #%d", object.TypeLabel, object.DictionaryKey)),
+			Name: name, Original: original, Key: object.DictionaryKey, Visible: object.Visible,
+			ModGUID: object.modGUID, ModName: object.modName,
 			Type: object.TypeLabel, Kind: object.ObjectType, Depth: object.Depth,
 		})
+	}
+	for _, track := range view.TimelineTracks {
+		if track.Target != nil {
+			view.Objects[*track.Target].Tracks++
+		}
 	}
 	guids := make(map[string]struct{})
 	for _, card := range info.EmbeddedCharacters {

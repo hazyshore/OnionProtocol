@@ -1,5 +1,5 @@
 (() => {
-  const { el, dom, api, words, button, dialog, closeButton, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker, workspace, startWorkspace, humanModBytes, factList } = window.modRepositoryUI;
+  const { el, dom, api, words, button, dialog, closeButton, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker, workspace, startWorkspace, humanModBytes, factList, thumbnailPreview } = window.modRepositoryUI;
   const stateName = {ok:"正常",warning:"存在兼容性警告",critical:"存在严重问题",unavailable:"不可用"};
   const issueName = {scan_unavailable:"无法判断",suspicious_path:"路径异常",invalid_zipmod:"索引/manifest 异常",game_mismatch:"游戏标记不匹配",mixed_content:"内容类型混合",studio_csv_invalid:"Studio CSV 格式异常",duplicate_guid:"重复 GUID"};
   const itemState = {movable:"可整理",unreferenced:"未发现引用",referenced:"已发现引用",protected:"受保护",unknown:"无法判断",index_error:"索引异常"};
@@ -93,22 +93,153 @@
     } finally { await api.ModRepositoryFinishDeepComparison(); }
   }
 
+  function duplicateGroupPicker(groups, initial, onSelect) {
+    const rowHeight=32;
+    const names=groups.map(group=>`${group.source} · ${group.guid}（${group.files.length} 个候选）`);
+    const row=dom("div",undefined,"mod-dialog-toolbar mod-duplicate-picker");
+    const label=dom("span","重复组：");
+    label.id="mod-duplicate-label";
+    const trigger=dom("button",undefined,"mod-duplicate-trigger");
+    trigger.type="button";
+    trigger.title="滚轮切换重复组";
+    trigger.setAttribute("aria-haspopup","listbox");
+    trigger.setAttribute("aria-expanded","false");
+    trigger.setAttribute("aria-labelledby","mod-duplicate-label mod-duplicate-value");
+    const value=dom("span",names[initial]);
+    value.id="mod-duplicate-value";
+    trigger.append(value);
+    const list=dom("div",undefined,"mod-duplicate-list");
+    list.id="mod-duplicate-list";
+    list.popover="auto";
+    list.tabIndex=-1;
+    list.setAttribute("role","listbox");
+    list.setAttribute("aria-labelledby",label.id);
+    trigger.setAttribute("popovertarget",list.id);
+    trigger.setAttribute("aria-controls",list.id);
+    const items=dom("div",undefined,"mod-duplicate-items");
+    items.style.blockSize=`${groups.length*rowHeight}px`;
+    items.style.setProperty("--mod-duplicate-row-height",`${rowHeight}px`);
+    list.append(items);
+    row.append(label,trigger,list);
+    let selected=initial, active=initial, frame, painted="", typed="", typedAt=0;
+
+    function paintWindow() {
+      const first=Math.floor(list.scrollTop/rowHeight);
+      const from=Math.max(0,first-2);
+      const to=Math.min(groups.length,first+Math.ceil(list.clientHeight/rowHeight)+3);
+      const state=`${from}:${to}:${active}:${selected}`;
+      if (painted===state) return;
+      painted=state;
+      const visible=document.createDocumentFragment();
+      for (let index=from; index<to; index++) {
+        const option=dom("div",names[index],"mod-duplicate-option");
+        option.id=`mod-duplicate-option-${index}`;
+        option.dataset.groupIndex=String(index);
+        option.title=names[index];
+        option.style.insetBlockStart=`${index*rowHeight}px`;
+        option.setAttribute("role","option");
+        option.setAttribute("aria-selected",String(index===selected));
+        option.setAttribute("aria-posinset",String(index+1));
+        option.setAttribute("aria-setsize",String(groups.length));
+        option.toggleAttribute("data-active",index===active);
+        visible.append(option);
+      }
+      items.replaceChildren(visible);
+      if (active>=from && active<to) list.setAttribute("aria-activedescendant",`mod-duplicate-option-${active}`);
+      else list.removeAttribute("aria-activedescendant");
+    }
+
+    function focusAt(index) {
+      active=Math.max(0,Math.min(groups.length-1,index));
+      const height=active*rowHeight;
+      if (height<list.scrollTop) list.scrollTop=height;
+      else if (height+rowHeight>list.scrollTop+list.clientHeight) list.scrollTop=height+rowHeight-list.clientHeight;
+      paintWindow();
+    }
+
+    function select(index) {
+      if (index===selected || index<0 || index>=groups.length) return;
+      selected=index;
+      value.textContent=names[index];
+      onSelect(index);
+    }
+
+    function close() {
+      list.hidePopover();
+      trigger.focus({preventScroll:true});
+    }
+
+    list.addEventListener("toggle",event=>{
+      const open=event.newState==="open";
+      trigger.setAttribute("aria-expanded",String(open));
+      if (!open) return;
+      typed="";
+      list.scrollTop=selected*rowHeight-(list.clientHeight-rowHeight)/2;
+      focusAt(selected);
+      list.focus({preventScroll:true});
+    });
+    list.addEventListener("scroll",()=>{
+      if (frame) return;
+      frame=requestAnimationFrame(()=>{
+        frame=undefined;
+        if (list.matches(":popover-open")) paintWindow();
+      });
+    },{passive:true});
+    list.addEventListener("click",event=>{
+      const option=event.target.closest("[data-group-index]");
+      if (!option) return;
+      select(Number(option.dataset.groupIndex));
+      close();
+    });
+    list.addEventListener("keydown",event=>{
+      const key=event.key;
+      const step=Math.max(1,Math.floor(list.clientHeight/rowHeight)-1);
+      const next={ArrowUp:active-1,ArrowDown:active+1,Home:0,End:groups.length-1,PageUp:active-step,PageDown:active+step}[key];
+      if (next!==undefined) {
+        event.preventDefault();
+        focusAt(next);
+      } else if (key==="Enter" || key===" ") {
+        event.preventDefault();
+        select(active);
+        close();
+      } else if (key==="Escape" || key==="Tab") {
+        if (key==="Escape") event.preventDefault();
+        close();
+      } else if (key.length===1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        const now=performance.now();
+        typed=(now-typedAt<700 ? typed : "")+key.toLowerCase();
+        typedAt=now;
+        const match=groups.findIndex((group,index)=>group.guid.toLowerCase().startsWith(typed) || names[index].toLowerCase().startsWith(typed));
+        if (match>=0) focusAt(match);
+      }
+    });
+    trigger.addEventListener("keydown",event=>{
+      if (event.key!=="ArrowDown" && event.key!=="ArrowUp") return;
+      if (list.matches(":popover-open")) return;
+      event.preventDefault();
+      trigger.click();
+    });
+    trigger.addEventListener("wheel",event=>{
+      if (event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX)>Math.abs(event.deltaY) || list.matches(":popover-open")) return;
+      const index=selected+Math.sign(event.deltaY);
+      if (index<0 || index>=groups.length) return;
+      event.preventDefault();
+      select(index);
+    },{passive:false});
+    return {row,select};
+  }
+
   function renderDuplicateGroups(container, groups, preferred) {
     if (!groups.length) {
       container.replaceChildren(dom("p", "暂无重复 GUID。", "mod-hint"));
       return;
     }
-    const chooser = selectBox(groups.map((group,index) => [String(index), `${group.source} · ${group.guid}（${group.files.length} 个候选）`]),"重复组");
-    if (preferred) {
-      const index=groups.findIndex((group)=>group.guid===preferred.guid&&group.source===preferred.source);
-      if (index>=0) chooser.value=String(index);
-    }
-    const groupRow = dom("label", "重复组：", "mod-dialog-toolbar");
-    groupRow.append(chooser);
+    const initial=Math.max(0,groups.findIndex(group=>group.guid===preferred?.guid && group.source===preferred?.source));
+    const picker=duplicateGroupPicker(groups,initial,showGroup);
     const comparison = transparentBlock();
-    container.replaceChildren(groupRow,comparison);
-    const showGroup = () => {
-      const position=Number(chooser.value);
+    container.replaceChildren(picker.row,comparison);
+    function showGroup(position) {
       const group=groups[position];
       const options=group.files.map((file,index)=>[String(index),`${index+1}. ${file.name || file.path} ${file.version || ""}`]);
       const selectors=[selectBox(options,"左侧候选"),selectBox(options,"右侧候选")];
@@ -120,7 +251,14 @@
         const label=dom("label",side===0?"左侧候选：":"右侧候选：");
         label.append(select);
         const candidate=dom("div",undefined,"mod-candidate");
-        panes.push(candidate);
+        const heading=dom("header",undefined,"mod-candidate-heading");
+        const preview=dom("div",undefined,"mod-candidate-preview");
+        preview.hidden=true;
+        const title=dom("h3");
+        const detail=dom("div",undefined,"mod-candidate-detail");
+        heading.append(preview,title);
+        candidate.append(heading,detail);
+        panes.push({title,preview,detail});
         column.append(label,candidate);
         columns.append(column);
       }
@@ -150,9 +288,17 @@
       advised.disabled=true;
       const leftArchive=button("归档左侧 Mod",()=>chooseArchive(0,false));
       const rightArchive=button("归档右侧 Mod",()=>chooseArchive(1,false));
-      const next=button("下一个重复组",()=>{chooser.selectedIndex=position+1;showGroup();});
+      const next=button("下一个重复组",()=>picker.select(position+1));
       next.disabled=position+1>=groups.length;
       const describe=(pane,file,result={},list=[])=>{
+        const title=file.name || file.relative || group.guid;
+        pane.title.textContent=title;
+        if (pane.previewID!==file.preview_id) {
+          const preview=thumbnailPreview({id:file.preview_id},title);
+          pane.preview.replaceChildren(...(preview ? [preview] : []));
+          pane.preview.hidden=!preview;
+          pane.previewID=file.preview_id;
+        }
         const total=file.uncompressed||0;
         const facts = [
           ["版本", file.version], ["作者", file.author], ["来源", file.label || file.source], ["GUID", group.guid],
@@ -163,10 +309,10 @@
         ];
         if (result.zip) facts.push(["ZIP 内容指纹", result.zip]);
         if (result.deep || result.unity) facts.push(["Unity 对象", `${result.objects} 个`], ["内容指纹", result.deep || result.unity]);
-        pane.replaceChildren(dom("h3", file.name || file.relative || group.guid), factList(facts));
+        pane.detail.replaceChildren(factList(facts));
         const error = result.deepError || result.error;
-        if (error) pane.append(dom("p", error, "mod-hint"));
-        if (list?.length) pane.append(dom("pre", list.join("\n")));
+        if (error) pane.detail.append(dom("p", error, "mod-hint"));
+        if (list?.length) pane.detail.append(dom("pre", list.join("\n")));
       };
       function paint(results=[]) {
         const lists=[advice.leftList,advice.rightList];
@@ -183,6 +329,8 @@
         leftArchive.disabled=rightArchive.disabled=deep.disabled=!distinct;
         recommendation.textContent=distinct?"正在比较候选文件…":"请选择不同的左右候选。";
         if (!distinct) return;
+        await new Promise(resolve => setTimeout(resolve, 140));
+        if (id!==revision || !columns.isConnected) return;
         const value=await api.ModRepositoryRecommend(...pair);
         if (id!==revision || !columns.isConnected) return;
         advice=value;
@@ -217,9 +365,8 @@
       actionsRow.append(deep,button("打开左侧位置",()=>run(()=>api.ModRepositoryRevealFromSource(files()[0].source,files()[0].path))),leftArchive,next,rightArchive,button("打开右侧位置",()=>run(()=>api.ModRepositoryRevealFromSource(files()[1].source,files()[1].path))),button("重复 Mod 归档历史",()=>run(()=>history(true))),advised);
       comparison.replaceChildren(columns,recommendation,actionsRow);
       run(refreshAdvice);
-    };
-    chooser.addEventListener("change",showGroup);
-    showGroup();
+    }
+    showGroup(initial);
   }
 
   function deepEntrySummary(left,right) {

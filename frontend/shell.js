@@ -20,10 +20,20 @@
   const compact = matchMedia("(max-width: 1020px)");
   let collapsed = compact.matches;
   let activePage;
+  let navigationRequest = 0;
   let logsFromRepository = false;
   const pageKeys = {unpack:"unpack_pack", cards:"card_browser", editor:"koi_editor", share:"koi_share", repository:"koi_zipmod",
     completion:"mod_completion", upgrade:"mod_upgrade", plugins:"plugin_manager", scenes:"koi_scene", logs:"log", settings:"settings", about:"about"};
   const pageText = (id, part, fallback) => window.onionSettingText?.(`page.${pageKeys[id]}.${part}`) || fallback;
+
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const label = target.closest("label");
+    if (!(label?.control instanceof HTMLSelectElement)) return;
+    // Keep the accessible label, but suppress forwarding clicks from the surrounding row.
+    if (!target.closest("select, input, button, textarea, a[href]")) event.preventDefault();
+  }, {capture:true});
 
   function setCollapsed(next) {
     collapsed = next;
@@ -35,10 +45,19 @@
     toggle.querySelector(".module-name").textContent = action;
   }
 
+  function positionModuleMarker() {
+    const item = navigation.querySelector('[aria-current="page"]');
+    if (item) navigation.style.setProperty("--module-marker-center", `${item.offsetTop + item.offsetHeight / 2}px`);
+  }
+
   async function showPage(id) {
+    const request = ++navigationRequest;
     const canLeave = window.onionDesktopApp?.CanLeaveModRepository;
     const fromRepository = activePage === "repository" || activePage === "logs" && logsFromRepository;
-    if (fromRepository && id !== "repository" && id !== "logs" && canLeave && !(await canLeave())) return;
+    if (fromRepository && id !== "repository" && id !== "logs" && canLeave) {
+      if (!(await canLeave()) || request !== navigationRequest) return;
+    }
+    if (activePage && activePage !== id) shell.classList.add("has-switched-module");
     logsFromRepository = id === "logs" && fromRepository;
     activePage = id;
     shell.dataset.activeModule = id;
@@ -65,6 +84,7 @@
       if (item.dataset.module === id) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
+    positionModuleMarker();
     window.dispatchEvent(new CustomEvent("onion:page", { detail: id }));
   }
 
@@ -85,6 +105,7 @@
     item.addEventListener("click", () => showPage(id));
     navigation.append(item);
   }
+  new ResizeObserver(positionModuleMarker).observe(navigation);
   document.addEventListener("DOMContentLoaded", () => {
     if (!activePage) void showPage("unpack");
     void window.onionDesktopApp?.StartupModule?.().then(id => {

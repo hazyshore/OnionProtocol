@@ -11,6 +11,8 @@
   const images = new Map();
   const imageControls = new Map();
   const tabs = [...page.querySelectorAll("[data-archive-tab]")];
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const reveals = new WeakMap();
   let selectedMode = "unpack";
   let archiveSettings;
   let preferencesLoaded = false;
@@ -22,6 +24,14 @@
   let passwordRequest = null;
   let answeredPassword = "";
   const passwordActions = ["password-cancel-task", "password-skip", "password-submit"].map(field);
+
+  function reveal(element, from) {
+    if (reduceMotion.matches || element.closest("[hidden]")) return;
+    reveals.get(element)?.cancel();
+    reveals.set(element, element.animate([from, {opacity:1, translate:"none"}], {
+      duration: 165, easing: getComputedStyle(page).getPropertyValue("--motion-out-cubic").trim()
+    }));
+  }
 
   function status(mode, message) {
     const node = field(mode + "-status");
@@ -38,12 +48,14 @@
   }
 
   function selectTab(group, active) {
+    const changed = active.getAttribute("aria-selected") !== "true";
     for (const tab of group) {
       const selected = tab === active;
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
       get(tab.getAttribute("aria-controls")).hidden = !selected;
     }
+    if (changed) reveal(get(active.getAttribute("aria-controls")), {opacity:.8, translate:"0 3px"});
   }
 
   function bindTabs(group, activate) {
@@ -333,6 +345,7 @@
   }
 
   function selectQueueEntry(queue, key) {
+    const changed = queue.selected !== key || queue.selection.hidden;
     const previous = queue.rows.get(queue.selected);
     if (previous) {
       previous.removeAttribute("data-selected");
@@ -353,6 +366,7 @@
     fields.path.textContent = item.path;
     fields.state.textContent = entryStates[row.dataset.state];
     queue.selection.querySelector(".archive-entry-icon").replaceChildren(queueIcon(item.directory ? "folder" : "file"));
+    if (changed) reveal(fields.name.parentElement, {opacity:.65, translate:"0 2px"});
   }
 
   function filterQueue(queue) {
@@ -449,7 +463,11 @@
     const count = queue.entries.size;
     queue.count.textContent = `${count} 项`;
     if (count && knownSizes === count) queue.count.append(" · " + formatSize(bytes));
-    queue.tab.querySelector(".archive-tab-count").textContent = count;
+    const badge = queue.tab.querySelector(".archive-tab-count");
+    if (badge.textContent !== String(count)) {
+      badge.textContent = count;
+      reveal(badge, {opacity:.55, translate:"0 2px"});
+    }
     queue.table.hidden = !count;
     if (!count) queue.search.value = "";
     queue.search.disabled = !count || Boolean(working);
@@ -581,7 +599,6 @@
 
   for (const button of page.querySelectorAll("[data-archive-start]")) {
     const holdMS = 850;
-    const motion = matchMedia("(prefers-reduced-motion: reduce)");
     const hint = button.querySelector(".archive-start-hint");
     const idle = hint.textContent;
     let timer;
@@ -595,14 +612,14 @@
     }
     function rewind() {
       cancelAnimationFrame(frame);
-      if (!amount || motion.matches) {
+      if (!amount || reduceMotion.matches) {
         draw(0);
         return;
       }
       const previous = amount;
       const time = performance.now();
       const tick = now => {
-        if (motion.matches) { draw(0); return; }
+        if (reduceMotion.matches) { draw(0); return; }
         draw(Math.max(0, previous - (now - time) * .075 / 16));
         if (amount > 0) frame = requestAnimationFrame(tick);
       };
@@ -624,9 +641,9 @@
       draw(0);
       startTime = performance.now();
       button.classList.add("is-holding");
-      if (!motion.matches) {
+      if (!reduceMotion.matches) {
         const tick = now => {
-          if (timer === undefined || motion.matches) return;
+          if (timer === undefined || reduceMotion.matches) return;
           draw(Math.min(.99, (now - startTime) / holdMS));
           frame = requestAnimationFrame(tick);
         };

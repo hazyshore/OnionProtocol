@@ -74,10 +74,14 @@
   }
 
   function controls() {
-    const basic=["editor-save-as","editor-overwrite","editor-convert","editor-show-blocks","editor-export-json","editor-show-compat","editor-kkex-refresh"];
+    const basic=["editor-show-blocks","editor-export-json","editor-show-compat","editor-kkex-refresh"];
     for (const id of basic) get(id).disabled=!active;
+    const readOnly=Boolean(active?.readOnlyReason);
+    for (const id of ["editor-save-as","editor-overwrite","editor-convert"]) get(id).disabled=!active || readOnly;
+    for (const id of ["editor-preview-diff","editor-replace-image","editor-choose-image"]) get(id).disabled=readOnly;
     get("editor-export-kkex-json").disabled=!active?.hasKKEx;
-    get("editor-export-kkex-bin").disabled=!active?.hasKKEx;
+    const kkex=active?.blocks?.find(block=>block.name==="KKEx");
+    get("editor-export-kkex-bin").disabled=!active?.hasKKEx || kkex?.raw_size===0;
     for (const id of ["editor-batch-kk","editor-batch-kks"]) get(id).disabled=!paths().length;
     for (const id of ["editor-texture-all","editor-texture-none","editor-texture-invert"]) get(id).disabled=!textures.size;
     get("editor-texture-export").disabled=!selectedTextures.size;
@@ -542,7 +546,7 @@
           await displayTexture(record);
         }));
       }
-      if (item.replaceable) {
+      if (item.replaceable && !active?.readOnlyReason) {
         const replace=document.createElement("button");
         replace.type="button";
         replace.className="editor-button";

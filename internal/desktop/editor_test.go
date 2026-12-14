@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -84,6 +85,93 @@ func makeEditorFixture(t *testing.T, path string) ([]byte, []byte) {
 		t.Fatal(err)
 	}
 	return data, texture
+}
+
+func TestEditorReadsPartialCardWithoutAllowingWrites(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "truncated.png")
+	data, _ := makeEditorFixture(t, path)
+	data = data[:len(data)-len("test tail")-1]
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{}
+	view, err := app.EditorRead(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.ReadOnlyReason != errEditorTruncated.Error() || view.Title != "林 初" || view.ReadableKKEx || !strings.Contains(view.Report, view.ReadOnlyReason) {
+		t.Fatalf("partial view: title=%q reason=%q readable KKEx=%t", view.Title, view.ReadOnlyReason, view.ReadableKKEx)
+	}
+	if _, err := app.EditorInspect(path, view.Token, "json", ""); err != nil {
+		t.Fatal(err)
+	}
+	request := EditorWriteRequest{Path: path, Token: view.Token}
+	target := filepath.Join(dir, "new.png")
+	if _, err = app.EditorPreviewDiff(request); !errors.Is(err, errEditorTruncated) {
+		t.Fatalf("diff: %v", err)
+	}
+	if _, err = app.EditorSave(request, target, false); !errors.Is(err, errEditorTruncated) {
+		t.Fatalf("save: %v", err)
+	}
+	if _, err = app.EditorSave(request, "", true); !errors.Is(err, errEditorTruncated) {
+		t.Fatalf("overwrite: %v", err)
+	}
+	if _, err = app.EditorConvert(path, view.Token, "kks"); !errors.Is(err, errEditorTruncated) {
+		t.Fatalf("convert: %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("the truncated source changed")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+		t.Fatalf("blocked operations produced output: %v, %v", files, err)
+	}
+}
+
+func TestEditorPreservesLargeHeadIDAndExposesSunshineCharacteristics(t *testing.T) {
+	const headID = 10000120
+	face := mpEditorMap()
+	face.set("headId", mpEditorValue(headID))
+	faceRaw := face.append(nil)
+	custom := binary.LittleEndian.AppendUint32(nil, uint32(len(faceRaw)))
+	custom = append(custom, faceRaw...)
+	param := mpEditorMap()
+	attrs := mpEditorMap()
+	attrs.set("info", mpEditorValue(true))
+	param.set("attribute", attrs)
+	c := editorCard{header: "【KoiKatuCharaSun】", game: "kks", blocks: []*editorBlock{
+		{name: "Custom", raw: custom}, {name: "Parameter", data: param},
+	}}
+	details, faceText := c.details()
+	if c.detailValues().Head != headID || !strings.Contains(details, "10000120") || !strings.Contains(faceText, "Head ID：10000120") {
+		t.Fatalf("head ID changed in the editor: %s / %s", details, faceText)
+	}
+	if !c.fields().Attributes["info"] {
+		t.Fatal("the existing Sunshine characteristic is missing")
+	}
+	changes, err := c.edit(EditorFields{Attributes: map[string]bool{"info": false, "lonely": true}})
+	if err != nil || len(changes) != 1 || attrs.at("info").truth() || attrs.at("lonely") != nil {
+		t.Fatalf("characteristic changes = %+v, %v", changes, err)
+	}
+}
+
+func TestEditorReadsLargeBinaryWithoutRaisingSharedLimit(t *testing.T) {
+	const size = cardMPMaxBlob + 1
+	raw := make([]byte, size+5)
+	raw[0] = 0xc6
+	binary.BigEndian.PutUint32(raw[1:5], size)
+	shared := cardMPDecoder{b: raw}
+	if _, err := shared.value(0); err == nil {
+		t.Fatal("the shared decoder accepted data beyond its limit")
+	}
+	value, err := decodeEditorMP(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := value.binary()
+	if len(blob) != size || &blob[0] != &raw[5] {
+		t.Fatal("the editor did not keep the bounded original bytes")
+	}
 }
 
 func TestEditorReadWriteAndBackup(t *testing.T) {

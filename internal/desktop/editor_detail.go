@@ -66,11 +66,15 @@ func editorNestedChunks(raw []byte) []*editorMP {
 }
 
 func editorPartInt(node *editorMP) (int, bool) {
+	return editorBoundedPartInt(node, 100000)
+}
+
+func editorBoundedPartInt(node *editorMP, maxID int) (int, bool) {
 	if node == nil {
 		return 0, false
 	}
 	if n, ok := node.integer(); ok {
-		if n >= -1 && n <= 100000 {
+		if n >= -1 && n <= maxID {
 			return n, true
 		}
 		return 0, false
@@ -82,18 +86,18 @@ func editorPartInt(node *editorMP) (int, bool) {
 		}
 		return 0, true
 	case float32:
-		return editorPartFloat(float64(value))
+		return editorPartFloat(float64(value), maxID)
 	case float64:
-		return editorPartFloat(value)
+		return editorPartFloat(value, maxID)
 	}
 	return 0, false
 }
-func editorPartFloat(f float64) (int, bool) {
-	if math.IsNaN(f) || math.IsInf(f, 0) || f < -2 || f >= 100001 {
+func editorPartFloat(f float64, maxID int) (int, bool) {
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < -2 || f >= float64(maxID)+1 {
 		return 0, false
 	}
 	n := int(f)
-	if n >= -1 && n <= 100000 {
+	if n >= -1 && n <= maxID {
 		return n, true
 	}
 	return 0, false
@@ -384,7 +388,7 @@ func (c *editorCard) detailValues() editorDetailCard {
 		result.Chunks = len(chunks)
 		if len(chunks) > 0 {
 			result.Face = editorUnpackNested(chunks[0], 0)
-			result.Head, _ = editorPartInt(result.Face.at("headId"))
+			result.Head, _ = editorBoundedPartInt(result.Face.at("headId"), math.MaxInt32)
 		}
 		if len(chunks) >= 3 {
 			result.Hair = editorPickParts(editorUnpackNested(chunks[2], 0), 4, "hair", "part", "parts")
@@ -467,6 +471,7 @@ func editorFaceFloat(node *editorMP) (float64, bool) {
 }
 func editorFaceText(face *editorMP) string {
 	getID := func(key string) int { n, _ := editorPartInt(face.at(key)); return n }
+	head, _ := editorBoundedPartInt(face.at("headId"), math.MaxInt32)
 	var pupils []int
 	if rows := face.at("pupil"); rows != nil {
 		for _, row := range rows.items {
@@ -492,7 +497,7 @@ func editorFaceText(face *editorMP) string {
 			}
 		}
 	}
-	lines := []string{"捏脸 / 脸部数据", "Face version: " + version, fmt.Sprintf("Head ID：%d", getID("headId")),
+	lines := []string{"捏脸 / 脸部数据", "Face version: " + version, fmt.Sprintf("Head ID：%d", head),
 		fmt.Sprintf("Eyebrow ID：%d", getID("eyebrowId")), "Pupil IDs: " + editorListText(pupils, "未解析"),
 		fmt.Sprintf("Eyeline：%d / %d", getID("eyelineUpId"), getID("eyelineDownId")), fmt.Sprintf("Skin ID：%d", getID("skinId")),
 		fmt.Sprintf("Detail ID / power：%d / %.4f", getID("detailId"), power), fmt.Sprintf("Mole ID：%d", getID("moleId")),

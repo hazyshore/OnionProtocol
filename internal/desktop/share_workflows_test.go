@@ -7,9 +7,101 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestShareExcludesGPackAndHFIndependently(t *testing.T) {
+	repo, game, _, cards := modFixture(t)
+	app := &App{repository: repo}
+	writeCard := indexTestWriter(t, cards)
+	paths := []string{}
+	for _, item := range []struct{ name, guid string }{
+		{"GOnly", "aa1.hair.v1"},
+		{"HFOnly", "az.shader.standard"},
+		{"Both", "5896.haori.kimono"},
+	} {
+		writeCard(item.name+".png", "【KoiKatuClothes】ModID\x01"+item.guid+"\x04Slot")
+		paths = append(paths, filepath.Join(cards, item.name+".png"))
+		writeFixtureMod(t, filepath.Join(game, item.name+".zipmod"),
+			"<manifest><guid>"+item.guid+"</guid><name>"+item.name+"</name></manifest>",
+			map[string][]byte{"abdata/example.unity3d": []byte("fixture")})
+	}
+	if _, err := repo.build(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	custom := filepath.Join(dir, "custom.json")
+	if err := os.WriteFile(custom, []byte(`{"guids":["aa1.hair.v1"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	on, off := true, false
+	for _, tc := range []struct {
+		name     string
+		g        bool
+		hf       *bool
+		baseline string
+		mods     []string
+	}{
+		{"none", false, &off, "", []string{"Both.zipmod", "GOnly.zipmod", "HFOnly.zipmod"}},
+		{"g-only", true, &off, "", []string{"HFOnly.zipmod"}},
+		{"hf-only", false, &on, "", []string{"GOnly.zipmod"}},
+		{"both", true, &on, "", nil},
+		{"legacy", true, nil, "", nil},
+		{"legacy-custom", true, nil, custom, []string{"Both.zipmod", "HFOnly.zipmod"}},
+		{"custom-and-hf", true, &on, custom, nil},
+		{"hf-with-unused-custom", false, &on, filepath.Join(dir, "unavailable.json"), []string{"GOnly.zipmod"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options := SharePackageOptions{Layout: "centralized", Installed: true, ExcludeBaseline: tc.g, ExcludeHF: tc.hf, Baseline: tc.baseline}
+			result, err := app.ShareBuildPackage(paths, filepath.Join(dir, tc.name+".zip"), options)
+			if err != nil || result.Cards != 3 || result.Mods != len(tc.mods) || len(result.Missing) != 0 {
+				t.Fatalf("package = %+v, %v", result, err)
+			}
+			archive, err := zip.OpenReader(result.Output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer archive.Close()
+			var names []string
+			for _, file := range archive.File {
+				if strings.HasSuffix(file.Name, ".zipmod") {
+					names = append(names, filepath.Base(file.Name))
+				}
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, tc.mods) {
+				t.Fatalf("archive mods = %v, want %v", names, tc.mods)
+			}
+			if tc.name == "both" {
+				readme, err := archive.Open("README.txt")
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := io.ReadAll(readme)
+				readme.Close()
+				if err != nil || !strings.Contains(string(data), "整合包基准排除 3 个（去重）\nG 大整合命中 2 个\nHF 整合包命中 2 个") {
+					t.Fatalf("exclusion report = %q, %v", data, err)
+				}
+			}
+			plan, err := app.SharePreviewOrganization(ShareOrganizeOptions{Mode: "repository", Source: cards, Output: filepath.Join(dir, tc.name), Package: options})
+			if err != nil || plan.Mods != len(tc.mods) || plan.Cards != 3 || len(plan.Warnings) != 0 {
+				t.Fatalf("organization = %+v, %v", plan, err)
+			}
+			names = nil
+			for _, entry := range plan.Entries {
+				if entry.Kind == "mod" {
+					names = append(names, entry.Name)
+				}
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, tc.mods) {
+				t.Fatalf("planned mods = %v, want %v", names, tc.mods)
+			}
+		})
+	}
+}
 
 func TestSharePackageAndImportRoundTrip(t *testing.T) {
 	repo, game, _, cards := modFixture(t)

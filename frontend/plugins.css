@@ -98,7 +98,7 @@
 .plugin-filter-count { font-size: 11px; font-variant-numeric: tabular-nums; }
 
 .plugin-browser { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; min-width: 0; min-height: 0; }
-.plugin-tabs { display: flex; gap: 4px; padding: 4px 8px; overflow-x: auto; background: var(--sunken); }
+.plugin-tabs { --tab-underline-inset: 10px; --tab-underline-bottom: 1px; display: flex; gap: 4px; padding: 4px 8px; overflow-x: auto; background: var(--sunken); }
 .plugin-tabs [role="tab"] {
   position: relative;
   display: inline-flex;
@@ -117,7 +117,6 @@
 }
 .plugin-tabs [role="tab"]:hover:not([aria-selected="true"]) { background: var(--paper); color: var(--accent-dark); }
 .plugin-tabs [aria-selected="true"] { background: var(--white); color: var(--accent-dark); }
-.plugin-tabs [aria-selected="true"]::after { content: ""; position: absolute; inset: auto 10px 1px; height: 2px; background: var(--accent); }
 .plugin-tabs [role="tab"]:focus-visible { outline-offset: -3px; }
 .plugin-tabpanel { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
 .plugin-split {
@@ -330,7 +329,6 @@ details.plugin-detail-section { display: block; }
 .plugin-install-plan { height: min(320px, 48dvh); }
 .plugin-dialog-message, .plugin-native-detail, #plugin-workspace-status, #plugin-submission-status, #plugin-requirements-status { white-space: pre-wrap; }
 .plugin-native-detail { margin: 0; font: inherit; overflow-wrap: anywhere; }
-.plugin-dialog-body progress { width: 100%; accent-color: var(--accent-dark); }
 .plugin-history-select { width: 100%; min-height: 180px; }
 
 @container (max-width: 1080px) {

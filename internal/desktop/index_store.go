@@ -32,6 +32,13 @@ type indexSnapshot struct {
 	Root    string                 `json:"root"`
 	Files   map[string]indexedFile `json:"files"`
 	Folders []string               `json:"folders,omitempty"`
+	Scan    *cardScanSummary       `json:"scan,omitempty"`
+}
+
+type cardScanSummary struct {
+	Completed int64 `json:"completed"`
+	ElapsedMS int64 `json:"elapsedMs"`
+	Added     int   `json:"added"`
 }
 
 func (s indexStore) lastFolder() (string, error) {

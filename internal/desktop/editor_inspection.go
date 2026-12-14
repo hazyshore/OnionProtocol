@@ -101,8 +101,13 @@ func (c *editorCard) fullName(fields EditorFields) string {
 
 func (c *editorCard) warnings() []string {
 	warnings := []string{}
+	if c.truncated {
+		warnings = append(warnings, errEditorTruncated.Error())
+	}
 	for _, b := range c.blocks {
-		if b.parseError != "" {
+		if c.truncated && b.raw == nil && b.parseError != "" {
+			warnings = append(warnings, "块 "+b.name+" 不完整。")
+		} else if b.parseError != "" {
 			warnings = append(warnings, "块 "+b.name+" 可保留，当前无法结构化读取。")
 		}
 	}

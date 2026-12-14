@@ -19,7 +19,8 @@ type editorMP struct {
 }
 
 func decodeEditorMP(data []byte) (*editorMP, error) {
-	d := cardMPDecoder{b: data}
+	// Editor binary values reference the already bounded card buffer.
+	d := cardMPDecoder{b: data, blobLimit: editorMaxCardBytes, borrowBinary: true}
 	count := 0
 	item, err := readEditorMP(&d, 0, &count)
 	if err == nil && d.pos != len(data) {

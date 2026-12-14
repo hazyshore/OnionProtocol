@@ -1,7 +1,9 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -306,6 +308,98 @@ func sceneInputCharacters(ctx context.Context, input shareInputFile) (*sceneAnal
 		return nil, err
 	}
 	return info, checkSceneInput(input, file)
+}
+
+func (a *App) SceneExportTimeline(id string) (string, error) {
+	return a.saveSceneTimeline(id, nil)
+}
+
+func (a *App) SceneExportTracks(id string, indices []int) (string, error) {
+	if len(indices) == 0 {
+		return "", errors.New("请先选择轨道")
+	}
+	return a.saveSceneTimeline(id, indices)
+}
+
+func (a *App) saveSceneTimeline(id string, indices []int) (target string, logErr error) {
+	if !a.scene.work.TryLock() {
+		return "", errors.New("请等待当前场景卡操作结束")
+	}
+	defer a.scene.work.Unlock()
+	info, err := a.sceneResult(id)
+	if err != nil {
+		return "", err
+	}
+	if info.Timeline.xmlSize == 0 {
+		return "", errors.New("没有可导出的 Timeline 轨道")
+	}
+	var selected map[int]bool
+	suffix := ".timeline.xml"
+	if len(indices) > 0 {
+		selected = make(map[int]bool)
+		for _, index := range indices {
+			if index < 0 || index >= len(info.Timeline.previewTracks) {
+				return "", errors.New("找不到所选轨道")
+			}
+			selected[index] = true
+		}
+		suffix = ".tracks.xml"
+	}
+	<-a.ready
+	name := strings.TrimSuffix(info.FileName, filepath.Ext(info.FileName)) + suffix
+	target, err = a.saveFileDialog(runtime.SaveDialogOptions{
+		Title: "导出 Timeline XML", DefaultDirectory: filepath.Dir(info.Path), DefaultFilename: name,
+		Filters: []runtime.FileFilter{{DisplayName: "Timeline XML", Pattern: "*.xml"}},
+	})
+	if err != nil || target == "" {
+		return "", err
+	}
+	if !strings.EqualFold(filepath.Ext(target), ".xml") {
+		target += ".xml"
+	}
+	task := a.logs.start("场景卡工具", "导出 Timeline XML")
+	defer task.finish(a.sceneContext(), &logErr)
+	if err := exportSceneTimeline(info, target, selected); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+func exportSceneTimeline(info *sceneAnalysis, target string, selected map[int]bool) error {
+	timeline := info.Timeline
+	if timeline.xmlSize == 0 {
+		return errors.New("没有可导出的 Timeline 轨道")
+	}
+	source, err := info.input.open()
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	if err := checkSceneInput(info.input, source); err != nil {
+		return err
+	}
+	return writeCompletionExport(target, func(file *os.File) error {
+		xml := io.NewSectionReader(source, info.PNGSize+timeline.xmlOffset, timeline.xmlSize)
+		hash := sha256.New()
+		var raw bytes.Buffer
+		var dst io.Writer = file
+		if selected != nil {
+			raw.Grow(int(timeline.xmlSize))
+			dst = &raw
+		}
+		if _, err := io.CopyN(io.MultiWriter(dst, hash), xml, timeline.xmlSize); err != nil {
+			return err
+		}
+		if [sha256.Size]byte(hash.Sum(nil)) != timeline.xmlHash {
+			return errors.New("场景卡已变化，请重新分析")
+		}
+		if selected != nil {
+			if err := writeSelectedTracks(file, raw.Bytes(), selected); err != nil {
+				return err
+			}
+		}
+		return checkSceneInput(info.input, source)
+	})
 }
 
 func (a *App) SceneExport(id, target string) (logErr error) {

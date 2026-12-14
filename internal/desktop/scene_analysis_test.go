@@ -88,6 +88,13 @@ func TestSceneAnalyzeExportAndExtract(t *testing.T) {
 		t.Fatalf("view = %+v, err %v", view, err)
 	}
 	target := filepath.Join(dir, "场景.koi_scene.json")
+	camera, err := app.SceneObjectDetails(view.ID, 1)
+	if err != nil || camera.Path != "20/0:5" || view.Details.Objects[1].Key != 23 || !view.Details.Objects[1].Visible {
+		t.Fatalf("scene camera = %+v, %v", camera, err)
+	}
+	if _, err := app.SceneObjectDetails(view.ID, 2); err == nil {
+		t.Fatal("out-of-range object index was accepted")
+	}
 	if err := app.SceneExport(view.ID, target); err != nil {
 		t.Fatal(err)
 	}
@@ -145,10 +152,123 @@ func TestSceneTimelineErrorsRemainInReport(t *testing.T) {
 	}
 	for _, test := range tests {
 		payload := io.NewSectionReader(strings.NewReader(test.tail), 0, int64(len(test.tail)))
-		got, err := inspectSceneTimeline(ctx, payload, 0)
+		got, err := inspectSceneTimeline(ctx, payload, 0, nil)
 		if err != nil || got.Classification != test.classification || got.Present != test.present || got.DurationKnown != test.duration {
 			t.Errorf("%s: timeline = %+v, err %v", test.classification, got, err)
 		}
+	}
+}
+
+func TestSceneObjectLabelsByDictionaryKey(t *testing.T) {
+	names := mpEditorMap()
+	names.set("218", mpEditorValue("West wall"))
+	record := mpEditorMap()
+	record.set("SceneDicKey", mpEditorValue(218))
+	record.set("ModID", mpEditorValue("example.walls"))
+	record.set("Name", mpEditorValue("Walls"))
+	plugins := mpEditorMap()
+	add := func(id, field string, value *editorMP) {
+		data := mpEditorMap()
+		data.set(field, value)
+		plugins.set(id, &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(0), data}})
+	}
+	add("org.njaecha.plugins.treenodenaming", "names", mpEditorValue(names.append(nil)))
+	add("com.bepis.sideloader.universalautoresolver", "itemInfo", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(record.append(nil))}})
+	data := plugins.append(nil)
+	raw := binary.LittleEndian.AppendUint32([]byte("\x04KKEx\x03\x00\x00\x00"), uint32(len(data)))
+	raw = append(raw, data...)
+	payload := io.NewSectionReader(bytes.NewReader(raw), 0, int64(len(raw)))
+	ctx := context.Background()
+	index, ok := shareSceneKKEx(ctx, payload)
+	if !ok {
+		t.Fatal("missing plugin index")
+	}
+	info := sceneAnalysis{Objects: make([]sceneObject, 501)}
+	info.Objects[500] = sceneObject{ObjectType: 1, DictionaryKey: 218, ItemNumber: 21}
+	readSceneObjectLabels(ctx, payload, info.Objects, index)
+	objects := info.details().Objects
+	if len(objects) != 501 || objects[500].Name != "West wall" || objects[500].ModGUID != "example.walls" || objects[500].ModName != "Walls" {
+		t.Fatal("renamed Mod item missing from full object tree")
+	}
+}
+
+func TestSceneTimelineExportBeyondPreview(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "timeline.png")
+	target := filepath.Join(dir, "timeline.xml")
+	frame := `<keyframe time="0.1" value="1"><curveKeyframe time="0" inTangent="0"/></keyframe>`
+	track := `<interpolable owner="Timeline" alias="A &amp; B">` + strings.Repeat(frame, scenePreviewKeyframes+1) + "</interpolable>"
+	raw := `<root duration="27"><interpolableGroup name="Camera">` + strings.Repeat(track, 49) + "</interpolableGroup></root>"
+	card := makeEditorPNG(t, 32, 18, color.RGBA{A: 255})
+	card = append(card, "\x051.0.0\x00\x00\x00\x00timeline sceneInfo <root/>\x04KKEx"...)
+	plugin := mpEditorMap()
+	plugin.set("sceneInfo", mpEditorValue(raw))
+	plugins := mpEditorMap()
+	plugins.set("timeline", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(0), plugin}})
+	data := plugins.append(nil)
+	card = binary.LittleEndian.AppendUint32(card, 3)
+	card = binary.LittleEndian.AppendUint32(card, uint32(len(data)))
+	card = append(card, data...)
+	if err := os.WriteFile(path, card, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{}
+	view, err := app.SceneAnalyze(path)
+	if err != nil || len(view.Details.TimelineTracks) != 49 || len(view.Details.TimelineTracks[0].Times) != scenePreviewKeyframes {
+		t.Fatalf("preview limits: %v", err)
+	}
+	if err := exportSceneTimeline(app.scene.result, target, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != raw {
+		t.Fatalf("export differs from embedded Timeline XML: %v", err)
+	}
+	if err := exportSceneTimeline(app.scene.result, target, map[int]bool{48: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(raw, strings.Repeat(track, 49), track, 1)
+	if got, err := os.ReadFile(target); err != nil || string(got) != want {
+		t.Fatal("selection beyond first page lost keyframes or curves")
+	}
+	if err := os.WriteFile(path, append(card, 1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exportSceneTimeline(app.scene.result, target, nil); err == nil {
+		t.Fatal("export accepted a modified scene")
+	}
+}
+
+func TestSceneTrackBindingsAndSelection(t *testing.T) {
+	const start = `<root duration="10"><interpolableGroup name="A">`
+	const bound = `<interpolable objectIndex="1" alias="Face &amp; eyes" enabled="false" id="characterEyes"><keyframe time="1"/></interpolable>`
+	const other = `<interpolableGroup name="B"><interpolable objectIndex="0"/><interpolable objectIndex="9"/></interpolableGroup>`
+	const global = `<interpolable id="cameraFOV"/>`
+	raw := []byte(start + other + bound + "</interpolableGroup>" + global + "</root>")
+	var timeline SceneTimeline
+	if err := timeline.readXML(context.Background(), raw, sceneTimelineClues{}); err != nil {
+		t.Fatal(err)
+	}
+	objects := []sceneObject{{DictionaryKey: 349}, {DictionaryKey: 12}}
+	timeline.bindObjects(objects)
+	tracks := timeline.previewTracks
+	if len(tracks) != 4 || tracks[0].Target == nil || *tracks[0].Target != 1 || tracks[2].Target == nil || *tracks[2].Target != 0 || !tracks[2].Disabled {
+		t.Fatalf("unexpected bindings: %+v", tracks)
+	}
+	if tracks[1].Target != nil || tracks[1].Reference == nil || tracks[3].Reference != nil || tracks[3].Target != nil {
+		t.Fatal("lost distinction between invalid and global references")
+	}
+	var out bytes.Buffer
+	if err := writeSelectedTracks(&out, raw, map[int]bool{2: true}); err != nil || out.String() != start+bound+"</interpolableGroup></root>" {
+		t.Fatalf("filtered XML: %s, %v", out.String(), err)
+	}
+	app := &App{scene: sceneState{result: &sceneAnalysis{id: "a", Timeline: timeline}}}
+	for _, indices := range [][]int{nil, {-1}, {4}} {
+		if _, err := app.SceneExportTracks("a", indices); err == nil {
+			t.Fatal("invalid selection accepted")
+		}
+	}
+	if _, err := app.SceneExportTracks("stale", []int{0}); err == nil {
+		t.Fatal("stale selection accepted")
 	}
 }
 

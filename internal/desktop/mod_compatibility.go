@@ -49,6 +49,7 @@ type ModDuplicate struct {
 }
 
 type ModDuplicateFile struct {
+	PreviewID    string   `json:"preview_id,omitempty"`
 	Source       string   `json:"source"`
 	Label        string   `json:"label"`
 	Name         string   `json:"name"`
@@ -364,6 +365,9 @@ func (r *modRepository) review(ctx context.Context) (ModReview, error) {
 		files = slices.CompactFunc(files, func(a, b ModDuplicateFile) bool { return sameModPath(a.Path, b.Path) })
 		if len(files) > 1 {
 			source, guid, _ := strings.Cut(key, "\x00")
+			for i := range files {
+				files[i].PreviewID = modDuplicatePreviewID(source, guid, files[i].Path)
+			}
 			response.Duplicates = append(response.Duplicates, ModDuplicate{guid, labels[source], files})
 		}
 	}

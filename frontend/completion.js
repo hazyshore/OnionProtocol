@@ -6,12 +6,23 @@
   const feedback=get("completion-queue-feedback");
   const files=get("completion-files");
   const folder=get("completion-folder");
-  const native=Boolean(window.onionDesktopApp?.CompletionCheck);
+  const api=window.onionDesktopApp;
+  const native=Boolean(api?.CompletionCheck);
   const pending=new Map();
   const number=new Intl.NumberFormat("zh-CN");
   const kinds={character:"角色卡",coordinate:"服装卡",scene:"场景卡"};
   const queueDialog=get("completion-queue-dialog");
+  const dialogList=get("completion-queue-dialog-list");
   const dialogRows=get("completion-queue-dialog-rows");
+  const thumbnailCards=new WeakMap();
+  let thumbnailWork=Promise.resolve();
+  const thumbnails=new IntersectionObserver(entries=>{
+    for (const {target,isIntersecting} of entries) {
+      if (!isIntersecting) continue;
+      thumbnails.unobserve(target);
+      thumbnailWork=thumbnailWork.then(()=>showThumbnail(target,thumbnailCards.get(target))).catch(()=>{});
+    }
+  },{root:dialogList});
   const quickLimit=12;
   const pageSize=25;
   const pathKey=path=>path.replaceAll("/","\\").toLowerCase();
@@ -101,6 +112,27 @@
     if (!native) get("completion-queue-status").textContent=count?number.format(count)+" 张 PNG 卡片已加入":"添加 PNG 卡片或包含卡片的文件夹。";
     if (queueDialog.open) renderQueuePage();
   }
+  async function showThumbnail(thumb,card) {
+    if (!thumb.isConnected || !queueDialog.open) return;
+    let image=card.file;
+    if (card.path) {
+      const encoded=await api?.ShareCardThumbnail?.(card.path);
+      if (!encoded || !thumb.isConnected || !queueDialog.open) return;
+      const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
+      image=new Blob([bytes],{type:"image/png"});
+    }
+    if (!image) return;
+    const url=URL.createObjectURL(image);
+    const img=new Image();
+    img.alt="";
+    img.decoding="async";
+    img.addEventListener("load",()=>{
+      URL.revokeObjectURL(url);
+      if (thumb.isConnected && queueDialog.open) thumb.replaceChildren(img);
+    },{once:true});
+    img.addEventListener("error",()=>URL.revokeObjectURL(url),{once:true});
+    img.src=url;
+  }
   function renderQueuePage() {
     const query=get("completion-queue-search").value.trim().toLowerCase();
     const game=get("completion-queue-game").value;
@@ -111,8 +143,16 @@
     const pages=Math.max(1,Math.ceil(matches.length/pageSize));
     queuePage=Math.min(queuePage,pages-1);
     const fragment=document.createDocumentFragment();
+    thumbnails.disconnect();
     for (const [key,card] of matches.slice(queuePage*pageSize,(queuePage+1)*pageSize)) {
       const row=document.createElement("tr");
+      const thumb=document.createElement("span");
+      thumb.className="completion-queue-thumbnail";
+      thumb.setAttribute("aria-hidden","true");
+      thumb.textContent="—";
+      row.insertCell().append(thumb);
+      thumbnailCards.set(thumb,card);
+      thumbnails.observe(thumb);
       const select=button(card.name,"completion-name",()=>{
         queueDialog.close();
         selectCard(key);
@@ -151,7 +191,7 @@
   for (const [id,delta] of [["completion-queue-prev",-1],["completion-queue-next",1]]) {
     get(id).addEventListener("click",()=>{
       queuePage+=delta;
-      get("completion-queue-dialog-list").scrollTop=0;
+      dialogList.scrollTop=0;
       renderQueuePage();
     });
   }
@@ -186,7 +226,7 @@
       const name=(path || file.webkitRelativePath || file.name).replace(/^\/+/,"");
       const key=[name.toLowerCase(),file.size,file.lastModified].join("\u0000");
       if (pending.has(key)) continue;
-      pending.set(key,{name});
+      pending.set(key,{name,file});
       count++;
     }
     if (count) {

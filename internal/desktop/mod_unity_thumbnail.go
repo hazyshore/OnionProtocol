@@ -46,7 +46,7 @@ func (a *App) ModRepositoryCacheUnityThumb(id, encoded string) error {
 		return errors.New("缩略图尺寸无效")
 	}
 	r := a.repository
-	row, err := r.find(context.Background(), id)
+	row, err := r.findThumbnail(context.Background(), id)
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func (r *modRepository) unityThumbnail(w http.ResponseWriter, req *http.Request)
 	case <-req.Context().Done():
 		return
 	}
-	row, err := r.find(req.Context(), id)
+	row, err := r.findThumbnail(req.Context(), id)
 	if err != nil {
 		http.NotFound(w, req)
 		return
