@@ -26,9 +26,8 @@ com.bepis.sideloader.universalautoresolver com.deathweasel.bepinex.clothingunloc
 com.deathweasel.bepinex.eyecontrol com.deathweasel.bepinex.hairaccessorycustomizer com.deathweasel.bepinex.materialeditor
 com.deathweasel.bepinex.moreoutfits com.deathweasel.bepinex.pushup com.deathweasel.bepinex.uncensorselector
 com.snw.bepinex.breastphysicscontroller madevil.kk.ass madevil.kk.ca marco.authordata moreAccessories
-org.njaecha.plugins.assetimport org.njaecha.plugins.dbde org.njaecha.plugins.editfangs`)
-var editorGamePlugins = map[string][]string{"kk": {"MaskRemover", "PluginListTool", "orange.spork.advikplugin", "picolet21.koikatsu.LewdCrest"},
-	"kks": {"org.njaecha.plugins.objimport"}}
+org.njaecha.plugins.assetimport org.njaecha.plugins.dbde org.njaecha.plugins.editfangs org.njaecha.plugins.objimport`)
+var editorGamePlugins = map[string][]string{"kk": {"MaskRemover", "PluginListTool", "orange.spork.advikplugin", "picolet21.koikatsu.LewdCrest"}}
 
 type EditorPlugin struct {
 	Name    string `json:"name"`
