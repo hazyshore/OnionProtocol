@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -33,23 +34,26 @@ type Card struct {
 	Height   int       `json:"height"`
 	Tags     []string  `json:"tags,omitempty"`
 
+	job      *browserJob
 	pngBytes int64
 	search   string
 }
 
 type ScanStatus struct {
-	Root     string   `json:"root"`
-	Roots    []string `json:"roots,omitempty"`
-	Revision int      `json:"revision"`
-	Running  bool     `json:"running"`
-	Canceled bool     `json:"canceled"`
-	Cached   bool     `json:"cached"`
-	Scanned  int      `json:"scanned"`
-	Reused   int      `json:"reused"`
-	Found    int      `json:"found"`
-	Skipped  int      `json:"skipped"`
-	Error    string   `json:"error,omitempty"`
-	Warning  string   `json:"warning,omitempty"`
+	Root       string         `json:"root"`
+	Roots      []string       `json:"roots,omitempty"`
+	Revision   int            `json:"revision"`
+	Running    bool           `json:"running"`
+	Canceled   bool           `json:"canceled"`
+	Cached     bool           `json:"cached"`
+	Scanned    int            `json:"scanned"`
+	Reused     int            `json:"reused"`
+	Found      int            `json:"found"`
+	Candidates int            `json:"candidates,omitempty"`
+	Recognized map[string]int `json:"recognized,omitempty"`
+	Skipped    int            `json:"skipped"`
+	Error      string         `json:"error,omitempty"`
+	Warning    string         `json:"warning,omitempty"`
 }
 
 type BrowsePage struct {
@@ -61,6 +65,10 @@ type BrowsePage struct {
 	Pages    int             `json:"pages"`
 	Revision int             `json:"revision"`
 	Folders  []BrowserFolder `json:"folders,omitempty"`
+	// Layout runs are triples of exclusive end index, width and height.
+	Layout []int         `json:"layout,omitempty"`
+	Scenes int           `json:"scenes,omitempty"`
+	Strip  *BrowserStrip `json:"strip,omitempty"`
 }
 
 type BrowserFolder struct {
@@ -87,14 +95,15 @@ type cardMetadata struct {
 }
 
 type catalog struct {
+	queue        *browserScan
 	scan         *cardScanSummary
 	totalBytes   int64
 	resolvedRoot string
 	files        map[string]indexedFile
-	byID         map[string]Card
+	byID         map[string]int
 	byName       []Card
-	byDate       []Card
-	bySize       []Card
+	byDate       []int
+	bySize       []int
 	counts       map[string]int
 	folders      []BrowserFolder
 }
@@ -102,7 +111,8 @@ type catalog struct {
 type library struct {
 	mu            sync.Mutex
 	state         ScanStatus
-	current       *catalog // Immutable once published.
+	current       *catalog      // Immutable once published.
+	draft         *browserDraft // Never persisted or included in completed library totals.
 	collection    *catalog
 	rootCatalogs  map[string]*catalog
 	roots         []string
@@ -114,6 +124,10 @@ type library struct {
 	cancel        context.CancelFunc
 	scanID        int
 	thumbJobs     chan struct{}
+	thumbCache    browserThumbnailCache
+	focusCancel   context.CancelFunc
+	focusToken    int
+	browseCache   *browserMatches
 	store         indexStore
 	workers       int
 	folderWarning string
@@ -135,6 +149,9 @@ func (l *library) status() ScanStatus {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	state := l.state
+	if l.draft != nil {
+		state.Candidates = len(l.draft.root.byName)
+	}
 	if l.managed {
 		state.Roots = append([]string(nil), l.roots...)
 	}
@@ -206,6 +223,7 @@ func (l *library) openLocked(root string, remember bool) {
 	}
 	l.scanID++
 	l.current = nil
+	l.draft = nil
 	l.state = ScanStatus{Root: root, Revision: l.state.Revision + 1, Warning: l.folderWarning}
 	l.syncBrowserWatchersLocked()
 	l.logs.add("卡片浏览器", "已打开目录 %s", root)
@@ -268,6 +286,8 @@ func (l *library) cancelScan() {
 		l.scanID++
 		l.state.Running = false
 		l.state.Canceled = true
+		l.state.Recognized = nil
+		l.draft = nil
 		l.logs.add("卡片浏览器", "扫描已停止")
 		l.state.Revision++
 		l.state.Found = 0
@@ -287,6 +307,9 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 		if l.scanID == id {
 			l.state.Scanned, l.state.Found = progress.Scanned, progress.Found
 			l.state.Reused, l.state.Skipped = progress.Reused, progress.Skipped
+			if l.draft != nil {
+				l.state.Recognized = maps.Clone(progress.Recognized)
+			}
 			if now := time.Now(); now.Sub(lastLog) >= 5*time.Second {
 				l.logs.add("卡片浏览器", "已检查 %d 张 PNG，识别 %d 张卡片", progress.Scanned, progress.Found)
 				lastLog = now
@@ -294,8 +317,17 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 		}
 	}
 	var folders []string
-	legacy := readV2BrowserEntries(store.legacyResourceDatabase(), path)
-	files, err := scanBrowserDirectory(ctx, path, previous, &progress, publish, func(name string) { folders = append(folders, name) }, legacy, workers)
+	prepare := func(queue *browserScan) map[string]v2BrowserEntry {
+		if previous == nil && len(queue.jobs) > pageSize && ctx.Err() == nil {
+			progress.Recognized = make(map[string]int)
+			l.publishDraft(id, path, queue.catalog(path, folders))
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		return readV2BrowserEntries(store.legacyResourceDatabase(), path)
+	}
+	files, err := scanBrowserDirectory(ctx, path, previous, &progress, publish, func(name string) { folders = append(folders, name) }, prepare, workers)
 	if ctx.Err() != nil {
 		return
 	}
@@ -304,6 +336,9 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 	var saveErr error
 	if err == nil {
 		result = buildCatalogWithFolders(path, files, folders)
+		if ctx.Err() != nil {
+			return
+		}
 		added := 0
 		for i := range result.byName {
 			if previous[result.byName[i].File].Card == nil {
@@ -329,6 +364,8 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 	}
 	l.cancel()
 	l.cancel = nil
+	l.draft = nil
+	l.state.Recognized = nil
 	l.state.Running = false
 	l.state.Revision++
 	l.state.Scanned, l.state.Reused, l.state.Skipped = progress.Scanned, progress.Reused, progress.Skipped
@@ -354,7 +391,7 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 	l.state.Found = progress.Found
 	l.state.Cached = false
 	l.publishCatalogLocked(path, result)
-	l.logs.add("卡片浏览器", "扫描完成，检查 %d 张 PNG，识别 %d 张卡片，复用 %d 项，跳过 %d 项", progress.Scanned, progress.Found, progress.Reused, progress.Skipped)
+	l.logs.add("卡片浏览器", "扫描完成，检查 %d 张 PNG，识别 %d 张卡片，复用 %d 项，跳过 %d 项，用时 %d 毫秒", progress.Scanned, progress.Found, progress.Reused, progress.Skipped, time.Since(started).Milliseconds())
 	l.advanceBrowserRootsLocked()
 }
 
@@ -362,123 +399,26 @@ func scanDirectory(ctx context.Context, path string, previous map[string]indexed
 	return scanBrowserDirectory(ctx, path, previous, progress, publish, nil, nil, workerCount...)
 }
 
-func scanBrowserDirectory(ctx context.Context, path string, previous map[string]indexedFile, progress *ScanStatus, publish func(), folder func(string), legacy map[string]v2BrowserEntry, workerCount ...int) (map[string]indexedFile, error) {
-	root, err := os.OpenRoot(path)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	files := make(map[string]indexedFile, len(previous))
-	workers := 1
-	if len(workerCount) > 0 {
-		workers = max(1, min(8, workerCount[0]))
-	}
-	type candidate struct {
-		name string
-		info fs.FileInfo
-	}
-	jobs := make(chan candidate, workers)
-	var group sync.WaitGroup
-	var results sync.Mutex
-	lastPublish := time.Now()
-	parse := func(name string, info fs.FileInfo) {
-		value, reused := previous[name]
-		reused = reused && value.Bytes == info.Size() && value.Modified.Equal(info.ModTime())
-		var parseErr error
-		if !reused {
-			value = indexedFile{Bytes: info.Size(), Modified: info.ModTime()}
-			value.Card, parseErr = inspectCard(root, name, info)
-		}
-		if parseErr == nil {
-			if meta := readBrowserMetadata(root, name, info, value.Card, legacy[name]); meta != nil {
-				value.Card = meta
-			}
-		}
-		results.Lock()
-		defer results.Unlock()
-		progress.Scanned++
-		if parseErr != nil {
-			progress.Skipped++
-		} else {
-			files[name] = value
-			if reused {
-				progress.Reused++
-			}
-			if value.Card != nil {
-				progress.Found++
-			}
-		}
-		if time.Since(lastPublish) >= 180*time.Millisecond {
-			publish()
-			lastPublish = time.Now()
-		}
-	}
-	for range workers {
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			for job := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				parse(job.name, job.info)
-			}
-		}()
-	}
-	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if walkErr != nil {
-			if name != "." && errors.Is(walkErr, fs.ErrNotExist) {
-				return nil
-			}
-			return walkErr
-		}
-		const link = fs.ModeSymlink | fs.ModeIrregular
-		if entry.IsDir() && strings.EqualFold(entry.Name(), ".onion_resource_cache") && name != "." {
-			return fs.SkipDir
-		}
-		if entry.IsDir() && name != "." && folder != nil {
-			folder(name)
-		}
-		if entry.Type()&link != 0 || entry.IsDir() || !strings.EqualFold(filepath.Ext(name), ".png") {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			results.Lock()
-			progress.Scanned++
-			progress.Skipped++
-			results.Unlock()
-			return nil
-		}
-		select {
-		case jobs <- candidate{name, info}:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		return nil
-	})
-	close(jobs)
-	group.Wait()
-	if err != nil {
-		return files, err
-	}
-	return files, ctx.Err()
-}
-
 func makeCard(root, name string, file indexedFile) Card {
 	fileName := filepath.Base(name)
 	metadata := file.Card
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d\x00%d", root, name, file.Bytes, file.Modified.UnixNano())))
-	return Card{
+	card := Card{
 		ID: hex.EncodeToString(sum[:16]), Name: strings.TrimSuffix(fileName, filepath.Ext(fileName)),
 		File: name, Root: root, Bytes: file.Bytes, Modified: file.Modified,
-		search: strings.ToLower(strings.Join([]string{name, metadata.Game, metadata.Kind, shareCardCategory(metadata.Kind), metadata.Title, metadata.Nickname}, " ")),
-		Kind:   metadata.Kind, Game: metadata.Game, Version: metadata.Version,
-		Width: metadata.Width, Height: metadata.Height, pngBytes: metadata.PNGBytes,
 	}
+	return card.withMetadata(metadata)
+}
+
+func (card Card) withMetadata(metadata *cardMetadata) Card {
+	card.Kind, card.Game, card.Version = metadata.Kind, metadata.Game, metadata.Version
+	card.Width, card.Height, card.pngBytes = metadata.Width, metadata.Height, metadata.PNGBytes
+	if metadata == waitingPNG {
+		card.search = strings.ToLower(card.File)
+	} else {
+		card.search = strings.ToLower(strings.Join([]string{card.File, metadata.Game, metadata.Kind, shareCardCategory(metadata.Kind), metadata.Title, metadata.Nickname}, " "))
+	}
+	return card
 }
 
 func buildCatalog(root string, files map[string]indexedFile) *catalog {
@@ -486,7 +426,14 @@ func buildCatalog(root string, files map[string]indexedFile) *catalog {
 }
 
 func buildCatalogWithFolders(root string, files map[string]indexedFile, folders []string) *catalog {
-	c := &catalog{files: files, byID: make(map[string]Card), counts: make(map[string]int)}
+	c := &catalog{files: files, counts: make(map[string]int)}
+	count := 0
+	for _, file := range files {
+		if file.Card != nil {
+			count++
+		}
+	}
+	c.byName = make([]Card, 0, count)
 	// Legacy snapshots may use a Windows short path for a registered folder.
 	// Resolve once per catalog, keeping the stored paths and card IDs intact.
 	c.resolvedRoot, _ = filepath.EvalSymlinks(root)
@@ -502,7 +449,6 @@ func buildCatalogWithFolders(root string, files map[string]indexedFile, folders 
 			continue
 		}
 		card := makeCard(root, name, file)
-		c.byID[card.ID] = card
 		c.byName = append(c.byName, card)
 		c.totalBytes += card.Bytes
 		c.counts[card.Kind]++
@@ -533,54 +479,140 @@ func sortBrowserCatalog(c *catalog) {
 		}
 		return left < right
 	})
-	c.byDate = append([]Card(nil), c.byName...)
-	sort.SliceStable(c.byDate, func(i, j int) bool { return c.byDate[i].Modified.After(c.byDate[j].Modified) })
-	c.bySize = append([]Card(nil), c.byName...)
-	sort.SliceStable(c.bySize, func(i, j int) bool { return c.bySize[i].Bytes > c.bySize[j].Bytes })
+	// Keep one copy of each card. All other orders refer to its name index.
+	c.byID = make(map[string]int, len(c.byName))
+	c.byDate = make([]int, len(c.byName))
+	for i := range c.byName {
+		c.byID[c.byName[i].ID] = i
+		c.byDate[i] = i
+	}
+	c.bySize = slices.Clone(c.byDate)
+	sort.SliceStable(c.byDate, func(i, j int) bool { return c.byName[c.byDate[i]].Modified.After(c.byName[c.byDate[j]].Modified) })
+	sort.SliceStable(c.bySize, func(i, j int) bool { return c.byName[c.bySize[i]].Bytes > c.byName[c.bySize[j]].Bytes })
+}
+
+func (c *catalog) cardByID(id string) (Card, bool) {
+	if c == nil {
+		return Card{}, false
+	}
+	i, ok := c.byID[id]
+	if !ok {
+		return Card{}, false
+	}
+	card := c.byName[i].resolved()
+	return card, card.job == nil && shareIsCard(card.Kind)
 }
 
 func (l *library) browse(query, filter, sortBy string, page int) BrowsePage {
 	return l.browseFolder(query, filter, sortBy, page, "", false)
 }
 
+type browserQuery struct {
+	query, filter, sortBy, folder string
+	recursive                     bool
+	revision                      int
+	db, wal                       time.Time
+}
+
+type browserMatches struct {
+	key     browserQuery
+	indices []int
+	tags    map[string][]string
+	layout  []int
+	scenes  int
+}
+
+func browserTagTime(name string) time.Time {
+	if info, err := os.Stat(name); err == nil {
+		return info.ModTime()
+	}
+	return time.Time{}
+}
+
 func (l *library) browseFolder(query, filter, sortBy string, page int, folder string, recursive bool) BrowsePage {
+	return l.browseWindow(query, filter, sortBy, page, folder, recursive, false)
+}
+
+func (l *library) browseWindow(query, filter, sortBy string, page int, folder string, recursive, stream bool) BrowsePage {
 	l.mu.Lock()
-	c, revision, store := l.visibleCatalogLocked(), l.state.Revision, l.store
+	c, revision, store := l.browserListingLocked(), l.state.Revision, l.store
+	result := l.browseCache
 	l.mu.Unlock()
 	response := BrowsePage{Cards: []Card{}, Counts: map[string]int{}, Page: 1, Pages: 1, Revision: revision}
 	if c == nil {
 		return response
 	}
+	key := browserQuery{query: query, filter: filter, sortBy: sortBy, folder: folder, recursive: recursive, revision: revision}
+	db := store.legacyResourceDatabase()
+	if store.dir != "" {
+		key.db, key.wal = browserTagTime(db), browserTagTime(db+"-wal")
+	}
+	// Only retain the active query. Page one starts a fresh view, including
+	// tag edits, while jumps and scrolling slice the same immutable result.
+	if page == 1 || result == nil || result.key != key {
+		var tags map[string][]string
+		if store.dir != "" {
+			tags = readBrowserManualTags(db)
+		}
+		result = c.filterBrowserCards(key, tags)
+		l.mu.Lock()
+		if revision == l.state.Revision {
+			l.browseCache = result
+		}
+		l.mu.Unlock()
+	}
 	response.Counts = c.counts
 	if page == 1 {
 		response.Folders = c.folders
+		response.Layout, response.Scenes = result.layout, result.scenes
+		if stream && (len(result.indices) > pageSize || c.queue != nil) {
+			response.Strip = c.strip(result)
+		}
 	}
-	ordered := c.byName
+	response.Total = len(result.indices)
+	response.Pages = max(1, (response.Total+pageSize-1)/pageSize)
+	response.Page = max(1, min(page, response.Pages))
+	start := (response.Page - 1) * pageSize
+	response.First = start + 1
+	for _, index := range result.indices[start:min(start+pageSize, response.Total)] {
+		card := c.byName[index].resolved()
+		if len(result.tags) > 0 {
+			card.Tags = result.tags[cardBrowserPathKey(cardBrowserFullPath(card))]
+		}
+		response.Cards = append(response.Cards, card)
+	}
+	return response
+}
+
+func (c *catalog) filterBrowserCards(key browserQuery, tags map[string][]string) *browserMatches {
+	sortBy, filter := key.sortBy, key.filter
+	result := &browserMatches{key: key, tags: tags, indices: make([]int, 0, len(c.byName))}
+	var ordered []int
 	if sortBy == "modified" || sortBy == "modified-asc" {
 		ordered = c.byDate
 	} else if sortBy == "size" || sortBy == "size-asc" {
 		ordered = c.bySize
 	}
 	reverse := sortBy == "modified-asc" || sortBy == "size-asc" || sortBy == "name-desc"
-	root, rel, hasRoot := strings.Cut(folder, "|")
+	root, rel, hasRoot := strings.Cut(key.folder, "|")
 	if !hasRoot {
-		root, rel = "", folder
+		root, rel = "", key.folder
 	}
-	terms := strings.Fields(strings.ToLower(query))
-	tags := map[string][]string{}
-	if store.dir != "" {
-		tags = readBrowserManualTags(store.legacyResourceDatabase())
-	}
+	terms := strings.Fields(strings.ToLower(key.query))
 	tag, isTag := strings.CutPrefix(filter, "tag:")
-	matches := make([]int, 0, len(ordered))
 	seen := map[string]bool{}
-	for index := range ordered {
+	for index := range c.byName {
 		if reverse {
-			index = len(ordered) - 1 - index
+			index = len(c.byName) - 1 - index
 		}
-		card := ordered[index]
-		cardTags := tags[cardBrowserPathKey(cardBrowserFullPath(card))]
-		if isTag && !slices.Contains(cardTags, tag) || !isTag && filter != "all" && filter != card.Kind && filter != card.Game {
+		if ordered != nil {
+			index = ordered[index]
+		}
+		card := c.byName[index]
+		if card.job != nil && (len(terms) > 0 || filter != "all") {
+			card = card.resolved()
+		}
+		if !isTag && filter != "all" && filter != card.Kind && filter != card.Game {
 			continue
 		}
 		if hasRoot && !sameModPath(root, card.Root) {
@@ -588,9 +620,16 @@ func (l *library) browseFolder(query, filter, sortBy string, page int, folder st
 		}
 		if rel != "" {
 			parent := path.Dir(card.File)
-			if parent != rel && !(recursive && (rel == "." || strings.HasPrefix(parent, rel+"/"))) {
+			if parent != rel && !(key.recursive && (rel == "." || strings.HasPrefix(parent, rel+"/"))) {
 				continue
 			}
+		}
+		var cardTags []string
+		if len(tags) != 0 && (isTag || len(terms) > 0) {
+			cardTags = tags[cardBrowserPathKey(cardBrowserFullPath(card))]
+		}
+		if isTag && !slices.Contains(cardTags, tag) {
+			continue
 		}
 		found := true
 		search := card.search
@@ -605,24 +644,26 @@ func (l *library) browseFolder(query, filter, sortBy string, page int, folder st
 		}
 		if found {
 			if !hasRoot && card.Root != "" {
-				key := cardBrowserPathKey(cardBrowserFullPath(card))
-				if seen[key] {
+				pathKey := strings.ToLower(card.File)
+				if c.resolvedRoot == "" {
+					pathKey = cardBrowserPathKey(cardBrowserFullPath(card))
+				}
+				if seen[pathKey] {
 					continue
 				}
-				seen[key] = true
+				seen[pathKey] = true
 			}
-			matches = append(matches, index)
+			result.indices = append(result.indices, index)
+			if card.Kind == "scene" {
+				result.scenes++
+			}
+			n := len(result.layout)
+			if n >= 3 && result.layout[n-2] == card.Width && result.layout[n-1] == card.Height {
+				result.layout[n-3]++
+			} else {
+				result.layout = append(result.layout, len(result.indices), card.Width, card.Height)
+			}
 		}
 	}
-	response.Total = len(matches)
-	response.Pages = max(1, (len(matches)+pageSize-1)/pageSize)
-	response.Page = max(1, min(page, response.Pages))
-	start := (response.Page - 1) * pageSize
-	response.First = start + 1
-	for _, index := range matches[start:min(start+pageSize, len(matches))] {
-		card := ordered[index]
-		card.Tags = tags[cardBrowserPathKey(cardBrowserFullPath(card))]
-		response.Cards = append(response.Cards, card)
-	}
-	return response
+	return result
 }

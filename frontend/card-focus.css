@@ -1,0 +1,175 @@
+/* A single composited preview above the virtualized gallery. */
+#rb-focus {
+  --cf-gap: clamp(24px,3vw,60px);
+  --cf-glass: color-mix(in srgb, var(--white) 93%, transparent);
+  --cf-height: min(64vh, 560px, 42vw);
+  --cf-width: calc(var(--cf-height) * .716);
+  --cf-edge: color-mix(in srgb, var(--white) 82%, var(--accent-line));
+  position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none;
+  border: 0; margin: 0; padding: 0; color: var(--ink); font: 13px/1.45 var(--body);
+  background: transparent; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+/* The card flies back before close(). Do not keep an empty dialog in the
+   top layer for the shell's second, discrete display/overlay transition. */
+#rb-focus, #rb-focus::backdrop { transition: none; }
+#rb-focus:not([open]) { display: none; }
+#rb-focus[open] { display: grid; place-items: center; }
+#rb-focus::backdrop {
+  background: color-mix(in srgb, var(--ink) 38%, transparent);
+  backdrop-filter: blur(8px) saturate(.84);
+}
+#rb-focus button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px;
+  border-radius: var(--control-radius); color: var(--accent-dark); border: 1px solid var(--line);
+  padding: 0 9px; background: var(--white); font-weight: 600; white-space: nowrap;
+}
+#rb-focus button:enabled:hover { color: var(--accent-hover); background: var(--accent-soft); border-color: var(--accent-line); }
+#rb-focus .rb-icon { width: 16px; height: 16px; }
+#rb-focus #cf-close { position: fixed; top: 18px; right: 20px; z-index: 4; width: 38px; height: 38px; padding: 0; border-radius: 50%; background: var(--cf-glass); }
+#rb-focus #cf-close:hover { background: var(--white); }
+#cf-close .rb-icon { width: 20px; height: 20px; }
+.cf-board {
+  display: grid; grid-template-columns: minmax(0,1fr) var(--cf-width) minmax(0,1fr);
+  align-items: center; gap: var(--cf-gap); margin: auto;
+  width: min(calc(100vw - 96px),calc(var(--cf-width) + 2 * var(--cf-gap) + 600px));
+  padding-block: 40px;
+}
+.cf-side { display: grid; gap: clamp(10px,1.6vh,18px); min-width: 0; align-content: center; }
+.cf-left { --cf-slide: 26px; }
+.cf-right { --cf-slide: -26px; }
+.cf-box, .cf-navigation {
+  background: var(--cf-glass); border: 1px solid var(--cf-edge);
+  border-radius: calc(var(--radius) + 5px);
+  box-shadow: 0 12px 32px -10px color-mix(in srgb,var(--ink) 28%,transparent), inset 0 1px var(--white);
+}
+.cf-box { position: relative; padding: clamp(13px,1.25vw,20px); min-width: 0; }
+.cf-box::after {
+  content: ""; pointer-events: none; position: absolute; top: 50%; width: calc(var(--cf-gap) * .64);
+  height: 1px; background: var(--cf-edge); opacity: .78;
+}
+.cf-left .cf-box::after { left: 100%; }
+.cf-right .cf-box::after { right: 100%; }
+.cf-box::before {
+  content: ""; position: absolute; top: calc(50% - 2px); width: 5px; height: 5px; pointer-events: none;
+  border-radius: 50%; background: var(--cf-edge);
+}
+.cf-left .cf-box::before { left: calc(100% + var(--cf-gap) * .64); }
+.cf-right .cf-box::before { right: calc(100% + var(--cf-gap) * .64); }
+.cf-box h3 { display: flex; gap: 7px; align-items: center; font: 700 14px/1.4 var(--title); }
+.cf-box h3 > svg { color: var(--accent-dark); }
+.cf-badges, #cf-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.cf-badges b, #cf-mod-count, #cf-tags span { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 2px 7px; color: var(--accent-dark); background: var(--accent-soft); }
+#cf-mod-count:empty, #cf-tags:empty, #cf-mod-list:empty { display: none; }
+.cf-badges span:last-child { margin-left: auto; letter-spacing: .08em; font-size: 11px; font-weight: 650; }
+.cf-box h2 { font: 750 clamp(17px,1.55vw,23px)/1.3 var(--title); margin: 11px 0 0; }
+#cf-name, #cf-path, #cf-subtitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+#cf-path, #cf-subtitle, #cf-mod-summary { color: var(--muted); font-size: 12px; margin-top: 7px; }
+#cf-path { direction: rtl; text-align: left; unicode-bidi: plaintext; }
+#cf-subtitle:empty { display: none; }
+.cf-box dl { margin-top: 11px; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px; align-items: baseline; font-size: 12px; }
+.cf-box dt { color: var(--muted); }
+.cf-box dd { font-weight: 600; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.cf-actions { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.cf-actions button:has(span) { flex: 1; }
+#rb-focus #cf-delete { color: var(--danger); }
+#rb-focus #cf-delete:hover { background: var(--danger-soft); }
+#rb-focus #cf-model, #rb-focus .cf-tools:not(:has(#cf-model:not([hidden]))) #cf-scene { background: var(--accent-dark); border-color: var(--accent-dark); color: var(--white); }
+#rb-focus #cf-model { width: 100%; min-height: 46px; font-size: 15px; border-radius: var(--radius); gap: 10px; }
+#rb-focus #cf-model svg { width: 21px; height: 21px; }
+#rb-focus #cf-model:hover { background: var(--accent-hover); }
+.cf-tools:not(:has(#cf-model:not([hidden]))) .cf-actions { margin-top: 0; }
+#rb-focus .cf-box h3 button { padding: 0; min-height: 27px; width: 27px; }
+#cf-check, #cf-star { margin-left: auto; }
+#rb-focus #cf-star[aria-pressed="true"] svg { fill: var(--accent); }
+#cf-tags { margin-top: 7px; max-height: 60px; overflow: auto; }
+#cf-mod-list { margin-top: 10px; max-height: clamp(96px, 23vh, 232px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#cf-mod-list details { padding-block: 8px; border-top: 1px solid var(--line); }
+#cf-mod-list summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; }
+#cf-mod-list summary::before { content: "›"; font-size: 16px; line-height: 1; color: var(--muted); }
+#cf-mod-list details[open] summary::before { transform: rotate(90deg); }
+#cf-mod-list summary span { font-size: 12px; font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cf-mod-list small { color: var(--muted); font-size: 11px; margin-left: auto; flex: none; }
+#cf-mod-list [data-state="installed"] small { color: var(--success); }
+#cf-mod-list [data-state="missing"] small { color: var(--danger); }
+#cf-mod-list :is([data-state="duplicate"], [data-state="disabled"]) small { color: var(--warning); }
+#cf-mod-list p { user-select: text; overflow-wrap: anywhere; font-size: 11px; margin: 6px 0; color: var(--muted); }
+#cf-mod-list img { width: 29px; height: 29px; object-fit: contain; border-radius: 6px; }
+#rb-focus #cf-mod-list button { font-size: 11px; max-width: 100%; justify-content: start; min-height: 26px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+#rb-focus #cf-mod-list button + button { margin-top: 5px; }
+.cf-center { grid-area: 1 / 2; display: grid; justify-items: center; gap: 24px; min-width: 0; z-index: 1; }
+.cf-fly { width: var(--cf-width); height: var(--cf-height); perspective: 1150px; }
+#rb-focus #rb-hero {
+  width: 100%; height: 100%; position: relative; display: block; padding: 0; background: transparent;
+  border: 0; border-radius: 18px; transform-style: preserve-3d; cursor: grab;
+  box-shadow: 0 28px 56px -12px color-mix(in srgb,var(--ink) 58%,transparent);
+}
+#rb-hero::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--accent-line); transform: translateZ(-5px) translateY(3px); }
+.cf-face { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: var(--stage); overflow: hidden; transform: translateZ(2px); }
+#cf-image, #cf-depth-canvas { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: contain; pointer-events: none; }
+.cf-face:has(#cf-depth-canvas:not([hidden])) #cf-image { visibility: hidden; }
+.cf-face::after { content: ""; pointer-events: none; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px rgb(255 255 255 / 72%), inset 0 0 0 4px rgb(255 255 255 / 14%); }
+.cf-navigation { display: flex; align-items: center; padding: 5px; border-radius: 24px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#rb-focus .cf-navigation button { padding: 0; width: 32px; border-radius: 50%; border-color: transparent; background: transparent; }
+#rb-focus .cf-navigation button:hover { background: var(--accent-soft); }
+#cf-index { padding-inline: 10px; white-space: nowrap; }
+.cf-depth-controls { display: flex; align-items: center; gap: 5px; margin: 0 4px; padding-inline: 5px; border-inline: 1px solid var(--line); }
+#rb-focus #cf-depth { width: auto; gap: 5px; padding: 0 8px; border-radius: 16px; font-size: 12px; }
+#rb-focus #cf-depth[data-state="ready"] { background: var(--accent-soft); color: var(--accent-dark); }
+#cf-depth[data-state="loading"] .rb-icon { animation: cf-pulse 1.3s ease-in-out alternate infinite; }
+@keyframes cf-pulse { to { opacity: .35; transform: translateY(-2px); } }
+#cf-depth-strength { width: 60px; margin: 0 4px 0 0; accent-color: var(--accent-dark); cursor: pointer; }
+#cf-depth-strength:disabled { opacity: .45; cursor: default; }
+@media (max-width: 1120px), (max-height: 755px) {
+  #cf-depth-label { display: none; }
+  #cf-depth-strength { width: 48px; }
+}
+@media (max-width: 800px), (max-height: 590px) {
+  .cf-depth-controls { margin: 0; padding-inline: 1px; gap: 0; }
+  #cf-depth-strength { width: 40px; }
+  #rb-focus .cf-navigation button { width: 27px; padding: 0; }
+}
+#rb-focus[data-wide] { --cf-width: min(43vw,650px); --cf-height: calc(var(--cf-width) * .625); }
+#rb-focus.cf-dismissing .cf-board, #rb-focus.cf-dismissing #cf-close { pointer-events: none; }
+@media (prefers-reduced-motion:no-preference) {
+  #rb-focus[open]::backdrop { animation: cf-in .21s ease-out; }
+  #rb-focus[open] .cf-box { animation: cf-reveal .32s var(--motion-out-cubic) .09s backwards; }
+  #rb-focus[open] .cf-box:nth-child(2) { animation-delay: .13s; }
+  #rb-focus[open] .cf-box:nth-child(3) { animation-delay: .17s; }
+  #rb-focus[open] .cf-navigation { animation: cf-in .2s ease-out .16s backwards; }
+  #rb-focus.cf-dismissing::backdrop { animation: cf-backdrop-out .19s ease-in both; }
+  @keyframes cf-backdrop-out { to { opacity: 0; } }
+  #rb-focus.cf-dismissing :is(.cf-side,.cf-navigation,#cf-close) { animation: cf-out .13s ease-in both; }
+  #rb-focus button:not(#rb-hero) { transition: transform .14s var(--motion-out-cubic), background-color .14s, border-color .14s; }
+  #rb-focus button:enabled:not(#rb-hero):active { transform: scale(.95); }
+  #cf-mod-list details[open] > :not(summary) { animation: cf-unfold .16s var(--motion-out-cubic); }
+  #cf-mod-list summary::before { transition: transform .16s var(--motion-out-cubic); }
+  @keyframes cf-unfold { from { opacity: .4; transform: translateY(-4px); } }
+  @keyframes cf-out { to { opacity: 0; transform: translateX(var(--cf-slide,0)) scale(.97); } }
+  @keyframes cf-in { from { opacity: 0; } }
+  @keyframes cf-reveal { from { opacity: 0; transform: translateX(var(--cf-slide)) scale(.96); } }
+}
+@media (max-width:1010px), (max-height:670px) {
+  #rb-focus { --cf-gap: 18px; }
+  .cf-board { width: calc(100vw - 52px); padding-block: 24px; }
+  #rb-focus #cf-close { top: 7px; right: 8px; }
+  .cf-box { padding: 11px; }
+  .cf-side { gap: 8px; }
+  .cf-actions { gap: 4px; margin-top: 7px; flex-wrap: wrap; }
+  #rb-focus .cf-actions button { padding: 0 6px; font-size: 12px; }
+  #cf-mod-list { max-height: 115px; }
+}
+@media (max-width:880px) {
+  #rb-focus, #rb-focus[data-wide] { --cf-width: min(42vw, 47vh); --cf-height: calc(var(--cf-width) * 1.39); }
+  #rb-focus[data-wide] { --cf-height: calc(var(--cf-width) * .64); }
+  .cf-board { grid-template-columns: var(--cf-width) minmax(0,1fr); width: calc(100vw - 76px); gap: 12px 22px; padding-block: 24px; }
+  .cf-center { grid-area: 1 / 1 / 3 / 2; position: sticky; align-self: start; top: max(20px,calc(50dvh - var(--cf-height) / 2 - 30px)); }
+  #rb-focus #cf-close { width: 30px; height: 30px; right: 4px; top: 6px; }
+  .cf-left,.cf-right { grid-column: 2; }
+  .cf-left { align-self: end; }
+  .cf-right { align-self: start; }
+  .cf-box::before, .cf-box::after { display: none; }
+  .cf-box dl { gap: 3px; margin-top: 4px; }
+  .cf-center { gap: 15px; }
+  .cf-navigation { font-size: 11px; }
+  #cf-index { padding-inline: 4px; }
+}

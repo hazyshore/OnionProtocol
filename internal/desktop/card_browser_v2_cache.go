@@ -1,11 +1,12 @@
 package desktop
 
 import (
+	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 type v2BrowserEntry struct {
@@ -40,30 +41,60 @@ func readV2BrowserEntries(database, root string) map[string]v2BrowserEntry {
 	return result
 }
 
-func readBrowserMetadata(root *os.Root, name string, info fs.FileInfo, metadata *cardMetadata, legacy v2BrowserEntry) *cardMetadata {
-	if legacy.Size > 0 && legacy.Size == info.Size() && legacy.Modified == info.ModTime().UnixNano() && slices.Contains([]string{"character", "coordinate", "scene"}, legacy.Kind) {
-		if metadata == nil && legacy.Width > 0 && legacy.Height > 0 {
-			if file, err := root.Open(name); err == nil {
-				png, pngBytes, extra := scenePNGRange(file, info.Size())
-				_ = file.Close()
-				if png && extra > 0 {
-					metadata = &cardMetadata{Kind: legacy.Kind, Game: legacy.Game, Width: legacy.Width, Height: legacy.Height, PNGBytes: pngBytes}
-				}
+func (v v2BrowserEntry) matches(info fs.FileInfo) bool {
+	return v.Size > 0 && v.Size == info.Size() && v.Modified == info.ModTime().UnixNano() &&
+		slices.Contains([]string{"character", "coordinate", "scene"}, v.Kind)
+}
+
+func readBrowserMetadata(root *os.Root, name string, info fs.FileInfo, cached *cardMetadata, reused bool, legacy v2BrowserEntry) (*cardMetadata, error) {
+	hasLegacy := legacy.matches(info)
+	if reused {
+		// Published entries are immutable. Merge updated V2 names on a copy,
+		// and don't reopen unchanged characters whose name was already empty.
+		if !hasLegacy {
+			return cached, nil
+		}
+		if cached != nil {
+			updated := *cached
+			updated.Title, updated.Nickname = legacy.Name, legacy.Nickname
+			return &updated, nil
+		}
+		if legacy.Width <= 0 || legacy.Height <= 0 {
+			return nil, nil
+		}
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	// The file may have changed since the directory was enumerated, e.g.
+	// while priority was given to another part of the library.
+	current, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !current.Mode().IsRegular() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+		return nil, errors.New("卡片在扫描期间已更改")
+	}
+	var meta *cardMetadata
+	if !reused {
+		meta, err = inspectOpenCard(file, info.Size(), cardProbeBytes)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if hasLegacy {
+		if meta == nil && legacy.Width > 0 && legacy.Height > 0 {
+			if png, pngBytes, extra := scenePNGRange(file, info.Size()); png && extra > 0 {
+				meta = &cardMetadata{Kind: legacy.Kind, Game: legacy.Game, Width: legacy.Width, Height: legacy.Height, PNGBytes: pngBytes}
 			}
 		}
-		if metadata != nil {
-			updated := *metadata
-			updated.Title, updated.Nickname = legacy.Name, legacy.Nickname
-			return &updated
+		if meta != nil {
+			meta.Title, meta.Nickname = legacy.Name, legacy.Nickname
 		}
+	} else if meta != nil && meta.Kind == "character" {
+		meta.Title = characterDisplayName(io.NewSectionReader(file, meta.PNGBytes, info.Size()-meta.PNGBytes))
 	}
-	if metadata != nil && metadata.Kind == "character" && metadata.Title == "" {
-		file := shareInputFile{root: root.Name(), rel: name, info: info}
-		if title := strings.TrimSpace(shareCharacterDisplayName(file, metadata)); title != "" {
-			updated := *metadata
-			updated.Title = title
-			return &updated
-		}
-	}
-	return metadata
+	return meta, nil
 }

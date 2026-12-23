@@ -32,6 +32,12 @@ type completionSourceIndex struct {
 type completionCatalog map[string]*completionSourceIndex
 
 func (a *App) completionCatalog(ctx context.Context, shaders bool) (completionCatalog, error) {
+	return a.completionCatalogFor(ctx, shaders, nil)
+}
+
+// A card preview only needs its own GUIDs. Keep the full catalog for the
+// completion workflow, which also needs to discover shader providers.
+func (a *App) completionCatalogFor(ctx context.Context, shaders bool, keys []string) (completionCatalog, error) {
 	db, err := a.repository.connection()
 	if err != nil {
 		return nil, err
@@ -83,7 +89,17 @@ func (a *App) completionCatalog(ctx context.Context, shaders bool) (completionCa
 	if shaders {
 		projection = `CASE WHEN json_valid(payload) THEN coalesce(json_extract(payload, '$.material_editor_shaders'),'') ELSE '' END`
 	}
-	rows, err := db.QueryContext(ctx, `SELECT source_key,guid,primary_guid,name,author,version,file_name,path,relative_path,source_root,game,enabled,file_size,`+projection+` FROM zipmod_global_index ORDER BY source_key,guid`)
+	query := `SELECT source_key,guid,primary_guid,name,author,version,file_name,path,relative_path,source_root,game,enabled,file_size,` + projection + ` FROM zipmod_global_index`
+	var args []any
+	if keys != nil {
+		raw, err := json.Marshal(keys)
+		if err != nil {
+			return nil, err
+		}
+		query += " WHERE guid IN (SELECT value FROM json_each(?))"
+		args = append(args, string(raw))
+	}
+	rows, err := db.QueryContext(ctx, query+" ORDER BY source_key,guid", args...)
 	if err != nil {
 		return nil, err
 	}

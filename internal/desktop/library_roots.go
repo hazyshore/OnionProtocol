@@ -310,6 +310,7 @@ func (l *library) removeBrowserRoot(target string) error {
 		}
 		l.state = ScanStatus{Revision: l.state.Revision}
 		l.current = nil
+		l.draft = nil
 		if len(roots) > 0 {
 			l.openLocked(roots[0], false)
 		}
@@ -334,6 +335,13 @@ func (l *library) visibleCatalogLocked() *catalog {
 	return l.current
 }
 
+func (l *library) browserListingLocked() *catalog {
+	if l.draft != nil {
+		return l.draft.view
+	}
+	return l.visibleCatalogLocked()
+}
+
 func cardBrowserFullPath(card Card) string {
 	return filepath.Join(card.Root, filepath.FromSlash(card.File))
 }
@@ -343,19 +351,47 @@ func cardBrowserPathKey(path string) string {
 }
 
 func (l *library) rebuildCardCollectionLocked() {
-	combined := &catalog{byID: map[string]Card{}, counts: map[string]int{}}
+	l.collection = l.combineBrowserRootsLocked(nil)
+	if l.draft != nil {
+		l.draft.view = l.combineBrowserRootsLocked(l.draft.root)
+	}
+}
+
+func (l *library) combineBrowserRootsLocked(draft *catalog) *catalog {
+	lookup := func(root string) *catalog {
+		if draft != nil && root == l.state.Root {
+			return draft
+		}
+		return l.rootCatalogs[root]
+	}
+	// A single root already has all three sorted lists. Only the folder
+	// labels differ in the managed view. Keep published data immutable.
+	if len(l.roots) == 1 {
+		root := l.roots[0]
+		if source := lookup(root); source != nil {
+			view := *source
+			view.folders = slices.Clone(source.folders)
+			for i := range view.folders {
+				view.folders[i].Root = root
+			}
+			return &view
+		}
+	}
+	combined := &catalog{counts: map[string]int{}}
 	seen := map[string]bool{}
 	for _, root := range l.roots {
-		catalog := l.rootCatalogs[root]
+		catalog := lookup(root)
 		if catalog == nil {
 			continue
+		}
+		if catalog.queue != nil {
+			combined.queue = catalog.queue
 		}
 		for _, folder := range catalog.folders {
 			folder.Root = root
 			combined.folders = append(combined.folders, folder)
 		}
 		for _, card := range catalog.byName {
-			combined.byID[card.ID] = card
 			combined.byName = append(combined.byName, card)
 			key := cardBrowserPathKey(filepath.Join(catalog.resolvedRoot, filepath.FromSlash(card.File)))
 			if seen[key] {
@@ -371,7 +407,7 @@ func (l *library) rebuildCardCollectionLocked() {
 		}
 	}
 	sortBrowserCatalog(combined)
-	l.collection = combined
+	return combined
 }
 
 func (s indexStore) legacyResourceDatabase() string {

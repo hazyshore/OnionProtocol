@@ -282,7 +282,11 @@ func shareCharacterDisplayName(file shareInputFile, meta *cardMetadata) string {
 		return ""
 	}
 	defer f.Close()
-	data, _, err := readModCharacterBlock(io.NewSectionReader(f, meta.PNGBytes, file.info.Size()-meta.PNGBytes), 0, false, "Parameter")
+	return characterDisplayName(io.NewSectionReader(f, meta.PNGBytes, file.info.Size()-meta.PNGBytes))
+}
+
+func characterDisplayName(payload *io.SectionReader) string {
+	data, _, err := readModCharacterBlock(payload, 0, false, "Parameter")
 	fields, ok := data.(map[string]any)
 	if err != nil || !ok {
 		return ""

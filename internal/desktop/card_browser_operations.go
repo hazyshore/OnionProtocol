@@ -389,7 +389,7 @@ func (a *App) ExecuteCardBrowserOperation(id string) (_ CardBrowserOperationResu
 
 func (a *App) applyCardBrowserItem(ctx context.Context, plan *cardBrowserOperation, item CardBrowserOperationItem) (bool, error) {
 	visible, _ := a.library.browserCardSnapshot()
-	if visible == nil || visible.byID[item.card.ID].ID == "" {
+	if _, ok := visible.cardByID(item.card.ID); !ok {
 		return false, errors.New("卡片已退出当前资源库")
 	}
 	source, err := browserCardSource(item.card)

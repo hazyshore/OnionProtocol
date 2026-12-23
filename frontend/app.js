@@ -4,6 +4,12 @@
   const api = window.onionDesktopApp;
   const grid = get("grid");
   const results = get("results");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const easeOut = "cubic-bezier(.18,.8,.2,1)";
+  const pathBar = get("rb-location-tools");
+  const pager = get("rb-pager");
+  const prevPage = get("rb-page-up"), nextPage = get("rb-page-down");
+  let pageMotion;
   const inspector = get("inspector");
   const selected = new Map();
   const expanded = new Set(["."]);
@@ -23,21 +29,33 @@
   let focusedCard;
   let anchor;
   let request = 0;
-  let loading = false;
+  let viewport;
+  let paintFrame;
+  let resolveTimer;
+  let filterRefreshAt = 0;
+  let selectionRequest = 0;
   let pollTimer;
   let searchTimer;
-  let sidebarWidth = 260;
+  let sidebarWidth = 246;
+  const lightbox = get("rb-lightbox");
+  const fullImage = get("rb-full-image");
+  let imageIndex = -1;
+  let imageRequest = 0;
   let contextFile = "";
   let contextFolder = "";
   let contextCard;
   let clipboardCheck = 0;
   let folderPreferences = {marks:{}, recent:[]};
   let duplicateGroups = [];
+  const duplicateByID = new Map();
   let showingDuplicates = false;
   let copiesOnly = false;
   let previousListing;
   let tagSettings = {counts:{}, groups:[], favorites:[], tagged:0};
   let selectedTagGroup = "all";
+  let treeNodes = new Map();
+  let springTimer;
+  let undoMoveID;
 
   const media = (kind, card) => `/media/${kind}/${encodeURIComponent(card.id)}`;
   const currentName = (root = scan.root) => root.split(/[\\/]/).filter(Boolean).at(-1) || root;
@@ -83,49 +101,364 @@
     showDialog(title, "此入口目前提供界面预览。");
   }
 
+  // Keep the full scroll range, but only mount the rows near the viewport.
+  // The server sends compact size runs for the sorted, filtered result.
+  function resetViewport(restore) {
+    stopPaging();
+    clearTimeout(resolveTimer);
+    grid.replaceChildren();
+    grid.style.height = "0px";
+    results.scrollTop = 0;
+    const strip = !showingDuplicates && listing.strip;
+    const local = showingDuplicates || (!strip && !listing.layout?.length && !(listing.pages > 1));
+    const total = local ? listing.cards.length : listing.total;
+    const size = Math.max(1, listing.cards.length);
+    viewport = {
+      total, size, local, strip, pages:new Map([[0, listing.cards]]), pending:new Map(),
+      rows:new Map(), starts:[], widths:new Uint16Array(total), positions:new WeakMap(),
+      query:listing.query, revision:listing.revision, restore, folders:listing.folders, root:scan.root, layout:listing.layout
+    };
+    listing.cards.forEach((card, i) => viewport.positions.set(card, i));
+    if (lightbox.open) {
+      imageIndex = strip ? strip.ids.indexOf(lightbox.dataset.id) : listing.cards.findIndex(c => c.id === lightbox.dataset.id);
+      if (imageIndex < 0) lightbox.close();
+      else updateImagePosition();
+    }
+    anchor = null;
+    adjustDensity();
+  }
+
+  // The bridge sends the sorted columns once. Expand only the visible window
+  // into objects, so even random jumps do not wait for a page round trip.
+  function stripCard(view, i) {
+    const s = view.strip;
+    const dir = view.folders[s.dirs[i]];
+    const name = s.names[i];
+    const file = dir.path === "." ? name : dir.path + "/" + name;
+    let lo = 0, hi = view.layout.length / 3 - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (view.layout[mid * 3] <= i) lo = mid + 1;
+      else hi = mid;
+    }
+    const id = s.ids[i];
+    const card = {id, name:name.slice(0, -4), file, root:dir.root || view.root,
+      kind:s.kinds[i], game:s.games[i], tags:s.tags?.[id], bytes:s.sizes[i], modified:s.modified[i],
+      width:view.layout[lo*3+1], height:view.layout[lo*3+2]};
+    view.positions.set(card, i);
+    return card;
+  }
+
+  function stripPage(view, number) {
+    const from = number * view.size;
+    const cards = [];
+    for (let i = from; i < Math.min(from + view.size, view.total); i++) cards.push(stripCard(view, i));
+    view.pages.set(number, cards);
+    return cards;
+  }
+
+  function capturePosition() {
+    const view = viewport;
+    if (!view?.stride || !view.total || !results.scrollTop) return;
+    const row = Math.floor(Math.max(0, results.scrollTop - 12) / view.stride);
+    const index = view.starts[row];
+    if (index == null) return;
+    const id = view.strip?.ids[index] || view.pages.get(Math.floor(index / view.size))?.[index % view.size]?.id;
+    return {index, id, fraction:(results.scrollTop - 12) / view.stride - row};
+  }
+
+  function rowForIndex(view, index) {
+    let lo = 0, hi = view.starts.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (view.starts[mid] <= index) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+
+  // Animate deliberate layout changes only. Scrolling and index updates
+  // recycle rows without measuring or animating their contents.
+  function visibleTiles() {
+    const bounds = results.getBoundingClientRect();
+    const tiles = new Map();
+    for (const tile of grid.querySelectorAll(".rb-tile")) {
+      const box = tile.getBoundingClientRect();
+      if (box.bottom > bounds.top && box.top < bounds.bottom) tiles.set(tile.dataset.id, {tile,box});
+    }
+    return tiles;
+  }
+
+  function animateDensity(before) {
+    for (const [id,{tile,box}] of visibleTiles()) {
+      const previous = before.get(id)?.box;
+      if (!previous || !box.width || !box.height) continue;
+      const x = previous.left-box.left, y = previous.top-box.top;
+      const first = `translate(${x}px,${y}px) scale(${previous.width/box.width},${previous.height/box.height})`;
+      tile.animate([{transform:first,transformOrigin:"top left"},{transform:"none",transformOrigin:"top left"}],
+        {duration:225,easing:easeOut});
+    }
+  }
+
   function adjustDensity() {
+    const view = viewport;
+    if (!view || grid.hidden) return;
     const available = grid.clientWidth - 6;
     if (available < 1) return;
     const density = Number(get("rb-density").value);
+    if (view.available === available && view.density === density) {
+      schedulePaint();
+      return;
+    }
+    const before = !reducedMotion.matches && view.density != null && view.density !== density ? visibleTiles() : null;
+    const top = Math.max(0, results.scrollTop - 12);
+    const first = view.stride ? view.starts[Math.floor(top / view.stride)] || 0 : 0;
+    const focus = document.activeElement?.dataset.id;
+    view.available = available;
+    view.density = density;
     const target = densities[density] || 5;
-    const gap = 12;
+    const gap = 14;
     const columns = Math.max(1, Math.min(target, Math.floor((available + gap) / (96 + gap))));
     const width = Math.max(96, Math.min(220, Math.floor((available - (columns - 1) * gap) / columns)));
-    const scenes = listing.cards.some(card => card.kind === "scene");
-    const portraits = listing.cards.some(card => card.kind !== "scene");
-    const height = scenes && portraits ? mixedHeights[density] || 144 : scenes ? Math.max(72, Math.round(width * 9 / 16)) : Math.floor(width * 1.42);
+    const scenes = view.local ? listing.cards.filter(card => card.kind === "scene").length : listing.scenes || 0;
+    const portraits = scenes < view.total;
+    const height = scenes && portraits ? mixedHeights[density] || 144 : scenes ? Math.max(72, Math.floor(width * 9 / 16)) : Math.floor(width * 352 / 252);
     page.style.setProperty("--rb-thumb-height", `${height}px`);
     get("rb-density").title = `${columns} 列 · 缩略图宽 ${width} 像素`;
 
-    const tiles = Array.from(grid.querySelectorAll(".rb-tile"));
-    if (!tiles.length) return;
-    const active = document.activeElement;
-    const rows = [];
-    let row = [];
-    let used = 0;
-    for (const tile of tiles) {
-      const measured = Number(tile.dataset.aspect);
-      const aspect = Number.isFinite(measured) && measured > 0 ? Math.max(.18, Math.min(4.8, measured)) : 1 / 1.42;
+    // Title and metadata take 46px. Keep 18px between rows.
+    view.stride = height + 64;
+    view.starts = [];
+    let used = 0, run = 0;
+    for (let i = 0; i < view.total; i++) {
+      let measured;
+      if (view.local) {
+        const card = listing.cards[i];
+        measured = card.height > 0 ? card.width / card.height : card.kind === "scene" ? 16/9 : 1/1.42;
+      } else if (listing.layout?.length) {
+        while (listing.layout[run] <= i) run += 3;
+        measured = listing.layout[run + 1] / listing.layout[run + 2];
+      }
+      // Reserve a standard portrait slot until the PNG header is known.
+      const aspect = Number.isFinite(measured) && measured > 0 ? Math.max(.18, Math.min(4.8, measured)) : 252 / 352;
       const tileWidth = Math.min(available, Math.max(48, Math.min(Math.max(120, Math.floor(available * .52)), Math.round(height * aspect))));
-      const next = row.length ? used + gap + tileWidth : tileWidth;
-      if (row.length && next > available) {
-        rows.push(row);
-        row = [];
+      if (!used || used + gap + tileWidth > available) {
+        view.starts.push(i);
         used = 0;
       }
-      used += (row.length ? gap : 0) + tileWidth;
-      tile.style.width = `${tileWidth}px`;
-      row.push(tile);
+      used += (used ? gap : 0) + tileWidth;
+      view.widths[i] = tileWidth;
     }
-    if (row.length) rows.push(row);
-    grid.replaceChildren(...rows.map((items, index) => {
+    view.rows.clear();
+    grid.replaceChildren();
+    grid.style.height = `${view.starts.length * view.stride + 8}px`;
+    if (view.restore && view.total) {
+      const pos = view.restore;
+      const match = view.strip ? view.strip.ids.indexOf(pos.id) : listing.cards.findIndex(c => c.id === pos.id);
+      const index = match >= 0 ? match : Math.min(pos.index, view.total - 1);
+      results.scrollTop = (rowForIndex(view, index) + pos.fraction) * view.stride + 12;
+      view.restore = null;
+    } else if (first) results.scrollTop = rowForIndex(view, first) * view.stride + 12;
+    paintRows();
+    if (before) animateDensity(before);
+    if (focus) cardTile(focus)?.focus({preventScroll:true});
+  }
+
+  function schedulePaint() {
+    if (paintFrame) return;
+    paintFrame = requestAnimationFrame(() => { paintFrame = 0; paintRows(); });
+  }
+
+  async function loadCards(view, number) {
+    if (view.pages.has(number)) return view.pages.get(number);
+    if (view.strip) return stripPage(view, number);
+    if (view.pending.has(number)) return view.pending.get(number);
+    const task = fetchPage(number + 1, view.query).then(response => {
+      if (viewport !== view || !response || response.revision !== view.revision) return;
+      if (response.total !== view.total || response.page !== number + 1) {
+        if (view.query === listing.query && !view.refreshing) {
+          view.refreshing = true;
+          void run(() => reload());
+        }
+        return;
+      }
+      response.cards.forEach((card, i) => view.positions.set(card, number * view.size + i));
+      view.pages.set(number, response.cards);
+      schedulePaint();
+      return response.cards;
+    }).finally(() => view.pending.delete(number));
+    view.pending.set(number, task);
+    return task;
+  }
+
+  function scheduleResolution(view, delay = 0) {
+    if (!view || view.resolving || !api?.ResolveBrowserCards || !grid.querySelector('[data-kind="pending"]')) return;
+    clearTimeout(resolveTimer);
+    resolveTimer = setTimeout(() => run(() => resolveTiles(view)), delay);
+  }
+
+  async function resolveTiles(view) {
+    if (view !== viewport || page.hidden || view.resolving) return;
+    const pending = Array.from(grid.querySelectorAll('.rb-tile[data-kind="pending"]'));
+    if (!pending.length) return;
+    const center = (results.scrollTop + galleryHeight() / 2) / view.stride;
+    const distance = tile => tile.dataset.id === view.clicked ? -1 : Math.abs(Number(tile.closest(".rb-grid-row").dataset.row) + .5 - center);
+    pending.sort((a,b) => distance(a) - distance(b));
+    view.resolving = true;
+    try {
+      const batch = await api.ResolveBrowserCards(view.revision, pending.slice(0,256).map(tile => tile.dataset.id));
+      if (view !== viewport || !batch) return;
+      const resolved = new Map(batch.map(card => [card.id,card]));
+      for (const tile of pending) {
+        const card = resolved.get(tile.dataset.id);
+        if (!tile.isConnected || !card || card.kind === "pending") continue;
+        const index = Number(tile.dataset.index);
+        const chunk = view.pages.get(Math.floor(index / view.size));
+        if (!chunk || chunk[index % view.size].id !== card.id) continue;
+        card.tags = chunk[index % view.size].tags;
+        chunk[index % view.size] = card;
+        view.positions.set(card,index);
+        tile.parentElement.replaceWith(makeEntry(card, view.widths[index]));
+        if (view.clicked === card.id) {
+          view.clicked = null;
+          if (kinds[card.kind]) await chooseCard(card,cardTile(card.id));
+        }
+      }
+    } finally {
+      view.resolving = false;
+      if (view === viewport && scan.revision === view.revision) scheduleResolution(view, 45);
+    }
+  }
+
+  // The path bar is sticky inside the scroll surface. Its height is part of
+  // the scroll extent, but not part of the visible area used for paging.
+  function galleryHeight() {
+    return Math.max(1, results.clientHeight - pathBar.offsetHeight);
+  }
+
+  function pageMetrics(view, height) {
+    const step = Math.floor(Math.max(0,height-8)/view.stride)*view.stride || Math.max(1,height-20);
+    const limit = Math.max(0,view.starts.length*view.stride+8-height);
+    const last = Math.ceil(limit/step);
+    const index = limit-results.scrollTop<1 ? last : Math.min(last-1,Math.floor((results.scrollTop+1)/step));
+    return {step,limit,last,index};
+  }
+
+  function updatePager(view,height) {
+    const {limit,last,index} = pageMetrics(view,height);
+    if (pager.hidden !== !last) pager.hidden = !last;
+    if (!last) return;
+    const next = `${index+1} / ${last+1}`;
+    const label = get("rb-page-position");
+    if (label.textContent !== next) {
+      label.textContent = next;
+      if (pageMotion && !reducedMotion.matches) {
+        label.animate([{opacity:.45,transform:`translateY(${pageMotion.direction*5}px)`},{opacity:1,transform:"none"}],
+          {duration:160,easing:easeOut});
+      }
+    }
+    const top = results.scrollTop;
+    if (prevPage.disabled !== (top < 1)) prevPage.disabled = top < 1;
+    if (nextPage.disabled !== (limit-top < 1)) nextPage.disabled = limit-top < 1;
+  }
+
+  function stopPaging() {
+    if (!pageMotion) return;
+    cancelAnimationFrame(pageMotion.frame);
+    pageMotion = null;
+  }
+
+  function turnPage(direction) {
+    if (!viewport?.starts.length || grid.hidden) return;
+    const {step,limit} = pageMetrics(viewport,galleryHeight());
+    const from = results.scrollTop;
+    const base = pageMotion?.to ?? from;
+    const index = direction > 0 ? Math.floor((base+1)/step)+1 : Math.ceil((base-1)/step)-1;
+    const to = Math.max(0, Math.min(limit, index*step));
+    if (to === base) return;
+    stopPaging();
+    if (reducedMotion.matches || Math.abs(to-from) > 2*step) {
+      results.scrollTop = to;
+      return;
+    }
+    const started = performance.now();
+    const move = pageMotion = {to,direction};
+    function advance(now) {
+      const t = Math.min(1, Math.max(0,(now-started)/255));
+      results.scrollTop = from + (to-from)*(1-(1-t)**3);
+      if (t<1) move.frame = requestAnimationFrame(advance);
+      else pageMotion = null;
+    }
+    move.frame = requestAnimationFrame(advance);
+  }
+  prevPage.onclick = () => turnPage(-1);
+  nextPage.onclick = () => turnPage(1);
+  results.addEventListener("wheel",stopPaging,{passive:true});
+  results.addEventListener("pointerdown",stopPaging,{capture:true});
+  reducedMotion.addEventListener("change",stopPaging);
+  new ResizeObserver(()=>{
+    results.style.setProperty("--rb-path-height",pathBar.offsetHeight+"px");
+    schedulePaint();
+  }).observe(pathBar);
+
+  function paintRows() {
+    const view = viewport;
+    if (!view?.starts.length || page.hidden || grid.hidden) {
+      pager.hidden = true;
+      return;
+    }
+    const height = galleryHeight();
+    updatePager(view,height);
+    const top = Math.max(0, results.scrollTop - 12);
+    const start = Math.max(0, Math.floor(top / view.stride) - 2);
+    const end = Math.min(view.starts.length, Math.ceil((top + height) / view.stride) + 2);
+    const low = Math.floor(view.starts[start] / view.size);
+    const high = Math.floor(((view.starts[end] ?? view.total) - 1) / view.size);
+    for (const [row, line] of view.rows) {
+      if (row >= start && row < end) continue;
+      for (const image of line.querySelectorAll("img")) image.removeAttribute("src");
+      line.remove();
+      view.rows.delete(row);
+    }
+    for (const number of view.pages.keys()) {
+      if (number && (number < low - 2 || number > high + 2)) view.pages.delete(number);
+    }
+    if (view.strip) {
+      for (let n = low; n <= high; n++) if (!view.pages.has(n)) stripPage(view,n);
+    } else {
+      for (let n = low; n <= high && view.pending.size < 3; n++) {
+        if (!view.pages.has(n) && !view.pending.has(n)) void run(() => loadCards(view, n));
+      }
+    }
+    // Insert backwards so existing rows keep their DOM nodes and tab order.
+    let next = null;
+    for (let row = end - 1; row >= start; row--) {
+      const from = view.starts[row], to = view.starts[row + 1] ?? view.total;
+      const a = Math.floor(from / view.size), b = Math.floor((to - 1) / view.size);
+      const ready = view.pages.has(a) && view.pages.has(b);
+      const previous = view.rows.get(row);
+      if (previous && (!ready || !previous.hasAttribute("aria-busy"))) { next = previous; continue; }
+      previous?.remove();
       const line = document.createElement("div");
       line.className = "rb-grid-row";
-      line.dataset.justify = String(index < rows.length - 1 && items.length > 1);
-      line.append(...items);
-      return line;
-    }));
-    if (tiles.includes(active)) active.focus({preventScroll:true});
+      line.dataset.row = row;
+      if (!ready) line.setAttribute("aria-busy", "true");
+      line.style.top = `${12 + row * view.stride}px`;
+      line.dataset.justify = String(row < view.starts.length - 1 && to - from > 1);
+      for (let i = from; i < to; i++) {
+        const tile = ready ? makeEntry(view.pages.get(Math.floor(i / view.size))[i % view.size],view.widths[i]) : document.createElement("span");
+        if (!ready) {
+          tile.className = "rb-loading-tile";
+          tile.textContent = String(i + 1);
+          tile.style.width = `${view.widths[i]}px`;
+        }
+        line.append(tile);
+      }
+      grid.insertBefore(line, next);
+      view.rows.set(row, line);
+      next = line;
+    }
+    scheduleResolution(view);
   }
 
   function makeFolder(row) {
@@ -153,7 +486,9 @@
       const next = get("rb-folders").querySelector(`[data-folder-id="${CSS.escape(row.path)}"] .rb-folder-arrow`);
       next?.focus({preventScroll:true});
       const chevron = next?.firstElementChild;
-      if (chevron && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (chevron && !reducedMotion.matches) {
+        const branch = next.closest(".rb-folder-node").querySelector(":scope > .rb-folder-children");
+        branch?.animate([{opacity:.4,transform:"translateY(-5px)"},{opacity:1,transform:"none"}],{duration:180,easing:easeOut});
         chevron.animate([{transform:before}, {transform:getComputedStyle(chevron).transform}], {
           duration:128, easing:"cubic-bezier(.215, .61, .355, 1)"
         });
@@ -180,7 +515,8 @@
     icon.setAttribute("aria-hidden", "true");
     name.className = "rb-folder-name";
     name.textContent = mark?.favorite ? `★ ${row.name}` : row.name;
-    count.textContent = row.count;
+    count.textContent = (recursive ? row.total : row.count).toLocaleString();
+    count.title = `当前文件夹 ${row.count.toLocaleString()} 张，含子文件夹 ${row.total.toLocaleString()} 张`;
     label.append(icon, name);
     select.append(label, count);
     select.onclick = () => run(() => openBrowserFolder(row.path));
@@ -193,8 +529,20 @@
         event.dataTransfer.setData(root ? "application/onion-browser-root" : "application/onion-browser-folder", root || row.path);
       };
     }
+    select.ondragenter = event => {
+      if (select.contains(event.relatedTarget)) return;
+      clearTimeout(springTimer);
+      if (row.children.length && !expanded.has(row.path)) springTimer = setTimeout(() => {
+        expanded.add(row.path);renderFolders();
+      },700);
+    };
     select.ondragover = event => {
       const types = event.dataTransfer.types;
+      if (types.includes("Files")) {
+        select.classList.add("is-drop-target");
+        event.preventDefault();
+        return;
+      }
       if (!types.some(type => type === "application/onion-browser-cards" || type === "application/onion-browser-folder") &&
           !(root && types.includes("application/onion-browser-root"))) return;
       event.preventDefault();
@@ -202,9 +550,13 @@
       select.classList.add("is-drop-target");
     };
     select.ondragleave = event => {
-      if (!select.contains(event.relatedTarget)) select.classList.remove("is-drop-target");
+      if (!select.contains(event.relatedTarget)) {
+        clearTimeout(springTimer);
+        select.classList.remove("is-drop-target");
+      }
     };
     select.ondrop = event => {
+      clearTimeout(springTimer);
       select.classList.remove("is-drop-target");
       const dragged = event.dataTransfer.getData("application/onion-browser-root");
       const cards = event.dataTransfer.getData("application/onion-browser-cards");
@@ -268,6 +620,13 @@
       nodes.set(key, {...entry, path:key, parent:prefix+parentOf(entry.path), name:entry.path.split("/").at(-1), children:[]});
     }
     for (const node of nodes.values()) if (node.parent) nodes.get(node.parent)?.children.push(node);
+    function countTree(node) {
+      node.total = node.children.reduce((sum, child) => sum + countTree(child),node.count);
+      return node.total;
+    }
+    roots.forEach(countTree);
+    treeNodes = nodes;
+    renderPath();
     get("rb-folder-count").textContent = `文件夹 (${nodes.size})`;
     const tree = get("rb-folders");
     const active = document.activeElement;
@@ -281,6 +640,54 @@
 
   const renderedRoots = new Set();
 
+  function renderPath() {
+    const crumbs=get("rb-crumbs"), children=get("rb-children");
+    crumbs.replaceChildren();
+    children.replaceChildren();
+    const node=treeNodes.get(folder);
+    get("rb-location-tools").hidden=!node || showingDuplicates || filter==="tags";
+    crumbs.hidden=!node;
+    children.hidden=!node?.children.length;
+    if(!node)return;
+    function link(row,host) {
+      const b=document.createElement("button");
+      b.type="button";
+      b.dataset.onionLiteral="";
+      b.textContent=row.name;
+      if (host === children) {
+        const count = document.createElement("small");
+        count.textContent = (recursive ? row.total : row.count).toLocaleString();
+        b.append(count);
+      }
+      b.title=absolute(row.path);
+      b.dataset.folderId=row.path;
+      b.className="rb-folder-row rb-path-button";
+      b.onclick=()=>run(()=>visitFolder(absolute(row.path)));
+      b.oncontextmenu=e=>showContext(e,b.title,row.path);
+      b.ondragover=e=>{e.preventDefault();b.classList.add("is-drop-target")};
+      b.ondragleave=()=>b.classList.remove("is-drop-target");
+      b.ondrop=e=>{
+        b.classList.remove("is-drop-target");
+        const ids=e.dataTransfer.getData("application/onion-browser-cards");
+        if(!ids)return;
+        e.preventDefault();
+        void run(async()=>{
+          const action=await chooseDropAction(!e.ctrlKey,e.ctrlKey||e.shiftKey);
+          if(action)await fileOperation(action,{ids:JSON.parse(ids),destination:row.path});
+        });
+      };
+      host.append(b);
+    }
+    const back=document.createElement("button");
+    back.type="button";back.textContent="全部卡片";back.onclick=()=>run(()=>selectFilter("all"));
+    crumbs.append(back);
+    const path=[];
+    for(let cur=node;cur;cur=treeNodes.get(cur.parent))path.unshift(cur);
+    for(const part of path){crumbs.append(" / ");link(part,crumbs)}
+    crumbs.lastElementChild.setAttribute("aria-current","location");
+    for(const child of node.children)link(child,children);
+  }
+
   function pushDetails(rows) {
     get("detail-fields").replaceChildren(...rows.flatMap(([label, value]) => {
       const dt = document.createElement("dt");
@@ -291,20 +698,37 @@
     }));
   }
 
-  function formatBytes(size) {
-    if (size >= 1048576) return `${(size / 1048576).toFixed(2)} MB`;
-    return size >= 1024 ? `${(size / 1024).toFixed(2)} KB` : `${size} B`;
+  function formatBytes(size, digits = 2) {
+    if (size >= 1048576) return `${(size / 1048576).toFixed(digits)} MB`;
+    return size >= 1024 ? `${(size / 1024).toFixed(digits)} KB` : `${size} B`;
   }
 
-  function repaintSelection(open = false) {
-    for (const button of grid.querySelectorAll(".rb-tile")) {
+  function repaintSelection() {
+    // Modifier-click and Shift ranges also form a multi-selection, even
+    // when the explicit multi-select toolbar is closed.
+    grid.classList.toggle("rb-selecting", multiple || selected.size > 1);
+    get("rb-fav-selected").textContent = allStarred() ? "取消收藏" : "收藏";
+    get("rb-selection-tools").hidden=!multiple||filter==="tags";
+    for(const id of ["rb-fav-selected","rb-tag-selected","rb-rename-selected"])get(id).disabled=!selected.size;
+    for (const button of grid.querySelectorAll(".rb-tile[aria-pressed]")) {
       const active = selected.has(button.dataset.id);
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
     }
-    if (open) inspector.classList.add("is-open");
+    const count = get("rb-selected-count");
+    count.hidden = !selected.size;
+    const label = `已选 ${selected.size.toLocaleString()} 张`;
+    if (count.textContent !== label) {
+      count.textContent = label;
+      if (multiple && selected.size && !reducedMotion.matches) {
+        for (const animation of count.getAnimations()) animation.cancel();
+        count.animate([{transform:"translateY(3px)",opacity:.5},{transform:"translateY(-1px)",offset:.65},{transform:"none",opacity:1}],
+          {duration:185,easing:easeOut});
+      }
+    }
     const items = [...selected.values()];
     const card = items.length === 1 ? items[0] : null;
+    focusView.syncSelection(card);
     const isFolder = !items.length && Boolean(folder);
     const tags = filter === "tags";
     const preview = get("preview");
@@ -317,7 +741,7 @@
     get("rb-send").hidden = !items.length;
     const locate = get("rb-locate");
     locate.hidden = !card;
-    locate.disabled = !card || !cardTile(card.id);
+    locate.disabled = !card || !viewport?.positions.has(card);
     locate.title = card && locate.disabled ? "当前卡片不在筛选结果中" : "";
     get("rb-open-folder").disabled = !scan.root;
     get("rb-open-folder").hidden = tags;
@@ -326,6 +750,7 @@
     get("rb-detail-title").textContent = items.length > 1 ? "多选信息" : "基本信息";
     get("rb-card-info").hidden = !card || card.kind !== "character";
     get("rb-edit-card").hidden = !card || card.kind !== "character";
+    get("rb-model").hidden = !card || card.kind !== "character" || !get("model-page");
     get("send-card-to-editor").hidden = !items.some(item => item.kind === "character");
     get("send-card-to-plugins").hidden = !items.length;
     get("send-card-to-scene").hidden = !card || card.kind !== "scene";
@@ -334,6 +759,7 @@
     get("preview-stage").hidden = tags;
     get("rb-palette").hidden = tags;
     get("preview-stage").dataset.landscape = String(card?.kind === "scene");
+    if (!inspector.classList.contains("is-open")) return;
     if (card) {
       const source = media("preview", card);
       if (preview.getAttribute("src") !== source) {
@@ -379,21 +805,99 @@
     }
   }
 
-  function selectCard(card, event = {}) {
+  async function selectCard(card, event = {}) {
+    const view = viewport;
+    if (!kinds[card.kind]) return;
+    view.clicked = null;
+    const token = ++selectionRequest;
     const extend = multiple || event.ctrlKey || event.metaKey || event.shiftKey;
     if (!extend) selected.clear();
-    const start = listing.cards.findIndex(item => item.id === anchor);
-    const end = listing.cards.findIndex(item => item.id === card.id);
-    if (event.shiftKey && start >= 0 && end >= 0) {
+    const end = view.positions.get(card);
+    if (event.shiftKey && anchor != null && end != null) {
+      const low = Math.min(anchor, end), high = Math.max(anchor, end);
+      const range = [];
+      for (let n = Math.floor(low / view.size); n <= Math.floor(high / view.size); n++) {
+        const cards = await loadCards(view, n);
+        if (!cards || token !== selectionRequest || viewport !== view) return;
+        range.push(...cards.slice(Math.max(0, low - n * view.size), high - n * view.size + 1));
+      }
+      if (range.some(item => !kinds[item.kind])) {
+        tell("所选范围内有尚未确认的文件，请等待扫描完成。");
+        return;
+      }
       if (!event.ctrlKey && !event.metaKey) selected.clear();
-      for (const item of listing.cards.slice(Math.min(start, end), Math.max(start, end) + 1)) selected.set(item.id, item);
+      for (const item of range) selected.set(item.id, item);
     } else {
       if (extend && selected.has(card.id)) selected.delete(card.id);
       else selected.set(card.id, card);
-      anchor = card.id;
+      anchor = end;
     }
     focusedCard = card.id;
-    repaintSelection(!multiple);
+    repaintSelection();
+  }
+
+  function makeEntry(card, width) {
+    const entry = document.createElement("div");
+    entry.className = "rb-entry";
+    entry.style.width = `${width}px`;
+    entry.toggleAttribute("data-narrow", width < 145);
+    const tile = makeCard(card);
+    if (card.tags?.includes("收藏")) tile.classList.add("rb-starred");
+    const meta = document.createElement("span");
+    meta.className = "rb-tile-meta";
+    if (card.game) {
+      const game = document.createElement("b");
+      game.textContent = card.game.toUpperCase();
+      meta.append(game);
+    }
+    if (kinds[card.kind]) {
+      const type = document.createElement("b");
+      type.className = "rb-type";
+      type.textContent = kinds[card.kind];
+      meta.append(type);
+    }
+    const size = document.createElement("span");
+    size.className = "rb-tile-size";
+    size.textContent = formatBytes(card.bytes, 1);
+    meta.append(size);
+    tile.append(meta);
+    entry.append(tile);
+    return entry;
+  }
+
+  const cardDrag = window.createCardDrag({
+    page, tree:get("rb-folders"), selected, select:card=>selectCard(card),
+    start:()=>{
+      focusView.close();
+      if (page.classList.contains("rb-hide-tree")) showTree(true);
+    },
+    expand:key=>{expanded.add(key);renderFolders()},
+    destination:(ids,key,ctrl,shift)=>run(async()=>{
+      const action=await chooseDropAction(!ctrl,ctrl||shift);
+      if (action) await fileOperation(action,{ids,destination:key});
+    }),
+    external:api?.DragCardBrowserFiles ? ids=>{
+      const drag = {ids, paths:new Set([...selected.values()].map(card => folderPathKey(cardPath(card))))};
+      window.onionNativeCardDrag = drag;
+      void run(() => api.DragCardBrowserFiles(ids)).finally(() => {
+        setTimeout(() => { if (window.onionNativeCardDrag === drag) window.onionNativeCardDrag = undefined; }, 800);
+      });
+    } : null
+  });
+
+  const focusView = window.createCardFocus({
+    get, api, media, formatBytes, cardPath, filename, kinds, drag:cardDrag, run, showImage, copy, tell, cardTile,
+    position:card=>{
+      const index=viewport?.positions.get(card);
+      return index==null ? null : {index,total:viewport.total};
+    },
+    step:delta=>stepImage(delta,true)
+  });
+
+  async function chooseCard(card, button, event={}) {
+    await selectCard(card,event);
+    if (multiple || event.ctrlKey || event.metaKey || event.shiftKey || !selected.has(card.id)) return;
+    focusView.open(card,button,event);
   }
 
   function makeCard(card) {
@@ -402,28 +906,36 @@
     button.className = "rb-tile";
     button.dataset.id = card.id;
     button.dataset.kind = card.kind;
-    button.dataset.aspect = card.height > 0 ? card.width / card.height : card.kind === "scene" ? 16 / 9 : 1 / 1.42;
+    button.dataset.index = viewport.positions.get(card);
+    if (!kinds[card.kind]) {
+      const art = document.createElement("span");
+      art.className = "rb-tile-art";
+      const name = document.createElement("span");
+      name.className = "rb-tile-name";
+      name.textContent = card.name;
+      art.textContent = {pending:"等待识别",ordinary:"普通图片",failed:"读取失败"}[card.kind] || "无法识别";
+      button.append(art,name);
+      button.disabled = card.kind !== "pending";
+      button.title = card.file;
+      button.onclick = () => {
+        viewport.clicked = card.id;
+        art.textContent = "正在识别…";
+        scheduleResolution(viewport);
+      };
+      return button;
+    }
+    button.classList.toggle("active", selected.has(card.id));
+    button.setAttribute("aria-pressed", String(selected.has(card.id)));
     if (showingDuplicates) {
-      const group = duplicateGroups.find(item => item.cards.some(entry => entry.id === card.id));
+      const group = duplicateByID.get(card.id);
       if (group) button.dataset.duplicate = group.keep === card.id ? "keep" : "copy";
     }
     button.title = card.file;
-    button.draggable = true;
-    button.ondragstart = event => {
-      if (!selected.has(card.id)) selectCard(card);
-      if (api?.DragCardBrowserFiles) {
-        event.preventDefault();
-        const drag = {ids:selectedIDs(), paths:new Set([...selected.values()].map(card => folderPathKey(cardPath(card))))};
-        window.onionNativeCardDrag = drag;
-        void run(() => api.DragCardBrowserFiles(drag.ids)).finally(() => {
-          setTimeout(() => { if (window.onionNativeCardDrag === drag) window.onionNativeCardDrag = undefined; }, 800);
-        });
-        return;
-      }
-      event.dataTransfer.effectAllowed = "copyMove";
-      event.dataTransfer.setData("application/onion-browser-cards", JSON.stringify(selectedIDs()));
+    cardDrag.bind(button,()=>card);
+    button.onclick = event => {
+      if (event.detail < 2) void run(() => chooseCard(card, button, event));
     };
-    button.onclick = event => selectCard(card, event);
+    button.ondblclick = () => showImage(card);
     button.oncontextmenu = event => {
       if (!selected.has(card.id)) selectCard(card);
       showContext(event, cardPath(card), "", card);
@@ -431,10 +943,11 @@
     const art = document.createElement("span");
     art.className = "rb-tile-art";
     const image = new Image();
+    image.draggable = false;
     image.loading = "lazy";
     image.decoding = "async";
     image.alt = "";
-    image.src = media("thumb", card);
+    image.src = media(api?.CardBrowserList ? "tile" : "thumb", card);
     image.onerror = () => { art.textContent = "预览不可用"; };
     art.append(image);
     const name = document.createElement("span");
@@ -444,22 +957,66 @@
     return button;
   }
 
-  function renderListing(resetScroll) {
-    for (const count of get("filters").querySelectorAll("[data-count]")) count.textContent = listing.counts[count.dataset.count] || 0;
-    for (const button of get("filters").querySelectorAll("[data-filter]")) {
-      const active = !folder && button.dataset.filter === filter;
+  function renderCounts() {
+    for (const count of page.querySelectorAll("[data-count]")) {
+      const kind = count.dataset.count;
+      const extra = scan.candidates && listing.counts.pending && kind !== "all" ? scan.recognized?.[kind] || 0 : 0;
+      const text = ((listing.counts[kind] || 0) + extra).toLocaleString();
+      if (count.textContent !== text) count.textContent = text;
+    }
+  }
+
+  function renderEmpty() {
+    const empty = get("rb-empty");
+    const add = !scan.root && !scan.roots?.length;
+    const busy = scan.running && !listing.total;
+    empty.hidden = filter === "tags" || Boolean(showingDuplicates ? listing.cards.length : listing.total);
+    if (empty.hidden) return;
+    const action = get("rb-empty-action");
+    get("rb-empty-title").textContent = busy ? "正在读取卡片" : add ? "添加卡片文件夹" : "没有匹配的卡片";
+    get("rb-empty-hint").textContent = busy ? "识别完成的卡片会自动显示" : add ? "将文件夹拖入此处，或从电脑中选择" :
+      folder && !recursive ? "可以包含子文件夹，或更换筛选条件" : "试试其他关键词或分类";
+    action.hidden = busy;
+    action.textContent = add ? "选择文件夹" : folder && !recursive ? "含子文件夹" : "查看全部卡片";
+    action.disabled = add && !api?.ChooseFolder;
+    action.onclick = () => {
+      if (add) return get("pick").click();
+      if (folder && !recursive) return get("rb-recursive").click();
+      search.value = "";
+      void run(() => selectFilter("all"));
+    };
+  }
+
+  function renderListing(resetScroll, restore) {
+    const tabs = get("rb-kinds");
+    const previous = tabs.querySelector('[aria-pressed="true"]');
+    renderCounts();
+    for (const button of page.querySelectorAll("[data-filter]")) {
+      const active = (!folder || button.closest("#rb-kinds")) && button.dataset.filter === filter;
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
     }
+    tabs.firstElementChild.setAttribute("aria-pressed", String(filter === "all"));
+    const next = tabs.querySelector('[aria-pressed="true"]');
+    if (previous && next && previous !== next && !reducedMotion.matches && next.offsetWidth) {
+      const x = previous.offsetLeft-next.offsetLeft;
+      next.animate([{transform:`translateX(${x}px) scaleX(${previous.offsetWidth/next.offsetWidth})`},{transform:"none"}],
+        {duration:205,easing:easeOut,pseudoElement:"::before"});
+    }
+    const total = showingDuplicates ? listing.cards.length : listing.total;
+    const location = get("rb-location");
+    location.textContent = showingDuplicates ? "重复卡片" : folder ? folderName(folder) :
+      kinds[filter] || ({all:"全部卡片",tags:"标签管理",kk:"恋活 · KK",kks:"恋活 Sunshine"})[filter] || filter.replace(/^tag:/,"");
+    location.title = folder ? absolute(folder) : location.textContent;
+    get("rb-total").textContent = filter === "tags" ? `${Object.keys(tagSettings.counts).length} 个标签` :
+      scan.candidates && listing.counts.pending && filter === "all" ? `${total.toLocaleString()} 个文件` : `${total.toLocaleString()} 张卡片`;
+    renderEmpty();
     get("rb-tags-panel").hidden = filter !== "tags";
     grid.hidden = filter === "tags";
-    if (resetScroll) {
-      grid.replaceChildren(...listing.cards.map(makeCard));
-      results.scrollTop = 0;
-    }
+    if (resetScroll) resetViewport(restore);
+    else if (grid.hidden) { stopPaging(); pager.hidden = true; viewport = null; grid.replaceChildren(); }
     renderFolders();
-    repaintSelection();
-    adjustDensity();
+    if (!resetScroll || showingDuplicates) repaintSelection();
   }
 
   function sortArgument() {
@@ -467,38 +1024,69 @@
     return descending ? sort : `${sort}-asc`;
   }
 
-  async function fetchPage(number) {
+  async function fetchPage(number, query) {
+    if (number === 1 && api?.CardBrowserList) return api.CardBrowserList(query.search, query.filter, query.sort, query.folder, query.recursive);
     if (!api?.Browse) return null;
-    const args = [get("search").value, filter, sortArgument(), number];
-    return api.BrowseCardFolder ? api.BrowseCardFolder(...args, folder, recursive) : api.Browse(...args);
+    const args = [query.search, query.filter, query.sort, number];
+    return api.BrowseCardFolder ? api.BrowseCardFolder(...args, query.folder, query.recursive) : api.Browse(...args);
   }
 
-  async function reload(autoSelect = false) {
+  async function reload(autoSelect = false, background = false) {
     const revision = ++request;
-    loading = false;
     if (filter === "tags") {
       await refreshTagSettings();
       renderListing();
       return;
     }
     if (showingDuplicates) { renderDuplicates(); return; }
-    const response = await fetchPage(1);
+    const query = {search:get("search").value, filter, sort:sortArgument(), folder, recursive};
+    const response = await fetchPage(1, query);
     if (!response || revision !== request || response.revision < scan.revision) return;
-    const retained = new Set([...selected.values()].map(cardPath));
+    const restore = background ? capturePosition() : null;
+    const retained = new Map([...selected.values()].map(card => [cardPath(card),card]));
+    const clicked = background && viewport?.clicked;
     selected.clear();
-    for (const card of response.cards) if (retained.has(cardPath(card))) selected.set(card.id, card);
+    for (const card of response.cards) if (kinds[card.kind] && retained.has(cardPath(card))) selected.set(card.id, card);
     if (response.folders) folders = response.folders;
     else if (api.BrowseCardFolder) folders = [];
-    listing = response;
-    if (autoSelect && !selected.size && listing.cards.length) {
+    listing = {...response, query};
+    renderListing(true, restore);
+    if (!background && !reducedMotion.matches && !page.hidden) {
+      // Only the first few rows from this query, never newly scrolled rows.
+      let delay = 0;
+      for (const line of grid.children) {
+        if (delay >= 88) break;
+        line.animate([{transform:"translateY(9px)",opacity:.42},{transform:"none",opacity:1}],
+          {duration:180,delay,fill:"backwards",easing:easeOut});
+        delay += 22;
+      }
+    }
+    if (response.strip && (retained.size || clicked)) {
+      const wanted = new Set([...retained.values()].map(card => card.id));
+      if (clicked) wanted.add(clicked);
+      for (let i=0; i<response.total && wanted.size; i++) {
+        const id = response.strip.ids[i];
+        if (!wanted.delete(id)) continue;
+        const card = stripCard(viewport,i);
+        if (kinds[card.kind]) selected.set(id, card);
+        else if (card.kind === "pending" && retained.get(cardPath(card))?.id === id) {
+          const old = retained.get(cardPath(card));
+          viewport.positions.set(old,i);
+          selected.set(id,old);
+        }
+      }
+    }
+    if (autoSelect && !multiple && !restore && !selected.size && kinds[listing.cards[0]?.kind]) {
       const first = listing.cards[0];
       selected.set(first.id, first);
       focusedCard = first.id;
     }
-    renderListing(true);
+    repaintSelection();
   }
 
   function clearSelection() {
+    selectionRequest++;
+    if (viewport) viewport.clicked = null;
     selected.clear();
     anchor = null;
     repaintSelection();
@@ -508,6 +1096,8 @@
     if (showingDuplicates) leaveDuplicates();
     filter = next;
     folder = nextFolder;
+    if (page.clientWidth <= 560) showTree(false);
+    if (!page.classList.contains("rb-pinned")) setDetail(false);
     clearSelection();
     tell("");
     await reload();
@@ -551,41 +1141,63 @@
     status.title = scan.root || status.textContent;
     get("refresh").disabled = !scan.root || scan.running;
     get("scan-notice").hidden = !scan.running;
-    get("scan-text").textContent = `已检查 ${scan.scanned || 0} · 已识别 ${scan.found || 0}`;
+    const progress = get("rb-scan-progress");
+    if (scan.candidates) {
+      progress.max = scan.candidates;
+      progress.value = Math.min(scan.scanned,scan.candidates);
+    } else progress.removeAttribute("value");
+    get("rb-duplicates").disabled = Boolean(scan.candidates);
+    if (scan.candidates && !changedRevision) renderCounts();
+    get("scan-text").textContent = scan.candidates
+      ? `已检查 ${scan.scanned || 0} / ${scan.candidates} · 已识别 ${scan.found || 0}`
+      : `已检查 ${scan.scanned || 0} · 已识别 ${scan.found || 0}`;
     if (scan.error || scan.warning) tell(scan.error || scan.warning);
     else if (scan.canceled) tell("扫描已停止");
     if (changedRevision) {
       await reloadFolderPreferences();
       if (folder && scan.roots?.length && !scan.roots.some(root => folderPathKey(root) === folderPathKey(folder.split("|")[0]))) folder = "";
-      await reload(changedRoot || !scan.running && !selected.size && filter === "all" && !folder);
+      await reload(changedRoot || !scan.running && !selected.size && filter === "all" && !folder, !(changedRoot && switchingCollection));
+      filterRefreshAt = performance.now();
+    } else if (scan.candidates && filter !== "tags" && (filter !== "all" || search.value.trim()) &&
+               performance.now() - filterRefreshAt > 1500 && !selected.size) {
+      filterRefreshAt = performance.now();
+      await reload(false,true);
     }
     clearTimeout(pollTimer);
-    if (!page.hidden) pollTimer = setTimeout(() => run(updateScan), scan.running ? 300 : 1200);
+    if (!page.hidden) pollTimer = setTimeout(() => run(updateScan), scan.running ? (scan.candidates ? 280 : 90) : 1200);
   }
 
   window.addEventListener("onion:page", ({detail}) => {
     clearTimeout(pollTimer);
-    if (detail === "cards") void run(updateScan);
-    else for (const menu of page.querySelectorAll(".rb-popover:popover-open")) menu.hidePopover();
+    stopPaging();
+    if (detail === "cards") {
+      schedulePaint();
+      void run(updateScan);
+    } else {
+      cardDrag.stop();
+      focusView.close();
+      if (lightbox.open) lightbox.close();
+      for (const menu of page.querySelectorAll(".rb-popover:popover-open")) menu.hidePopover();
+      viewport?.rows.clear();
+      grid.replaceChildren();
+    }
   });
 
   page.addEventListener("dragend", () => {
-    get("rb-folders").querySelectorAll(".is-drop-target").forEach(target => target.classList.remove("is-drop-target"));
+    clearTimeout(springTimer);
+    page.querySelectorAll(".is-drop-target").forEach(target => target.classList.remove("is-drop-target"));
+  });
+  page.addEventListener("drop", () => {
+    clearTimeout(springTimer);
+    page.querySelectorAll(".is-drop-target").forEach(target => target.classList.remove("is-drop-target"));
+  },true);
+  get("rb-folders").addEventListener("dragover", event => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (event.clientY < box.top+30) event.currentTarget.scrollTop -= 22;
+    else if (event.clientY > box.bottom-30) event.currentTarget.scrollTop += 22;
   });
 
-  results.addEventListener("scroll", () => run(async () => {
-    if (loading || filter === "tags" || listing.page >= listing.pages || results.scrollHeight - results.scrollTop - results.clientHeight > 220) return;
-    const revision = request;
-    loading = true;
-    try {
-      const response = await fetchPage(listing.page + 1);
-      if (!response || revision !== request || response.revision !== listing.revision || response.page <= listing.page) return;
-      grid.append(...response.cards.map(makeCard));
-      listing = {...response, cards:listing.cards.concat(response.cards)};
-      repaintSelection();
-      adjustDensity();
-    } finally { if (revision === request) loading = false; }
-  }), {passive:true});
+  results.addEventListener("scroll", schedulePaint, {passive:true});
 
   function openCurrentFolder(card) {
     return api?.ShareOpenFolder?.(card ? absolute(parentOf(card.file), card.root || scan.root) : absolute(folder));
@@ -613,6 +1225,7 @@
     for (const control of menu.querySelectorAll("[data-rb-context]")) control.hidden = control.dataset.rbContext !== (isFolder ? "folder" : "card");
     get("rb-context-bulk-rename").disabled = selected.size < 2;
     get("rb-context-rename").disabled = selected.size !== 1;
+    get("rb-context-star").textContent = allStarred() ? "取消收藏" : "收藏卡片";
     get("rb-context-copy").disabled = !api?.SetCardBrowserClipboard || (isFolder && registeredRoot(key));
     get("rb-context-cut").disabled = get("rb-context-copy").disabled;
     const paste = get("rb-context-paste");
@@ -649,28 +1262,170 @@
     const button = event.target.closest("[data-filter]");
     if (button) void run(() => selectFilter(button.dataset.filter));
   });
+  get("rb-kinds").addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (button) void run(() => selectFilter(button.dataset.filter || "all", folder));
+  });
+  function showTree(open) {
+    page.classList.toggle("rb-hide-tree",!open);
+    get("rb-sidebar-toggle").setAttribute("aria-expanded", String(open));
+  }
+  get("rb-sidebar-toggle").onclick = () => showTree(page.classList.contains("rb-hide-tree"));
+  function setDetail(open) {
+    if (inspector.classList.contains("is-open") === open) return;
+    inspector.classList.toggle("is-open",open);
+    get("rb-detail-toggle").setAttribute("aria-expanded",String(open));
+    if (!open) {
+      setPin(false);
+      get("preview").removeAttribute("src");
+      get("preview").hidden = true;
+    } else {
+      if (page.clientWidth <= 560) showTree(false);
+      repaintSelection();
+    }
+  }
+  function setPin(pinned) {
+    page.classList.toggle("rb-pinned",pinned);
+    get("rb-pin").setAttribute("aria-pressed",String(pinned));
+    get("rb-pin").title = pinned ? "取消固定" : "固定详情栏";
+  }
+  get("rb-detail-toggle").onclick = () => setDetail(!inspector.classList.contains("is-open"));
+  get("rb-pin").onclick = () => setPin(!page.classList.contains("rb-pinned"));
   useNative("pick", async () => { if (await api?.ChooseFolder?.()) await updateScan(); });
   useNative("refresh", async () => { tell(""); if (api?.RefreshCardBrowserRoot) await api.RefreshCardBrowserRoot(folder); else await api?.Refresh?.(); await updateScan(); });
   useNative("cancel", async () => { await api?.Cancel?.(); await updateScan(); });
   useNative("rb-clear", clearSelection);
   useNative("rb-open-folder", () => openCurrentFolder([...selected.values()][0]));
-  get("rb-locate").onclick = () => {
-    if (selected.size !== 1) return;
-    const tile = cardTile(selected.keys().next().value);
+  useNative("rb-locate", async () => {
+    if (selected.size !== 1 || !viewport) return;
+    const view = viewport;
+    const card = selected.values().next().value;
+    const index = view.positions.get(card);
+    if (index == null) return;
+    const cards = await loadCards(view, Math.floor(index / view.size));
+    if (viewport !== view || cards?.[index % view.size]?.id !== card.id || !selected.has(card.id)) return;
+    if (!cardTile(card.id)) {
+      results.scrollTop = rowForIndex(view, index) * view.stride;
+      paintRows();
+    }
+    const tile = cardTile(card.id);
     if (!tile) return;
-    inspector.classList.remove("is-open");
+    if (!page.classList.contains("rb-pinned")) setDetail(false);
     tile.scrollIntoView({block:"nearest", inline:"nearest"});
     tile.focus({preventScroll:true});
-  };
+  });
   get("rb-multi").onclick = () => {
     multiple = !multiple;
     get("rb-multi").setAttribute("aria-pressed", String(multiple));
-    get("rb-multi").textContent = multiple ? "退出多选" : "多选";
+    get("rb-multi").title = multiple ? "退出多选" : "多选";
+    get("rb-multi").setAttribute("aria-label",get("rb-multi").title);
+    if (!multiple && selected.size > 1) clearSelection();
+    else repaintSelection();
   };
+  function allStarred() {
+    return !!selected.size && [...selected.values()].every(card=>card.tags?.includes("收藏"));
+  }
+  async function toggleStars() {
+    if (!selected.size) return;
+    await editSelectedTag("收藏", !allStarred());
+  }
+  useNative("rb-context-star", () => { closeContext(); return toggleStars(); });
+  useNative("rb-fav-selected",toggleStars);
+  get("rb-tag-selected").onclick = () => get("rb-tag-card").click();
+  get("rb-rename-selected").onclick = () => get(selected.size>1 ? "rb-context-bulk-rename" : "rb-context-rename").click();
+  function selectVisibleList(invert) {
+    const view = viewport;
+    if (!view || scan.candidates) { tell("请等待卡片识别完成再全选"); return; }
+    if (!view.local && !view.strip) return;
+    if (view.total - (invert ? selected.size : 0) > 4096) {
+      tell("一次最多可拖动 4,096 张卡片，请先缩小筛选范围。");
+      return;
+    }
+    const next = new Map();
+    for (let i=0;i<view.total;i++) {
+      const id = view.strip ? view.strip.ids[i] : listing.cards[i].id;
+      if (invert && selected.has(id)) continue;
+      const card = view.strip ? stripCard(view,i) : listing.cards[i];
+      if (kinds[card.kind]) next.set(id,card);
+    }
+    selectionRequest++;
+    selected.clear();
+    for(const [id,card] of next)selected.set(id,card);
+    anchor=null;
+    repaintSelection();
+  }
+  get("rb-select-all").onclick=()=>selectVisibleList(false);
+  get("rb-invert").onclick=()=>selectVisibleList(true);
+
+  // Start a marquee in a gutter. Starting on a card must still initiate
+  // normal Windows file drag. Only visit mounted tiles during edge scroll.
+  results.addEventListener("pointerdown",event=>{
+    if (!multiple || !viewport || grid.hidden || event.button!==0 || event.pointerType!=="mouse" ||
+        event.target.closest("button") || !grid.contains(event.target)) return;
+    const view=viewport, bounds=results.getBoundingClientRect();
+    const visibleTop=bounds.top+pathBar.offsetHeight;
+    const originX=event.clientX, originY=event.clientY+results.scrollTop;
+    const retained=event.ctrlKey || event.metaKey ? new Map(selected) : new Map();
+    const box=document.createElement("div");
+    box.className="rb-marquee";
+    results.append(box);
+    const hits=new Map();
+    let x=originX, y=event.clientY, frame;
+    results.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    function draw(){
+      frame=0;
+      if (view!==viewport || page.hidden) {finish(false);return}
+      const speed=y<visibleTop+26 ? -14 : y>bounds.bottom-26 ? 14 : 0;
+      if(speed)results.scrollTop+=speed;
+      const left=Math.min(x,originX),right=Math.max(x,originX);
+      const top=Math.min(y+results.scrollTop,originY),bottom=Math.max(y+results.scrollTop,originY);
+      const mounted=[];
+      for(const tile of grid.querySelectorAll(".rb-tile")){
+        if(!kinds[tile.dataset.kind])continue;
+        const r=tile.getBoundingClientRect(), i=Number(tile.dataset.index);
+        const card=view.pages.get(Math.floor(i/view.size))?.[i%view.size];
+        if(!card)continue;
+        mounted.push(tile);
+        hits.set(card.id,{card,left:r.left,right:r.right,top:r.top+results.scrollTop,bottom:r.bottom+results.scrollTop});
+      }
+      selected.clear();
+      for(const [id,card] of retained)selected.set(id,card);
+      for(const [id,r] of hits){
+        if (right>r.left && left<r.right && bottom>r.top && top<r.bottom)selected.set(id,r.card);
+      }
+      for(const tile of mounted)tile.classList.toggle("active",selected.has(tile.dataset.id));
+      Object.assign(box.style,{left:left-bounds.left+"px",top:top-bounds.top+"px",width:right-left+"px",height:bottom-top+"px"});
+      if(speed)frame=requestAnimationFrame(draw);
+    }
+    function move(e){
+      x=Math.max(bounds.left,Math.min(bounds.right-12,e.clientX));
+      y=Math.max(visibleTop,Math.min(bounds.bottom,e.clientY));
+      if(!frame)frame=requestAnimationFrame(draw);
+    }
+    function finish(commit){
+      cancelAnimationFrame(frame);
+      results.removeEventListener("pointermove",move);
+      results.removeEventListener("lostpointercapture",release);
+      box.remove();
+      if(commit && viewport===view){
+        anchor=null;
+        focusedCard=selected.keys().next().value;
+        repaintSelection();
+      }
+    }
+    function release(){
+      if(frame && view===viewport){cancelAnimationFrame(frame);draw()}
+      finish(true);
+    }
+    results.addEventListener("pointermove",move);
+    results.addEventListener("lostpointercapture",release);
+  });
   get("rb-recursive").onclick = () => run(async () => {
     recursive = !recursive;
     get("rb-recursive").setAttribute("aria-pressed", String(recursive));
     if (folder) { clearSelection(); await reload(); }
+    else renderFolders();
   });
   page.addEventListener("onion:card-browser-drop", ({detail}) => run(async () => {
     const paths = Array.isArray(detail) ? detail : detail?.paths;
@@ -704,8 +1459,8 @@
     });
   }
   function renderSort() {
-    get("rb-sort-mark").innerHTML = sort === "name" ? (descending ? "Z<br>A" : "A<br>Z") : sort === "modified" ? "◷" : "≡";
-    get("rb-sort-direction").textContent = descending ? "↑" : "↓";
+    get("rb-sort-mark").textContent = sortNames[sort].slice(1);
+    get("sort").dataset.descending = String(descending);
     get("sort").title = `${sortNames[sort]} · ${descending ? "降序" : "升序"}`;
     for (const option of get("rb-sort-menu").children) {
       const value = option.dataset.rbSort;
@@ -727,6 +1482,88 @@
   renderSort();
 
   const search = get("search");
+  const spot = get("rb-spot");
+  const spotInput = spot.querySelector("input");
+  const hits = get("rb-hits");
+  let spotRequest = 0, spotTimer, activeHit = 0;
+  async function searchLibrary() {
+    const token = ++spotRequest;
+    const q = spotInput.value.trim();
+    const items = [];
+    function add(title, hint, action, card) { items.push({title,hint,action,card}); }
+    if (!q) {
+      add("全部卡片","分类",()=>selectFilter("all"));
+      add("收藏卡片","分类",()=>selectFilter("tag:收藏"));
+      add("最近操作","历史",()=>get("rb-history").click());
+      for (const path of folderPreferences.recent.slice(0,6)) add(currentName(path),path,()=>visitFolder(path));
+    } else {
+      const matches = [...treeNodes.values()].filter(n=>n.name.toLowerCase().includes(q.toLowerCase()));
+      matches.sort((a,b)=>a.name.length-b.name.length);
+      for (const n of matches.slice(0,6)) add(n.name,absolute(n.path),()=>visitFolder(absolute(n.path)));
+      const result = await api?.Browse?.(q,"all","name",1);
+      if (token!==spotRequest || !spot.open || spotInput.value.trim()!==q) return;
+      for (const card of (result?.cards||[]).filter(item=>kinds[item.kind]).slice(0,8)) {
+        add(card.name,card.file,async()=>{
+          search.value=q;
+          await selectFilter("all");
+          const current=listing.cards.find(item=>item.id===card.id);
+          if (!current || !viewport) return;
+          selected.clear();
+          selected.set(current.id,current);
+          focusedCard=current.id;
+          repaintSelection();
+          get("rb-locate").click();
+          setDetail(true);
+        },card);
+      }
+      add("在全部卡片中搜索「"+q+"」","搜索",()=>{search.value=q;return selectFilter("all")});
+    }
+    activeHit=0;
+    hits.replaceChildren(...items.map(({title,hint,action,card},i)=>{
+      const row=document.createElement("button");
+      row.type="button";
+      row.classList.toggle("active",i===0);
+      if (card) {
+        const img=new Image();
+        img.alt="";img.decoding="async";img.src=media("tile",card);
+        row.append(img);
+      }
+      const name=document.createElement("b"), sub=document.createElement("small");
+      name.textContent=title;sub.textContent=hint;
+      row.append(name,sub);
+      row.onclick=()=>{spot.close();void run(action)};
+      return row;
+    }));
+    hits.scrollTop=0;
+  }
+  function openSpot() {
+    spotInput.value="";
+    spot.showModal();
+    spotInput.focus();
+    void run(searchLibrary);
+  }
+  get("rb-spot-open").onclick=openSpot;
+  spot.onclose=()=>{spotRequest++;clearTimeout(spotTimer);hits.replaceChildren()};
+  spotInput.oninput=()=>{
+    clearTimeout(spotTimer);
+    hits.replaceChildren();
+    spotTimer=setTimeout(()=>run(searchLibrary),120);
+  };
+  spotInput.onkeydown=event=>{
+    if(event.key==="Escape" && !event.isComposing){
+      event.preventDefault();
+      spot.close();
+      return;
+    }
+    if (event.isComposing || !hits.children.length) return;
+    if(event.key==="Enter"){event.preventDefault();hits.children[activeHit]?.click();return}
+    if(event.key!=="ArrowDown" && event.key!=="ArrowUp")return;
+    event.preventDefault();
+    hits.children[activeHit].classList.remove("active");
+    activeHit=(activeHit+(event.key==="ArrowDown"?1:-1)+hits.children.length)%hits.children.length;
+    hits.children[activeHit].classList.add("active");
+    hits.children[activeHit].scrollIntoView({block:"nearest"});
+  };
   search.addEventListener("input", event => {
     clearTimeout(searchTimer);
     if (!event.isComposing) searchTimer = setTimeout(() => run(() => reload()), 140);
@@ -755,6 +1592,9 @@
   };
 
   const preview = get("preview");
+  get("preview-stage").onclick = () => {
+    if (selected.size === 1) showImage(selected.values().next().value);
+  };
   preview.onload = () => {
     preview.hidden = false;
     get("preview-placeholder").hidden = true;
@@ -924,9 +1764,31 @@
     await updateScan();
     const summary = `完成 ${result.count} 项，跳过 ${result.skipped} 项。`;
     tell(summary);
+    if (result.undoable && result.action === "move") showMoveUndo(result);
     if (result.issues?.length) showDialog(title, `${summary}\n\n${result.issues.join("\n")}`);
     return result;
   }
+
+  function showMoveUndo(result) {
+    undoMoveID=result.id;
+    const notice=get("rb-undo-notice");
+    notice.querySelector("span").textContent=`已移动 ${result.count} 张卡片`;
+    notice.hidden=false;
+  }
+  get("rb-undo-close").onclick=()=>{get("rb-undo-notice").hidden=true};
+  useNative("rb-undo-now",async()=>{
+    if (!undoMoveID || !api?.UndoCardBrowserOperation) return;
+    const id=undoMoveID;
+    const btn=get("rb-undo-now");
+    btn.disabled=true;
+    try {
+      const result=await api.UndoCardBrowserOperation(id);
+      if(result.issues?.length) showDialog("撤销移动",result.issues.join("\n"));
+      else if (undoMoveID===id) get("rb-undo-notice").hidden=true;
+      await updateScan();
+      tell(`已撤销 ${result.count} 项移动。`);
+    } finally {btn.disabled=false;}
+  });
 
   async function fileOperation(action, values = {}) {
     if (!api?.PreviewCardBrowserOperation) { showToolEntry(actionNames[action]); return null; }
@@ -942,6 +1804,8 @@
   });
 
   function closeContext() { get("rb-context-menu").hidePopover(); }
+  useNative("rb-context-preview", () => { closeContext(); if (contextCard) showImage(contextCard); });
+  useNative("rb-context-detail", () => { closeContext(); setDetail(true); });
   async function renameCards() {
     closeContext();
     const cards = [...selected.values()];
@@ -1026,14 +1890,42 @@
       renderFolders();
     });
   }
+  const places = get("rb-places");
   for (const [id, title, locations] of [["favorites", "收藏夹", favoriteFolders], ["recent", "最近位置", () => folderPreferences.recent.slice(0, 12)]]) {
+    const trigger = get(`rb-${id}`);
+    trigger.onclick = () => {
+      const paths = locations();
+      places.replaceChildren(...paths.map(path => {
+        const choice = document.createElement("button");
+        choice.type = "button";
+        choice.textContent = path;
+        choice.dataset.onionLiteral = "";
+        choice.title = path;
+        choice.onclick = () => { places.hidePopover(); void run(() => visitFolder(path)); };
+        return choice;
+      }));
+      if (!paths.length) {
+        const hint = document.createElement("p");
+        hint.textContent = id === "favorites" ? "右键单击文件夹即可收藏" : "暂无最近访问的文件夹";
+        places.append(hint);
+      }
+    };
     useNative(`rb-context-${id}`, async () => {
       closeContext();
       const paths = locations();
       if (!paths.length) return;
       const value = await ask(title, "", [{label:"文件夹", options:paths.map(path => [path, path])}], "打开");
       if (!value) return;
-      const path = value[0];
+      await visitFolder(value[0]);
+    });
+  }
+  places.addEventListener("toggle", event => {
+    if (event.newState !== "open") return;
+    const origin = page.querySelector(".rb-shortcuts").getBoundingClientRect();
+    placeMenu(places,origin.left,origin.bottom+4);
+  });
+  get("rb-history").onclick = () => get("rb-context-history").click();
+  async function visitFolder(path) {
       const target = folderPathKey(path);
       const roots = scan.roots?.length ? scan.roots : [scan.root].filter(Boolean);
       const root = roots.filter(value => target === folderPathKey(value) || target.startsWith(folderPathKey(value).replace(/\/$/, "") + "/")).sort((a, b) => b.length - a.length)[0];
@@ -1049,7 +1941,6 @@
       expanded.add(prefix + ".");
       for (let parent = relative; parent !== "."; parent = parentOf(parent)) expanded.add(prefix + parent);
       await openBrowserFolder(prefix + relative);
-    });
   }
   useNative("rb-context-rename-folder", async () => {
     closeContext();
@@ -1109,6 +2000,8 @@
   }
   function leaveDuplicates() {
     showingDuplicates = false;
+    duplicateByID.clear();
+    duplicateGroups = [];
     copiesOnly = false;
     listing = previousListing;
     previousListing = null;
@@ -1119,9 +2012,12 @@
     get("rb-cleanup-menu").hidePopover();
     if (!api?.FindCardBrowserDuplicates) { showToolEntry("查找重复卡片"); return; }
     tell("正在校验卡片内容…");
-    duplicateGroups = await api.FindCardBrowserDuplicates({query:get("search").value,filter,folder,recursive}) || [];
+    const groups = await api.FindCardBrowserDuplicates({query:get("search").value,filter,folder,recursive}) || [];
     tell("");
-    if (!duplicateGroups.length) { showDialog("查找重复卡片", "未找到完全相同的卡片。"); return; }
+    if (!groups.length) { showDialog("查找重复卡片", "未找到完全相同的卡片。"); return; }
+    duplicateGroups = groups;
+    duplicateByID.clear();
+    for (const group of groups) for (const card of group.cards) duplicateByID.set(card.id, group);
     if (!showingDuplicates) previousListing = listing;
     showingDuplicates = true;
     clearSelection();
@@ -1141,7 +2037,7 @@
   useNative("rb-context-keep", async () => {
     closeContext();
     if (!contextCard) return;
-    const group = duplicateGroups.find(item => item.cards.some(card => card.id===contextCard.id));
+    const group = duplicateByID.get(contextCard.id);
     if (group && api?.SetCardBrowserDuplicateKeep) {
       await api.SetCardBrowserDuplicateKeep(group.id, contextCard.id);
       group.keep = contextCard.id;
@@ -1152,7 +2048,7 @@
   async function editSelectedTag(name, add) {
     if (!api?.SetCardBrowserTag) { showToolEntry("卡片标签"); return; }
     await api.SetCardBrowserTag(selectedIDs(), name, add);
-    await reload();
+    await reload(false,true);
     await refreshTagSettings();
   }
   useNative("rb-tag-card", async () => {
@@ -1265,6 +2161,12 @@
 
   function navigate(name) { document.querySelector(`[data-module="${name}"]`).click(); }
   const paths = (kind) => [...selected.values()].filter(card => !kind || card.kind === kind).map(cardPath);
+  useNative("rb-model", () => {
+    const path = paths("character")[0];
+    if (!path || !get("model-page")) return;
+    navigate("model");
+    get("model-page").dispatchEvent(new CustomEvent("onion:model-open", {detail:path}));
+  });
   useNative("rb-edit-card", async () => {
     if (window.onionEditorNative && paths("character").length) {
       await window.onionEditorNative.load(paths("character")[0]);
@@ -1300,16 +2202,147 @@
     if (event.target.closest("button") && sendMenu.matches(":popover-open")) sendMenu.hidePopover();
   });
 
+  function updateImagePosition() {
+    get("rb-lightbox-pos").textContent = `${(imageIndex+1).toLocaleString()} / ${viewport.total.toLocaleString()}`;
+    get("rb-prev").disabled = imageIndex <= 0;
+    get("rb-next").disabled = imageIndex >= viewport.total - 1;
+  }
+  function showImage(card, direction=0) {
+    const index = viewport?.positions.get(card);
+    if (index == null || !kinds[card.kind]) return;
+    setActual(false);
+    imageIndex = index;
+    lightbox.dataset.id = card.id;
+    updateImagePosition();
+    get("rb-lightbox-name").textContent = card.name;
+    const state = get("rb-full-state");
+    state.textContent = "读取中…";
+    state.hidden = false;
+    fullImage.hidden = true;
+    fullImage.onload = () => {
+      state.hidden = true;
+      fullImage.hidden = false;
+      if (!reducedMotion.matches) {
+        for (const animation of fullImage.getAnimations()) animation.cancel();
+        fullImage.animate([{opacity:.5,transform:`translateX(${direction*26}px) scale(.98)`},{opacity:1,transform:"none"}],
+          {duration:175,easing:easeOut});
+      }
+    };
+    fullImage.onerror = () => { state.textContent = "预览不可用"; };
+    fullImage.alt = card.name;
+    fullImage.src = media("preview",card);
+    if (!lightbox.open) lightbox.showModal();
+  }
+  async function stepImage(delta, focus = false) {
+    const view = viewport;
+    if (!view) return;
+    const token = ++imageRequest;
+    const currentIndex = focus ? view.positions.get(selected.values().next().value) : imageIndex;
+    for (let i = currentIndex + delta; i >= 0 && i < view.total; i += delta) {
+      const number = Math.floor(i / view.size);
+      const chunk = view.pages.get(number);
+      let card = chunk?.[i % view.size] || (view.strip ? stripCard(view,i) : (await loadCards(view,number))?.[i % view.size]);
+      if (card?.kind === "pending" && api?.ResolveBrowserCards) {
+        const batch = await api.ResolveBrowserCards(view.revision, [card.id]);
+        card = batch?.[0];
+        if (card) view.positions.set(card,i);
+      }
+      if (!card || token !== imageRequest || view !== viewport || !(focus ? get("rb-focus").open : lightbox.open)) return;
+      if (card.kind === "pending") return;
+      if (!kinds[card.kind]) continue;
+      if (focus) {
+        selected.clear();
+        selected.set(card.id,card);
+        focusedCard=card.id;
+        anchor=i;
+        if (!cardTile(card.id)) results.scrollTop=rowForIndex(view,i)*view.stride;
+        else cardTile(card.id).scrollIntoView({block:"nearest"});
+        focusView.open(card,null,null,delta);
+        repaintSelection();
+      } else showImage(card,delta);
+      return;
+    }
+  }
+  const imageScroll=get("rb-image-scroll");
+  function setActual(value) {
+    imageScroll.classList.toggle("actual",value);
+    get("rb-actual").setAttribute("aria-pressed",String(value));
+    get("rb-actual").textContent=value?"适应窗口":"原始大小";
+    imageScroll.scrollTo(0,0);
+  }
+  get("rb-actual").onclick=()=>setActual(!imageScroll.classList.contains("actual"));
+  fullImage.onclick=get("rb-actual").onclick;
+  let swipeStart;
+  lightbox.addEventListener("touchstart",event=>{
+    swipeStart=event.touches.length===1&&!imageScroll.classList.contains("actual")?event.touches[0]:null;
+  },{passive:true});
+  lightbox.addEventListener("touchend",event=>{
+    if(!swipeStart)return;
+    const dx=event.changedTouches[0].clientX-swipeStart.clientX;
+    const dy=event.changedTouches[0].clientY-swipeStart.clientY;
+    swipeStart=null;
+    if(Math.abs(dx)>50 && Math.abs(dx)>Math.abs(dy))void run(()=>stepImage(dx<0?1:-1));
+  },{passive:true});
+  get("rb-lightbox-close").onclick = () => lightbox.close();
+  useNative("rb-prev", () => stepImage(-1));
+  useNative("rb-next", () => stepImage(1));
+  lightbox.addEventListener("close", () => {
+    imageRequest++;
+    fullImage.removeAttribute("src");
+  });
   get("close-detail").onclick = () => {
-    inspector.classList.remove("is-open");
+    setDetail(false);
     cardTile(focusedCard)?.focus();
   };
   document.addEventListener("keydown", event => {
     if (page.hidden) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); search.focus(); }
+    if (lightbox.open) {
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        void run(() => stepImage(event.key === "ArrowLeft" ? -1 : 1));
+      } else if (event.code === "Space") {
+        event.preventDefault();
+        if (!event.repeat) lightbox.close();
+      }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==="k" && (spot.open||!document.querySelector("dialog[open]"))) {
+      event.preventDefault();
+      if (spot.open) spot.close(); else openSpot();
+      return;
+    }
+    if (document.querySelector("dialog[open]")) return;
+    if (["PageUp","PageDown"].includes(event.key) && !pager.hidden && !event.altKey && !event.ctrlKey && !event.metaKey &&
+        !event.target.closest?.("input, textarea, select, [contenteditable], .rb-inspector, .rb-popover") &&
+        !page.querySelector(":popover-open") && !page.classList.contains("rb-dragging")) {
+      event.preventDefault();
+      turnPage(event.key==="PageDown" ? 1 : -1);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==="f") {
+      event.preventDefault();
+      search.focus();
+      search.select();
+      return;
+    }
+    if (event.code === "Space" && !event.ctrlKey && !event.altKey && !event.metaKey &&
+        !event.target.closest?.("input, textarea, select, [contenteditable], button:not(.rb-tile)") && !page.querySelector(":popover-open")) {
+      const button = event.target.closest?.(".rb-tile");
+      const index = Number(button?.dataset.index);
+      const card = button && viewport ? viewport.pages.get(Math.floor(index / viewport.size))?.[index % viewport.size] : selected.get(focusedCard) || selected.values().next().value;
+      if (card && kinds[card.kind]) {
+        event.preventDefault();
+        if (!event.repeat) showImage(card);
+      }
+    }
     if (event.ctrlKey && !event.altKey && !event.repeat && !document.querySelector("dialog[open]") &&
         !event.target.closest?.("input, textarea, select, [contenteditable]") && !window.getSelection()?.toString()) {
       const key = event.key.toLowerCase();
+      if (key==="a" && multiple && !grid.hidden) {
+        event.preventDefault();
+        selectVisibleList(false);
+        return;
+      }
       const focusedFolder = event.target.closest?.("[data-folder-id]")?.dataset.folderId || "";
       const card = selected.get(focusedCard) || selected.values().next().value;
       if ((key === "c" || key === "x") && api?.SetCardBrowserClipboard &&
@@ -1330,5 +2363,7 @@
   });
 
   get("pick").disabled = !api?.ChooseFolder;
+  if (innerWidth < 630) showTree(false);
+  renderEmpty();
   if (api?.Status) void run(updateScan);
 })();

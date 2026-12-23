@@ -118,7 +118,7 @@ func browserCardMatch(card Card, tags []string, query CardBrowserQuery, root, fo
 
 func (a *App) FindCardBrowserDuplicates(query CardBrowserQuery) (_ []CardBrowserDuplicateGroup, logErr error) {
 	catalog, store := a.library.browserCardSnapshot()
-	if catalog == nil {
+	if catalog == nil || catalog.queue != nil {
 		return nil, errors.New("请先添加文件夹并完成扫描")
 	}
 	ctx, finish, err := a.repository.beginJob("卡片浏览器", "查找重复卡片", &logErr)

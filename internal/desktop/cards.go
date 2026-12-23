@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	cardProbeBytes = 2 << 20
-	maxPreviewSize = 16 << 20
-	maxImagePixels = 16_000_000
+	cardProbeBytes  = 2 << 20
+	cardProbePrefix = 512
+	maxPreviewSize  = 16 << 20
+	maxImagePixels  = 16_000_000
 )
 
 var cardMarkers = []struct {
@@ -56,7 +57,7 @@ func sceneVersion(payload []byte) string {
 	return version
 }
 
-func identifyCard(payload []byte) (kind, game, version string) {
+func identifyCard(payload []byte, more bool) (kind, game, version string) {
 	if version := sceneVersion(payload); version != "" {
 		return "scene", "", version
 	}
@@ -66,17 +67,29 @@ func identifyCard(payload []byte) (kind, game, version string) {
 			earliest, kind, game = offset, marker.kind, marker.game
 		}
 	}
+	// A partial KoiKatuCharaSun at the boundary can look like a KK card.
+	if more && earliest+len("KoiKatuCharaSun") > len(payload) {
+		return "", "", ""
+	}
 	return kind, game, ""
 }
 
 func inspectCard(root *os.Root, path string, stat fs.FileInfo) (*cardMetadata, error) {
+	return inspectCardPrefix(root, path, stat, cardProbeBytes)
+}
+
+func inspectCardPrefix(root *os.Root, path string, stat fs.FileInfo, limit int64) (*cardMetadata, error) {
 	file, err := root.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	return inspectOpenCard(file, stat.Size(), limit)
+}
+
+func inspectOpenCard(file io.ReaderAt, size, limit int64) (*cardMetadata, error) {
 	var header [24]byte
-	if _, err := io.ReadFull(file, header[:]); err != nil {
+	if _, err := file.ReadAt(header[:], 0); err != nil {
 		return nil, err
 	}
 	if string(header[:8]) != "\x89PNG\r\n\x1a\n" || binary.BigEndian.Uint32(header[8:12]) != 13 || string(header[12:16]) != "IHDR" {
@@ -90,7 +103,7 @@ func inspectCard(root *os.Root, path string, stat fs.FileInfo) (*cardMetadata, e
 	// Skip compressed preview data. Only the bytes after IEND identify a card.
 	position := int64(33)
 	for {
-		if position+12 > stat.Size() {
+		if position+12 > size {
 			return nil, errors.New("PNG end chunk missing")
 		}
 		var chunk [8]byte
@@ -99,7 +112,7 @@ func inspectCard(root *os.Root, path string, stat fs.FileInfo) (*cardMetadata, e
 		}
 		length := int64(binary.BigEndian.Uint32(chunk[:4]))
 		position += length + 12
-		if position > stat.Size() {
+		if position > size {
 			return nil, errors.New("truncated PNG chunk")
 		}
 		if string(chunk[4:]) == "IEND" {
@@ -109,14 +122,26 @@ func inspectCard(root *os.Root, path string, stat fs.FileInfo) (*cardMetadata, e
 			break
 		}
 	}
-	if position == stat.Size() {
+	if position == size {
 		return nil, nil
 	}
-	payload := make([]byte, min(stat.Size()-position, cardProbeBytes))
+	// Standard cards identify themselves immediately after IEND. Keep the
+	// original search window for unusual headers and late or split markers.
+	limit = min(size-position, limit)
+	payload := make([]byte, min(limit, cardProbePrefix))
 	if _, err := file.ReadAt(payload, position); err != nil {
 		return nil, err
 	}
-	kind, game, version := identifyCard(payload)
+	more := limit > int64(len(payload))
+	kind, game, version := identifyCard(payload, more)
+	if kind == "" && more {
+		full := make([]byte, limit)
+		n := copy(full, payload)
+		if _, err := file.ReadAt(full[n:], position+int64(n)); err != nil {
+			return nil, err
+		}
+		kind, game, version = identifyCard(full, false)
+	}
 	if kind == "" {
 		return nil, nil
 	}
@@ -125,18 +150,18 @@ func inspectCard(root *os.Root, path string, stat fs.FileInfo) (*cardMetadata, e
 
 func (l *library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.Split(r.URL.Path, "/")
-	if r.Method != http.MethodGet || len(path) != 4 || path[1] != "media" || (path[2] != "thumb" && path[2] != "preview") {
+	if r.Method != http.MethodGet || len(path) != 4 || path[1] != "media" || (path[2] != "thumb" && path[2] != "tile" && path[2] != "preview") {
 		http.NotFound(w, r)
 		return
 	}
 	l.mu.Lock()
-	current, folder := l.visibleCatalogLocked(), l.state.Root
+	current, folder := l.browserListingLocked(), l.state.Root
 	l.mu.Unlock()
 	if current == nil {
 		http.NotFound(w, r)
 		return
 	}
-	card, exists := current.byID[path[3]]
+	card, exists := current.cardByID(path[3])
 	if !exists {
 		http.NotFound(w, r)
 		return
@@ -148,14 +173,25 @@ func (l *library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "preview is too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	thumb := path[2] == "thumb"
+	// Browser tiles can use a small embedded preview verbatim. Never expose
+	// the data after IEND, or let high-resolution previews inflate WebView RAM.
+	thumb := path[2] == "thumb" || path[2] == "tile" && (card.pngBytes > 512<<10 || int64(card.Width)*int64(card.Height) > 512*512)
+	// Check the file even on cache hits. A pending folder notification must
+	// never let a replaced/deleted card serve the old thumbnail.
+	var cached []byte
 	if thumb {
+		cached = l.thumbCache.get(card.ID)
+	}
+	if thumb && cached == nil {
 		select {
 		case l.thumbJobs <- struct{}{}:
 			defer func() { <-l.thumbJobs }()
 		case <-r.Context().Done():
 			return
 		}
+	}
+	if r.Context().Err() != nil {
+		return
 	}
 	root, err := os.OpenRoot(folder)
 	if err != nil {
@@ -175,12 +211,17 @@ func (l *library) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	preview := io.NewSectionReader(file, 0, card.pngBytes)
 	if thumb {
-		var thumbnail bytes.Buffer
-		if err := encodeThumbnail(&thumbnail, preview); err != nil {
-			http.Error(w, "invalid preview", http.StatusUnprocessableEntity)
-			return
+		if cached == nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			cached, err = l.thumbCache.load(card.ID, preview)
+			if err != nil {
+				http.Error(w, "invalid preview", http.StatusUnprocessableEntity)
+				return
+			}
 		}
-		preview = io.NewSectionReader(bytes.NewReader(thumbnail.Bytes()), 0, int64(thumbnail.Len()))
+		preview = io.NewSectionReader(bytes.NewReader(cached), 0, int64(len(cached)))
 	}
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "private, max-age=86400")

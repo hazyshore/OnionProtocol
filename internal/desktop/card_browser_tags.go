@@ -75,7 +75,7 @@ func readBrowserManualTags(database string) map[string][]string {
 func (l *library) browserCardSnapshot() (*catalog, indexStore) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.visibleCatalogLocked(), l.store
+	return l.browserListingLocked(), l.store
 }
 
 func (l *library) selectedBrowserCards(ids []string) ([]Card, indexStore, error) {
@@ -86,7 +86,7 @@ func (l *library) selectedBrowserCards(ids []string) ([]Card, indexStore, error)
 	seen := map[string]bool{}
 	cards := make([]Card, 0, len(ids))
 	for _, id := range ids {
-		card, ok := catalog.byID[id]
+		card, ok := catalog.cardByID(id)
 		if !ok || card.Root == "" {
 			return nil, store, errors.New("选择已经变化，请刷新后重新选择卡片")
 		}

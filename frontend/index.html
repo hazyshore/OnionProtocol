@@ -18,12 +18,16 @@
   <link rel="stylesheet" href="settings.css">
   <link rel="stylesheet" href="about.css">
   <link rel="stylesheet" href="card-browser.css">
+  <link rel="stylesheet" href="card-focus.css">
   <script src="bridge.js" defer></script>
   <script src="shell.js" defer></script>
   <script src="motion.js" defer></script>
   <script src="settings.js" defer></script>
   <script src="settings-locale.js" defer></script>
   <script src="module-locale.js" defer></script>
+  <script src="card-interaction.js" defer></script>
+  <script src="card-depth.js" defer></script>
+  <script src="card-focus.js" defer></script>
   <script src="app.js" defer></script>
   <script src="repository.js" defer></script>
   <script src="repository-workflows.js" defer></script>
@@ -72,50 +76,56 @@
     </aside>
     <main class="app-content" id="app-content">
   <section class="card-browser" id="cards-page" aria-label="卡片浏览器">
-    <aside class="rb-sidebar" aria-label="卡片分类与文件夹">
-      <nav id="filters" class="rb-filters" aria-label="分类筛选">
-        <button type="button" data-filter="all" class="rb-tree-row active" aria-pressed="true"><span>全部</span><span data-count="all">0</span></button>
-        <button type="button" data-filter="kk" class="rb-tree-row" aria-pressed="false"><span>KK</span><span data-count="kk">0</span></button>
-        <button type="button" data-filter="kks" class="rb-tree-row" aria-pressed="false"><span>KKS</span><span data-count="kks">0</span></button>
-        <button type="button" data-filter="character" class="rb-tree-row" aria-pressed="false"><span>角色卡</span><span data-count="character">0</span></button>
-        <button type="button" data-filter="coordinate" class="rb-tree-row" aria-pressed="false"><span>服装卡</span><span data-count="coordinate">0</span></button>
-        <button type="button" data-filter="scene" class="rb-tree-row" aria-pressed="false"><span>场景卡</span><span data-count="scene">0</span></button>
-        <button type="button" data-filter="tags" class="rb-tree-row rb-tag-row" aria-pressed="false"><span><i aria-hidden="true"></i>标签管理</span><span id="rb-tag-count">0</span></button>
+    <header class="rb-toolbar" id="rb-toolbar">
+      <button type="button" class="rb-icon-btn" id="rb-sidebar-toggle" title="显示或隐藏分类栏" aria-label="显示或隐藏分类栏" aria-controls="rb-sidebar" aria-expanded="true"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3.5h16a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1ZM9 4v16"/></svg></button>
+      <div class="rb-search-box" role="search">
+        <svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5 21 21"/></svg>
+        <input id="search" class="rb-search" type="search" placeholder="搜索角色名、昵称、文件名或标签" aria-label="搜索角色名、昵称、文件名或标签" autocomplete="off">
+        <button id="rb-spot-open" type="button" title="全库搜索 (Ctrl K)" aria-label="全库搜索">Ctrl K</button>
+      </div>
+      <nav class="rb-kinds" id="rb-kinds" aria-label="卡片类型">
+        <button type="button" aria-pressed="true" data-rb-type="all">全部</button>
+        <button type="button" aria-pressed="false" data-filter="character">角色卡<span data-count="character">0</span></button>
+        <button type="button" aria-pressed="false" data-filter="coordinate">服装卡<span data-count="coordinate">0</span></button>
+        <button type="button" aria-pressed="false" data-filter="scene">场景卡<span data-count="scene">0</span></button>
       </nav>
-      <div class="rb-folders-heading"><strong id="rb-folder-count">文件夹 (0)</strong><button type="button" id="pick">+ 添加文件夹或拖入文件夹</button></div>
-      <div id="rb-folders" aria-label="文件夹树"></div>
-    </aside>
-    <div class="rb-splitter" id="rb-splitter" role="separator" tabindex="0" aria-label="调整文件夹栏宽度" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="560" aria-valuenow="260"></div>
-
-    <section class="rb-browser" aria-label="卡片列表">
-      <div class="rb-toolbar" id="rb-toolbar">
-        <div class="rb-toolbar-row">
-          <div class="rb-search-box" role="search">
-            <svg class="rb-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
-            <input id="search" class="rb-search" type="search" placeholder="搜索角色名 / 昵称 / 文件名 / 类型" aria-label="搜索角色名、昵称、文件名或类型" autocomplete="off">
-          </div>
-          <div class="rb-view-actions">
-            <div class="rb-density" role="group" aria-label="缩略图大小">
-              <button type="button" id="rb-thumb-smaller" aria-label="缩小缩略图">−</button>
-              <input id="rb-density" type="range" min="0" max="4" step="1" value="2" aria-label="缩略图大小">
-              <button type="button" id="rb-thumb-larger" aria-label="放大缩略图">+</button>
-            </div>
-            <button class="share-button rb-sort" type="button" id="sort" popovertarget="rb-sort-menu" aria-label="排序方式" title="名称排序 · 升序"><span aria-hidden="true" id="rb-sort-mark">A<br>Z</span><span aria-hidden="true" id="rb-sort-direction">↓</span></button>
-          </div>
-        </div>
-        <div class="rb-toolbar-row">
-          <div class="rb-view-actions">
-            <button class="share-button" type="button" id="rb-recursive" aria-pressed="false">含子文件夹</button>
-            <button class="share-button" type="button" id="rb-multi" aria-pressed="false">多选</button>
-            <button class="share-button rb-quiet" type="button" id="rb-clear" disabled hidden>清空选择</button>
-          </div>
-          <div class="rb-command-actions">
-            <button class="share-button rb-quiet" type="button" id="refresh" aria-label="刷新当前文件夹" title="刷新当前文件夹" disabled>刷新</button>
-            <button class="share-button rb-quiet rb-disclosure" type="button" id="rb-cleanup" popovertarget="rb-cleanup-menu">清理</button>
-            <button class="share-button share-primary" type="button" id="rb-import" disabled>导入到游戏</button>
-          </div>
+      <div class="rb-view-actions">
+        <button type="button" class="rb-icon-btn rb-disclosure" id="sort" popovertarget="rb-sort-menu" aria-label="排序方式"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M3 11h9M3 16h6M18 6v13m-4-4 4 4 4-4"/></svg><span id="rb-sort-mark">文件名</span><span id="rb-sort-direction">↑</span></button>
+        <div class="rb-density" role="group" aria-label="缩略图大小">
+          <button type="button" class="rb-icon-btn" id="rb-thumb-smaller" title="缩小缩略图" aria-label="缩小缩略图" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <input id="rb-density" type="range" min="0" max="4" step="1" value="2" aria-label="缩略图大小">
+          <button type="button" class="rb-icon-btn" id="rb-thumb-larger" title="放大缩略图" aria-label="放大缩略图" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7v14"/></svg></button>
         </div>
       </div>
+      <div class="rb-command-actions">
+        <button type="button" class="rb-icon-btn" id="refresh" title="刷新当前文件夹" aria-label="刷新当前文件夹" disabled><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3l-2 3m0-6v6h6m-6 4a8 8 0 0 0 14 3l2-3m0 6v-6h-6"/></svg></button>
+        <button type="button" class="rb-icon-btn" id="rb-multi" title="多选" aria-label="多选" aria-pressed="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 12l3 3 7-7"/></svg></button>
+        <button type="button" class="rb-icon-btn" id="rb-cleanup" title="清理重复卡片" aria-label="清理重复卡片" popovertarget="rb-cleanup-menu"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l6-6 9 9-6 6H4l-2-2 2-7Zm8-4 7-5 3 3-5 7M4 11l9 9M6 17l-3 2"/></svg></button>
+        <button type="button" class="rb-icon-btn" id="rb-detail-toggle" title="卡片详情" aria-label="卡片详情" aria-controls="inspector" aria-expanded="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3.5h16a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1ZM15 4v16"/></svg></button>
+        <button class="share-button share-primary" type="button" id="rb-import" aria-label="导入到游戏" title="导入到游戏" disabled><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12M7 10l5 5 5-5"/></svg><span>导入到游戏</span></button>
+      </div>
+    </header>
+    <aside class="rb-sidebar" id="rb-sidebar" aria-label="卡片分类与文件夹">
+      <div class="rb-shortcuts" role="group" aria-label="常用操作">
+        <button type="button" class="rb-icon-btn" id="rb-favorites" title="收藏夹" aria-label="收藏夹" popovertarget="rb-places"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"/></svg></button>
+        <button type="button" class="rb-icon-btn" id="rb-recent" title="最近位置" aria-label="最近位置" popovertarget="rb-places"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v5h5M3.4 11a9 9 0 1 1 2.3 7M12 7v5l3 2"/></svg></button>
+        <button type="button" class="rb-icon-btn" id="rb-history" title="最近操作" aria-label="最近操作" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM8 11h8m-8 4h6"/></svg></button>
+        <button type="button" class="rb-icon-btn" id="rb-recursive" title="含子文件夹" aria-label="含子文件夹" aria-pressed="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v4H4zM14 11h7v4h-7zm0 7h7v4h-7zM7 8v12h7m-7-7h7"/></svg></button>
+      </div>
+      <div class="rb-popover" id="rb-places" popover></div>
+      <nav id="filters" class="rb-filters" aria-label="分类筛选">
+        <h2>卡片分类</h2>
+        <button type="button" data-filter="all" class="rb-tree-row active" aria-pressed="true"><span><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>全部卡片</span><span data-count="all">0</span></button>
+        <button type="button" data-filter="kk" class="rb-tree-row" aria-pressed="false"><span><b class="rb-edition">KK</b>恋活</span><span data-count="kk">0</span></button>
+        <button type="button" data-filter="kks" class="rb-tree-row" aria-pressed="false"><span><b class="rb-edition">KKS</b>恋活 Sunshine</span><span data-count="kks">0</span></button>
+        <button type="button" data-filter="tag:收藏" class="rb-tree-row" aria-pressed="false"><span><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"/></svg>收藏卡片</span></button>
+        <button type="button" data-filter="tags" class="rb-tree-row rb-tag-row" aria-pressed="false"><span><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"/></svg>标签管理</span><span id="rb-tag-count"></span></button>
+      </nav>
+      <div class="rb-folders-heading"><h2 id="rb-folder-count">文件夹</h2><button type="button" class="rb-icon-btn" id="pick" title="添加文件夹或拖入文件夹" aria-label="添加文件夹或拖入文件夹" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11H3ZM12 10v6m-3-3h6"/></svg></button></div>
+      <div id="rb-folders" aria-label="文件夹树"></div>
+    </aside>
+    <div class="rb-splitter" id="rb-splitter" role="separator" tabindex="0" aria-label="调整文件夹栏宽度" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="560" aria-valuenow="246"></div>
+    <section class="rb-browser" aria-label="卡片列表">
       <div id="rb-sort-menu" class="rb-popover" popover aria-label="排序方式">
         <button type="button" data-rb-sort="modified">按修改时间</button>
         <button type="button" data-rb-sort="name">按文件名</button>
@@ -124,6 +134,13 @@
       <div id="rb-cleanup-menu" class="rb-popover" popover>
         <button type="button" id="rb-duplicates">查找重复卡片…</button>
       </div>
+      <div id="rb-selection-tools" hidden>
+        <button type="button" id="rb-select-all">全选</button>
+        <button type="button" id="rb-invert">反选</button>
+        <button type="button" id="rb-fav-selected">收藏</button>
+        <button type="button" id="rb-tag-selected">添加标签</button>
+        <button type="button" id="rb-rename-selected">重命名</button>
+      </div>
       <div id="rb-duplicate-bar" class="rb-duplicate-bar" hidden>
         <span id="rb-duplicate-count" role="status"></span>
         <button type="button" class="share-button" id="rb-duplicate-delete">删除建议副本</button>
@@ -131,7 +148,16 @@
         <button type="button" class="share-button" id="rb-duplicate-exit">退出重复视图</button>
       </div>
       <div class="rb-results" id="results" aria-label="卡片结果">
+        <div id="rb-location-tools" hidden>
+          <nav id="rb-crumbs" aria-label="当前位置"></nav>
+          <div id="rb-children" hidden></div>
+        </div>
         <div id="grid" class="rb-grid"></div>
+        <div class="rb-empty" id="rb-empty" hidden>
+          <svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg><strong id="rb-empty-title">添加卡片文件夹</strong>
+          <span id="rb-empty-hint">将文件夹拖入此处，开始浏览卡片</span>
+          <button type="button" class="share-button share-primary" id="rb-empty-action">选择文件夹</button>
+        </div>
         <section id="rb-tags-panel" class="rb-tags-panel" aria-labelledby="rb-tags-title" hidden>
           <div class="rb-tag-list">
             <div class="rb-tag-toolbar"><h2 id="rb-tags-title">标签树 (0)</h2><button type="button" id="rb-add-tag-group" title="新建标签分组" aria-label="新建标签分组">＋</button></div>
@@ -146,22 +172,36 @@
           </div>
         </section>
       </div>
-      <div class="rb-scan" id="scan-notice" hidden>
-        <progress id="rb-scan-progress" aria-label="扫描进度"></progress><span id="scan-text" role="status"></span><button type="button" class="share-button" id="cancel" aria-label="停止扫描">×</button>
-      </div>
-      <p class="rb-feedback" id="rb-feedback" role="status"></p>
+      <div id="rb-undo-notice" hidden><span role="status"></span><button type="button" id="rb-undo-now">撤销</button><button type="button" id="rb-undo-close" aria-label="关闭">×</button></div>
+      <footer class="rb-statusbar">
+        <div class="rb-location"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11H3ZM3 10h18"/></svg><span id="rb-location" data-onion-literal>全部卡片</span></div>
+        <nav id="rb-pager" aria-label="卡片翻页" hidden>
+          <button type="button" class="rb-icon-btn" id="rb-page-up" aria-label="上一页" title="上一页 (Page Up)" aria-controls="results"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+          <span id="rb-page-position"></span>
+          <button type="button" class="rb-icon-btn" id="rb-page-down" aria-label="下一页" title="下一页 (Page Down)" aria-controls="results"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        </nav>
+        <span id="rb-total"></span>
+        <span id="rb-selected-count" hidden></span>
+        <button type="button" class="rb-icon-btn" id="rb-locate" title="定位到当前卡" aria-label="定位到当前卡" hidden><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 2v4m0 12v4M2 12h4m12 0h4m-8 0a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg></button>
+        <button type="button" class="rb-text-action" id="rb-clear" disabled hidden>清空选择</button>
+        <div class="rb-scan" id="scan-notice" hidden>
+          <progress id="rb-scan-progress" aria-label="扫描进度"></progress><span id="scan-text" role="status"></span><button type="button" class="rb-icon-btn" id="cancel" title="停止扫描" aria-label="停止扫描" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </div>
+        <p class="rb-feedback" id="rb-feedback" role="status"></p>
+      </footer>
     </section>
 
     <aside class="rb-inspector" id="inspector" aria-label="卡片详情">
       <header class="rb-inspector-header">
         <h2>卡片详情</h2>
-        <button type="button" class="share-button rb-quiet" id="rb-locate" hidden>定位到当前卡</button>
-        <button type="button" class="share-button rb-close-detail" id="close-detail" aria-label="关闭卡片详情" title="关闭卡片详情"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+        <button type="button" class="rb-icon-btn" id="rb-pin" title="固定详情栏" aria-label="固定详情栏" aria-pressed="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h10l-2 3v6l3 3H9l3-3V6zM15 15v6"/></svg></button>
+        <button type="button" class="rb-icon-btn" id="close-detail" title="关闭卡片详情" aria-label="关闭卡片详情" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </header>
       <div class="rb-preview" id="preview-stage"><span id="preview-placeholder">选择资源</span><img id="preview" alt="" hidden></div>
       <div id="rb-palette" class="rb-palette" aria-label="卡片配色"></div>
       <input id="detail-name" class="rb-detail-name" type="text" value="-" readonly aria-label="文件名">
       <div class="rb-detail-actions">
+        <button type="button" id="rb-model" class="share-button" hidden>3D 预览</button>
         <button type="button" id="rb-edit-card" class="share-button share-primary rb-detail-primary" hidden>角色卡编辑</button>
         <button type="button" id="send-card-to-scene" class="share-button share-primary rb-detail-primary" hidden>发送到场景卡工具</button>
         <button type="button" id="rb-card-info" class="share-button" hidden>角色卡详细信息</button>
@@ -182,7 +222,73 @@
         <dl id="detail-fields"></dl>
       </section>
     </aside>
+    <dialog class="rb-tools-dialog" id="rb-spot" aria-label="搜索卡片和文件夹">
+      <input type="search" placeholder="搜索卡片、标签或文件夹" aria-label="搜索卡片、标签或文件夹" autocomplete="off">
+      <div id="rb-hits"></div>
+      <footer><span>↑ ↓ 选择　Enter 打开　Esc 关闭</span></footer>
+    </dialog>
+    <dialog id="rb-focus" aria-labelledby="cf-name">
+      <button type="button" id="cf-close" title="关闭卡片预览" aria-label="关闭卡片预览" autofocus><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <div class="cf-board">
+        <div class="cf-side cf-left">
+          <section class="cf-box cf-identity">
+            <div class="cf-badges"><b id="cf-game"></b><span id="cf-kind"></span><span>PNG</span></div>
+            <h2 id="cf-name" data-onion-literal></h2>
+            <p id="cf-subtitle" data-onion-literal></p>
+          </section>
+          <section class="cf-box">
+            <h3><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/></svg>文件信息</h3>
+            <dl><dt>尺寸</dt><dd id="cf-dim"></dd><dt>大小</dt><dd id="cf-size"></dd><dt>修改时间</dt><dd id="cf-date"></dd></dl>
+          </section>
+          <section class="cf-box">
+            <h3><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11H3ZM3 10h18"/></svg>所在文件夹</h3>
+            <p id="cf-path" data-onion-literal></p>
+            <div class="cf-actions"><button type="button" id="cf-folder" title="打开文件夹" aria-label="打开文件夹" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11H3ZM3 10h18"/></svg><span>打开文件夹</span></button><button type="button" id="cf-copy" title="复制卡片路径" aria-label="复制卡片路径" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg></button><button type="button" id="cf-locate" title="在列表中定位卡片" aria-label="在列表中定位卡片" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 2v4m0 12v4M2 12h4m12 0h4m-8 0a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg></button></div>
+          </section>
+        </div>
+        <div class="cf-center">
+          <div class="cf-fly">
+            <button type="button" id="rb-hero" aria-label="查看原图" aria-description="点击看原图，拖到文件夹可分类">
+              <span class="cf-face"><img id="cf-image" draggable="false" alt=""><canvas id="cf-depth-canvas" width="1" height="1" aria-hidden="true" hidden></canvas><span id="cf-error" hidden>预览不可用</span></span>
+            </button>
+          </div>
+          <div class="cf-navigation">
+            <button type="button" id="cf-prev" title="上一张" aria-label="上一张" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button><span id="cf-index"></span><button type="button" id="cf-next" title="下一张" aria-label="下一张" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+            <div class="cf-depth-controls">
+              <button type="button" id="cf-depth" aria-pressed="true" aria-label="空间视差" title="空间视差">
+                <svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+                <span id="cf-depth-label" role="status">空间视差</span>
+              </button>
+              <input type="range" id="cf-depth-strength" aria-label="视差强度" title="视差强度" min="30" max="150" step="10" value="100">
+            </div>
+            <button type="button" id="cf-zoom" title="大图预览" aria-label="大图预览" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3H3v6M15 3h6v6M3 15v6h6m12-6v6h-6"/></svg></button>
+          </div>
+        </div>
+        <div class="cf-side cf-right">
+          <section class="cf-box cf-tools">
+            <button type="button" id="cf-model" title="3D 角色预览" aria-label="3D 角色预览" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg><span>3D 角色预览</span></button>
+            <div class="cf-actions"><button type="button" id="cf-edit" title="角色卡编辑" aria-label="角色卡编辑" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16 12-12a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1zM14 6l4 4"/></svg><span>编辑</span></button><button type="button" id="cf-scene" title="场景卡工具" aria-label="场景卡工具" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 4-5 5 6M13 9h.1"/></svg><span>场景工具</span></button><button type="button" id="cf-import" title="导入到游戏" aria-label="导入到游戏" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12M7 10l5 5 5-5"/></svg><span>导入</span></button><button type="button" id="cf-delete" title="移入回收站" aria-label="移入回收站" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button></div>
+          </section>
+          <section class="cf-box cf-dependencies">
+            <h3><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>所需 MOD <b id="cf-mod-count"></b><button type="button" id="cf-check" title="发送到 MOD 缺失补全" aria-label="发送到 MOD 缺失补全" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></h3>
+            <div id="cf-mod-summary" role="status"></div>
+            <div id="cf-mod-list" tabindex="0" aria-label="依赖清单"></div>
+          </section>
+          <section class="cf-box cf-labels">
+            <h3><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h9l9 9-9 9-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"/></svg>标签与收藏<button type="button" id="cf-star" title="收藏卡片" aria-label="收藏卡片" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"/></svg></button><button type="button" id="cf-tag" title="添加标签" aria-label="添加标签" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg></button></h3>
+            <div id="cf-tags" data-onion-literal></div>
+          </section>
+        </div>
+      </div>
+    </dialog>
+    <dialog class="rb-lightbox" id="rb-lightbox" aria-label="大图预览">
+      <header><strong id="rb-lightbox-name" data-onion-literal></strong><span id="rb-lightbox-pos"></span><button type="button" id="rb-actual" class="share-button" aria-pressed="false">原始大小</button><button type="button" class="rb-icon-btn" id="rb-lightbox-close" title="关闭预览" aria-label="关闭预览" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+      <div class="rb-lightbox-body"><button type="button" class="rb-icon-btn" id="rb-prev" title="上一张" aria-label="上一张" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><div id="rb-image-scroll"><img id="rb-full-image" alt=""></div><span id="rb-full-state" role="status"></span><button type="button" class="rb-icon-btn" id="rb-next" title="下一张" aria-label="下一张" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button></div>
+    </dialog>
     <div id="rb-context-menu" class="rb-popover rb-context-menu" popover aria-label="卡片操作">
+      <button type="button" id="rb-context-preview" data-rb-context="card">大图预览</button>
+      <button type="button" id="rb-context-detail" data-rb-context="card">卡片详情</button>
+      <button type="button" id="rb-context-star" data-rb-context="card">收藏卡片</button>
       <button type="button" id="rb-context-open">打开文件夹</button>
       <button type="button" id="copy-path">复制路径</button>
       <button type="button" id="rb-context-refresh" data-rb-context="folder">刷新此文件夹</button>
