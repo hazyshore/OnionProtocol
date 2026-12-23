@@ -136,4 +136,6 @@ Unity 解码器已随 Go 构建嵌入。修改解码器时，在 `internal/deskt
 
 ## 许可证
 
-仓库中原有的项目许可证为 [AFL 3.0](LICENSE)。第三方组件及其许可文件位于 `third_party/`、`resources/licenses/` 和 `frontend/vendor/`。WinRAR 在安装到本机后可通过软件设置指定。
+洋葱协议桌面客户端采用**源码公开（source-available）**的许可模式，原创代码和文档使用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。许可证第 2 节排除 Anthropic, PBC 及该节定义的相关主体。采用 AFL 3.0 的历史版本以对应提交附带的许可证为准。
+
+机器人包及其他带独立许可声明的组件按各自的许可分发。第三方许可和归属声明见 `third_party/`、`resources/licenses/` 和 `frontend/vendor/`。WinRAR 在安装到本机后可通过软件设置指定。
