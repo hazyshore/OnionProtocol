@@ -1,16 +1,13 @@
 # Auto-generated from HF包.json.
 from __future__ import annotations
 
-
-from app.i18n import tr
-
 import base64
 import gzip
 
-BUILTIN_HF_PACK_BASELINE_NAME = tr("report.module.text_68194695f4")
+BUILTIN_HF_PACK_BASELINE_NAME = 'HF包'
 BUILTIN_HF_PACK_BASELINE_VERSION = '2026.06.20'
 BUILTIN_HF_PACK_BASELINE_SCHEMA = 'onion.g_pack_mod.v1'
-BUILTIN_HF_PACK_BASELINE_SOURCE = tr("report.module.text_8fd2c2c311")
+BUILTIN_HF_PACK_BASELINE_SOURCE = 'HF包.json'
 
 _BUILTIN_HF_PACK_BASELINE_GZ_B64 = """
 H4sIAAAAAAACCpS9X5PtOHIn9lW4epkZh+5xnVNVt+51OEL7PTpuMEASh0TxD3gJ4pxi+UXdvdqZkbTSriSHJWu0ipVGXnkk

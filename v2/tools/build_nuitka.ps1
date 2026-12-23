@@ -40,11 +40,17 @@ foreach ($required in @($mainFile, $iconFile, $publicKey)) {
 
 $distDir = Join-Path $OutputDir 'main.dist'
 $distKey = Join-Path $distDir 'resources\plugin_cloud_public_key.pem'
+$pythonExecutable = if (Test-Path -LiteralPath $Python -PathType Leaf) {
+    (Resolve-Path -LiteralPath $Python).ProviderPath
+} else {
+    $command = Get-Command -Name $Python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $command) {
+        throw "Python interpreter not found: $Python. Activate a build environment or pass -Python with its executable path."
+    }
+    $command.Source
+}
 
 if (-not $NoBuild) {
-    if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
-        throw "Nuitka Python interpreter is missing: $Python"
-    }
     New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
     $arguments = @(
         '-m', 'nuitka', $mainFile,
@@ -78,7 +84,7 @@ if (-not $NoBuild) {
         '--output-filename=OnionProtocol.exe',
         '--lto=no'
     )
-    & $Python @arguments
+    & $pythonExecutable @arguments
     if ($LASTEXITCODE -ne 0) {
         throw "Nuitka build failed with exit code $LASTEXITCODE"
     }
@@ -94,7 +100,10 @@ if ($sourceHash -ne $distHash) {
     throw "Build validation failed: public key hash differs (source=$sourceHash, dist=$distHash)"
 }
 
-$sitePackages = (& $Python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])").Trim()
+$sitePackages = & $pythonExecutable -c "import sysconfig; print(sysconfig.get_paths()['purelib'])"
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sitePackages)) {
+    throw "Unable to query site-packages from: $pythonExecutable"
+}
 if (-not (Test-Path -LiteralPath $sitePackages -PathType Container)) {
     throw "Unable to locate Python site-packages: $sitePackages"
 }

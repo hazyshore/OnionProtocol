@@ -13,9 +13,10 @@ TARGET = ROOT / "core" / "koi_loader" / "hf_pack_baseline_embedded.py"
 
 
 def main() -> None:
-    data = SOURCE.read_text(encoding="utf-8")
-    obj = json.loads(data)
-    encoded = base64.b64encode(gzip.compress(data.encode("utf-8"), compresslevel=9)).decode("ascii")
+    obj = json.loads(SOURCE.read_text(encoding="utf-8"))
+    obj.pop("source_folder", None)
+    data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    encoded = base64.b64encode(gzip.compress(data, compresslevel=9, mtime=0)).decode("ascii")
     lines = [
         "# Auto-generated from HF包.json.",
         "from __future__ import annotations",

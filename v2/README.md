@@ -261,42 +261,22 @@ pyside6-rcc app\resources.qrc -o app\resources_rc.py
 
 ### 当前推荐路线
 
-当前发布包推荐使用 Nuitka standalone + Inno Setup：
-
-```text
-.\tools\NuitkaStudio
-.\project.npf
-.\.venv\Scripts\python.exe
-```
-
-常用输出位置：
-
-```text
-.\dist\v2-nuitka\main.dist\OnionProtocol.exe
-.\installer\OnionProtocol_Setup.exe
-```
-
-重新打包前建议先清理旧输出：
+当前发布包推荐使用 Nuitka standalone + Inno Setup。在仓库根目录运行以下命令。脚本默认使用 `PATH` 中的 `python`，需要在该环境中安装 Nuitka 和项目依赖。
 
 ```powershell
-$outRoot = '.\dist\v2-nuitka'
-@('main.dist', 'main.build', 'main.onefile-build') |
-  ForEach-Object { Join-Path $outRoot $_ } |
-  ForEach-Object {
-    if (Test-Path -LiteralPath $_) {
-      Remove-Item -LiteralPath $_ -Recurse -Force
-    }
-  }
+.\v2\tools\build_nuitka.ps1
 ```
+
+也可以通过 `-Python` 指定构建环境。默认输出为 `dist\v2-nuitka\main.dist\OnionProtocol.exe`，可通过 `-OutputDir` 自定义。
 
 ### Nuitka 注意事项
 
-`.\project.npf` 是当前主要打包配置。换机器或重建环境时，需要重点检查 `project.customCommand` 里是否仍包含以下内容：
+使用自定义 Nuitka 配置时，请保留以下构建选项。
 
 | 类型 | 必须包含 / 注意 |
 | --- | --- |
 | Qt | `--enable-plugin=pyside6` |
-| 图标与资源 | `--include-data-dir=./icons=icons`、`--include-data-dir=./themes=themes`、`--include-data-dir=./locales=locales`、`--include-data-file=./icon.ico=icon.ico` |
+| 图标与资源 | 从仓库根目录构建时使用 `--include-data-dir=icons=icons`、`--include-data-dir=themes=themes`、`--include-data-dir=locales=locales`、`--include-data-file=icon.ico=icon.ico` |
 | Onion 加密 | `--include-package=cryptography`、`--include-package=cffi`、`--include-package=pycparser` |
 | 签到助手 | `--include-package=requests`、`--include-package=bs4`、`--include-package=lxml`、`--include-package=soupsieve`、`--include-package=certifi`、`--include-package-data=certifi`、`--include-package=charset_normalizer`、`--include-package=idna`、`--include-package=urllib3`、`--include-package=typing_extensions` |
 | UnityPy | 不要编译进 Nuitka；使用 `--nofollow-import-to=UnityPy`，并把 `UnityPy` 作为 `vendor/UnityPy` 原始目录带入 |
@@ -388,7 +368,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\stage_bundled_winrar.ps1 `
 ```powershell
 $env:QT_QPA_PLATFORM='offscreen'
 $env:ONION_HEADLESS_DIALOG_GUARD='1'
-$exe='.\dist\v2-nuitka\main.dist\OnionProtocol.exe'
+$exe = (Resolve-Path '.\dist\v2-nuitka\main.dist\OnionProtocol.exe').Path
 $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 10
 $p.Refresh()
@@ -407,7 +387,7 @@ if ($p.HasExited) {
 新增功能后，重新打包前建议检查三件事：
 
 1. 扫描源码新增 import，确认是否出现新的第三方库。
-2. 确认依赖已安装到 `.\.venv`，不是只装在开发虚拟环境里。
+2. 确认 `PATH` 中默认使用的 Python 或 `-Python` 指定的解释器已安装所需依赖。
 3. 确认 Nuitka 配置显式包含动态导入、插件类依赖和数据文件。
 
 目前主程序必打包或已处理的第三方依赖包括：
