@@ -3086,6 +3086,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"jsonpath-plus@npm:^7.2.0":
+  version: 7.2.0
+  resolution: "jsonpath-plus@npm:7.2.0"
+  checksum: 10c0/b4fbb8387b80721a47e8098f390dbaa5c74ff4e778832d9f662bcf4ab6038ded26944b8dd433f0474b51fb3e0d7e960990c03af89f4f922a6dc0905102ed86b2
+  languageName: node
+  linkType: hard
+
 "keygrip@npm:~1.1.0":
   version: 1.1.0
   resolution: "keygrip@npm:1.1.0"
@@ -3161,6 +3168,19 @@ __metadata:
     type-is: "npm:^1.6.16"
     vary: "npm:^1.1.2"
   checksum: 10c0/bf21ffcf409bf847dca3f60349fc64a3b33e725e0ced3f405192a22fa51b4211cac29748f51df9674df82ca87691b3bdda64bbf80755ba6cdc6b2f35e878b0f5
+  languageName: node
+  linkType: hard
+
+"koishi-plugin-blockly-null@npm:1.3.9":
+  version: 1.3.9
+  resolution: "koishi-plugin-blockly-null@npm:1.3.9"
+  dependencies:
+    jsonpath-plus: "npm:^7.2.0"
+    uuid: "npm:^9.0.0"
+  peerDependencies:
+    "@koishijs/plugin-console": ^5.7.7
+    koishi: ^4.12.8
+  checksum: 10c0/d33568b0cd60ef2100b97b95da80a26235f4b560857e79266c5d172cc11c9315f343020ad69071bdb9f4648a3d931b5153c796e770b9e6b6b73be4ae55a73fab
   languageName: node
   linkType: hard
 
@@ -3504,6 +3524,7 @@ __metadata:
     "@koishijs/plugin-sandbox": "npm:^3.4.2"
     "@koishijs/plugin-status": "npm:^7.4.10"
     koishi: "npm:^4.18.11"
+    koishi-plugin-blockly-null: "npm:1.3.9"
     koishi-plugin-deer-pipe: "npm:4.0.1"
     koishi-plugin-monetary: "npm:0.1.3"
     koishi-plugin-puppeteer: "npm:3.9.0"
@@ -4379,6 +4400,15 @@ __metadata:
   bin:
     uuid: dist/bin/uuid
   checksum: 10c0/bcbb807a917d374a49f475fae2e87fdca7da5e5530820ef53f65ba1d12131bd81a92ecf259cc7ce317cbe0f289e7d79fdfebcef9bfa3087c8c8a2fa304c9be54
+  languageName: node
+  linkType: hard
+
+"uuid@npm:^9.0.0":
+  version: 9.0.1
+  resolution: "uuid@npm:9.0.1"
+  bin:
+    uuid: dist/bin/uuid
+  checksum: 10c0/1607dd32ac7fc22f2d8f77051e6a64845c9bce5cd3dd8aa0070c074ec73e666a1f63c7b4e0f4bf2bc8b9d59dc85a15e17807446d9d2b17c8485fbc2147b27f9b
   languageName: node
   linkType: hard
 
