@@ -5,6 +5,10 @@ const dns = require('node:dns')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
+const { Readable, Transform } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
+const { createWriteStream } = require('node:fs')
+const { pathToFileURL } = require('node:url')
 const { h } = require('koishi')
 const { Config, PLUGIN_VERSION } = require('./config')
 const commands = require('./commands')
@@ -17,7 +21,7 @@ exports.inject = {
 }
 
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const CLOUD_USER_AGENT = 'OnionProtocol CloudMirror/1.0'
+const BROWSER_USER_AGENT = 'OnionProtocol BrowserBot/1.0'
 exports.Config = Config
 
 exports.apply = function apply(ctx, config) {
@@ -39,7 +43,7 @@ exports.apply = function apply(ctx, config) {
     })
   }
 
-  ctx.command('op [input:text]', 'OnionProtocol 云端 Mod 查询与 OCR 补齐', {
+  ctx.command('op [input:text]', 'OnionProtocol 本地仓库 Mod 查询与 OCR 补齐', {
     authority: config.publicAuthority,
   })
     .usage('使用 op help 查看 OnionProtocol 可用指令。')
@@ -71,36 +75,15 @@ exports.apply = function apply(ctx, config) {
   })
     .action(async ({ session }, size) => handleFileTest(config, session, size))
 
-  ctx.command('op.guid <guid:text>', '查询 OnionProtocol 云端 Mod GUID', {
+  ctx.command('op.guid <guid:text>', '查询 OnionProtocol 本地仓库 Mod GUID', {
     authority: config.publicAuthority,
   })
     .action((argv, guid) => handleGuid(ctx, config, argv, guid, pendingDownloads))
 
-  ctx.command('op.shader <name:text>', '查询 OnionProtocol 云端 MaterialEditor Shader', {
+  ctx.command('op.shader <name:text>', '查询 OnionProtocol 本地仓库 MaterialEditor Shader', {
     authority: config.publicAuthority,
   })
-    .action(async ({ session }, name) => {
-      const normalized = normalizeArg(name)
-      if (!normalized) return '用法：op shader <shader名称>'
-
-      if (!config.cloudBaseUrl) {
-        return [
-          `Shader: ${normalized}`,
-          'Shader 云端查询暂未接入。',
-          '下一步：OnionProtocol 查询 API 准备好后配置 cloudBaseUrl。',
-        ].join('\n')
-      }
-
-      const chargeReply = await chargeQuery(ctx, config, session)
-      if (chargeReply) return chargeReply
-
-      const result = await resolveShader(config, normalized, {
-        userId: session && session.userId,
-        channelId: session && session.channelId,
-        platform: session && session.platform,
-      })
-      return formatLookupReply('Shader', normalized, result)
-    })
+    .action(async (argv, name) => handleShader(ctx, config, argv, name, pendingDownloads))
 
   ctx.command('op.ocr [text:text]', '识别缺失 Mod 文本', {
     authority: config.publicAuthority,
@@ -233,7 +216,7 @@ exports.apply = function apply(ctx, config) {
     .alias('麻瓜屋解绑')
     .action(async (argv) => mguawu.routeMguawuCommand(ctx, config, argv, 'mguawu', 'unbind'))
 
-  ctx.command('op.diag <guid:text>', '诊断 OnionProtocol 云端 GUID 查询', {
+  ctx.command('op.diag <guid:text>', '诊断 OnionProtocol 本地仓库 GUID 查询', {
     authority: config.publicAuthority,
   })
     .action(async ({ session }, guid) => handleDiag(config, session, guid))
@@ -306,22 +289,23 @@ async function handleOcr(ctx, config, argv, text, recentImages, pendingDownloads
     return lines.join('\n')
   }
 
-  if (!config.cloudBaseUrl) {
+  if (!config.browserBaseUrl || !config.browserApiKey) {
     return [
-      '云端查询暂未接入。',
+      '本地仓库查询暂未接入，请配置浏览器地址和 Bot Key。',
       `识别到 GUID：${extracted.guids.length ? extracted.guids.join('，') : '无'}`,
       `识别到 Shader：${extracted.shaders.length ? extracted.shaders.join('，') : '无'}`,
     ].join('\n')
   }
-
-  const chargeReply = await chargeQuery(ctx, config, session)
-  if (chargeReply) return chargeReply
 
   const result = await resolveBatch(config, extracted.guids, extracted.shaders, {
     userId: session && session.userId,
     channelId: session && session.channelId,
     platform: session && session.platform,
   })
+  if (!result || result.ok === false) return formatOcrReply(extracted, result)
+  const chargeReply = await chargeQuery(ctx, config, session)
+  if (chargeReply) return chargeReply
+
   const reply = formatOcrReply(extracted, result)
   rememberPendingDownloads(pendingDownloads, session, config, extracted, result, reply)
   return reply
@@ -505,7 +489,7 @@ async function handleDownloadReply(ctx, config, session, pendingDownloads) {
   }
 
   await sendDownloadStatus(session, `开始下载：${getDownloadItemName(item)}\n文件较大时可能需要一点时间。`)
-  const download = await downloadCloudEntry(config, item)
+  const download = await downloadBrowserEntry(config, item)
   if (!download.ok) return `下载失败：${download.message}`
 
   const payment = await prepareDownloadPayment(ctx, config, session)
@@ -597,7 +581,7 @@ function isReplyToDownloadableResult(session) {
     session && session.quote && session.quote.elements && session.quote.elements.map((element) => element && element.attrs && element.attrs.content).join('\n'),
   ].map((value) => stripKoishiElements(value)).filter(Boolean)
   if (!quoteContents.length) return false
-  return quoteContents.some((text) => /识别到\s*GUID|识别到\s*Shader|云端已收录|云端存在多个候选|可下载序号|回复本消息/.test(text))
+  return quoteContents.some((text) => /识别到\s*GUID|识别到\s*Shader|本地仓库已收录|本地仓库存在多个候选|可下载序号|回复本消息/.test(text))
 }
 
 function pendingDownloadKey(session) {
@@ -677,32 +661,56 @@ async function chargeMonetary(ctx, config, session, amount, actionName) {
   return economy.chargeMonetary(ctx, config, session, amount, actionName)
 }
 
-async function downloadCloudEntry(config, item) {
+async function downloadBrowserEntry(config, item) {
   const entry = item && item.result || {}
+  let target
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(config.downloadTimeoutMs || 900000)))
   try {
-    const url = await requestCloudDownloadUrl(config, entry)
+    const url = checkedBrowserDownloadUrl(config, await requestBrowserDownloadUrl(config, entry))
     const response = await fetch(url, {
-      headers: cloudDownloadHeaders(config, url),
+      headers: browserDownloadHeaders(config, url),
+      signal: controller.signal,
+      redirect: 'error',
     })
     if (!response.ok) {
       const body = await readResponseText(response)
       return { ok: false, message: `HTTP ${response.status}${body ? `：${body.slice(0, 160)}` : ''}` }
     }
-    const arrayBuffer = await response.arrayBuffer()
-    const buffer = Buffer.from(arrayBuffer)
-    const expectedSha256 = normalizeSha256(entry.sha256)
-    const actualSha256 = createHash('sha256').update(buffer).digest('hex')
-    if (expectedSha256 && expectedSha256 !== actualSha256) {
-      return { ok: false, message: 'SHA256 校验失败。' }
-    }
+    const expectedSha256 = normalizeSha256(entry.sha256 || response.headers?.get?.('x-onion-sha256'))
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'onion-koishi-mod-'))
     const filename = safeDownloadFilename(entry.name || item.query, item.query)
-    const target = path.join(dir, filename)
-    await fs.writeFile(target, buffer)
-    return { ok: true, path: target, filename, sha256: actualSha256, size: buffer.length }
+    target = path.join(dir, filename)
+    const hash = createHash('sha256')
+    let size = 0
+    const meter = new Transform({ transform(chunk, encoding, done) { hash.update(chunk); size += chunk.length; done(null, chunk) } })
+    const source = response.body ? Readable.fromWeb(response.body) : Readable.from([Buffer.from(await response.arrayBuffer())])
+    await pipeline(source, meter, createWriteStream(target), { signal: controller.signal })
+    const actualSha256 = hash.digest('hex')
+    if (expectedSha256 && expectedSha256 !== actualSha256) {
+      await cleanupFile(target)
+      return { ok: false, message: 'SHA256 校验失败。' }
+    }
+    if (entry.size != null && Number(entry.size) !== size) {
+      await cleanupFile(target)
+      return { ok: false, message: '文件大小校验失败，请刷新浏览器索引后重新查询。' }
+    }
+    return { ok: true, path: target, filename, sha256: actualSha256, size }
   } catch (error) {
-    return { ok: false, message: formatCloudErrorMessage(error, 'OnionProtocol 云端下载失败') }
+    if (target) await cleanupFile(target)
+    return { ok: false, message: formatBrowserErrorMessage(error, 'OnionProtocol 本地仓库下载失败') }
+  } finally {
+    clearTimeout(timer)
   }
+}
+
+function checkedBrowserDownloadUrl(config, value) {
+  const base = new URL(config.browserBaseUrl)
+  const target = new URL(value, base)
+  if (!['http:', 'https:'].includes(target.protocol) || target.origin !== base.origin || !target.pathname.startsWith('/api/bot/')) {
+    throw new Error('浏览器返回了无效的本地下载地址。')
+  }
+  return target.href
 }
 
 async function readResponseText(response) {
@@ -713,17 +721,11 @@ async function readResponseText(response) {
   }
 }
 
-async function requestCloudDownloadUrl(config, entry) {
+async function requestBrowserDownloadUrl(config, entry) {
   const direct = normalizeArg(entry.download_url || entry.url)
   if (direct) return direct
-  let ticket = normalizeArg(entry.ticket || entry.download_ticket)
-  if (!ticket && normalizeSha256(entry.sha256)) {
-    await requestCloudCandidateTicket(config, entry)
-    const updatedDirect = normalizeArg(entry.download_url || entry.url)
-    if (updatedDirect) return updatedDirect
-    ticket = normalizeArg(entry.ticket || entry.download_ticket)
-  }
-  if (!ticket) throw new Error('云端条目没有下载票据。')
+  const ticket = normalizeArg(entry.ticket || entry.download_ticket)
+  if (!ticket) throw new Error('本地仓库条目没有下载票据。')
   const data = await postJson(config, '/download', {
     ticket,
     guid: entry.guid || entry.expected_guid || entry.primary_guid || '',
@@ -732,55 +734,24 @@ async function requestCloudDownloadUrl(config, entry) {
     shader_name: entry.shader_name || entry.shader || entry.expected_shader || '',
   })
   if (!data || data.ok === false) {
-    throw new Error(data && data.message || '云端下载 URL 请求失败。')
+    throw new Error(data && data.message || '本地仓库下载 URL 请求失败。')
   }
   const url = normalizeArg(data.download_url || data.url)
-  if (!url) throw new Error('云端没有返回下载 URL。')
+  if (!url) throw new Error('本地仓库没有返回下载 URL。')
   return url
 }
 
-async function requestCloudCandidateTicket(config, entry) {
-  const sha256 = normalizeSha256(entry.sha256)
-  if (!sha256) throw new Error('云端候选缺少 SHA256，无法换取下载票据。')
-  const kind = normalizeArg(entry.kind || (entry.shader_name || entry.shader || entry.expected_shader ? 'shader' : 'guid')).toLowerCase()
-  const payload = {
-    kind,
-    sha256,
-  }
-  if (kind === 'shader') {
-    payload.shader_name = entry.shader_name || entry.shader || entry.expected_shader || ''
-  } else {
-    payload.guid = entry.guid || entry.expected_guid || entry.primary_guid || ''
-  }
-  const data = await postJson(config, '/resolve/candidate', payload)
-  if (!data || data.ok === false) {
-    throw new Error(data && data.message || '云端候选票据请求失败。')
-  }
-  entry.ticket = data.ticket || data.download_ticket || entry.ticket || ''
-  entry.download_url = data.download_url || data.url || entry.download_url || ''
-  entry.guid = data.guid || data.expected_guid || entry.guid
-  entry.shader_name = data.shader_name || data.shader || data.expected_shader || entry.shader_name
-  entry.primary_guid = data.primary_guid || entry.primary_guid
-  entry.name = data.name || entry.name
-  entry.sha256 = data.sha256 || entry.sha256
-  entry.kind = data.kind || entry.kind
-  return entry
-}
-
-function cloudDownloadHeaders(config, url) {
+function browserDownloadHeaders(config, url) {
   const headers = {
-    ...baseCloudHeaders(),
+    ...baseBrowserHeaders(),
   }
-  const memberKey = normalizeArg(config.memberKey)
-  if (!memberKey) return headers
+  const browserApiKey = normalizeArg(config.browserApiKey)
+  if (!browserApiKey) return headers
   try {
     const downloadHost = new URL(url).host.toLowerCase()
-    const endpointHost = new URL(config.cloudBaseUrl).host.toLowerCase()
+    const endpointHost = new URL(config.browserBaseUrl).host.toLowerCase()
     if (downloadHost && endpointHost && downloadHost === endpointHost) {
-      headers.authorization = `Bearer ${memberKey}`
-      headers['x-onion-member-key'] = memberKey
-      headers['x-api-key'] = memberKey
-      headers['x-onion-device'] = resolveDeviceHash(config)
+      headers.authorization = `Bearer ${browserApiKey}`
     }
   } catch (_) {}
   return headers
@@ -843,7 +814,7 @@ async function sendDownloadStatus(session, message) {
 
 function getDownloadItemName(item) {
   const entry = item && item.result || {}
-  return safeDownloadFilename(entry.name || item && item.query || 'cloud-mod', item && item.query || 'cloud-mod')
+  return safeDownloadFilename(entry.name || item && item.query || 'local-mod', item && item.query || 'local-mod')
 }
 
 function formatFileSize(size) {
@@ -893,7 +864,7 @@ function normalizeFileTestExtension(value) {
 }
 
 function resolveSendFilename(filename, config) {
-  const original = safeDisplayFilename(filename || 'cloud-mod.zipmod')
+  const original = safeDisplayFilename(filename || 'local-mod.zipmod')
   const mode = String(config && config.sendFilenameMode || 'zip-for-zipmod')
   if (/\.zipmod$/i.test(original)) {
     if (mode === 'zip-for-zipmod') return original.replace(/\.zipmod$/i, '.zip')
@@ -941,7 +912,7 @@ function safeDisplayFilename(filename) {
     .replace(/[\\/:*?"<>|\r\n]+/g, '_')
     .replace(/\s+/g, '_')
     .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '') || 'cloud-mod.zipmod'
+    .replace(/^_+|_+$/g, '') || 'local-mod.zipmod'
 }
 
 function createStoredZipBuffer(innerName, payloadSize) {
@@ -1026,8 +997,7 @@ function formatRefundLine(payment, refunded) {
 }
 
 function pathToFileUrl(filePath) {
-  const normalized = path.resolve(filePath).replace(/\\/g, '/')
-  return `file:///${normalized.replace(/^\/+/, '')}`
+  return pathToFileURL(path.resolve(filePath)).href
 }
 
 async function cleanupFile(filePath) {
@@ -1064,10 +1034,10 @@ function normalizeSha256(value) {
 }
 
 function safeDownloadFilename(name, fallback) {
-  let filename = path.basename(String(name || '').trim()) || String(fallback || 'cloud-mod')
+  let filename = path.basename(String(name || '').trim()) || String(fallback || 'local-mod')
   filename = filename.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/g, '')
   if (!/\.(zipmod|zip)$/i.test(filename)) filename += '.zipmod'
-  return filename || 'cloud-mod.zipmod'
+  return filename || 'local-mod.zipmod'
 }
 
 async function recognizeImageUrl(config, imageUrl) {
@@ -1410,51 +1380,56 @@ async function handleGuid(ctx, config, argv, guid, pendingDownloads) {
   const normalized = normalizeArg(guid)
   if (!normalized) return '用法：op guid <guid>'
 
-  if (!config.cloudBaseUrl) {
+  if (!config.browserBaseUrl || !config.browserApiKey) {
     return [
       `GUID: ${normalized}`,
-      '云端查询暂未接入。',
-      '下一步：OnionProtocol 查询 API 准备好后配置 cloudBaseUrl。',
+      '本地仓库查询暂未接入，请配置浏览器地址和 Bot Key。',
+      '请配置 browserBaseUrl 和 browserApiKey，连接 NAS 上的恋活资源浏览器。',
     ].join('\n')
   }
 
   const session = argv.session
-  const chargeReply = await chargeQuery(ctx, config, session)
-  if (chargeReply) return chargeReply
-
   const result = await resolveGuid(config, normalized, {
     userId: session && session.userId,
     channelId: session && session.channelId,
     platform: session && session.platform,
   })
+  if (!result || result.ok === false) return formatLookupReply('GUID', normalized, result)
+  const chargeReply = await chargeQuery(ctx, config, session)
+  if (chargeReply) return chargeReply
+
   const downloads = collectDownloadableLookupItems('GUID', normalized, result)
   const reply = appendDownloadHint(formatLookupReply('GUID', normalized, result), downloads)
   rememberLookupDownloads(pendingDownloads, session, config, 'GUID', normalized, result, reply)
   return reply
 }
 
-async function handleShader(ctx, config, argv, name) {
+async function handleShader(ctx, config, argv, name, pendingDownloads) {
   const normalized = normalizeArg(name)
   if (!normalized) return '用法：op shader <shader名称>'
 
-  if (!config.cloudBaseUrl) {
+  if (!config.browserBaseUrl || !config.browserApiKey) {
     return [
       `Shader: ${normalized}`,
-      'Shader 云端查询暂未接入。',
-      '下一步：OnionProtocol 查询 API 准备好后配置 cloudBaseUrl。',
+      'Shader 本地仓库查询暂未接入，请配置浏览器地址和 Bot Key。',
+      '请配置 browserBaseUrl 和 browserApiKey，连接 NAS 上的恋活资源浏览器。',
     ].join('\n')
   }
 
   const session = argv.session
-  const chargeReply = await chargeQuery(ctx, config, session)
-  if (chargeReply) return chargeReply
-
   const result = await resolveShader(config, normalized, {
     userId: session && session.userId,
     channelId: session && session.channelId,
     platform: session && session.platform,
   })
-  return formatLookupReply('Shader', normalized, result)
+  if (!result || result.ok === false) return formatLookupReply('Shader', normalized, result)
+  const chargeReply = await chargeQuery(ctx, config, session)
+  if (chargeReply) return chargeReply
+
+  const downloads = collectDownloadableLookupItems('Shader', normalized, result)
+  const reply = appendDownloadHint(formatLookupReply('Shader', normalized, result), downloads)
+  rememberLookupDownloads(pendingDownloads, session, config, 'Shader', normalized, result, reply)
+  return reply
 }
 
 async function handleDiag(config, session, guid) {
@@ -1464,16 +1439,15 @@ async function handleDiag(config, session, guid) {
   const requirements = []
   addUniqueExact(requirements, normalized)
   if (lower) addUniqueExact(requirements, lower)
-  const endpoint = describeCloudEndpoint(config)
-  const deviceHash = resolveDeviceHash(config)
+  const endpoint = describeBrowserEndpoint(config)
   const lines = [
     `OnionProtocol 诊断 v${PLUGIN_VERSION}`,
     `Endpoint：${endpoint}`,
-    `Device：${deviceHash.slice(0, 8)}...`,
+    '数据来源：浏览器本地 Mod 仓库',
     `请求：${requirements.join('，')}`,
   ]
-  if (!config.cloudBaseUrl) {
-    lines.push('云端 API 未配置。')
+  if (!config.browserBaseUrl || !config.browserApiKey) {
+    lines.push('本地仓库 API 未配置。')
     return lines.join('\n')
   }
   const data = await postJson(config, '/resolve', {
@@ -1487,7 +1461,7 @@ async function handleDiag(config, session, guid) {
     },
   })
   if (!data || data.ok === false) {
-    lines.push(`云端错误：${data && (data.message || data.error || data.status) || '未知错误'}`)
+    lines.push(`本地仓库错误：${data && (data.message || data.error || data.status) || '未知错误'}`)
     return lines.join('\n')
   }
   const results = Array.isArray(data.results) ? data.results : Array.isArray(data.entries) ? data.entries : []
@@ -2040,8 +2014,8 @@ function buildGuidLookupList(guids) {
   return list
 }
 
-function describeCloudEndpoint(config) {
-  const raw = normalizeArg(config.cloudBaseUrl)
+function describeBrowserEndpoint(config) {
+  const raw = normalizeArg(config.browserBaseUrl)
   if (!raw) return '未配置'
   try {
     const url = new URL(raw)
@@ -2089,7 +2063,7 @@ async function postJson(config, path, payload) {
   let last
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     last = await postJsonOnce(config, path, payload)
-    if (!shouldRetryCloudResult(last) || attempt >= retries) return last
+    if (!shouldRetryBrowserResult(last) || attempt >= retries) return last
     await delay(Math.min(1500, 300 * (attempt + 1)))
   }
   return last
@@ -2097,25 +2071,23 @@ async function postJson(config, path, payload) {
 
 async function postJsonOnce(config, path, payload) {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), config.requestTimeoutMs)
+  const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(config.requestTimeoutMs || 10000)))
   try {
-    const base = config.cloudBaseUrl.replace(/\/+$/, '')
+    const base = config.browserBaseUrl.replace(/\/+$/, '') + '/api/bot'
     const headers = {
-      ...baseCloudHeaders(),
+      ...baseBrowserHeaders(),
       'content-type': 'application/json',
     }
-    const memberKey = normalizeArg(config.memberKey)
-    if (memberKey) {
-      headers.authorization = `Bearer ${memberKey}`
-      headers['x-onion-member-key'] = memberKey
-      headers['x-api-key'] = memberKey
+    const browserApiKey = normalizeArg(config.browserApiKey)
+    if (browserApiKey) {
+      headers.authorization = `Bearer ${browserApiKey}`
     }
-    headers['x-onion-device'] = resolveDeviceHash(config)
     const response = await fetch(base + path, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
       signal: controller.signal,
+      redirect: 'error',
     })
     const text = await response.text()
     let data
@@ -2135,22 +2107,22 @@ async function postJsonOnce(config, path, payload) {
   } catch (error) {
     return {
       ok: false,
-      message: formatCloudErrorMessage(error, 'OnionProtocol 云端请求失败'),
+      message: formatBrowserErrorMessage(error, 'OnionProtocol 本地仓库请求失败'),
     }
   } finally {
     clearTimeout(timer)
   }
 }
 
-function baseCloudHeaders() {
+function baseBrowserHeaders() {
   return {
     accept: 'application/json, text/plain, */*',
     'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
-    'user-agent': CLOUD_USER_AGENT,
+    'user-agent': BROWSER_USER_AGENT,
   }
 }
 
-function formatCloudErrorMessage(error, prefix) {
+function formatBrowserErrorMessage(error, prefix) {
   if (error && error.name === 'AbortError') return `${prefix}：请求超时。`
   const details = describeFetchError(error)
   return `${prefix}：${details || '未知网络错误'}`
@@ -2187,7 +2159,7 @@ function describeErrorCause(cause) {
   return details || message
 }
 
-function shouldRetryCloudResult(result) {
+function shouldRetryBrowserResult(result) {
   if (!result || result.ok !== false) return false
   const status = Number(result.status || 0)
   if (status === 408 || status === 425 || status === 429 || status >= 500) return true
@@ -2198,16 +2170,6 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(ms || 0))))
 }
 
-function resolveDeviceHash(config) {
-  const configured = normalizeArg(config.deviceHash).toLowerCase()
-  if (/^[a-f0-9]{64}$/.test(configured)) return configured
-  const seed = [
-    'koishi-plugin-onion-protocol',
-    os.hostname(),
-    process.cwd(),
-  ].join('|')
-  return createHash('sha256').update(seed).digest('hex')
-}
 
 function formatLookupReply(kind, query, result) {
   if (!result || result.ok === false) {
@@ -2221,7 +2183,7 @@ function formatLookupReply(kind, query, result) {
 
   const status = String(result.status || (result.found ? 'available' : 'not_found')).trim().toLowerCase()
   if (status === 'available') {
-    const lines = [`云端已收录：${query}`]
+    const lines = [`本地仓库已收录：${query}`]
     if (result.name) lines.push(`名称：${result.name}`)
     if (result.version) lines.push(`版本：${result.version}`)
     if (result.author) lines.push(`作者：${result.author}`)
@@ -2233,15 +2195,16 @@ function formatLookupReply(kind, query, result) {
   }
 
   if (status === 'not_found') {
-    return `云端未收录：${query}`
+    return `本地仓库未收录：${query}`
   }
 
   if (status === 'multi_candidate') {
     const count = Array.isArray(result.candidates) ? result.candidates.length : result.count
     return [
-      `云端存在多个候选：${query}`,
+      `本地仓库存在多个候选：${query}`,
       `候选数量：${count == null ? '未知' : count}`,
-      '需要后续选择具体文件后才能发送。',
+      ...((result.candidates || []).map((entry, index) => `${1}-${index + 1}. ${entry.name || 'Mod'}${entry.version ? ` | ${entry.version}` : ''} | ${formatBytes(entry.size)}`)),
+      '请选择下方可下载序号。',
     ].join('\n')
   }
 
@@ -2287,7 +2250,7 @@ function formatOcrReply(extracted, result) {
   } else if (multiItems.length) {
     lines.push('存在多候选项，但没有可下载候选。')
   } else {
-    lines.push('云端未收录可补项。')
+    lines.push('本地仓库未收录可补项。')
   }
   return lines.join('\n')
 }
@@ -2396,15 +2359,15 @@ function formatOcrItem(index, kind, query, result) {
     const author = result.author ? ` | ${result.author}` : ''
     const size = formatBytes(result.size)
     const sizeText = size ? ` | ${size}` : ''
-    return `${index}. ${kind}: ${query} | 云端已收录${name}${author}${sizeText}`
+    return `${index}. ${kind}: ${query} | 本地仓库已收录${name}${author}${sizeText}`
   }
   if (status === 'multi_candidate') {
     const candidates = Array.isArray(result.candidates) ? result.candidates : []
     const keys = candidates.map((_, offset) => `${index}-${offset + 1}`)
     const suffix = keys.length ? ` | 可选：${keys.join('、')}` : ''
-    return `${index}. ${kind}: ${query} | 多候选：${candidates.length || '多个'}${suffix}`
+    return [`${index}. ${kind}: ${query} | 多候选：${candidates.length || '多个'}${suffix}`, ...candidates.map((entry, offset) => `  ${index}-${offset + 1}. ${entry.name || 'Mod'}${entry.version ? ` | ${entry.version}` : ''} | ${formatBytes(entry.size)}`)].join('\n')
   }
-  return `${index}. ${kind}: ${query} | 云端未收录`
+  return `${index}. ${kind}: ${query} | 本地仓库未收录`
 }
 
 function getOcrItemStatus(result) {

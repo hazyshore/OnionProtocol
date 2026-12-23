@@ -1,6 +1,6 @@
 # koishi-plugin-onion-protocol
 
-OnionProtocol commands for Koishi.
+OnionProtocol commands for Koishi. Version 0.6.0 queries and downloads directly from the fnOS browser; no cloud service or member key is used.
 
 ## Commands
 
@@ -41,9 +41,17 @@ OnionProtocol commands for Koishi.
 - `op.send <id>`
 - `op.filetest [ext] [MB]`
 
-`op guid`, `op shader`, and `op ocr` query the OnionProtocol cloud `/resolve`
-API when `cloudBaseUrl` and `memberKey` are configured.
+`op guid`, `op shader`, and `op ocr` query the browser local Mod index through
+`POST /api/bot/resolve` when `browserBaseUrl` and `browserApiKey` are configured.
+Primary GUIDs, migration GUIDs and manifest Shader names are supported.
+Only indexed `.zipmod` / `.zip` archives with a readable `manifest.xml` are served.
 
+Enable **Bot 接入** in browser 0.13.22 or later and save the generated Key in
+Koishi. Set `browserBaseUrl` to `http://<NAS-LAN-IP>:18888` (the browser root URL,
+without `/api/bot`) and `browserApiKey` to that independent Key. A Dockerized
+Koishi must use the NAS LAN IP, since `127.0.0.1` points to its own container.
+
+The old `cloudBaseUrl`, `memberKey`, and device binding are no longer used.
 Browser setup steps are in the [Chinese deployment guide](../../browser-setup.md).
 
 For screenshot OCR, send an image first, then send:
@@ -59,7 +67,7 @@ English letters, numbers, brackets, parentheses, underscores, dots, and hyphens.
 For wide UAR screenshots, the plugin also crops the text-line band and builds a
 white-text mask to reduce colorful UI background noise.
 
-If OCR finds downloadable cloud entries, the result includes numbered items.
+If OCR finds downloadable local entries, the result includes numbered items.
 The same user can reply to that OCR result message with:
 
 ```text
@@ -84,15 +92,18 @@ enabling group file delivery.
 `op filetest zip realzip 6` sends a real stored-zip payload, and
 `op filetest zip space 6` tests a filename containing spaces.
 
+Downloads stream to a temporary file and verify the SHA256 returned by the
+browser. Only same-origin `/api/bot/` download URLs are accepted; redirects are
+rejected. Failed queries do not charge query currency.
+
 ## Config Highlights
 
-- `cloudBaseUrl`: OnionProtocol cloud API base URL.
-- `memberKey`: member key for cloud query and download requests.
-- `requestRetryCount`: retry count for temporary cloud request failures.
-- `preferIpv4`: makes cloud requests prefer IPv4 in the current Node process.
-  This is useful on NAS deployments where IPv6 is unreachable or Cloudflare
-  DNS routing is unstable. It is equivalent to starting Node with
-  `--dns-result-order=ipv4first` and is enabled by default.
+- `browserBaseUrl`: root URL of the fnOS browser, such as `http://192.168.1.10:18888`.
+- `browserApiKey`: independent Key generated in the browser's **Bot 接入** dialog.
+- `requestTimeoutMs`: timeout for browser queries (default 10 seconds).
+- `requestRetryCount`: retries for temporary local service errors.
+- `downloadTimeoutMs`: download timeout (default 15 minutes).
+- `preferIpv4`: prefer IPv4 for network requests; enabled by default.
 - `ocrEngine`: `rapidocr`, `tesseract`, or `auto`.
 - `ocrServiceUrl`: external RapidOCR service URL.
 - `allowGroupFileSend`: enables group file sending after adapter testing.

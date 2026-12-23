@@ -93,9 +93,8 @@ function baseConfig(overrides = {}) {
   return {
     publicAuthority: 0,
     adminAuthority: 3,
-    cloudBaseUrl: '',
-    memberKey: '',
-    deviceHash: '',
+    browserBaseUrl: '',
+    browserApiKey: '',
     requestTimeoutMs: 10000,
     requestRetryCount: 2,
     preferIpv4: true,
@@ -349,7 +348,7 @@ async function main() {
     assert.equal(await op(argv, 'ping'), 'OnionProtocol 机器人在线')
     const helpReply = await op(argv, 'help')
     assert.match(helpReply, /OnionProtocol 指令：/)
-    assert.match(helpReply, /op guid <GUID>  查询云端 Mod 收录状态/)
+    assert.match(helpReply, /op guid <GUID>  查询本地仓库 Mod 收录状态/)
     assert.match(helpReply, /op coin  查询当前洋葱币/)
     assert.match(helpReply, /op bank  查看钱包和银行余额/)
     assert.match(helpReply, /op 抽奖概率  查看当前奖项概率和保底概率/)
@@ -358,8 +357,8 @@ async function main() {
     assert.match(helpReply, /op name 昵称  设置排行榜显示名/)
     assert.match(helpReply, /op mguawu  查看麻瓜屋绑定状态/)
     assert.match(helpReply, /op mguawu exchange 1000  用洋葱币兑换网站积分/)
-    assert.match(await op(argv, 'guid com.example.mod'), /云端查询暂未接入/)
-    assert.match(await op(argv, 'shader xukmi\/EyeWPlusTess'), /Shader 云端查询暂未接入/)
+    assert.match(await op(argv, 'guid com.example.mod'), /本地仓库查询暂未接入/)
+    assert.match(await op(argv, 'shader xukmi\/EyeWPlusTess'), /Shader 本地仓库查询暂未接入/)
     assert.match(await op(argv, 'ocr'), /用法：op ocr/)
     assert.match(await op(argv, 'send 1'), /权限不足/)
     assert.match(await op(argv, 'coin'), /洋葱币系统未启用/)
@@ -431,7 +430,7 @@ async function main() {
     )
     assert.match(
       await limitedOp({ session: createSession({ channelId: 'other-channel' }) }, 'guid com.example.mod'),
-      /云端查询暂未接入/,
+      /本地仓库查询暂未接入/,
     )
 
     const { ctx: combinedSignCtx, tables: combinedSignTables } = createEconomyContext({ 10001: 0 })
@@ -1016,19 +1015,19 @@ async function main() {
       },
     })
     plugin.apply(cloudCtx, baseConfig({
-      cloudBaseUrl: 'https://example.invalid/api',
-      memberKey: 'member-test-key',
+      browserBaseUrl: 'http://127.0.0.1:18888',
+      browserApiKey: 'member-test-key',
     }))
     const cloudOp = cloudCtx.commands.get('op [input:text]').actionHandler
     assert.equal(await cloudOp(argv, 'coin'), '当前洋葱币：123')
 
     const reply = await cloudOp(argv, 'guid com.example.mod')
-    assert.match(reply, /云端已收录：com\.example\.mod/)
+    assert.match(reply, /本地仓库已收录：com\.example\.mod/)
     assert.match(reply, /名称：Test Mod/)
     assert.match(reply, /可发送：是/)
     assert.match(reply, /可下载序号：1/)
     assert.match(reply, /请回复本消息：下载 <序号>/)
-    assert.equal(capturedRequest.url, 'https://example.invalid/api/resolve')
+    assert.equal(capturedRequest.url, 'http://127.0.0.1:18888/api/bot/resolve')
     assert.deepEqual(JSON.parse(capturedRequest.options.body), {
       api_version: 2,
       requirements: [{ guid: 'com.example.mod' }],
@@ -1040,11 +1039,8 @@ async function main() {
       },
     })
     assert.equal(capturedRequest.options.headers.authorization, 'Bearer member-test-key')
-    assert.equal(capturedRequest.options.headers['x-onion-member-key'], 'member-test-key')
-    assert.equal(capturedRequest.options.headers['x-api-key'], 'member-test-key')
-    assert.equal(capturedRequest.options.headers['user-agent'], 'OnionProtocol CloudMirror/1.0')
+    assert.equal(capturedRequest.options.headers['user-agent'], 'OnionProtocol BrowserBot/1.0')
     assert.match(capturedRequest.options.headers.accept, /application\/json/)
-    assert.match(capturedRequest.options.headers['x-onion-device'], /^[a-f0-9]{64}$/)
 
     const normalCloudFetch = global.fetch
     let retryAttempts = 0
@@ -1054,7 +1050,7 @@ async function main() {
       return normalCloudFetch(url, options)
     }
     const retryReply = await cloudOp({ session: createSession({ channelId: 'retry-channel' }) }, 'guid retry_guid')
-    assert.match(retryReply, /云端已收录：retry_guid/)
+    assert.match(retryReply, /本地仓库已收录：retry_guid/)
     assert.equal(retryAttempts, 2)
     global.fetch = normalCloudFetch
 
@@ -1069,7 +1065,7 @@ async function main() {
       throw error
     }
     const failedCloudReply = await cloudOp({ session: createSession({ channelId: 'fail-channel' }) }, 'guid fail_guid')
-    assert.match(failedCloudReply, /查询失败：OnionProtocol 云端请求失败：fetch failed/)
+    assert.match(failedCloudReply, /查询失败：OnionProtocol 本地仓库请求失败：fetch failed/)
     assert.match(failedCloudReply, /ETIMEDOUT connect 203\.0\.113\.10:443/)
     global.fetch = normalCloudFetch
 
@@ -1081,9 +1077,9 @@ async function main() {
     assert.match(guidDownloadReply, /已确认下载项：GUID com\.example\.mod/)
     assert.match(guidDownloadReply, /群文件发送当前未开启/)
 
-    assert.equal(await cloudOp(argv, 'guid missing_guid'), '云端未收录：missing_guid')
+    assert.equal(await cloudOp(argv, 'guid missing_guid'), '本地仓库未收录：missing_guid')
     const lowercaseFallbackReply = await cloudOp(argv, 'guid [纸鸢]AliceSwimwear')
-    assert.match(lowercaseFallbackReply, /云端已收录：\[纸鸢\]AliceSwimwear/)
+    assert.match(lowercaseFallbackReply, /本地仓库已收录：\[纸鸢\]AliceSwimwear/)
     assert.match(lowercaseFallbackReply, /名称：\[纸鸢\]AliceSwimwear/)
     const lowercaseFallbackRequests = capturedRequests.slice(-2)
     assert.deepEqual(JSON.parse(lowercaseFallbackRequests[0].options.body).requirements, [
@@ -1094,8 +1090,8 @@ async function main() {
     ])
 
     const diagReply = await cloudOp(argv, 'diag [纸鸢]aliceswimwear')
-    assert.match(diagReply, /OnionProtocol 诊断 v0\.5\.25/)
-    assert.match(diagReply, /Endpoint：https:\/\/example\.invalid\/api/)
+    assert.match(diagReply, /OnionProtocol 诊断 v0\.6\.0/)
+    assert.match(diagReply, /Endpoint：http:\/\/127\.0\.0\.1:18888/)
     assert.match(diagReply, /\[纸鸢\]aliceswimwear -> available/)
     assert.doesNotMatch(diagReply, /member-test-key/)
 
@@ -1106,8 +1102,8 @@ async function main() {
     const ocrReply = await cloudOp(argv, 'ocr Missing zipmod: 42_hair\nMissing shader: xukmi/EyeWPlusTess')
     assert.match(ocrReply, /识别到 GUID：1/)
     assert.match(ocrReply, /识别到 Shader：1/)
-    assert.match(ocrReply, /GUID: 42_hair \| 云端已收录/)
-    assert.match(ocrReply, /Shader: xukmi\/EyeWPlusTess \| 云端已收录/)
+    assert.match(ocrReply, /GUID: 42_hair \| 本地仓库已收录/)
+    assert.match(ocrReply, /Shader: xukmi\/EyeWPlusTess \| 本地仓库已收录/)
     assert.match(ocrReply, /可下载序号：1、2/)
     assert.match(ocrReply, /请回复本消息：下载 <序号>/)
 
@@ -1128,10 +1124,10 @@ async function main() {
 
     const unicodeReply = await cloudOp(argv, 'ocr - 纸鸢：[纸鸢]AliceSwimwear\n缺失项：[作者]テスト衣装01')
     assert.match(unicodeReply, /识别到 GUID：5/)
-    assert.match(unicodeReply, /GUID: \[纸鸢\]AliceSwimwear \| 云端未收录/)
-    assert.match(unicodeReply, /GUID: \[纸鸢\]aliceswimwear \| 云端已收录/)
+    assert.match(unicodeReply, /GUID: \[纸鸢\]AliceSwimwear \| 本地仓库未收录/)
+    assert.match(unicodeReply, /GUID: \[纸鸢\]aliceswimwear \| 本地仓库已收录/)
     assert.doesNotMatch(unicodeReply, /GUID: 纸鸢：/)
-    assert.match(unicodeReply, /GUID: \[作者\]テスト衣装01 \| 云端已收录/)
+    assert.match(unicodeReply, /GUID: \[作者\]テスト衣装01 \| 本地仓库已收录/)
     const ocrLowercaseFallbackRequests = capturedRequests.slice(-2)
     assert.deepEqual(JSON.parse(ocrLowercaseFallbackRequests[0].options.body).requirements, [
       { guid: '[纸鸢]AliceSwimwear' },
@@ -1146,14 +1142,14 @@ async function main() {
     ])
 
     const similarAuthorReply = await cloudOp(argv, 'ocr - 纸莺：[纸莺]AliceSwimwear')
-    assert.match(similarAuthorReply, /GUID: \[纸莺\]AliceSwimwear \| 云端未收录/)
-    assert.match(similarAuthorReply, /GUID: \[纸鸢\]aliceswimwear \| 云端已收录/)
-    assert.match(similarAuthorReply, /GUID: \[纸鸢\]AliceSwimwear \| 云端未收录/)
+    assert.match(similarAuthorReply, /GUID: \[纸莺\]AliceSwimwear \| 本地仓库未收录/)
+    assert.match(similarAuthorReply, /GUID: \[纸鸢\]aliceswimwear \| 本地仓库已收录/)
+    assert.match(similarAuthorReply, /GUID: \[纸鸢\]AliceSwimwear \| 本地仓库未收录/)
 
     const studioItemReply = await cloudOp(argv, 'ocr [267][ao_head][30091] converted to WTF studio item [269][ao_head][30092] converted to WTF studio item [149][ao_waist][7] converted to WTF studio item')
     assert.match(studioItemReply, /识别到 GUID：2/)
-    assert.match(studioItemReply, /GUID: ao_head \| 云端已收录/)
-    assert.match(studioItemReply, /GUID: ao_waist \| 云端已收录/)
+    assert.match(studioItemReply, /GUID: ao_head \| 本地仓库已收录/)
+    assert.match(studioItemReply, /GUID: ao_waist \| 本地仓库已收录/)
     assert.doesNotMatch(studioItemReply, /convertedtoWTFstudioitem/)
 
     const noSpaceGuidReply = await cloudOp(argv, 'ocr 纸鸢：Theresa_C7 Theresa C7')
@@ -1180,8 +1176,8 @@ async function main() {
     assert.match(candidateDownloadReply, /已确认下载项：GUID Theresa_C7 \(候选 2\)/)
 
     const dottedGuidReply = await cloudOp(argv, 'ocr Outdated zipmod! Some items are missing! - アラストル Ant Y: AntYpanst')
-    assert.match(dottedGuidReply, /GUID: AntY\.panst \| 云端已收录/)
-    assert.doesNotMatch(dottedGuidReply, /GUID: Ant_panst \| 云端已收录/)
+    assert.match(dottedGuidReply, /GUID: AntY\.panst \| 本地仓库已收录/)
+    assert.doesNotMatch(dottedGuidReply, /GUID: Ant_panst \| 本地仓库已收录/)
     const dottedGuidRequests = capturedRequests.slice(-2)
     assert.deepEqual(JSON.parse(dottedGuidRequests[0].options.body).requirements, [
       { guid: 'AntY.panst' },
@@ -1191,8 +1187,8 @@ async function main() {
     ])
 
     const spacedGuidReply = await cloudOp(argv, 'ocr Missing zipmod: [giuls.hc eyelashes]')
-    assert.match(spacedGuidReply, /GUID: giuls\.hc eyelashes \| 云端已收录/)
-    assert.doesNotMatch(spacedGuidReply, /GUID: giuls\.hc \| 云端已收录/)
+    assert.match(spacedGuidReply, /GUID: giuls\.hc eyelashes \| 本地仓库已收录/)
+    assert.doesNotMatch(spacedGuidReply, /GUID: giuls\.hc \| 本地仓库已收录/)
     const spacedGuidRequest = capturedRequests[capturedRequests.length - 1]
     assert.deepEqual(JSON.parse(spacedGuidRequest.options.body).requirements, [
       { guid: 'giuls.hc eyelashes' },
@@ -1200,16 +1196,16 @@ async function main() {
 
     const standaloneSpacedGuidReply = await cloudOp(argv, 'ocr [giuls.hc eyelashes]')
     assert.match(standaloneSpacedGuidReply, /识别到 GUID：1/)
-    assert.match(standaloneSpacedGuidReply, /GUID: giuls\.hc eyelashes \| 云端已收录/)
-    assert.doesNotMatch(standaloneSpacedGuidReply, /GUID: giuls\.hc \| 云端/)
+    assert.match(standaloneSpacedGuidReply, /GUID: giuls\.hc eyelashes \| 本地仓库已收录/)
+    assert.doesNotMatch(standaloneSpacedGuidReply, /GUID: giuls\.hc \| 本地仓库/)
     const standaloneSpacedGuidRequest = capturedRequests[capturedRequests.length - 1]
     assert.deepEqual(JSON.parse(standaloneSpacedGuidRequest.options.body).requirements, [
       { guid: 'giuls.hc eyelashes' },
     ])
 
     const splitSpacedGuidReply = await cloudOp(argv, 'ocr giuls.hc\neyelashes')
-    assert.match(splitSpacedGuidReply, /GUID: giuls\.hc eyelashes \| 云端已收录/)
-    assert.doesNotMatch(splitSpacedGuidReply, /GUID: giuls\.hc \| 云端已收录/)
+    assert.match(splitSpacedGuidReply, /GUID: giuls\.hc eyelashes \| 本地仓库已收录/)
+    assert.doesNotMatch(splitSpacedGuidReply, /GUID: giuls\.hc \| 本地仓库已收录/)
     const splitSpacedGuidRequest = capturedRequests[capturedRequests.length - 1]
     assert.deepEqual(JSON.parse(splitSpacedGuidRequest.options.body).requirements, [
       { guid: 'giu_s.hc' },
@@ -1218,7 +1214,7 @@ async function main() {
     ])
 
     const splitBracketSpacedGuidReply = await cloudOp(argv, 'ocr [giuls.hc\neyelashes]')
-    assert.match(splitBracketSpacedGuidReply, /GUID: giuls\.hc eyelashes \| 云端已收录/)
+    assert.match(splitBracketSpacedGuidReply, /GUID: giuls\.hc eyelashes \| 本地仓库已收录/)
 
     const whitespaceRepairReply = await cloudOp(argv, 'ocr 纸鸢：Theresa C7')
     assert.match(whitespaceRepairReply, /识别到 GUID：2/)
@@ -1230,12 +1226,12 @@ async function main() {
     ])
 
     const koreanReply = await cloudOp(argv, 'ocr 缺失项：[작가]수영복01')
-    assert.match(koreanReply, /GUID: \[작가\]수영복01 \| 云端已收录/)
+    assert.match(koreanReply, /GUID: \[작가\]수영복01 \| 本地仓库已收录/)
 
     const japaneseParenReply = await cloudOp(argv, 'ocr [senoo123.HINO shop_PureLove(ピュアラブ)]')
     assert.match(japaneseParenReply, /识别到 GUID：2/)
-    assert.match(japaneseParenReply, /GUID: senoo123\.HINO shop_PureLove\(ピュアラブ\) \| 云端已收录/)
-    assert.match(japaneseParenReply, /GUID: senoo123\.hino shop_purelove\(ピュアラブ\) \| 云端已收录/)
+    assert.match(japaneseParenReply, /GUID: senoo123\.HINO shop_PureLove\(ピュアラブ\) \| 本地仓库已收录/)
+    assert.match(japaneseParenReply, /GUID: senoo123\.hino shop_purelove\(ピュアラブ\) \| 本地仓库已收录/)
     assert.doesNotMatch(japaneseParenReply, /GUID: HINO \|/)
     const japaneseParenRequest = capturedRequests[capturedRequests.length - 1]
     assert.deepEqual(JSON.parse(japaneseParenRequest.options.body).requirements, [
@@ -1245,14 +1241,14 @@ async function main() {
 
     const shaderLoadReply = await cloudOp(argv, 'ocr Could not load shader: Custom/DistanceAlphaBlend')
     assert.match(shaderLoadReply, /识别到 Shader：1/)
-    assert.match(shaderLoadReply, /Shader: Custom\/DistanceAlphaBlend \| 云端已收录/)
+    assert.match(shaderLoadReply, /Shader: Custom\/DistanceAlphaBlend \| 本地仓库已收录/)
 
     const spacedShaderLoadReply = await cloudOp(argv, 'ocr Could not load shader Custom DistanceAlphaBlend')
     assert.match(spacedShaderLoadReply, /识别到 Shader：1/)
-    assert.match(spacedShaderLoadReply, /Shader: Custom\/DistanceAlphaBlend \| 云端已收录/)
+    assert.match(spacedShaderLoadReply, /Shader: Custom\/DistanceAlphaBlend \| 本地仓库已收录/)
 
     const noisyReply = await cloudOp(argv, 'ocr JTXMisSing Zipmodl|Someyitemsy are) missing MNewBie)] Saelhairk11')
-    assert.match(noisyReply, /GUID: Sae_hair_1_1 \| 云端已收录/)
+    assert.match(noisyReply, /GUID: Sae_hair_1_1 \| 本地仓库已收录/)
 
     global.fetch = async (url, options) => {
       if (url === 'https://example.invalid/missing.png') {
@@ -1293,14 +1289,14 @@ async function main() {
 
     const imageOcrReply = await cloudOp(argv, 'ocr https://example.invalid/missing.png')
     assert.match(imageOcrReply, /识别到 GUID：1/)
-    assert.match(imageOcrReply, /GUID: 42_hair \| 云端已收录/)
+    assert.match(imageOcrReply, /GUID: 42_hair \| 本地仓库已收录/)
 
     await cloudCtx.middlewares[0]({
       ...createSession(),
       content: '<img src="https://example.invalid/missing.png"/>',
     }, async () => {})
     const cachedImageReply = await cloudOp(argv, 'ocr')
-    assert.match(cachedImageReply, /GUID: 42_hair \| 云端已收录/)
+    assert.match(cachedImageReply, /GUID: 42_hair \| 本地仓库已收录/)
 
     await cloudCtx.middlewares[0]({
       ...createSession({ userId: 'qq-official-user' }),
@@ -1315,12 +1311,12 @@ async function main() {
       },
     }, async () => {})
     const officialImageReply = await cloudOp({ session: createSession({ userId: 'qq-official-user' }) }, 'ocr')
-    assert.match(officialImageReply, /GUID: 42_hair \| 云端已收录/)
+    assert.match(officialImageReply, /GUID: 42_hair \| 本地仓库已收录/)
 
     const fallbackCtx = createMockContext()
     plugin.apply(fallbackCtx, baseConfig({
-      cloudBaseUrl: 'https://example.invalid/api',
-      memberKey: 'member-test-key',
+      browserBaseUrl: 'http://127.0.0.1:18888',
+      browserApiKey: 'member-test-key',
       ocrEngine: 'auto',
     }))
     global.fetch = async (url, options) => {
@@ -1349,7 +1345,7 @@ async function main() {
     }
     const fallbackOp = fallbackCtx.commands.get('op [input:text]').actionHandler
     const fallbackOcrReply = await fallbackOp(argv, 'ocr https://example.invalid/missing.png')
-    assert.match(fallbackOcrReply, /GUID: 42_hair \| 云端已收录/)
+    assert.match(fallbackOcrReply, /GUID: 42_hair \| 本地仓库已收录/)
     assert.equal(capturedWorkerArgs[0][0], 'eng+chi_sim+jpn+kor')
     assert.equal(capturedWorkerArgs[0][2].langPath.endsWith('/tessdata'), true)
     assert.equal(capturedWorkerArgs[0][2].cachePath.endsWith('/data/tesseract'), true)
@@ -1372,14 +1368,14 @@ async function main() {
       },
     })
     plugin.apply(sendCtx, baseConfig({
-      cloudBaseUrl: 'https://example.invalid/api',
-      memberKey: 'member-test-key',
+      browserBaseUrl: 'http://127.0.0.1:18888',
+      browserApiKey: 'member-test-key',
       allowGroupFileSend: true,
       enableMonetary: true,
       downloadCost: 5,
     }))
     global.fetch = async (url, options) => {
-      if (url === 'https://example.invalid/api/resolve') {
+      if (url === 'http://127.0.0.1:18888/api/bot/resolve') {
         return {
           ok: true,
           text: async () => JSON.stringify({
@@ -1395,14 +1391,14 @@ async function main() {
           }),
         }
       }
-      if (url === 'https://example.invalid/api/download') {
+      if (url === 'http://127.0.0.1:18888/api/bot/download') {
         assert.equal(JSON.parse(options.body).ticket, 'ticket-42')
         return {
           ok: true,
-          text: async () => JSON.stringify({ download_url: 'https://cdn.example.invalid/42_hair.zipmod' }),
+          text: async () => JSON.stringify({ download_url: 'http://127.0.0.1:18888/api/bot/files/42_hair.zipmod' }),
         }
       }
-      if (url === 'https://cdn.example.invalid/42_hair.zipmod') {
+      if (url === 'http://127.0.0.1:18888/api/bot/files/42_hair.zipmod') {
         return {
           ok: true,
           arrayBuffer: async () => downloadBuffer.buffer.slice(downloadBuffer.byteOffset, downloadBuffer.byteOffset + downloadBuffer.byteLength),
@@ -1470,8 +1466,8 @@ async function main() {
       },
     })
     plugin.apply(retryCtx, baseConfig({
-      cloudBaseUrl: 'https://example.invalid/api',
-      memberKey: 'member-test-key',
+      browserBaseUrl: 'http://127.0.0.1:18888',
+      browserApiKey: 'member-test-key',
       allowGroupFileSend: true,
       enableMonetary: true,
       downloadCost: 5,
@@ -1518,8 +1514,8 @@ async function main() {
       },
     })
     plugin.apply(emptyResultCtx, baseConfig({
-      cloudBaseUrl: 'https://example.invalid/api',
-      memberKey: 'member-test-key',
+      browserBaseUrl: 'http://127.0.0.1:18888',
+      browserApiKey: 'member-test-key',
       allowGroupFileSend: true,
       enableMonetary: true,
       downloadCost: 5,
@@ -1569,8 +1565,8 @@ async function main() {
       },
     })
     plugin.apply(failCtx, baseConfig({
-      cloudBaseUrl: 'https://example.invalid/api',
-      memberKey: 'member-test-key',
+      browserBaseUrl: 'http://127.0.0.1:18888',
+      browserApiKey: 'member-test-key',
       allowGroupFileSend: true,
       enableMonetary: true,
       downloadCost: 5,
@@ -1596,8 +1592,8 @@ async function main() {
     const { ctx: couponCtx, tables: couponTables } = createEconomyContext({ 10001: 1000 })
     couponTables.onion_inventory.push({ uid: 10001, currency: 'default', itemId: 'download_coupon', count: 1, updatedAt: new Date() })
     plugin.apply(couponCtx, baseConfig({
-      cloudBaseUrl: 'https://example.invalid/api',
-      memberKey: 'member-test-key',
+      browserBaseUrl: 'http://127.0.0.1:18888',
+      browserApiKey: 'member-test-key',
       allowGroupFileSend: true,
       enableMonetary: true,
       downloadCost: 5,
@@ -1628,8 +1624,8 @@ async function main() {
     const { ctx: couponFailCtx, tables: couponFailTables } = createEconomyContext({ 10001: 1000 })
     couponFailTables.onion_inventory.push({ uid: 10001, currency: 'default', itemId: 'download_coupon', count: 1, updatedAt: new Date() })
     plugin.apply(couponFailCtx, baseConfig({
-      cloudBaseUrl: 'https://example.invalid/api',
-      memberKey: 'member-test-key',
+      browserBaseUrl: 'http://127.0.0.1:18888',
+      browserApiKey: 'member-test-key',
       allowGroupFileSend: true,
       enableMonetary: true,
       downloadCost: 5,
@@ -1664,14 +1660,14 @@ async function main() {
     const multiSha256 = crypto.createHash('sha256').update(multiBuffer).digest('hex')
     const multiCtx = createMockContext()
     plugin.apply(multiCtx, baseConfig({
-      cloudBaseUrl: 'https://example.invalid/api',
-      memberKey: 'member-test-key',
+      browserBaseUrl: 'http://127.0.0.1:18888',
+      browserApiKey: 'member-test-key',
       allowGroupFileSend: true,
     }))
     const multiFetchCalls = []
     global.fetch = async (url, options = {}) => {
       multiFetchCalls.push({ url, options })
-      if (url === 'https://example.invalid/api/resolve') {
+      if (url === 'http://127.0.0.1:18888/api/bot/resolve') {
         return {
           ok: true,
           text: async () => JSON.stringify({
@@ -1680,41 +1676,20 @@ async function main() {
               kind: 'guid',
               guid: 'Theresa_C7',
               status: 'multi_candidate',
-              candidates: [{ sha256: multiSha256, name: 'Chosen.zipmod', size: multiBuffer.length }],
+              candidates: [{ ticket: 'ticket-chosen', sha256: multiSha256, name: 'Chosen.zipmod', size: multiBuffer.length }],
             }],
           }),
         }
       }
-      if (url === 'https://example.invalid/api/resolve/candidate') {
-        assert.deepEqual(JSON.parse(options.body), {
-          kind: 'guid',
-          sha256: multiSha256,
-          guid: 'Theresa_C7',
-        })
-        return {
-          ok: true,
-          text: async () => JSON.stringify({
-            kind: 'guid',
-            guid: 'Theresa_C7',
-            status: 'available',
-            name: 'Chosen.zipmod',
-            sha256: multiSha256,
-            ticket: 'ticket-chosen',
-          }),
-        }
-      }
-      if (url === 'https://example.invalid/api/download') {
+      if (url === 'http://127.0.0.1:18888/api/bot/download') {
         assert.equal(JSON.parse(options.body).ticket, 'ticket-chosen')
         return {
           ok: true,
-          text: async () => JSON.stringify({ download_url: 'https://example.invalid/download/ticket/ticket-chosen' }),
+          text: async () => JSON.stringify({ download_url: 'http://127.0.0.1:18888/api/bot/files/ticket-chosen' }),
         }
       }
-      if (url === 'https://example.invalid/download/ticket/ticket-chosen') {
+      if (url === 'http://127.0.0.1:18888/api/bot/files/ticket-chosen') {
         assert.equal(options.headers.authorization, 'Bearer member-test-key')
-        assert.equal(options.headers['x-onion-member-key'], 'member-test-key')
-        assert.equal(options.headers['x-api-key'], 'member-test-key')
-        assert.match(options.headers['x-onion-device'], /^[a-f0-9]{64}$/)
         return {
           ok: true,
           arrayBuffer: async () => multiBuffer.buffer.slice(multiBuffer.byteOffset, multiBuffer.byteOffset + multiBuffer.byteLength),
@@ -1742,7 +1717,7 @@ async function main() {
     assert.match(multiSentFiles[0], /开始下载：Chosen\.zipmod/)
     assert.match(multiSentFiles[1], /正在上传群文件/)
     assert.match(multiSentFiles[2], /file/)
-    assert.equal(multiFetchCalls.some((call) => call.url === 'https://example.invalid/api/resolve/candidate'), true)
+    assert.equal(multiFetchCalls.some((call) => call.url === 'http://127.0.0.1:18888/api/bot/resolve/candidate'), false)
   } finally {
     global.fetch = originalFetch
     Date.now = originalNow

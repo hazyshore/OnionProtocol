@@ -5,7 +5,7 @@ const { Schema } = require('koishi')
 const DEFAULT_OCR_LANGUAGE = 'eng+chi_sim+jpn+kor'
 const DEFAULT_OCR_TIMEOUT_MS = 180000
 const DEFAULT_RAPID_OCR_URL = 'http://127.0.0.1:8866/ocr'
-const PLUGIN_VERSION = '0.5.25'
+const PLUGIN_VERSION = '0.6.0'
 
 const DEFAULT_LOTTERY_PRIZES = [
   { name: '未中奖', probability: 70, reward: 0 },
@@ -41,24 +41,26 @@ const Config = Schema.intersect([
   }).description('基础设置'),
 
   Schema.object({
-    cloudBaseUrl: Schema.string()
+    browserBaseUrl: Schema.string()
       .role('link')
-      .description('云端 API 地址。'),
-    memberKey: Schema.string()
+      .default('http://127.0.0.1:18888')
+      .description('恋活资源浏览器地址，例如 http://NAS-IP:18888；Koishi 在 Docker 内时请填写 NAS 局域网 IP。'),
+    browserApiKey: Schema.string()
       .role('secret')
-      .description('云端查询会员 Key。'),
-    deviceHash: Schema.string()
-      .description('设备绑定标识。'),
+      .description('浏览器“Bot 接入”生成的独立 Key，不使用原云端会员 Key。'),
     requestTimeoutMs: Schema.number()
       .default(10000)
-      .description('云端请求超时时间。'),
+      .description('本地浏览器查询请求超时时间。'),
+    downloadTimeoutMs: Schema.number()
+      .default(15 * 60 * 1000)
+      .description('从浏览器下载 Mod 的超时时间，单位毫秒。'),
     requestRetryCount: Schema.number()
       .default(2)
-      .description('云端请求失败后的重试次数。'),
+      .description('本地浏览器请求失败后的重试次数。'),
     preferIpv4: Schema.boolean()
       .default(true)
-      .description('云端请求优先使用 IPv4，适合 IPv6 不通或 Cloudflare 选路不稳定的 NAS 环境。'),
-  }).description('云端查询设置'),
+      .description('网络请求优先使用 IPv4。'),
+  }).description('浏览器本地仓库接入'),
 
   Schema.object({
     enableMonetary: Schema.boolean()

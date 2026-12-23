@@ -9,9 +9,9 @@ function formatHelpText() {
     'OnionProtocol 指令：',
     'op ping  检查机器人在线状态',
     'op help  查看本帮助',
-    'op guid <GUID>  查询云端 Mod 收录状态',
-    'op shader <名称>  查询云端 Shader 收录状态',
-    'op ocr [文字/图片]  识别缺失 Mod 截图并查询云端',
+    'op guid <GUID>  查询本地仓库 Mod 收录状态',
+    'op shader <名称>  查询本地仓库 Shader 收录状态',
+    'op ocr [文字/图片]  识别缺失 Mod 截图并查询本地仓库',
     'op coin  查询当前洋葱币',
     'op bank  查看钱包和银行余额',
     'op bank in 100  存入银行',
@@ -33,7 +33,7 @@ function formatHelpText() {
     'op mguawu bind <绑定码>  绑定麻瓜屋账号',
     'op mguawu sign  执行麻瓜屋网站签到',
     'op mguawu exchange 1000  用洋葱币兑换网站积分',
-    'op diag <GUID>  诊断云端查询链路',
+    'op diag <GUID>  诊断本地仓库查询链路',
     'op filetest [扩展名] [MB]  发送测试文件，可加 space/realzip',
     'op send <序号>  发送已确认的补齐结果',
   ].join('\n')
@@ -60,7 +60,7 @@ async function routeOpCommand(ctx, config, argv, input, state, handlers) {
 
   if (name === 'ping') return 'OnionProtocol 机器人在线'
   if (name === 'guid') return handlers.handleGuid(ctx, config, argv, arg, state.pendingDownloads)
-  if (name === 'shader') return handlers.handleShader(ctx, config, argv, arg)
+  if (name === 'shader') return handlers.handleShader(ctx, config, argv, arg, state.pendingDownloads)
   if (name === 'ocr') return handlers.handleOcr(ctx, config, argv, arg, state.recentImages, state.pendingDownloads)
   if (name === 'diag' || name === 'debug') return handlers.handleDiag(config, argv.session, arg)
   if (name === 'filetest') {

@@ -24,6 +24,7 @@ function createDevContext() {
         record.usageText = value
         return this
       },
+      alias() { return this },
       action(handler) {
         record.actionHandler = handler
         return this
@@ -47,7 +48,8 @@ async function main() {
   const config = {
     publicAuthority: 0,
     adminAuthority: 3,
-    cloudBaseUrl: process.env.ONION_CLOUD_BASE_URL || '',
+    browserBaseUrl: process.env.ONION_BROWSER_BASE_URL || '',
+    browserApiKey: process.env.ONION_BROWSER_API_KEY || '',
     requestTimeoutMs: 10000,
     allowGroupFileSend: false,
   }

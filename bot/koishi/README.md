@@ -101,42 +101,19 @@ underscores, dots, and hyphens.
 For wide UAR screenshots, the plugin also crops the text-line band and builds a
 white-text mask to reduce colorful UI background noise.
 
-## Member Key
+## Local Browser Connection
 
-The plugin supports an OnionProtocol member key for cloud queries.
+Bot 0.6.0 reads the fnOS browser's local Mod index instead of the retired cloud.
 
-Configure it in the Koishi console:
+1. Install browser 0.13.22 or later and authorize the NAS Mod directory.
+2. Open **Bot 接入**, enable it, save, and copy the generated Key.
+3. Configure `browserBaseUrl` and `browserApiKey` in Koishi's onion-protocol plugin.
+4. For Docker Koishi, use `http://<NAS-LAN-IP>:18888`, not container loopback.
+5. Wait for the local catalog to finish, then run `op diag <guid>` and `op guid <guid>`.
 
-```text
-config -> onion-protocol -> memberKey
-```
-
-Do not hard-code the real key into `lib/index.js`. Keep it in Koishi config so
-local, NAS, and friend deployments can use different keys.
-
-When `memberKey` is set, cloud query requests include these headers:
-
-```text
-Authorization: Bearer <memberKey>
-X-Onion-Member-Key: <memberKey>
-X-API-Key: <memberKey>
-X-Onion-Device: <deviceHash>
-```
-
-Cloud lookups use the OnionProtocol Worker `/resolve` API:
-
-```text
-POST /resolve
-```
-
-`deviceHash` is optional. If it is empty, the plugin auto-generates a stable
-64-character hash for this Koishi workspace. Set it manually only if the member
-key has a strict device binding policy.
-
-Note: `assets-local` is installed but not enabled in `koishi.local.yml` because
-the current package crashes with `koishi@4.18.11` in this local workspace. Enable
-it later only if local asset hosting is needed and the compatible package/service
-is confirmed.
+GUID, migration GUID and Shader lookups, OCR result selection, and file sending
+use only this browser. `cloudBaseUrl`, `memberKey`, and `deviceHash` are unused.
+The existing local RapidOCR service remains available for screenshot recognition.
 
 See the [Chinese browser setup guide](../browser-setup.md) for upgrade details.
 
@@ -171,3 +148,15 @@ yarn add koishi-plugin-onion-protocol@file:./external/packages/koishi-plugin-oni
 ```
 
 Then restart Koishi and enable `onion-protocol` in the plugin list.
+
+## Real Browser Integration Test
+
+Build a native executable for the test host, then run from the browser project:
+
+```powershell
+python tests/bot_integration.py --binary native/bin/onionprotocol-browser-bot-test.exe --bot-workspace ./bot/koishi --ui
+```
+
+This starts a disposable browser service, creates synthetic local Mods, checks the
+settings dialog, and verifies GUID/Shader/OCR downloads through the real Bot.
+Omit `--ui` to run without Playwright.
