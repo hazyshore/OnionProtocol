@@ -17,9 +17,10 @@ import (
 )
 
 var (
-	aboutBuildVersion = "3.0.0-dev"
-	aboutBuildDate    = ""
-	aboutBuildChannel = "dev"
+	aboutBuildVersion   = "3.0.0-dev"
+	aboutBuildDate      = ""
+	aboutBuildChannel   = "dev"
+	aboutDistributionID string
 )
 
 type AboutTool struct {
@@ -31,11 +32,12 @@ type AboutTool struct {
 }
 
 type AboutInfo struct {
-	Version     string               `json:"version"`
-	ReleaseDate string               `json:"releaseDate"`
-	Channel     string               `json:"channel"`
-	Environment string               `json:"environment"`
-	Tools       map[string]AboutTool `json:"tools"`
+	Version        string               `json:"version"`
+	ReleaseDate    string               `json:"releaseDate"`
+	Channel        string               `json:"channel"`
+	DistributionID string               `json:"distributionId,omitempty"`
+	Environment    string               `json:"environment"`
+	Tools          map[string]AboutTool `json:"tools"`
 }
 
 func (a *App) AboutInformation() AboutInfo {
@@ -43,6 +45,7 @@ func (a *App) AboutInformation() AboutInfo {
 	osVersion := windows.RtlGetVersion()
 	return AboutInfo{
 		Version: aboutBuildVersion, ReleaseDate: aboutBuildDate, Channel: aboutBuildChannel,
+		DistributionID: aboutDistributionID,
 		Environment: fmt.Sprintf("Windows NT %d.%d.%d · %s · %s",
 			osVersion.MajorVersion, osVersion.MinorVersion, osVersion.BuildNumber, runtime.GOARCH, runtime.Version()),
 		Tools: map[string]AboutTool{

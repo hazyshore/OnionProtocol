@@ -59,7 +59,7 @@
     get("about-build-channel").textContent = channelName(value.channel);
     get("about-date").hidden = !value.releaseDate;
     get("about-release-date").textContent = value.releaseDate || "";
-    get("about-environment").textContent = value.environment || "—";
+    get("about-environment").textContent = [value.environment || "—", value.distributionId].filter(Boolean).join(" · ");
     for (const row of page.querySelectorAll("[data-about-tool]")) {
       const tool = value.tools[row.dataset.aboutTool];
       if (!tool) continue;

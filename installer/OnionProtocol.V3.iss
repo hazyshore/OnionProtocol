@@ -21,6 +21,9 @@ SetupIconFile=..\icon.ico
 UninstallDisplayIcon={app}\OnionProtocol.V3.exe
 VersionInfoVersion={#ReleaseVersion}
 VersionInfoProductName=OnionProtocol V3
+#ifdef DistributionID
+VersionInfoDescription=OnionProtocol V3 Setup ({#DistributionID})
+#endif
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
@@ -38,6 +41,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
+Source: "{#StageDir}\notices\*"; DestDir: "{app}\notices"; Flags: ignoreversion recursesubdirs
 #ifdef IncludePreviewGuide
 Source: "{#StageDir}\预览说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 #endif
