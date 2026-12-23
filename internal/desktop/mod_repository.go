@@ -132,7 +132,6 @@ func legacyConfigFiles(profile string) []string {
 				base = filepath.Dir(base)
 			}
 			for {
-				bases = append(bases, filepath.Join(base, "v2", "OnionProtocol_config.json"))
 				bases = append(bases, filepath.Join(base, "OnionProtocol_config.json"))
 				parent := filepath.Dir(base)
 				if parent == base {

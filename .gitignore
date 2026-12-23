@@ -105,8 +105,6 @@ Mod仓库记忆.md
 Mod制作工作台记忆.md
 云端补全记忆.md
 /docs/
-v2/docs/*
-!v2/docs/update_manifest.example.json
 非角色卡需要.before_weapon_scene_card_20260628.json
 非角色卡需要_名字审查报告.md
 非角色卡需要_名字审查候选.json
@@ -157,7 +155,6 @@ bot/openclaw/
 installer/*
 !installer/OnionProtocol.V3.iss
 !installer/ChineseSimplified.isl
-website/downloads/
 GitHub_README_闭源发布仓库.md
 论坛正文_功能介绍.md
 

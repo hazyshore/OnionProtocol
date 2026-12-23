@@ -1,19 +1,17 @@
 # 洋葱协议
 
-洋葱协议是面向 Windows 的解包、恋活卡片和 Mod 管理工具。**V3 是当前的 Go + Wails 客户端**，从仓库根目录构建。原有的 **V2 Python + PySide6 客户端**归档于 [v2/](v2/README.md)。后续应用开发仅维护 V3。
+洋葱协议是面向 Windows 的解包、恋活卡片和 Mod 管理工具。**V3 是当前的 Go + Wails 客户端**，从仓库根目录构建。原有的 V2 Python + PySide6 客户端及其主题、安装脚本和旧官网已单独归档。
 
 | 目录或文件 | 内容 |
 | --- | --- |
 | `main.go`、`go.mod` | V3 入口和 Go 模块 |
 | `frontend/` | V3 页面、样式和嵌入资源 |
 | `internal/desktop/` | V3 桌面后端和测试 |
-| `v2/` | V2 源码、测试、构建脚本和安装脚本 |
-| `locales/`、`icons/`、`resources/` | 两代客户端的共享资源 |
-| `themes/` | V2 归档使用的主题素材 |
-| `tools/`、`installer/` | 共用工具、V3 构建和安装包脚本 |
-| `bot/`、`website/`、`wordpress/` | 机器人及站点组件 |
+| `locales/`、`resources/` | 本地化目录和共享资源 |
+| `installer/` | V3 的 Inno Setup 安装配置 |
+| `bot/` | 机器人及 OCR 服务 |
 
-V2 和 V3 可以并存。Mod 仓库使用共用索引，V3 可读取 `v2/OnionProtocol_config.json`，也支持已安装版本的原配置位置。
+V2 和 V3 可以并存，Mod 仓库可使用共用索引。V3 支持从旧安装迁移配置。
 
 ## 当前试用版
 
@@ -41,7 +39,7 @@ Go 后端支持解析 KK / KKS 角色卡、校验字段差异、另存或备份�
 
 Mod 仓库由 Go 和 Wails 实现，可直接使用 V2 配置中的仓库路径、SQLite 索引、缩略图缓存和归档历史。V2 的 `zipmod_index_dir` 优先于默认 `%LOCALAPPDATA%\OnionProtocol\cache`。V2 与 V3 使用同一索引，所以从任一版本清空索引均会影响另一版本。
 
-V3 从 `v2/`、项目目录、EXE 的上级目录或 `%LOCALAPPDATA%\OnionProtocol` 查找 `OnionProtocol_config.json`。也可以用 `ONION_V2_CONFIG` 指定 V2 配置文件。可在 V3「软件设置」覆盖四个 Mod 来源，V3 设置和识别出的整理规则写入 `%LOCALAPPDATA%\OnionProtocol\V3\mod-repository.json`。
+V3 从工作目录、EXE 所在目录及其上级目录，以及 `%LOCALAPPDATA%\OnionProtocol` 查找 `OnionProtocol_config.json`。可以设置 `ONION_V2_CONFIG` 指向单独存放的 V2 配置文件。可在 V3「软件设置」覆盖四个 Mod 来源，V3 设置和识别出的整理规则写入 `%LOCALAPPDATA%\OnionProtocol\V3\mod-repository.json`。
 
 支持全局索引、GUID 与名称搜索、预览、兼容性体检、重复项对比及归档、按作者整理、清单导出，以及未引用 Mod 的审核、归档和恢复。按作者整理可以导入未引用归档的保护规则，会把与目标目录内容完全相同的文件送入回收站。归档和恢复后会检查游戏进程，再清理配置中的 BepInEx 缓存，清理结果写入批次历史。
 
@@ -98,7 +96,7 @@ KK/KKS 更新目标沿用 V2 路径，也可在 V3 软件设置中选择游戏�
 
 软件设置首次读取 V2 配置。游戏根目录通过 V2 的安装结构校验后会推导 Mods、BepInEx 和卡片目录。任务目录与解包 / 打包共用配置，工具路径也供对应模块读取。Mod 索引目录保存后即可切换，旧索引保留在原目录。卡片缓存沿用 V2 的目录规则，扫描并发从下一次扫描起使用。
 
-云端配置在编辑完成时自动保存。会员状态查询沿用 V2 的常见错误分类和重试规则。V3 保存的会员 Key 由当前 Windows 用户的 DPAPI 保护。界面语言重启后应用于主导航及功能页。更新本地化文案后可以运行 `python tools/generate_v3_locale.py` 生成界面字典，安装包运行时读取已嵌入的字典。
+云端配置在编辑完成时自动保存。会员状态查询沿用 V2 的常见错误分类和重试规则。V3 保存的会员 Key 由当前 Windows 用户的 DPAPI 保护。界面语言重启后应用于主导航及功能页。安装包运行时读取已嵌入的界面字典。
 
 ### 关于
 
@@ -120,7 +118,11 @@ go build -tags production -trimpath -ldflags '-s -w -H windowsgui' -o .\dist\oni
 
 双击 EXE 后选择文件夹，或用 `-folder 'D:\卡片仓库'` 在启动时打开指定目录。
 
-默认进入「解包 / 打包」。构建 V3 安装包需安装 Go、.NET 8 SDK 和 Inno Setup。`tools/build_v3_release.ps1` 会编译桌面客户端和两个 .NET 工具，准备 7-Zip 和 aria2，再通过 `installer/OnionProtocol.V3.iss` 生成安装包。aria2 固定使用上游 Windows x64 归档并校验 SHA-256，可用 `-Aria2Archive` 指定已下载的归档。V3 有独立安装目录和卸载项，可和 V2 同时安装。
+默认进入「解包 / 打包」。
+
+### 本地发行构建
+
+构建 V3 安装包需准备本地 `tools/` 工具链，并安装 Go、.NET 8 SDK 和 Inno Setup。`tools/build_v3_release.ps1` 会编译桌面客户端和两个 .NET 工具，准备 7-Zip 和 aria2，再通过 `installer/OnionProtocol.V3.iss` 生成安装包。aria2 固定使用上游 Windows x64 归档并校验 SHA-256，可用 `-Aria2Archive` 指定已下载的归档。V3 有独立安装目录和卸载项，可和 V2 同时安装。
 
 ```powershell
 .\tools\build_v3_release.ps1 -Version 3.0.0 -Channel alpha -DownloadUrl 'https://example.org/updates/OnionProtocol.V3.Setup-3.0.0-alpha.exe'
