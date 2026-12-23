@@ -692,7 +692,6 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
   } catch(error) { dispose(); throw error; }
 
   const framing=createFraming(),target=new T.Vector3();
-  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   let orientAxis;
   function view({yaw,pitch,zoom,lift,closeUp},{left=0,right=0,rail=0,clean=false,duration=0,axis}={}) {
     orientAxis=axis;
@@ -716,7 +715,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     const width=clamp(Math.max(size.x,size.z),0,height*1.5);
     const span=Math.max(extent*h/available,width*h/(room*.92));
     const distance=closeUp ? (makerLens?1.52*4:lens*height*2.48)/zoom : (span/(2*Math.tan(fov*Math.PI/360))+.05*extent)/zoom;
-    place(framing.set({yaw,pitch,lift,shift,distance,fov,focus:closeUp?1:0},performance.now(),reduced.matches?0:duration));
+    place(framing.set({yaw,pitch,lift,shift,distance,fov,focus:closeUp?1:0},performance.now(),duration));
     draw();
   }
   function place({yaw,pitch,lift,shift,distance,fov,focus}){
@@ -764,7 +763,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     if (disposed || canvas.closest("[hidden]")) return;
     // Cap catch-up after a stalled WebView, including paused turn inertia.
     const moving=framing.moving;
-    if(moving)place(framing.sample(reduced.matches?Infinity:performance.now()));
+    if(moving)place(framing.sample(performance.now()));
     if (speed || dynamics.turning) advance(Math.min((now-(last??now))/1000,player ? .5 : .10),moving);
     else if(moving)draw();
     last=now;

@@ -112,42 +112,32 @@
 #rb-focus .cf-navigation button { padding: 0; width: 32px; border-radius: 50%; border-color: transparent; background: transparent; }
 #rb-focus .cf-navigation button:hover { background: var(--accent-soft); }
 #cf-index { padding-inline: 10px; white-space: nowrap; }
-.cf-depth-controls { display: flex; align-items: center; gap: 5px; margin: 0 4px; padding-inline: 5px; border-inline: 1px solid var(--line); }
-#rb-focus #cf-depth { width: auto; gap: 5px; padding: 0 8px; border-radius: 16px; font-size: 12px; }
-#rb-focus #cf-depth[data-state="ready"] { background: var(--accent-soft); color: var(--accent-dark); }
+#cf-depth { display: inline-flex; align-items: center; gap: 5px; padding: 0 9px; min-height: 30px; margin-left: 4px; border-radius: 16px; white-space: nowrap; color: var(--muted); }
+#cf-depth[data-state="ready"] { background: var(--accent-soft); color: var(--accent-dark); }
 #cf-depth[data-state="loading"] .rb-icon { animation: cf-pulse 1.3s ease-in-out alternate infinite; }
 @keyframes cf-pulse { to { opacity: .35; transform: translateY(-2px); } }
-#cf-depth-strength { width: 60px; margin: 0 4px 0 0; accent-color: var(--accent-dark); cursor: pointer; }
-#cf-depth-strength:disabled { opacity: .45; cursor: default; }
-@media (max-width: 1120px), (max-height: 755px) {
-  #cf-depth-label { display: none; }
-  #cf-depth-strength { width: 48px; }
-}
 @media (max-width: 800px), (max-height: 590px) {
-  .cf-depth-controls { margin: 0; padding-inline: 1px; gap: 0; }
-  #cf-depth-strength { width: 40px; }
+  #cf-depth { margin: 0; gap: 3px; padding-inline: 5px; }
   #rb-focus .cf-navigation button { width: 27px; padding: 0; }
 }
 #rb-focus[data-wide] { --cf-width: min(43vw,650px); --cf-height: calc(var(--cf-width) * .625); }
 #rb-focus.cf-dismissing .cf-board, #rb-focus.cf-dismissing #cf-close { pointer-events: none; }
-@media (prefers-reduced-motion:no-preference) {
-  #rb-focus[open]::backdrop { animation: cf-in .21s ease-out; }
-  #rb-focus[open] .cf-box { animation: cf-reveal .32s var(--motion-out-cubic) .09s backwards; }
-  #rb-focus[open] .cf-box:nth-child(2) { animation-delay: .13s; }
-  #rb-focus[open] .cf-box:nth-child(3) { animation-delay: .17s; }
-  #rb-focus[open] .cf-navigation { animation: cf-in .2s ease-out .16s backwards; }
-  #rb-focus.cf-dismissing::backdrop { animation: cf-backdrop-out .19s ease-in both; }
-  @keyframes cf-backdrop-out { to { opacity: 0; } }
-  #rb-focus.cf-dismissing :is(.cf-side,.cf-navigation,#cf-close) { animation: cf-out .13s ease-in both; }
-  #rb-focus button:not(#rb-hero) { transition: transform .14s var(--motion-out-cubic), background-color .14s, border-color .14s; }
-  #rb-focus button:enabled:not(#rb-hero):active { transform: scale(.95); }
-  #cf-mod-list details[open] > :not(summary) { animation: cf-unfold .16s var(--motion-out-cubic); }
-  #cf-mod-list summary::before { transition: transform .16s var(--motion-out-cubic); }
-  @keyframes cf-unfold { from { opacity: .4; transform: translateY(-4px); } }
-  @keyframes cf-out { to { opacity: 0; transform: translateX(var(--cf-slide,0)) scale(.97); } }
-  @keyframes cf-in { from { opacity: 0; } }
-  @keyframes cf-reveal { from { opacity: 0; transform: translateX(var(--cf-slide)) scale(.96); } }
-}
+#rb-focus[open]::backdrop { animation: cf-in .21s ease-out; }
+#rb-focus[open] .cf-box { animation: cf-reveal .32s var(--motion-out-cubic) .09s backwards; }
+#rb-focus[open] .cf-box:nth-child(2) { animation-delay: .13s; }
+#rb-focus[open] .cf-box:nth-child(3) { animation-delay: .17s; }
+#rb-focus[open] .cf-navigation { animation: cf-in .2s ease-out .16s backwards; }
+#rb-focus.cf-dismissing::backdrop { animation: cf-backdrop-out .19s ease-in both; }
+#rb-focus.cf-dismissing :is(.cf-side,.cf-navigation,#cf-close) { animation: cf-out .13s ease-in both; }
+#rb-focus button { transition: transform .14s var(--motion-out-cubic), background-color .14s, border-color .14s; }
+#rb-focus button:enabled:active { transform: scale(.95); }
+#cf-mod-list details[open] > :not(summary) { animation: cf-unfold .16s var(--motion-out-cubic); }
+#cf-mod-list summary::before { transition: transform .16s var(--motion-out-cubic); }
+@keyframes cf-backdrop-out { to { opacity: 0; } }
+@keyframes cf-unfold { from { opacity: .4; transform: translateY(-4px); } }
+@keyframes cf-out { to { opacity: 0; transform: translateX(var(--cf-slide,0)) scale(.97); } }
+@keyframes cf-in { from { opacity: 0; } }
+@keyframes cf-reveal { from { opacity: 0; transform: translateX(var(--cf-slide)) scale(.96); } }
 @media (max-width:1010px), (max-height:670px) {
   #rb-focus { --cf-gap: 18px; }
   .cf-board { width: calc(100vw - 52px); padding-block: 24px; }

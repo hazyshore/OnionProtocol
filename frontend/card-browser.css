@@ -177,11 +177,9 @@
   }
   .rb-selecting .rb-tile:not(.active):hover .rb-tile-art::before { background-color: rgb(10 16 22 / 54%); }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .rb-selecting .rb-tile-art::before { transition: background-color 110ms, border-color 110ms, scale 140ms var(--motion-out-cubic); }
-  .rb-selecting .rb-tile:active .rb-tile-art::before { scale: .84; }
-  .rb-tile[aria-pressed]:active .rb-tile-art { opacity: .88; }
-}
+.rb-selecting .rb-tile-art::before { transition: background-color 110ms, border-color 110ms, scale 140ms var(--motion-out-cubic); }
+.rb-selecting .rb-tile:active .rb-tile-art::before { scale: .84; }
+.rb-tile[aria-pressed]:active .rb-tile-art { opacity: .88; }
 .rb-tile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rb-tile-name { padding-inline: 1px; font: 650 13px/20px var(--body); }
 .rb-tile.active .rb-tile-name { color: var(--accent-dark); }
@@ -252,18 +250,12 @@
 .rb-preview:has(img:not([hidden])) { cursor: zoom-in; }
 .rb-preview[data-landscape="true"] { height: 122px; }
 .rb-preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-@media (prefers-reduced-motion: no-preference) {
-  .rb-preview img:not([hidden]) { animation: rb-preview-enter 145ms var(--motion-out-cubic); }
-  @keyframes rb-preview-enter { from { opacity: .45; } }
-}
+.rb-preview img:not([hidden]) { animation: rb-preview-enter 145ms var(--motion-out-cubic); }
+@keyframes rb-preview-enter { from { opacity: .45; } }
 .rb-palette { display: flex; flex: none; min-height: 25px; align-items: center; justify-content: center; gap: 4px; }
 .rb-palette:empty { display: none; }
 .rb-palette button { flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid var(--muted); border-radius: 50%; transition: transform 145ms ease; }
 .rb-palette button:hover { transform: scale(1.18); }
-@media (prefers-reduced-motion: reduce) {
-  .rb-palette button { transition: none; }
-  .rb-palette button:hover { transform: none; }
-}
 .rb-detail-name { width: 100%; min-height: 34px; padding: 4px 9px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--paper); color: var(--accent-dark); text-overflow: ellipsis; }
 .rb-detail-section { padding-top: 7px; border-top: 1px solid var(--line); }
 .rb-detail-section h3 { margin-bottom: 5px; font-size: 15px; }
@@ -416,40 +408,38 @@
 #rb-hits small { max-width: 44%; font-size: 11px; color: var(--muted); }
 #rb-spot footer { padding: 8px 16px; border-top: 1px solid var(--line); background: var(--paper); color: var(--muted); }
 .rb-marquee { position: absolute; z-index: 2; pointer-events: none; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
-@media (prefers-reduced-motion: no-preference) {
-  .rb-icon-btn > svg, .rb-tile-art { transition: transform 160ms var(--motion-out-cubic), box-shadow 140ms, border-color 140ms, opacity 100ms; }
-  .rb-icon-btn:enabled:active > svg { transform: scale(.86); }
-  .card-browser :is(.rb-icon-btn, .rb-toolbar button, .rb-tree-row, .rb-path-button, .rb-detail-actions button, #rb-selection-tools button, .rb-popover button) {
-    transition: scale 175ms cubic-bezier(.24,1.5,.48,1), translate 155ms var(--motion-out-cubic),
-      background-color 130ms, border-color 130ms, box-shadow 140ms, color 130ms;
-  }
-  .card-browser :is(.rb-icon-btn, .rb-toolbar button, .rb-path-button, .rb-detail-actions button, #rb-selection-tools button, .rb-popover button):enabled:active {
-    scale: .94; transition-duration: 65ms;
-  }
-  .rb-tree-row:enabled:active { scale: .98; }
-  .rb-disclosure::after { transition: rotate 175ms var(--motion-out-cubic); }
-  .card-browser:has(#rb-sort-menu:popover-open) #sort::after,
-  .card-browser:has(#rb-send-menu:popover-open) #rb-send::after { rotate: 180deg; }
-  #rb-sort-direction { transition: rotate 185ms var(--motion-out-cubic); }
-  .rb-tile[aria-pressed]:active .rb-tile-art { transform: scale(.985); }
-  @media (hover: hover) {
-    .card-browser:not(.rb-dragging) .rb-tile[aria-pressed]:hover:not(:active) .rb-tile-art { transform: translateY(-2px); }
-    .card-browser :is(.rb-toolbar .rb-icon-btn, .rb-shortcuts button, .rb-detail-actions button, #rb-import):enabled:hover:not(:active) {
-      translate: 0 -2px;
-      box-shadow: 0 3px 7px color-mix(in srgb,var(--ink) 11%,transparent);
-    }
-    .card-browser:not(.rb-dragging) .rb-tree-row:enabled:hover:not(:active) { translate: 2px 0; }
-    #rb-page-up:enabled:hover svg { transform: translateY(-2px); }
-    #rb-page-down:enabled:hover svg { transform: translateY(2px); }
-    #refresh:enabled:hover svg { transform: rotate(45deg); }
-  }
-  #rb-selection-tools:not([hidden]), .rb-duplicate-bar:not([hidden]), .rb-popover:popover-open { animation: rb-tools-in 145ms var(--motion-out-cubic); }
-  #rb-undo-notice:not([hidden]) { animation: rb-notice-in 175ms var(--motion-out-cubic); }
-  #rb-spot[open], .rb-lightbox[open] { animation: rb-dialog-in 180ms var(--motion-out-cubic); }
-  @keyframes rb-tools-in { from { transform: translateY(-5px); opacity: .3; } }
-  @keyframes rb-notice-in { from { transform: translateY(7px); opacity: .3; } }
-  @keyframes rb-dialog-in { from { transform: translateY(5px) scale(.98); opacity: .45; } }
+.rb-icon-btn > svg, .rb-tile-art { transition: transform 160ms var(--motion-out-cubic), box-shadow 140ms, border-color 140ms, opacity 100ms; }
+.rb-icon-btn:enabled:active > svg { transform: scale(.86); }
+.card-browser :is(.rb-icon-btn, .rb-toolbar button, .rb-tree-row, .rb-path-button, .rb-detail-actions button, #rb-selection-tools button, .rb-popover button) {
+  transition: scale 175ms cubic-bezier(.24,1.5,.48,1), translate 155ms var(--motion-out-cubic),
+    background-color 130ms, border-color 130ms, box-shadow 140ms, color 130ms;
 }
+.card-browser :is(.rb-icon-btn, .rb-toolbar button, .rb-path-button, .rb-detail-actions button, #rb-selection-tools button, .rb-popover button):enabled:active {
+  scale: .94; transition-duration: 65ms;
+}
+.rb-tree-row:enabled:active { scale: .98; }
+.rb-disclosure::after { transition: rotate 175ms var(--motion-out-cubic); }
+.card-browser:has(#rb-sort-menu:popover-open) #sort::after,
+.card-browser:has(#rb-send-menu:popover-open) #rb-send::after { rotate: 180deg; }
+#rb-sort-direction { transition: rotate 185ms var(--motion-out-cubic); }
+.rb-tile[aria-pressed]:active .rb-tile-art { transform: scale(.985); }
+@media (hover: hover) {
+  .card-browser:not(.rb-dragging) .rb-tile[aria-pressed]:hover:not(:active) .rb-tile-art { transform: translateY(-2px); }
+  .card-browser :is(.rb-toolbar .rb-icon-btn, .rb-shortcuts button, .rb-detail-actions button, #rb-import):enabled:hover:not(:active) {
+    translate: 0 -2px;
+    box-shadow: 0 3px 7px color-mix(in srgb,var(--ink) 11%,transparent);
+  }
+  .card-browser:not(.rb-dragging) .rb-tree-row:enabled:hover:not(:active) { translate: 2px 0; }
+  #rb-page-up:enabled:hover svg { transform: translateY(-2px); }
+  #rb-page-down:enabled:hover svg { transform: translateY(2px); }
+  #refresh:enabled:hover svg { transform: rotate(45deg); }
+}
+#rb-selection-tools:not([hidden]), .rb-duplicate-bar:not([hidden]), .rb-popover:popover-open { animation: rb-tools-in 145ms var(--motion-out-cubic); }
+#rb-undo-notice:not([hidden]) { animation: rb-notice-in 175ms var(--motion-out-cubic); }
+#rb-spot[open], .rb-lightbox[open] { animation: rb-dialog-in 180ms var(--motion-out-cubic); }
+@keyframes rb-tools-in { from { transform: translateY(-5px); opacity: .3; } }
+@keyframes rb-notice-in { from { transform: translateY(7px); opacity: .3; } }
+@keyframes rb-dialog-in { from { transform: translateY(5px) scale(.98); opacity: .45; } }
 .rb-tile, .rb-tile img, #rb-hero { user-select: none; -webkit-user-drag: none; }
 .rb-dragging, .rb-dragging * { cursor: grabbing !important; user-select: none; }
 .rb-drag-ghost { position: fixed; inset: 0 auto auto 0; z-index: 999; display: flex; align-items: center; gap: 10px; max-width: 229px; padding: 6px 12px 6px 6px; color: var(--ink); background: var(--white); border: 1px solid var(--accent-line); border-radius: var(--radius); box-shadow: 0 6px 24px color-mix(in srgb,var(--ink) 20%,transparent); pointer-events: none; font-size: 13px; font-weight: 600; }

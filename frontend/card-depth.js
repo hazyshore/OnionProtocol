@@ -42,12 +42,57 @@
       color=texture(cover,sampleUV);
     }`;
 
+  // Some WebView2 installations can run the local depth worker without
+  // exposing WebGL2. Reuse its small map and buffers only for the open card.
+  function canvasRenderer(canvas) {
+    const ctx=canvas.getContext("2d",{willReadFrequently:true});
+    if(!ctx)throw new Error("Canvas unavailable");
+    let source,output,offsets;
+    return {
+      clear(){
+        canvas.hidden=true;
+        canvas.width=canvas.height=1;
+        source=output=offsets=null;
+      },
+      set(image,{width:w,height:h,map}){
+        canvas.width=w;canvas.height=h;
+        ctx.drawImage(image,0,0,w,h);
+        source=ctx.getImageData(0,0,w,h).data;
+        output=ctx.createImageData(w,h);
+        offsets=new Float32Array(w*h);
+        const range=Math.min(w,h)*.041;
+        for(let y=0,i=0;y<h;y++)for(let x=0;x<w;x++,i++){
+          const edge=Math.min(x,w-1-x,y,h-1-y);
+          offsets[i]=(.48-map[i]/255)*Math.min(range,edge*.5);
+        }
+      },
+      draw(x,y,gain){
+        if(!offsets || Math.abs(x)+Math.abs(y)<.002){canvas.hidden=true;return}
+        const {width:w,height:h,data}=output;
+        const dx=x*gain,dy=y*gain*.82;
+        for(let row=0,i=0;row<h;row++)for(let col=0;col<w;col++,i++){
+          const u=col+offsets[i]*dx,v=row+offsets[i]*dy;
+          const a=Math.min(w-2,Math.floor(u)),b=Math.min(h-2,Math.floor(v));
+          const p=4*(a+b*w),q=p+4*w,fx=u-a,fy=v-b;
+          for(let k=0;k<4;k++){
+            const top=source[p+k]*(1-fx)+source[p+k+4]*fx;
+            const bottom=source[q+k]*(1-fx)+source[q+k+4]*fx;
+            data[4*i+k]=top*(1-fy)+bottom*fy;
+          }
+        }
+        ctx.putImageData(output,0,0);
+        canvas.hidden=false;
+      }
+    };
+  }
+
   function createRenderer(canvas) {
     const gl=canvas.getContext("webgl2",{
       alpha:true, premultipliedAlpha:true, antialias:false, depth:false,
       stencil:false, preserveDrawingBuffer:false, powerPreference:"low-power"
     });
-    if (!gl || gl.isContextLost()) throw new Error("WebGL2 is unavailable");
+    if (!gl) return canvasRenderer(canvas);
+    if (gl.isContextLost()) throw new Error("WebGL2 is unavailable");
     const program=gl.createProgram();
     for(const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
       const shader=gl.createShader(type);
@@ -128,29 +173,20 @@
     if(cache.size>48)cache.delete(cache.keys().next().value);
   }
 
-  window.createCardDepth = function({get,image,reduced}) {
-    const canvas=get("cf-depth-canvas"), toggle=get("cf-depth"), label=get("cf-depth-label");
-    const strength=get("cf-depth-strength");
+  window.createCardDepth = function({get,image}) {
+    const canvas=get("cf-depth-canvas"), badge=get("cf-depth"), label=get("cf-depth-label");
     const canRun=!!(window.Worker && window.WebAssembly && window.OffscreenCanvas && window.createImageBitmap);
-    let enabled=true, current=null, renderer, ready=false, serial=0;
+    let current=null, renderer, ready=false, serial=0;
     let x=0,y=0, worker, running=null, waiting=null, idleTimer, delay, watchdog;
     let easeFrame=0, gain=1;
-    try{
-      enabled=localStorage.getItem("onion.card.depth")!=="off";
-      strength.value=localStorage.getItem("onion.card.depthStrength")||"100";
-    }catch{}
-
     function status(state,title){
-      toggle.dataset.state=state;
-      toggle.title=title;
-      toggle.setAttribute("aria-pressed",String(enabled && !reduced.matches && canRun));
-      label.textContent=({loading:"生成中",ready:"空间视差",off:"原图",flat:"平面图",error:"仅倾斜"})[state];
-      strength.disabled=state!=="ready";
-      toggle.disabled=reduced.matches || !canRun;
+      badge.dataset.state=state;
+      badge.title=title;
+      label.textContent=({loading:"生成中",ready:"空间视差",flat:"平面图",error:"仅倾斜"})[state];
     }
     function draw(px,py){
       x=px;y=py;
-      if(ready)renderer.draw(x,y,gain*Number(strength.value)/100);
+      if(ready)renderer.draw(x,y,gain);
     }
     function terminate(){
       clearTimeout(watchdog);
@@ -167,7 +203,7 @@
     function fail(error){
       ready=false;
       renderer?.clear();
-      status("error","空间视差不可用，已保留普通预览。点击关闭后可重新开启");
+      status("error","空间视差加载失败，已保留鼠标倾斜");
       console.warn("Card depth preview:",error);
     }
     function present(field){
@@ -175,7 +211,7 @@
       try{
         renderer.set(image,field);
         ready=true;
-        status("ready","移动鼠标查看空间视差，点击切换原图");
+        status("ready","移动鼠标查看空间视差");
         // If the pointer was already resting over the preview, blend in
         // the displacement instead of snapping to a different viewpoint.
         if(Math.abs(x)+Math.abs(y)>.01){
@@ -243,10 +279,7 @@
     function start(){
       reset();
       if(!current)return;
-      if(!enabled || reduced.matches || !canRun){
-        status("off",reduced.matches?"已遵循系统减少动态效果设置":canRun?"打开空间视差":"运行环境不支持空间视差");
-        return;
-      }
+      if(!canRun){status("error","当前运行环境不支持空间视差，已保留鼠标倾斜");return}
       const job={key:current.id,serial};
       const cached=cache.get(job.key);
       status("loading","正在本机生成深度图，原图仍可查看");
@@ -271,30 +304,13 @@
         }catch(err){if(job.serial===serial)fail(err)}
       },cached?0:270);
     }
-    toggle.onclick=()=>{
-      enabled=!enabled;
-      try{localStorage.setItem("onion.card.depth",enabled?"on":"off")}catch{}
-      if(!enabled)terminate();
-      start();
-    };
-    strength.oninput=()=>{
-      strength.title="视差强度 "+strength.value+"%";
-      draw(x,y);
-    };
-    strength.onchange=()=>{
-      try{localStorage.setItem("onion.card.depthStrength",strength.value)}catch{}
-    };
-    reduced.addEventListener("change",()=>{
-      if(reduced.matches)terminate();
-      start();
-    });
     canvas.addEventListener("webglcontextlost",e=>{
       e.preventDefault();
       renderer=null;
       reset();
       terminate();
       canvas.hidden=true;
-      if(current)status("error","图形设备暂不可用，已保留原图");
+      if(current)status("error","图形设备暂不可用，已保留鼠标倾斜");
     });
     canvas.addEventListener("webglcontextrestored",start);
     return {

@@ -1,10 +1,9 @@
 // One preview instance for the entire library. No per-tile transformations
 // or dependency lookups are needed while the virtual grid scrolls.
-window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,kinds,drag,run,showImage,position,step,copy,tell,cardTile}) {
+window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,kinds,drag,run,position,step,copy,tell,cardTile}) {
   const dialog=get("rb-focus"), hero=get("rb-hero"), fly=dialog.querySelector(".cf-fly");
   const image=get("cf-image");
-  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
-  const depth=window.createCardDepth({get,image,reduced});
+  const depth=window.createCardDepth({get,image});
   const modList=get("cf-mod-list");
   const states={duplicate:"重复 GUID",missing:"未匹配",disabled:"已禁用",repository:"仓库有",installed:"已安装",unknown:"待核对"};
   const priority=Object.keys(states);
@@ -36,13 +35,12 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   }
   fly.onpointerenter=()=>{rect ||= fly.getBoundingClientRect()};
   fly.onpointermove=e=>{
-    if(reduced.matches || e.pointerType==="touch" || e.buttons || !dialog.open)return;
+    if(e.pointerType==="touch" || e.buttons || !dialog.open)return;
     rect ||= fly.getBoundingClientRect();
     const axis=value=>Math.max(-1,Math.min(1,value*2-1));
     aim(axis((e.clientX-rect.left)/rect.width),axis((e.clientY-rect.top)/rect.height));
   };
-  fly.onpointerleave=()=>{if(dialog.open && !reduced.matches)aim(0,0)};
-  reduced.addEventListener("change",resetTilt);
+  fly.onpointerleave=()=>{if(dialog.open)aim(0,0)};
   window.addEventListener("resize",resetTilt);
   dialog.onscroll=()=>{rect=null};
   drag.bind(hero,()=>current);
@@ -189,19 +187,17 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     for(const a of fly.getAnimations())a.cancel();
     if(entering)dialog.showModal();
     dialog.scrollTop=0;
-    if(!reduced.matches){
-      const dest=fly.getBoundingClientRect();
-      rect=dest;
-      const start=from && entering ? offsetTo(from,dest) :
-        `perspective(1000px) translateX(${direction*12}%) rotateY(${direction*9}deg) scale(.965)`;
-      fly.animate([{transform:start,opacity:entering ? .88 : .6},{transform:"none",opacity:1}],
-        {duration:entering?320:225,easing:"cubic-bezier(.18,.8,.2,1)"});
-      if(direction){
-        for(const panel of dialog.querySelectorAll(".cf-side")){
-          for(const animation of panel.getAnimations())animation.cancel();
-          panel.animate([{transform:`translateX(${direction*9}px)`,opacity:.72},{transform:"none",opacity:1}],
-            {duration:180,easing:"ease-out"});
-        }
+    const dest=fly.getBoundingClientRect();
+    rect=dest;
+    const start=from && entering ? offsetTo(from,dest) :
+      `perspective(1000px) translateX(${direction*12}%) rotateY(${direction*9}deg) scale(.965)`;
+    fly.animate([{transform:start,opacity:entering ? .88 : .6},{transform:"none",opacity:1}],
+      {duration:entering?320:225,easing:"cubic-bezier(.18,.8,.2,1)"});
+    if(direction){
+      for(const panel of dialog.querySelectorAll(".cf-side")){
+        for(const animation of panel.getAnimations())animation.cancel();
+        panel.animate([{transform:`translateX(${direction*9}px)`,opacity:.72},{transform:"none",opacity:1}],
+          {duration:180,easing:"ease-out"});
       }
     }
     read(card);
@@ -224,7 +220,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   // Return to the current tile, not the tile that first opened the viewer.
   // Drag, navigation and file commands still use the immediate close path.
   function dismiss(){
-    if(reduced.matches || !current || !dialog.open){close();return}
+    if(!current || !dialog.open){close();return}
     if(dialog.classList.contains("cf-dismissing"))return;
     const tile=cardTile(current.id)?.querySelector(".rb-tile-art")?.getBoundingClientRect();
     const visible=tile?.width && tile.bottom>0 && tile.top<innerHeight;
@@ -241,16 +237,13 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   dialog.addEventListener("close",()=>{if(!dialog.open && current)close()});
   dialog.addEventListener("cancel",event=>{event.preventDefault();dismiss()});
   get("cf-close").onclick=dismiss;
-  function zoom(){if(current)showImage(current)}
-  get("cf-zoom").onclick=zoom;
-  hero.onclick=zoom;
   get("cf-prev").onclick=()=>run(()=>step(-1));
   get("cf-next").onclick=()=>run(()=>step(1));
   dialog.onclick=e=>{
-    if(!e.target.closest("button, .cf-box, .cf-navigation")){
-      if(originClick && performance.now()-originClick.t<400 && Math.hypot(originClick.x-e.clientX,originClick.y-e.clientY)<8)zoom();
-      else dismiss();
-    }
+    if(e.target.closest("button, .cf-fly, .cf-box, .cf-navigation"))return;
+    // A second click can land on the backdrop while the card flies in.
+    if(originClick && performance.now()-originClick.t<400 && Math.hypot(originClick.x-e.clientX,originClick.y-e.clientY)<8)return;
+    dismiss();
   };
   dialog.onkeydown=e=>{
     if(dialog.classList.contains("cf-dismissing")){e.preventDefault();return}
@@ -259,8 +252,8 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
       e.preventDefault();
       e.stopPropagation();
       void run(()=>step(e.key==="ArrowLeft"?-1:1));
-    }else if(e.code==="Space" && !e.repeat && (e.target===dialog || e.target===get("cf-close") || e.target===hero)){
-      e.preventDefault();e.stopPropagation();zoom();
+    }else if(e.code==="Space" && (e.target===dialog || e.target===get("cf-close"))){
+      e.preventDefault();e.stopPropagation();
     }
   };
   for(const [name,button] of Object.entries({

@@ -11,7 +11,6 @@
   const images = new Map();
   const imageControls = new Map();
   const tabs = [...page.querySelectorAll("[data-archive-tab]")];
-  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const reveals = new WeakMap();
   let selectedMode = "unpack";
   let archiveSettings;
@@ -26,7 +25,7 @@
   const passwordActions = ["password-cancel-task", "password-skip", "password-submit"].map(field);
 
   function reveal(element, from) {
-    if (reduceMotion.matches || element.closest("[hidden]")) return;
+    if (element.closest("[hidden]")) return;
     reveals.get(element)?.cancel();
     reveals.set(element, element.animate([from, {opacity:1, translate:"none"}], {
       duration: 165, easing: getComputedStyle(page).getPropertyValue("--motion-out-cubic").trim()
@@ -612,14 +611,13 @@
     }
     function rewind() {
       cancelAnimationFrame(frame);
-      if (!amount || reduceMotion.matches) {
+      if (!amount) {
         draw(0);
         return;
       }
       const previous = amount;
       const time = performance.now();
       const tick = now => {
-        if (reduceMotion.matches) { draw(0); return; }
         draw(Math.max(0, previous - (now - time) * .075 / 16));
         if (amount > 0) frame = requestAnimationFrame(tick);
       };
@@ -641,14 +639,12 @@
       draw(0);
       startTime = performance.now();
       button.classList.add("is-holding");
-      if (!reduceMotion.matches) {
-        const tick = now => {
-          if (timer === undefined || reduceMotion.matches) return;
-          draw(Math.min(.99, (now - startTime) / holdMS));
-          frame = requestAnimationFrame(tick);
-        };
+      const tick = now => {
+        if (timer === undefined) return;
+        draw(Math.min(.99, (now - startTime) / holdMS));
         frame = requestAnimationFrame(tick);
-      }
+      };
+      frame = requestAnimationFrame(tick);
       timer = setTimeout(() => {
         cancelAnimationFrame(frame);
         timer = undefined;

@@ -14,7 +14,6 @@
   const pageSize=12;
   const urls=[];
   const panel=get("panel"),page=get("page");
-  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
   const tabName=()=>panel.inert?"":page.dataset.panel;
   let drawerAnimation;
   // One moving highlight per group. Read local offsets so a transforming
@@ -23,7 +22,7 @@
     const buttons=[...group.querySelectorAll(":scope > button:not(#model-compare)")];
     function update(){
       const selected=buttons.find(b=>b.getAttribute(attribute)==="true");
-      if(!selected||reduced.matches){group.classList.remove("model-highlight");return;}
+      if(!selected){group.classList.remove("model-highlight");return;}
       if(!selected.offsetWidth)return;
       const {offsetLeft:x,offsetTop:y,offsetWidth:w,offsetHeight:h}=selected;
       group.style.setProperty("--tab-pos",x+"px "+y+"px");
@@ -36,7 +35,6 @@
       changes.observe(button,{attributes:true,attributeFilter:[attribute]});
       size.observe(button);
     }
-    reduced.addEventListener("change",update);
   }
   followSelection(get("tabs"),"aria-expanded");
   for(const group of page.querySelectorAll("#model-plugin-tabs,.plugin-filters,.model-effects-nav"))
@@ -87,7 +85,7 @@
     get("notice").textContent=message;
   }
   function tab(name) {
-    const animate=current&&!reduced.matches&&!page.hidden&&!page.hasAttribute("data-clean");
+    const animate=current&&!page.hidden&&!page.hasAttribute("data-clean");
     const before=animate&&!panel.hidden?panel.getBoundingClientRect():null;
     const opacity=before?getComputedStyle(panel).opacity:"0";
     drawerAnimation?.cancel();

@@ -280,14 +280,12 @@
 .archive-start[data-result="cancelled"] { color: var(--muted); background: var(--sunken); border-color: var(--line); }
 .archive-start-title, .archive-start-hint { display: block; line-height: 1.25; }
 .archive-start-title { font-size: 13px; font-weight: 700; }
-@media (prefers-reduced-motion: no-preference) {
-  .archive-list li { transition: background-color 140ms, box-shadow 140ms; }
-  .archive-entry-state, .archive-tab-count { transition: background-color 140ms, color 140ms; }
-  .archive-inspector details[open] > :not(summary) { animation: disclosure-open 150ms var(--motion-out-cubic); }
-  .archive-start { transition: background-color 160ms, border-color 160ms, color 160ms; }
-  .archive-start[data-result] .archive-start-title { animation: archive-result-enter 170ms var(--motion-out-cubic); }
-  @keyframes archive-result-enter { from { opacity: .55; translate: 0 2px; } }
-}
+.archive-list li { transition: background-color 140ms, box-shadow 140ms; }
+.archive-entry-state, .archive-tab-count { transition: background-color 140ms, color 140ms; }
+.archive-inspector details[open] > :not(summary) { animation: disclosure-open 150ms var(--motion-out-cubic); }
+.archive-start { transition: background-color 160ms, border-color 160ms, color 160ms; }
+.archive-start[data-result] .archive-start-title { animation: archive-result-enter 170ms var(--motion-out-cubic); }
+@keyframes archive-result-enter { from { opacity: .55; translate: 0 2px; } }
 .archive-start-hint { font-size: 11px; }
 #archive-dialog-note { white-space: pre-wrap; line-height: 1.65; }
 

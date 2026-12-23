@@ -20,7 +20,6 @@
   const cropRange = get("editor-crop-range");
   const imageExtensions = /\.(png|jpe?g|webp|bmp)$/i;
   const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
-  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const reveals = new WeakMap();
   let selected;
   let current;
@@ -32,7 +31,7 @@
   let droppedImage;
 
   function reveal(element, from) {
-    if (reduceMotion.matches || element.closest("[hidden]")) return;
+    if (element.closest("[hidden]")) return;
     reveals.get(element)?.cancel();
     reveals.set(element, element.animate([from, {opacity:1, translate:"none"}], {
       duration: 165, easing: getComputedStyle(page).getPropertyValue("--motion-out-cubic").trim()

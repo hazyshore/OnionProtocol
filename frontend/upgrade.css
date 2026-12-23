@@ -257,6 +257,4 @@
 @media (max-width: 540px) {
   .upgrade-history-body { grid-template-columns: 1fr; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .upgrade-switch span::after, .upgrade-disclosure { transition: transform 150ms cubic-bezier(.2,.75,.25,1); }
-}
+.upgrade-switch span::after, .upgrade-disclosure { transition: transform 150ms cubic-bezier(.2,.75,.25,1); }

@@ -106,7 +106,7 @@ h1, h2, h3, p, dl { margin: 0; }
     select:not([multiple], [size]) option:disabled { color: var(--muted); opacity: .7; }
   }
 
-  @media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
+  @media (forced-colors: none) {
     select::picker-icon { transition: rotate 140ms var(--motion-out-cubic), translate 140ms var(--motion-out-cubic); }
     select:open::picker(select) { animation: select-picker-enter 140ms var(--motion-out-cubic); }
     @keyframes select-picker-enter { from { opacity: .72; } }
@@ -137,7 +137,7 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
   progress:indeterminate::-webkit-progress-value { background: transparent; }
 }
 
-@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
+@media (forced-colors: none) {
   progress:indeterminate { animation: progress-wait 1.5s linear infinite; }
   @keyframes progress-wait {
     from { background-position-x: -55%; }
@@ -241,18 +241,16 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
     transition-duration: 0s;
   }
 
-  @media (prefers-reduced-motion: no-preference) {
-    & .module-icon { transition: transform var(--navigation-feedback) var(--motion-out-cubic); }
-    &:is(:hover, :focus-visible) .module-icon { transform: var(--icon-hover); }
-    &:active .module-icon { transform: scale(.86); transition-duration: 65ms; }
-    .has-switched-module &[aria-current="page"] .module-icon { animation: module-icon-select 280ms var(--motion-out-cubic); }
+  & .module-icon { transition: transform var(--navigation-feedback) var(--motion-out-cubic); }
+  &:is(:hover, :focus-visible) .module-icon { transform: var(--icon-hover); }
+  &:active .module-icon { transform: scale(.86); transition-duration: 65ms; }
+  .has-switched-module &[aria-current="page"] .module-icon { animation: module-icon-select 280ms var(--motion-out-cubic); }
 
-    .app-shell:not(.navigation-collapsed) & .module-name {
-      transition: translate var(--navigation-feedback) var(--motion-out-cubic);
-    }
-    .app-shell:not(.navigation-collapsed) &:is(:hover, :focus-visible):not(:active) .module-name {
-      translate: 3px 0;
-    }
+  .app-shell:not(.navigation-collapsed) & .module-name {
+    transition: translate var(--navigation-feedback) var(--motion-out-cubic);
+  }
+  .app-shell:not(.navigation-collapsed) &:is(:hover, :focus-visible):not(:active) .module-name {
+    translate: 3px 0;
   }
 }
 @keyframes module-icon-select {
@@ -262,28 +260,26 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 }
 
 .app-content { min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size; }
-@media (prefers-reduced-motion: no-preference) {
-  .has-switched-module .app-content > section:not([hidden]) { animation: module-enter var(--navigation-feedback) var(--motion-out-cubic); }
-  @keyframes module-enter { from { opacity: .74; } }
+.has-switched-module .app-content > section:not([hidden]) { animation: module-enter var(--navigation-feedback) var(--motion-out-cubic); }
+@keyframes module-enter { from { opacity: .74; } }
 
-  /* Animate one container per view, independent of the number of results. */
-  :where([role="tabpanel"], .mod-browse-layout, .mod-workspace, .completion-results,
-    .upgrade-workspace, .logs-viewport, .rb-browser, .settings-sheet, .about-layout) {
-    animation: panel-enter 190ms var(--motion-out-cubic);
-  }
-  @keyframes panel-enter { from { opacity: .76; translate: 0 5px; } }
-
-  :where(.mod-detail, .completion-inspector, .scene-character-detail, .rb-inspector) {
-    animation: detail-enter 170ms var(--motion-out-cubic);
-  }
-  @keyframes detail-enter { from { opacity: .64; translate: 6px 0; } }
-
-  :where(details[open] > :not(summary), [role="tabpanel"] [role="tabpanel"], .completion-queue, .upgrade-file-detail,
-    .scene-notice, #scene-image, .completion-feedback, #model-notice, #logs-console, #mod-cover-grid) {
-    animation: disclosure-open 150ms var(--motion-out-cubic);
-  }
-  @keyframes disclosure-open { from { opacity: .5; } }
+/* Animate one container per view, independent of the number of results. */
+:where([role="tabpanel"], .mod-browse-layout, .mod-workspace, .completion-results,
+  .upgrade-workspace, .logs-viewport, .rb-browser, .settings-sheet, .about-layout) {
+  animation: panel-enter 190ms var(--motion-out-cubic);
 }
+@keyframes panel-enter { from { opacity: .76; translate: 0 5px; } }
+
+:where(.mod-detail, .completion-inspector, .scene-character-detail, .rb-inspector) {
+  animation: detail-enter 170ms var(--motion-out-cubic);
+}
+@keyframes detail-enter { from { opacity: .64; translate: 6px 0; } }
+
+:where(details[open] > :not(summary), [role="tabpanel"] [role="tabpanel"], .completion-queue, .upgrade-file-detail,
+  .scene-notice, #scene-image, .completion-feedback, #model-notice, #logs-console, #mod-cover-grid) {
+  animation: disclosure-open 150ms var(--motion-out-cubic);
+}
+@keyframes disclosure-open { from { opacity: .5; } }
 .module-page { height: 100%; overflow: auto; padding: 24px; }
 .surface { border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); }
 .module-message { width: min(100%, 610px); padding: 22px 24px; }
@@ -305,68 +301,64 @@ button:is(.primary, .secondary, .share-button, .mod-button, .completion-button, 
   .plugin-button, .scene-button, .logs-button, .editor-button, .archive-quiet, .about-button) {
   &:enabled:active { filter: brightness(.92); }
 
-  @media (prefers-reduced-motion: no-preference) {
-    transition: background-color 140ms, border-color 140ms, color 140ms,
-      box-shadow 140ms, filter 120ms, opacity 140ms;
-    &:enabled:hover { box-shadow: 0 2px 5px rgb(25 46 66 / 12%); }
-    & > :is(svg, [data-mod-icon], [data-scene-icon], .upgrade-icon) {
-      transition: translate 150ms var(--motion-out-cubic), scale 120ms var(--motion-out-cubic);
-      translate: 0 var(--button-icon-y, 0px);
-      scale: var(--button-icon-scale, 1);
-    }
-    &:enabled:is(:hover, :focus-visible) { --button-icon-y: -1px; }
-    &:enabled:active {
-      --button-icon-y: 1px;
-      --button-icon-scale: .92;
-      box-shadow: inset 0 1px 3px rgb(25 46 66 / 18%);
-      transition-duration: 55ms;
-    }
+  transition: background-color 140ms, border-color 140ms, color 140ms,
+    box-shadow 140ms, filter 120ms, opacity 140ms;
+  &:enabled:hover { box-shadow: 0 2px 5px rgb(25 46 66 / 12%); }
+  & > :is(svg, [data-mod-icon], [data-scene-icon], .upgrade-icon) {
+    transition: translate 150ms var(--motion-out-cubic), scale 120ms var(--motion-out-cubic);
+    translate: 0 var(--button-icon-y, 0px);
+    scale: var(--button-icon-scale, 1);
+  }
+  &:enabled:is(:hover, :focus-visible) { --button-icon-y: -1px; }
+  &:enabled:active {
+    --button-icon-y: 1px;
+    --button-icon-scale: .92;
+    box-shadow: inset 0 1px 3px rgb(25 46 66 / 18%);
+    transition-duration: 55ms;
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .tab-underline > [role="tab"]::after { transition: transform 160ms var(--motion-out-cubic); }
-  :where([role="tab"], button[aria-pressed], .mod-dialog-tabs button, .rb-popover button,
-    .mod-issue-menu button, .completion-source-menu button, .upgrade-games span, .upgrade-switch span,
-    .model-tools button, #model-tabs button, #model-cardbar button, summary, .about-link) {
-    transition: background-color 140ms, border-color 140ms, color 140ms;
-  }
-  :where([role="tab"], .mod-dialog-tabs button) > :is(svg, [data-scene-icon], .archive-package) {
-    transition: translate 150ms var(--motion-out-cubic);
-  }
-  :where([role="tab"], .mod-dialog-tabs button):enabled:is(:hover, :focus-visible) > :is(svg, [data-scene-icon], .archive-package) {
-    translate: 0 -2px;
-  }
-  :where(.completion-chevron, .rb-folder-chevron, .scene-tree-arrow [data-scene-icon]) {
-    transition: transform 170ms var(--motion-out-cubic);
-  }
-  .mod-duplicate-trigger::after { transition: rotate 140ms var(--motion-out-cubic), translate 140ms var(--motion-out-cubic); }
+.tab-underline > [role="tab"]::after { transition: transform 160ms var(--motion-out-cubic); }
+:where([role="tab"], button[aria-pressed], .mod-dialog-tabs button, .rb-popover button,
+  .mod-issue-menu button, .completion-source-menu button, .upgrade-games span, .upgrade-switch span,
+  .model-tools button, #model-tabs button, #model-cardbar button, summary, .about-link) {
+  transition: background-color 140ms, border-color 140ms, color 140ms;
+}
+:where([role="tab"], .mod-dialog-tabs button) > :is(svg, [data-scene-icon], .archive-package) {
+  transition: translate 150ms var(--motion-out-cubic);
+}
+:where([role="tab"], .mod-dialog-tabs button):enabled:is(:hover, :focus-visible) > :is(svg, [data-scene-icon], .archive-package) {
+  translate: 0 -2px;
+}
+:where(.completion-chevron, .rb-folder-chevron, .scene-tree-arrow [data-scene-icon]) {
+  transition: transform 170ms var(--motion-out-cubic);
+}
+.mod-duplicate-trigger::after { transition: rotate 140ms var(--motion-out-cubic), translate 140ms var(--motion-out-cubic); }
 
-  :where(.mod-search-form, .plugin-search, .logs-searchbox, .editor-queue-search, .upgrade-search,
-    input[type="search"], input[type="text"], input[type="number"], input[type="password"], select, textarea) {
-    transition: border-color 130ms, box-shadow 130ms, background-color 130ms;
-  }
-  :where(.settings-card-copy h3, .about-section-head h2) { transition: color 150ms; }
-  .settings-card:focus-within .settings-card-copy h3,
-  .about-feedback-group:focus-within > .about-section-head h2 { color: var(--accent-dark); }
-  :where(.mod-table, .plugin-table, .logs-card, .completion-queue-dialog) tbody tr,
-  :where(.completion-table, .share-table, .editor-table) tbody td,
-  :where(.upgrade-pack-row, .scene-object-row, .scene-character-row, .completion-item, .rb-tree-row,
-    .mod-cover-card, .share-queue-select, .rb-tile-art, .editor-shortcuts button) {
-    transition: background-color 110ms, border-color 110ms, box-shadow 110ms;
-  }
-  :where(.rb-tile-art, .mod-cover-card, .share-queue-select, .mod-detail-preview) img {
-    transition: scale 190ms var(--motion-out-cubic);
-  }
-  :where(.rb-tile, .mod-cover-card, .share-queue-select, .mod-detail-preview):is(:hover, :focus-visible) img {
-    scale: 1.035;
-  }
-  :where(.scene-dropzone, .share-drop) > :is(.share-object-icon, [data-scene-icon]) {
-    transition: translate 170ms var(--motion-out-cubic);
-  }
-  :where(.scene-dropzone, .share-drop):enabled:is(:hover, :focus-visible) > :is(.share-object-icon, [data-scene-icon]) {
-    translate: 0 -3px;
-  }
+:where(.mod-search-form, .plugin-search, .logs-searchbox, .editor-queue-search, .upgrade-search,
+  input[type="search"], input[type="text"], input[type="number"], input[type="password"], select, textarea) {
+  transition: border-color 130ms, box-shadow 130ms, background-color 130ms;
+}
+:where(.settings-card-copy h3, .about-section-head h2) { transition: color 150ms; }
+.settings-card:focus-within .settings-card-copy h3,
+.about-feedback-group:focus-within > .about-section-head h2 { color: var(--accent-dark); }
+:where(.mod-table, .plugin-table, .logs-card, .completion-queue-dialog) tbody tr,
+:where(.completion-table, .share-table, .editor-table) tbody td,
+:where(.upgrade-pack-row, .scene-object-row, .scene-character-row, .completion-item, .rb-tree-row,
+  .mod-cover-card, .share-queue-select, .rb-tile-art, .editor-shortcuts button) {
+  transition: background-color 110ms, border-color 110ms, box-shadow 110ms;
+}
+:where(.rb-tile-art, .mod-cover-card, .share-queue-select, .mod-detail-preview) img {
+  transition: scale 190ms var(--motion-out-cubic);
+}
+:where(.rb-tile, .mod-cover-card, .share-queue-select, .mod-detail-preview):is(:hover, :focus-visible) img {
+  scale: 1.035;
+}
+:where(.scene-dropzone, .share-drop) > :is(.share-object-icon, [data-scene-icon]) {
+  transition: translate 170ms var(--motion-out-cubic);
+}
+:where(.scene-dropzone, .share-drop):enabled:is(:hover, :focus-visible) > :is(.share-object-icon, [data-scene-icon]) {
+  translate: 0 -3px;
 }
 
 :where(.completion-queue-dialog tbody tr, .scene-character-row, .completion-item):is(:hover, :focus-within),
@@ -384,63 +376,61 @@ button:is(.primary, .secondary, .share-button, .mod-button, .completion-button, 
 }
 .motion-scrollbar:is(:hover, :focus-visible, .has-scroll-activity) { --scroll-thumb-opacity: 1; }
 
-@media (prefers-reduced-motion: no-preference) {
-  .drop-feedback {
-    --drop-transition: 140ms var(--motion-out-cubic);
-    transition: background-color var(--drop-transition), border-color var(--drop-transition),
-      box-shadow var(--drop-transition), --scroll-thumb-opacity 180ms var(--motion-out-cubic);
+.drop-feedback {
+  --drop-transition: 140ms var(--motion-out-cubic);
+  transition: background-color var(--drop-transition), border-color var(--drop-transition),
+    box-shadow var(--drop-transition), --scroll-thumb-opacity 180ms var(--motion-out-cubic);
+}
+
+@supports (overlay: auto) and (transition-behavior: allow-discrete) {
+  :is(dialog, [popover]) {
+    --overlay-enter: 170ms;
+    --overlay-exit: 120ms;
+    --overlay-offset: 5px;
+    --overlay-duration: var(--overlay-exit);
+    --overlay-easing: ease-in;
+    opacity: 0;
+    translate: 0 var(--overlay-offset);
+    pointer-events: none;
+    transition: opacity var(--overlay-duration) var(--overlay-easing),
+      translate var(--overlay-duration) var(--overlay-easing),
+      display var(--overlay-duration) allow-discrete,
+      overlay var(--overlay-duration) allow-discrete,
+      --scroll-thumb-opacity 180ms var(--motion-out-cubic);
   }
 
-  @supports (overlay: auto) and (transition-behavior: allow-discrete) {
-    :is(dialog, [popover]) {
-      --overlay-enter: 170ms;
-      --overlay-exit: 120ms;
-      --overlay-offset: 5px;
-      --overlay-duration: var(--overlay-exit);
-      --overlay-easing: ease-in;
+  [popover] {
+    --overlay-enter: 130ms;
+    --overlay-exit: 90ms;
+    --overlay-offset: -3px;
+  }
+
+  :is(dialog[open], :popover-open) {
+    --overlay-duration: var(--overlay-enter);
+    --overlay-easing: var(--motion-out-cubic);
+    opacity: 1;
+    translate: none;
+    pointer-events: auto;
+  }
+
+  dialog::backdrop {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--overlay-duration) var(--overlay-easing), display var(--overlay-duration) allow-discrete;
+  }
+
+  dialog:modal::backdrop {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  @starting-style {
+    :is(dialog[open], :popover-open) {
       opacity: 0;
       translate: 0 var(--overlay-offset);
-      pointer-events: none;
-      transition: opacity var(--overlay-duration) var(--overlay-easing),
-        translate var(--overlay-duration) var(--overlay-easing),
-        display var(--overlay-duration) allow-discrete,
-        overlay var(--overlay-duration) allow-discrete,
-        --scroll-thumb-opacity 180ms var(--motion-out-cubic);
     }
 
-    [popover] {
-      --overlay-enter: 130ms;
-      --overlay-exit: 90ms;
-      --overlay-offset: -3px;
-    }
-
-    :is(dialog[open], :popover-open) {
-      --overlay-duration: var(--overlay-enter);
-      --overlay-easing: var(--motion-out-cubic);
-      opacity: 1;
-      translate: none;
-      pointer-events: auto;
-    }
-
-    dialog::backdrop {
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity var(--overlay-duration) var(--overlay-easing), display var(--overlay-duration) allow-discrete;
-    }
-
-    dialog:modal::backdrop {
-      opacity: 1;
-      pointer-events: auto;
-    }
-
-    @starting-style {
-      :is(dialog[open], :popover-open) {
-        opacity: 0;
-        translate: 0 var(--overlay-offset);
-      }
-
-      dialog:modal::backdrop { opacity: 0; }
-    }
+    dialog:modal::backdrop { opacity: 0; }
   }
 }
 
@@ -457,9 +447,4 @@ button:is(.primary, .secondary, .share-button, .mod-button, .completion-button, 
   .page-heading { padding-inline: 11px 6px; }
   .page-heading p { display: none; }
   .window-control { width: 34px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .app-shell { --navigation-motion: 0ms; --navigation-feedback: 0ms; }
-  .motion-scrollbar { --scroll-thumb-opacity: 1; transition: none; }
 }

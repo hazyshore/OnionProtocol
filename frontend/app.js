@@ -4,7 +4,6 @@
   const api = window.onionDesktopApp;
   const grid = get("grid");
   const results = get("results");
-  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const easeOut = "cubic-bezier(.18,.8,.2,1)";
   const pathBar = get("rb-location-tools");
   const pager = get("rb-pager");
@@ -210,7 +209,7 @@
       schedulePaint();
       return;
     }
-    const before = !reducedMotion.matches && view.density != null && view.density !== density ? visibleTiles() : null;
+    const before = view.density != null && view.density !== density ? visibleTiles() : null;
     const top = Math.max(0, results.scrollTop - 12);
     const first = view.stride ? view.starts[Math.floor(top / view.stride)] || 0 : 0;
     const focus = document.activeElement?.dataset.id;
@@ -352,7 +351,7 @@
     const label = get("rb-page-position");
     if (label.textContent !== next) {
       label.textContent = next;
-      if (pageMotion && !reducedMotion.matches) {
+      if (pageMotion) {
         label.animate([{opacity:.45,transform:`translateY(${pageMotion.direction*5}px)`},{opacity:1,transform:"none"}],
           {duration:160,easing:easeOut});
       }
@@ -377,7 +376,7 @@
     const to = Math.max(0, Math.min(limit, index*step));
     if (to === base) return;
     stopPaging();
-    if (reducedMotion.matches || Math.abs(to-from) > 2*step) {
+    if (Math.abs(to-from) > 2*step) {
       results.scrollTop = to;
       return;
     }
@@ -395,7 +394,6 @@
   nextPage.onclick = () => turnPage(1);
   results.addEventListener("wheel",stopPaging,{passive:true});
   results.addEventListener("pointerdown",stopPaging,{capture:true});
-  reducedMotion.addEventListener("change",stopPaging);
   new ResizeObserver(()=>{
     results.style.setProperty("--rb-path-height",pathBar.offsetHeight+"px");
     schedulePaint();
@@ -486,7 +484,7 @@
       const next = get("rb-folders").querySelector(`[data-folder-id="${CSS.escape(row.path)}"] .rb-folder-arrow`);
       next?.focus({preventScroll:true});
       const chevron = next?.firstElementChild;
-      if (chevron && !reducedMotion.matches) {
+      if (chevron) {
         const branch = next.closest(".rb-folder-node").querySelector(":scope > .rb-folder-children");
         branch?.animate([{opacity:.4,transform:"translateY(-5px)"},{opacity:1,transform:"none"}],{duration:180,easing:easeOut});
         chevron.animate([{transform:before}, {transform:getComputedStyle(chevron).transform}], {
@@ -720,7 +718,7 @@
     const label = `已选 ${selected.size.toLocaleString()} 张`;
     if (count.textContent !== label) {
       count.textContent = label;
-      if (multiple && selected.size && !reducedMotion.matches) {
+      if (multiple && selected.size) {
         for (const animation of count.getAnimations()) animation.cancel();
         count.animate([{transform:"translateY(3px)",opacity:.5},{transform:"translateY(-1px)",offset:.65},{transform:"none",opacity:1}],
           {duration:185,easing:easeOut});
@@ -886,7 +884,7 @@
   });
 
   const focusView = window.createCardFocus({
-    get, api, media, formatBytes, cardPath, filename, kinds, drag:cardDrag, run, showImage, copy, tell, cardTile,
+    get, api, media, formatBytes, cardPath, filename, kinds, drag:cardDrag, run, copy, tell, cardTile,
     position:card=>{
       const index=viewport?.positions.get(card);
       return index==null ? null : {index,total:viewport.total};
@@ -935,7 +933,6 @@
     button.onclick = event => {
       if (event.detail < 2) void run(() => chooseCard(card, button, event));
     };
-    button.ondblclick = () => showImage(card);
     button.oncontextmenu = event => {
       if (!selected.has(card.id)) selectCard(card);
       showContext(event, cardPath(card), "", card);
@@ -998,7 +995,7 @@
     }
     tabs.firstElementChild.setAttribute("aria-pressed", String(filter === "all"));
     const next = tabs.querySelector('[aria-pressed="true"]');
-    if (previous && next && previous !== next && !reducedMotion.matches && next.offsetWidth) {
+    if (previous && next && previous !== next && next.offsetWidth) {
       const x = previous.offsetLeft-next.offsetLeft;
       next.animate([{transform:`translateX(${x}px) scaleX(${previous.offsetWidth/next.offsetWidth})`},{transform:"none"}],
         {duration:205,easing:easeOut,pseudoElement:"::before"});
@@ -1051,7 +1048,7 @@
     else if (api.BrowseCardFolder) folders = [];
     listing = {...response, query};
     renderListing(true, restore);
-    if (!background && !reducedMotion.matches && !page.hidden) {
+    if (!background && !page.hidden) {
       // Only the first few rows from this query, never newly scrolled rows.
       let delay = 0;
       for (const line of grid.children) {
@@ -2208,6 +2205,7 @@
     get("rb-next").disabled = imageIndex >= viewport.total - 1;
   }
   function showImage(card, direction=0) {
+    if (get("rb-focus").open) return;
     const index = viewport?.positions.get(card);
     if (index == null || !kinds[card.kind]) return;
     setActual(false);
@@ -2222,11 +2220,9 @@
     fullImage.onload = () => {
       state.hidden = true;
       fullImage.hidden = false;
-      if (!reducedMotion.matches) {
-        for (const animation of fullImage.getAnimations()) animation.cancel();
-        fullImage.animate([{opacity:.5,transform:`translateX(${direction*26}px) scale(.98)`},{opacity:1,transform:"none"}],
-          {duration:175,easing:easeOut});
-      }
+      for (const animation of fullImage.getAnimations()) animation.cancel();
+      fullImage.animate([{opacity:.5,transform:`translateX(${direction*26}px) scale(.98)`},{opacity:1,transform:"none"}],
+        {duration:175,easing:easeOut});
     };
     fullImage.onerror = () => { state.textContent = "预览不可用"; };
     fullImage.alt = card.name;

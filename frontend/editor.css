@@ -234,12 +234,10 @@
   .editor-queue tr:hover:not([aria-selected="true"]) td { background: var(--paper); }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .editor-queue td { transition: background-color 140ms, box-shadow 140ms; }
-  .editor-shortcuts button { transition: background-color 140ms, border-color 140ms, color 140ms; }
-  .editor-draft-status { transition: color 150ms; }
-  .editor-reading-detail[open] > :not(summary) { animation: disclosure-open 150ms var(--motion-out-cubic); }
-}
+.editor-queue td { transition: background-color 140ms, box-shadow 140ms; }
+.editor-shortcuts button { transition: background-color 140ms, border-color 140ms, color 140ms; }
+.editor-draft-status { transition: color 150ms; }
+.editor-reading-detail[open] > :not(summary) { animation: disclosure-open 150ms var(--motion-out-cubic); }
 
 @container (min-width: 701px) {
   .editor-page { overflow: hidden; }
@@ -277,4 +275,3 @@
   .editor-form { grid-template-columns: minmax(0,1fr); gap: 16px; }
   .editor-profile { padding: 0; border: 0; }
 }
-

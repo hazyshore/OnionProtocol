@@ -177,9 +177,7 @@ dialog.logs-task-dialog {
   .logs-card tbody tr:not(.logs-current):hover { background: var(--stage); }
   .logs-card tr:hover .logs-arrow { opacity: 1; color: var(--accent-dark); }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .logs-button, .logs-view-switch button { transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
-}
+.logs-button, .logs-view-switch button { transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
 @container (max-width: 850px) {
   .logs-body { grid-template-columns: minmax(0, 1fr) 232px; }
   .logs-card col.logs-time { width: 84px; }

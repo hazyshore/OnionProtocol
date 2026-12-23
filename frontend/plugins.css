@@ -301,10 +301,8 @@ details.plugin-detail-section { display: block; }
 .plugin-switch:checked { border-color: var(--accent-dark); background: var(--accent-dark); }
 .plugin-switch:checked::before { transform: translateX(14px); background: var(--white); }
 .plugin-switch:disabled { opacity: .65; cursor: wait; }
-@media (prefers-reduced-motion: no-preference) {
-  .plugin-button, .plugin-tabs [role="tab"], .plugin-filters button, .plugin-switch { transition: background-color 140ms, border-color 140ms, color 140ms; }
-  .plugin-switch::before { transition: transform 150ms cubic-bezier(.2, .75, .25, 1); }
-}
+.plugin-button, .plugin-tabs [role="tab"], .plugin-filters button, .plugin-switch { transition: background-color 140ms, border-color 140ms, color 140ms; }
+.plugin-switch::before { transition: transform 150ms cubic-bezier(.2, .75, .25, 1); }
 
 .plugin-dialog {
   width: min(740px, calc(100vw - 28px));
