@@ -23,10 +23,9 @@ build_logs/*.exe
 build_logs/*.rar*
 build_logs/scan_new_plugins.txt
 build_logs/wtf_dll_inspect_tmp/
-tools/monotorrent_host/bin/
-tools/monotorrent_host/obj/
-tools/plugin_metadata_host/bin/
-tools/plugin_metadata_host/obj/
+
+# Local build and maintenance tools
+/tools/
 
 # Local app caches and temporary work folders
 .onion_cache/
@@ -46,7 +45,6 @@ tfm _reference/
 OnionProtocol_config.json
 OnionProtocol_config.json.bak
 OnionProtocol_config.reset-*.json
-tools/qwen_vision_test_gui_config.json
 *.local.json
 *.private.pem
 *plugin_cloud_private_key*.pem
@@ -117,8 +115,6 @@ v2/docs/*
 同GUID不同版本manifest审查.md
 主题系统上下文.md
 mod入库器.md
-tools/cloudflare_r2_mod_mirror_worker/upload_gui_uploaded_records.json
-tools/cloudflare_r2_mod_mirror_worker/upload_gui_config.json
 plugin_cloud_admin.local.json
 artifacts/plugin-review/
 catalog.component-migration-v3.json
@@ -136,7 +132,6 @@ third_party/plugin_metadata/SHA256SUMS.txt
 build_logs/current_rebuild.json
 
 非角色卡需要.json
-tools/cloudflare_r2_mod_mirror_worker/upload_gui_config.json
 
 # Bot / Koishi / OCR local runtime
 .venv-*/
