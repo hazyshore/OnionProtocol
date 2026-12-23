@@ -1,19 +1,65 @@
-# 洋葱协议
+<p align="center">
+  <img src="frontend/assets/onion.png" width="68" height="68" alt="">
+</p>
 
-洋葱协议是面向 Windows 的解包、恋活卡片和 Mod 管理工具。**V3 是当前的 Go + Wails 客户端**，从仓库根目录构建。原有的 V2 Python + PySide6 客户端及其主题、安装脚本和旧官网已单独归档。
+<h1 align="center">洋葱协议</h1>
 
-| 目录或文件 | 内容 |
+<p align="center">
+  在 Windows 上整理恋活（Koikatsu）和恋活 Sunshine 的角色卡、服装卡、场景卡与 Mod。<br>
+  导入前检查缺失依赖，确认后再补齐。整理好的卡片和依赖可以打成分享包。<br>
+  也能管理 BepInEx 插件，处理普通压缩包、分卷和洋葱包。<br>
+  <sub>项目维护者 · <a href="https://github.com/hazyshore">@hazyshore</a></sub>
+</p>
+
+<p align="center">
+  <a href="#quick-start"><strong>快速开始</strong></a> ·
+  <a href="#features">功能一览</a> ·
+  <a href="#build">从源码构建</a> ·
+  <a href="#v2">V2 迁移与下载</a> ·
+  <a href="#license">许可</a>
+</p>
+
+<p align="center">
+  <a href="#build"><img src="https://img.shields.io/badge/Windows-x64-2673A6" alt="Windows x64" height="20"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/版本-V3%20Preview-426EA0" alt="V3 试用版" height="20"></a>
+  <a href="#build"><img src="https://img.shields.io/badge/桌面端-Go%20%2B%20Wails-007D9C" alt="Go + Wails" height="20"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/许可-MITNC--1.0-666666" alt="MITNC-1.0" height="20"></a>
+</p>
+
+<p align="center">
+  <a href="resources/readme/onionprotocol-v3-card-browser.png"><img src="resources/readme/onionprotocol-v3-card-browser.png" width="950" alt="洋葱协议 V3 卡片浏览器界面预览，左侧是功能导航和文件夹分类，右侧是卡片详情"></a>
+  <br><sub>V3 卡片浏览器界面预览。添加卡片文件夹后，可在中间列表筛选和整理资源。</sub>
+</p>
+
+<a name="features"></a>
+
+## 什么情况下值得用洋葱协议？
+
+| 我想做什么 | 可以怎么做 |
 | --- | --- |
-| `main.go`、`go.mod` | V3 入口和 Go 模块 |
-| `frontend/` | V3 页面、样式和嵌入资源 |
-| `internal/desktop/` | V3 桌面后端和测试 |
-| `locales/`、`resources/` | 本地化目录和共享资源 |
-| `installer/` | V3 的 Inno Setup 安装配置 |
-| `bot/` | 机器人及 OCR 服务 |
+| 卡片散在不同文件夹，怎么一起找？ | 在「卡片浏览器」添加多个目录，按游戏、卡片类型或标签筛选。要整理时，可预览批量改名、查重和导入游戏。 |
+| 打开卡片发现缺 Mod，怎么查？ | 将卡片送到「Mod 缺失补全」，查看识别到的 GUID 和依赖。先从本地仓库补齐，需要时再查询云端候选。 |
+| 同一个 Mod 存了几份，哪份该留？ | 在「Mod 仓库」按 GUID 或作者查找，比较版本与内容，确认后归档重复项。 |
+| 想查看场景里的角色，或修改一张角色卡？ | 在「场景卡工具」查对象树并提取内嵌角色。在「角色卡编辑」核对字段差异，替换预览图或批量转换 KK/KKS 卡片。 |
+| 分享给别人时，怎么把依赖带齐？ | 用「分享整理导入」找出卡片所需的 Mod，预览清单后按角色或分类导出。收到分享包后，可预览并导入游戏目录。 |
+| 插件换版以后出了问题，怎么恢复？ | 「插件管理器」可预览安装、检查依赖和目标冲突，也可禁用、归档或恢复已有批次。 |
+| 下载的压缩包有分卷，能一起解吗？ | 把任一分卷加入「解包 / 打包」。软件会查找同组文件，也支持用 7-Zip 打包及配置媒体素材池。 |
 
-V2 和 V3 可以并存，Mod 仓库可使用共用索引。V3 支持从旧安装迁移配置。
+<a name="quick-start"></a>
 
-## 当前试用版
+## 快速开始
+
+当前桌面客户端为 V3。可以在 Windows 上[从源码构建试用](#build)。需要旧版时，可下载 [V2.3.0](https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0)。
+
+1. **配置游戏目录。** 打开「软件设置」，选择 KK 或 KKS 的安装位置。软件会识别对应的 Mods、BepInEx 和卡片目录。
+2. **添加卡片文件夹。** 打开「卡片浏览器」，添加已有的角色卡、服装卡或场景卡目录。可以同时浏览多个目录。
+3. **检查后再导入。** 选中卡片，发送到「Mod 缺失补全」核对依赖，再按需导入游戏、编辑卡片或生成分享包。
+
+如果只是解包，直接打开首页的「解包 / 打包」，拖入压缩包或分卷，确认输出位置后长按「开始解包」。
+
+## 功能详解
+
+### 卡片浏览器
 
 卡片浏览器沿用 V2 的顶栏搜索、缩略图大小控件、左侧文件夹树、中间卡片网格和右侧详情。选一个目录后，程序递归查找 KK / KKS 角色卡、服装卡与场景卡。可按分类、直属或递归文件夹筛选，按名称、修改时间或大小排序。多选后可发送到已接入的编辑、分享或检查队列。
 
@@ -106,7 +152,9 @@ V3 更新源独立配置在 `%LOCALAPPDATA%\OnionProtocol\V3\update-check.json` 
 
 开发构建显示 `3.0.0-dev`。发布构建可用 Go 链接参数 `-X main.aboutBuildVersion=…`、`-X main.aboutBuildChannel=…`、`-X main.aboutBuildDate=…` 和 `-X main.aboutBuildManifestURL=…` 注入发行信息与默认更新源。
 
-## 在 Windows 上构建
+<a name="build"></a>
+
+## 从源码构建
 
 需要 Go 1.24.6 或更新版本，以及 Microsoft Edge WebView2 Runtime。网页文件随程序编译进 EXE。
 
@@ -116,9 +164,18 @@ go test -tags production . ./internal/... ./frontend
 go build -tags production -trimpath -ldflags '-s -w -H windowsgui' -o .\dist\onionprotocol-v3-native\OnionProtocol.V3.exe .
 ```
 
-双击 EXE 后选择文件夹，或用 `-folder 'D:\卡片仓库'` 在启动时打开指定目录。
+双击 `dist/onionprotocol-v3-native/OnionProtocol.V3.exe` 启动。默认进入「解包 / 打包」。可以用 `-folder 'D:\卡片仓库'` 在启动时打开指定卡片目录。
 
-默认进入「解包 / 打包」。
+### 仓库目录
+
+| 目录或文件 | 内容 |
+| --- | --- |
+| `main.go`、`go.mod` | V3 入口和 Go 模块 |
+| `frontend/` | V3 页面、样式和嵌入资源 |
+| `internal/desktop/` | V3 桌面后端和测试 |
+| `locales/`、`resources/` | 本地化目录和共享资源 |
+| `installer/` | V3 的 Inno Setup 安装配置 |
+| `bot/` | 机器人及 OCR 服务 |
 
 ### 本地发行构建
 
@@ -134,7 +191,17 @@ Unity 解码器已随 Go 构建嵌入。修改解码器时，在 `internal/deskt
 
 便携版的组件放在 EXE 同级的 `tools` 目录。`tools/monotorrent_host` 项目输出的 Windows x64 MonoTorrent Host 放入 `tools/monotorrent`。aria2 和 7-Zip 分别从 `tools/aria2` 和 `tools/7zip` 加载。MEGAcmd 可放入 `tools/megacmd`，也可沿用已安装或 V2 中配置的组件路径。`tools/plugin_metadata_host` 项目输出的插件元数据解析器放入 `tools/plugin_metadata`。
 
-## 许可证
+<a name="v2"></a>
+
+## V2 迁移与下载
+
+V2 Python + PySide6 客户端及其主题、安装脚本和旧官网已单独归档。旧源码可从 Git 历史查看，[V2.3.0 发布页](https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0)提供旧版安装包。
+
+V2 和 V3 可以并存。V3 可迁移旧版的游戏路径、卡片目录、标签和解包配置，并复用 Mod 仓库索引。配置放在其他位置时，可用 `ONION_V2_CONFIG` 指定旧版的 `OnionProtocol_config.json`。两代共用索引时，从任一版本清空索引都会影响另一版本。
+
+<a name="license"></a>
+
+## 许可
 
 洋葱协议桌面客户端采用**源码公开（source-available）**的许可模式，原创代码和文档使用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。许可证第 2 节排除 Anthropic, PBC 及该节定义的相关主体。采用 AFL 3.0 的历史版本以对应提交附带的许可证为准。
 
