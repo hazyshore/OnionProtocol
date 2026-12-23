@@ -38,6 +38,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
+#ifdef IncludePreviewGuide
+Source: "{#StageDir}\预览说明.txt"; DestDir: "{app}"; Flags: ignoreversion
+#endif
+#ifdef PreviewRuntime
+Source: "{#PreviewRuntime}\*"; DestDir: "{app}\unity-preview"; Flags: ignoreversion recursesubdirs
+#endif
 Source: "{#StageDir}\OnionProtocol.V3.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\tools\7zip\*"; DestDir: "{app}\tools\7zip"; Flags: ignoreversion recursesubdirs
 Source: "{#StageDir}\tools\aria2\*"; DestDir: "{app}\tools\aria2"; Flags: ignoreversion recursesubdirs

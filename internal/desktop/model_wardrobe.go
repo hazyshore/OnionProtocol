@@ -1,0 +1,258 @@
+package desktop
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+// The first KK coordinate is the in-school uniform. KKS has no equivalent.
+func previewOutfitIndex(game string, requested, saved int) int {
+	switch requested {
+	case -2:
+		if game == "kk" {
+			return 0
+		}
+		return saved
+	case -1:
+		return saved
+	default:
+		return requested
+	}
+}
+
+func modelOutfitNames(card *editorCard, count int) []string {
+	defaults := []string{"学生服（校内）", "放学制服", "运动服", "泳装", "社团服", "便服", "睡衣"}
+	if card.game == "kks" {
+		defaults = []string{"便服", "泳装", "睡衣", "浴衣"}
+	}
+	names := make([]string, count)
+	for i := range names {
+		if i < len(defaults) {
+			names[i] = defaults[i]
+		} else {
+			names[i] = fmt.Sprintf("扩展方案 %d", i+1)
+		}
+	}
+	if ex := card.block("KKEx"); ex != nil && ex.data != nil {
+		for _, plugin := range ex.data.pairs {
+			if !strings.EqualFold(plugin.key.key(), "com.deathweasel.bepinex.moreoutfits") {
+				continue
+			}
+			_, fields := editorPluginData(plugin.value)
+			custom := editorUnwrap(fields.at("CoordinateNames"))
+			for i := range names {
+				if title := editorSafeText(custom.at(strconv.Itoa(i)).key()); title != "" {
+					names[i] = title
+				}
+			}
+		}
+	}
+	return names
+}
+
+type ModelWardrobeItem struct {
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Folder   string `json:"folder"`
+	Modified int64  `json:"modified"`
+}
+
+type ModelWardrobe struct {
+	Root    string              `json:"root"`
+	Cards   []ModelWardrobeItem `json:"cards"`
+	Skipped int                 `json:"skipped"`
+}
+
+func (a *App) ModelChooseCoordinate() (string, error) {
+	return a.openFileDialog(runtime.OpenDialogOptions{Title: "选择试穿的服装卡", Filters: []runtime.FileFilter{{DisplayName: "PNG 服装卡", Pattern: "*.png"}}})
+}
+
+// Inspect only the PNG framing and the short card marker. The wardrobe may
+// contain hundreds of large plugin payloads. Read those only on selection.
+func (a *App) ModelWardrobe(game, dir string) (ModelWardrobe, error) {
+	var out ModelWardrobe
+	if game != "kk" && game != "kks" {
+		return out, errors.New("游戏类型无效")
+	}
+	if dir == "" {
+		dir = a.repository.configuredPath(game + "_coordinate")
+		if dir == "" {
+			dir = filepath.Join(a.repository.configuredPath(game+"_root"), "UserData", "coordinate")
+		}
+	}
+	if !filepath.IsAbs(dir) {
+		return out, errors.New("请先选择服装卡目录")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return out, errors.New("无法打开服装卡目录，请重新选择")
+	}
+	defer root.Close()
+	out.Root = filepath.Clean(dir)
+	out.Cards = []ModelWardrobeItem{}
+	err = fs.WalkDir(root.FS(), ".", func(rel string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			out.Skipped++
+			return nil
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(rel), ".png") {
+			return nil
+		}
+		stat, err := entry.Info()
+		if err != nil {
+			out.Skipped++
+			return nil
+		}
+		meta, err := inspectCardPrefix(root, filepath.FromSlash(rel), stat, 128)
+		if err != nil || meta == nil || meta.Kind != "coordinate" {
+			out.Skipped++
+			return nil
+		}
+		folder := filepath.ToSlash(filepath.Dir(rel))
+		out.Cards = append(out.Cards, ModelWardrobeItem{filepath.Join(dir, rel), strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())), folder, stat.ModTime().UnixMilli()})
+		return nil
+	})
+	return out, err
+}
+
+type modelCoordinate struct {
+	parts *editorMP
+	card  *editorCard
+}
+
+func readModelCoordinate(path, game string) (*modelCoordinate, error) {
+	input, err := shareSingleFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".png") || input.info.Size() > editorMaxCardBytes {
+		return nil, errors.New("请选择大小受支持的 PNG 服装卡")
+	}
+	f, err := input.open()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data := make([]byte, int(input.info.Size()))
+	if _, err = io.ReadFull(f, data); err != nil {
+		return nil, err
+	}
+	return parseModelCoordinate(data, game)
+}
+
+func parseModelCoordinate(data []byte, game string) (*modelCoordinate, error) {
+	bad := errors.New("服装卡数据不完整或格式不受支持")
+	n, err := editorPNGSize(data)
+	if err != nil {
+		return nil, err
+	}
+	b := editorBuffer{data: data[n:]}
+	if _, err = b.take(4); err != nil {
+		return nil, bad
+	}
+	marker, err := b.span(1)
+	if err != nil || !bytes.Contains(marker, []byte("KoiKatuClothes")) {
+		return nil, errors.New("请选择服装卡 PNG")
+	}
+	if _, err = b.span(1); err != nil {
+		return nil, bad
+	}
+	// Some editions have a one-byte flag before the serialized coordinate.
+	var parts *editorMP
+	for _, skip := range []int{1, 0} {
+		test := b
+		if _, err = test.take(skip); err != nil {
+			continue
+		}
+		raw, e := test.span(4)
+		if e != nil || len(raw) == 0 {
+			continue
+		}
+		nested := editorUnpackNested(mpEditorValue(raw), 0)
+		if nested == nil || nested.kind != 'a' || len(nested.items) < 2 {
+			continue
+		}
+		clothes := editorCoordinateSegment(nested, 0).at("parts")
+		if clothes == nil || len(clothes.items) < 7 {
+			continue
+		}
+		parts = nested
+		b = test
+		break
+	}
+	if parts == nil {
+		return nil, bad
+	}
+	coordinate := &editorCard{game: game}
+	if bytes.HasPrefix(b.data[b.at:], []byte("\x04KKEx")) {
+		if _, err = b.take(9); err != nil {
+			return nil, bad
+		}
+		raw, err := b.span(4)
+		if err != nil {
+			return nil, bad
+		}
+		plugins, err := decodeEditorMP(raw)
+		if err != nil || plugins.kind != 'm' {
+			return nil, bad
+		}
+		coordinate.blocks = []*editorBlock{{name: "KKEx", data: plugins}}
+	}
+	return &modelCoordinate{parts, coordinate}, nil
+}
+
+// A coordinate replaces only clothes/accessories. Resolve its Mod references
+// in their own namespace to prevent collisions with the original outfit.
+func (a *App) resolveTryOn(ctx context.Context, card *editorCard, character modelFields, outfit int, external *modelCoordinate, unresolved previewModReport) (modelMaterialSet, []string) {
+	if external == nil {
+		materials, notes := modelMaterials(card, outfit)
+		return materials, append(notes, a.modelResolveMods(ctx, card, character, materials.hairTargets, unresolved)...)
+	}
+	body, notes := modelMaterialParts(card, outfit, 1)
+	suit, warnings := modelMaterialParts(external.card, 0, 2)
+	notes = append(notes, warnings...)
+	var edits []modelEdit
+	for _, packet := range [][]byte{body.edits, suit.edits} {
+		if len(packet) == 0 {
+			continue
+		}
+		var rows []modelEdit
+		if json.Unmarshal(packet, &rows) == nil {
+			edits = append(edits, rows...)
+		}
+	}
+	if len(edits) > 0 {
+		body.edits, _ = json.Marshal(edits)
+	}
+	if body.textures == nil {
+		body.textures = map[string]modelTexture{}
+	}
+	for k, t := range suit.textures {
+		body.textures[k] = t
+	}
+	var base, clothing []modelFields
+	for _, piece := range character["pieces"].([]modelFields) {
+		if piece["role"] == "head" || piece["role"] == "hair" {
+			base = append(base, piece)
+		} else {
+			clothing = append(clothing, piece)
+		}
+	}
+	character["pieces"] = base
+	notes = append(notes, a.modelResolveMods(ctx, card, character, nil, unresolved)...)
+	dress := modelFields{"coordinate": 0, "pieces": clothing, "externalCoordinate": true}
+	notes = append(notes, a.modelResolveMods(ctx, external.card, dress, suit.hairTargets, unresolved)...)
+	character["pieces"] = append(character["pieces"].([]modelFields), dress["pieces"].([]modelFields)...)
+	return body, notes
+}

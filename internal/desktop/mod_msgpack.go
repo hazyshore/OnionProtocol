@@ -217,11 +217,14 @@ func (d *cardMPDecoder) value(depth int) (any, error) {
 		}
 		return d.mapv(int(n), depth)
 	case 0xc7, 0xc8, 0xc9: // ext; preserve bytes but do not interpret plugin-specific objects.
-		nb, e := d.u8()
-		if e != nil {
-			return nil, e
+		n := 0
+		if c == 0xc7 {
+			nb, e := d.u8()
+			if e != nil {
+				return nil, e
+			}
+			n = int(nb)
 		}
-		n := int(nb)
 		if c == 0xc8 {
 			b, e := d.take(2)
 			if e != nil {

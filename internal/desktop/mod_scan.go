@@ -29,6 +29,7 @@ type modManifest struct {
 	Author          string              `json:"author"`
 	Description     string              `json:"description"`
 	Game            string              `json:"game"`
+	Games           []string            `json:"games,omitempty"`
 	Schema          string              `json:"schema_ver"`
 	Path            string              `json:"path"`
 	Root            string              `json:"source_root"`
@@ -126,10 +127,23 @@ func parseModManifest(raw []byte) (modManifest, error) {
 	m.Author = first(text("author"), text("creator"), attr("author", "creator"))
 	m.Description = first(text("description", "desc"), attr("description", "desc"))
 	m.Game = first(text("game", "games"), attr("game", "games"))
+	for _, el := range elements {
+		if strings.EqualFold(el.Name.Local, "game") && strings.TrimSpace(el.Text) != "" {
+			m.Games = append(m.Games, strings.TrimSpace(el.Text))
+		}
+	}
 	m.Schema = first(attr("schema-ver", "schemaver"), text("schema-ver", "schemaver"))
 	pairs := map[string]bool{}
 	for _, el := range elements {
 		tag := strings.ToLower(el.Name.Local)
+		if tag == "kk_uncensorselector" && !slices.Contains(m.Flags, "selector_body") {
+			for _, child := range el.Children {
+				if strings.EqualFold(child.Name.Local, "body") {
+					m.Flags = append(m.Flags, "selector_body")
+					break
+				}
+			}
+		}
 		if tag == "shader" {
 			for _, a := range el.Attrs {
 				if strings.EqualFold(a.Name.Local, "name") && strings.TrimSpace(a.Value) != "" {

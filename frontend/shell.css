@@ -213,6 +213,7 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 .module-name { white-space: nowrap; transition: visibility 0s; }
 [data-module="unpack"] { --icon: 0; --icon-hover: translateY(-2px) rotate(-6deg); }
 [data-module="cards"] { --icon: 1; --icon-hover: scale(1.12); }
+[data-module="model"] { --icon-hover: rotateY(28deg) rotate(-6deg); }
 [data-module="editor"] { --icon: 2; --icon-hover: rotate(9deg); }
 [data-module="share"] { --icon: 3; --icon-hover: translate(2px, -2px); }
 [data-module="repository"] { --icon: 4; --icon-hover: translateY(-1px) scale(1.1); }
@@ -278,7 +279,7 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
   @keyframes detail-enter { from { opacity: .64; translate: 6px 0; } }
 
   :where(details[open] > :not(summary), [role="tabpanel"] [role="tabpanel"], .completion-queue, .upgrade-file-detail,
-    .scene-notice, #scene-image, .completion-feedback, #logs-console, #mod-cover-grid) {
+    .scene-notice, #scene-image, .completion-feedback, #model-notice, #logs-console, #mod-cover-grid) {
     animation: disclosure-open 150ms var(--motion-out-cubic);
   }
   @keyframes disclosure-open { from { opacity: .5; } }
@@ -327,7 +328,7 @@ button:is(.primary, .secondary, .share-button, .mod-button, .completion-button, 
   .tab-underline > [role="tab"]::after { transition: transform 160ms var(--motion-out-cubic); }
   :where([role="tab"], button[aria-pressed], .mod-dialog-tabs button, .rb-popover button,
     .mod-issue-menu button, .completion-source-menu button, .upgrade-games span, .upgrade-switch span,
-    summary, .about-link) {
+    .model-tools button, #model-tabs button, #model-cardbar button, summary, .about-link) {
     transition: background-color 140ms, border-color 140ms, color 140ms;
   }
   :where([role="tab"], .mod-dialog-tabs button) > :is(svg, [data-scene-icon], .archive-package) {

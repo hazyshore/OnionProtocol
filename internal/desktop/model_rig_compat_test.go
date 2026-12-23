@@ -1,0 +1,91 @@
+package desktop
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestRigLegacyAndCoordinateModifiers(t *testing.T) {
+	arr := func(items ...*editorMP) *editorMP { return &editorMP{kind: 'a', items: items} }
+	vec := func(n float32) *editorMP { return arr(mpEditorValue(n), mpEditorValue(n), mpEditorValue(n)) }
+	values := func(n float32) *editorMP { return arr(vec(1), mpEditorValue(n), vec(0), vec(0)) }
+	fixture := func(version int, blob any) *editorCard {
+		f := mpEditorMap()
+		f.set("boneData", mpEditorValue(blob))
+		root := mpEditorMap()
+		root.set("KKABMPlugin.ABMData", arr(mpEditorValue(version), f))
+		return &editorCard{game: "kk", blocks: []*editorBlock{{name: "KKEx", data: root}}}
+	}
+	data := arr(
+		arr(mpEditorValue("head"), arr(values(1.25))),
+		arr(mpEditorValue("arm"), arr(values(.5)), mpEditorValue(0)),
+		arr(mpEditorValue("leg"), arr(values(.75), values(1.5)), mpEditorValue(1)),
+		arr(mpEditorValue("head"), arr(values(2)), mpEditorValue(10)),
+		arr(mpEditorValue("bad"), arr(values(2)), mpEditorValue(-1)),
+	)
+	c := fixture(2, data.append(nil))
+	rows, err := modelBoneModifiers(c, 1)
+	if err != nil || len(rows) != 4 || rows[3]["location"] != 10 || rows[3]["length"] != 2.0 || rows[0]["length"] != 1.25 || rows[1]["location"] != 1 || rows[2]["length"] != 1.5 {
+		t.Fatal(rows, err)
+	}
+	dict := mpEditorMap()
+	dict.set("arm", values(.25))
+	rows, err = modelWearingBones(c, 1, &modelCoordinate{card: fixture(2, dict.append(nil))})
+	if err != nil || len(rows) != 2 || rows[1]["length"] != .25 {
+		t.Fatal(rows, err)
+	}
+	extra := arr(arr(mpEditorValue("neck"), arr(values(.75)), mpEditorValue(1)))
+	rows, err = modelWearingBones(c, 1, &modelCoordinate{card: fixture(3, extra.append(nil))})
+	if err != nil || len(rows) != 3 || rows[2]["bone"] != "neck" {
+		t.Fatal(rows, err)
+	}
+	other := arr(arr(mpEditorValue("head"), arr(values(1.75)), mpEditorValue(37)))
+	rows, err = modelWearingBones(c, 1, &modelCoordinate{card: fixture(3, other.append(nil))})
+	if err != nil || len(rows) != 3 || rows[0]["length"] != 1.25 || rows[2]["location"] != 37 || rows[2]["length"] != 1.75 {
+		t.Fatal("accessory replaced body bone", rows, err)
+	}
+	rows, err = modelBoneModifiers(fixture(1, "1,foo__0,0,1,1,1,1.25 1,foo__1,0,2,1,1,1.5 1,bar,0,NaN,1,1"), 1)
+	if err != nil || len(rows) != 1 || rows[0]["bone"] != "foo" || rows[0]["length"] != 1.5 {
+		t.Fatal(rows, err)
+	}
+}
+
+func TestOutfitMaskScope(t *testing.T) {
+	_, png := makeEditorFixture(t, filepath.Join(t.TempDir(), "fixture.png"))
+	table := mpEditorMap()
+	table.set("BodyMask", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(png), mpEditorValue(false)}})
+	table.set("BraMask", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue([]byte("not a png"))}})
+	sets := mpEditorMap()
+	sets.set("4", table)
+	fields := mpEditorMap()
+	fields.set("Overlays", mpEditorValue(sets.append(nil)))
+	card := compatFixture("KCOX", fields)
+	var set modelMaterialSet
+	if len(set.outfitMasks(outfitOverlayTable(card, 0, nil))) != 0 {
+		t.Fatal("leaked into other outfit")
+	}
+	got := set.outfitMasks(outfitOverlayTable(card, 4, nil))
+	if len(got) != 1 || got["BodyMask"] != "coverage-BodyMask" {
+		t.Fatal(got)
+	}
+	foreign := mpEditorMap()
+	foreign.set("Overlays", mpEditorValue(table.append(nil)))
+	if len(set.outfitMasks(outfitOverlayTable(card, 0, &modelCoordinate{card: compatFixture("KCOX", foreign)}))) != 1 {
+		t.Fatal("coordinate mask missing")
+	}
+}
+
+func TestGarmentLayerSlots(t *testing.T) {
+	_, png := makeEditorFixture(t, filepath.Join(t.TempDir(), "fixture.png"))
+	table := mpEditorMap()
+	row := &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(png), mpEditorValue(true), mpEditorValue(1)}}
+	for _, k := range []string{"ct_clothesTop", "ct_top_parts_C", "Colormask_ct_bra", "BodyMask"} {
+		table.set(k, row)
+	}
+	table.set("ct_gloves", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue([]byte("invalid"))}})
+	var set modelMaterialSet
+	got := set.garmentLayers(table)
+	if len(got) != 2 || !got["clothes/0"].Linear || !got["clothesPart/2"].Override || len(set.textures) != 2 {
+		t.Fatal(got)
+	}
+}

@@ -2,6 +2,7 @@
   const pages = [
     ["unpack", "解包 / 打包", "解包、伪装打包与分卷处理"],
     ["cards", "卡片浏览器", "浏览 KK / KKS 的角色卡、服装卡和场景卡"],
+    ["model", "角色预览", "用游戏模型查看角色，切换镜头和动作"],
     ["editor", "角色卡编辑", "低风险字段安全写回，默认另存为并支持覆盖前自动备份"],
     ["share", "分享整理导入", "生成分享包、整理文件、导入恢复"],
     ["repository", "Mod 仓库", "扫描本地 Mod manifest，生成 GUID、版本和路径索引"],
@@ -22,7 +23,7 @@
   let activePage;
   let navigationRequest = 0;
   let logsFromRepository = false;
-  const pageKeys = {unpack:"unpack_pack", cards:"card_browser", editor:"koi_editor", share:"koi_share", repository:"koi_zipmod",
+  const pageKeys = {unpack:"unpack_pack", cards:"card_browser", model:"model", editor:"koi_editor", share:"koi_share", repository:"koi_zipmod",
     completion:"mod_completion", upgrade:"mod_upgrade", plugins:"plugin_manager", scenes:"koi_scene", logs:"log", settings:"settings", about:"about"};
   const pageText = (id, part, fallback) => window.onionSettingText?.(`page.${pageKeys[id]}.${part}`) || fallback;
 
@@ -66,6 +67,7 @@
     get("page-subtitle").textContent = pageText(id, "subtitle", subtitle);
     get("unpack-page").hidden = id !== "unpack";
     get("cards-page").hidden = id !== "cards";
+    get("model-page").hidden = id !== "model";
     get("card-browser-titlebar").hidden = id !== "cards";
     get("page-heading").hidden = id === "cards";
     get("editor-page").hidden = id !== "editor";
@@ -78,7 +80,7 @@
     get("logs-page").hidden = id !== "logs";
     get("repository-settings").hidden = id !== "settings";
     get("about-page").hidden = id !== "about";
-    get("pending-page").hidden = id === "unpack" || id === "cards" || id === "editor" || id === "share" || id === "repository" || id === "completion" || id === "upgrade" || id === "plugins" || id === "scenes" || id === "logs" || id === "about" || id === "settings";
+    get("pending-page").hidden = pages.some(([key]) => key === id);
     get("pending-name").textContent = title;
     for (const item of navigation.children) {
       if (item.dataset.module === id) item.setAttribute("aria-current", "page");

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'">
   <title>洋葱协议 V3</title>
   <link rel="stylesheet" href="shell.css">
   <link rel="stylesheet" href="repository.css">
@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="about.css">
   <link rel="stylesheet" href="card-browser.css">
   <link rel="stylesheet" href="card-focus.css">
+  <link rel="stylesheet" href="model.css">
   <script src="bridge.js" defer></script>
   <script src="shell.js" defer></script>
   <script src="motion.js" defer></script>
@@ -29,6 +30,12 @@
   <script src="card-depth.js" defer></script>
   <script src="card-focus.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="model-controls.js" defer></script>
+  <script src="model-unity-plugins.js" defer></script>
+  <script src="model-unity.js" defer></script>
+  <script src="model-axis.js" defer></script>
+  <script src="model-mmd-player.js" defer></script>
+  <script src="model.js" defer></script>
   <script src="repository.js" defer></script>
   <script src="repository-workflows.js" defer></script>
   <script src="share.js" defer></script>
@@ -907,6 +914,453 @@
         </section>
       </div>
     </section>
+    <section class="model-page" id="model-page" aria-labelledby="page-title" hidden>
+      <div class="model-stage" id="model-stage">
+        <canvas id="model-image" aria-label="角色三维模型，拖动旋转，右键上下平移，滚轮缩放" hidden></canvas>
+        <div class="model-empty" id="model-empty">
+          <svg viewBox="0 0 164 116" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+            <ellipse cx="82" cy="69" rx="76" ry="23" transform="rotate(-12 82 69)" stroke-dasharray="4 5"/>
+            <path fill="var(--paper)" d="M82 10 125 33V82L82 106 39 82V33Z"/>
+            <path fill="var(--accent-soft)" d="M82 106V57L125 33V82Z"/>
+            <path d="M39 33 82 57 125 33M82 57V106"/>
+            <path d="M7 85C13 110 142 83 156 54M146 57 156 54 157 64" stroke-width="3"/>
+          </svg>
+          <h2 id="model-heading">拖入 PNG 角色卡</h2>
+          <p id="model-hint">从软件设置中的 KK / KKS 目录读取模型和动作，仅在本机渲染。</p>
+          <progress id="model-progress" aria-label="正在加载模型" hidden></progress>
+          <button type="button" class="share-button share-primary" id="model-pick">选择角色卡</button>
+          <button type="button" class="share-button" id="model-settings">软件设置</button>
+          <button type="button" class="share-button" id="model-missing-repair" hidden>前往 Mod 缺失补全</button>
+        </div>
+        <div id="model-loading" hidden role="status">正在更新衣装…</div>
+        <div class="model-topline">
+        <div id="model-views" hidden>
+          <div id="model-axis" role="group" aria-label="三维视角轴，拖动旋转，点击圆点切换方向">
+            <span data-axis="X" aria-hidden="true"></span>
+            <span data-axis="Y" aria-hidden="true"></span>
+            <span data-axis="Z" aria-hidden="true"></span>
+            <button type="button" data-axis="X" data-view="front" aria-label="X 正面">X</button>
+            <button type="button" data-axis="X" data-view="back" aria-label="−X 背面"></button>
+            <button type="button" data-axis="Y" data-view="side" aria-label="Y 右视图">Y</button>
+            <button type="button" data-axis="Y" data-view="left" aria-label="−Y 左视图"></button>
+            <button type="button" data-axis="Z" data-view="top" aria-label="Z 俯视图">Z</button>
+            <button type="button" data-axis="Z" data-view="bottom" aria-label="−Z 仰视图"></button>
+          </div>
+          <div class="model-views">
+            <button type="button" id="model-compare" aria-pressed="false" aria-controls="model-reference" hidden>卡面参照</button>
+          </div>
+          <button type="button" id="model-missing" aria-haspopup="dialog" aria-controls="model-missing-dialog" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v5m0 3v.1"/></svg>
+            <span role="status"></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+      <div id="model-engine" class="model-engine" hidden>
+        <span id="model-fps" title="预览画面每秒更新次数，静止时按需刷新">— FPS</span>
+        <button type="button" id="model-unity-mode" hidden>重试</button>
+      </div>
+        </div>
+        <figure class="model-reference" id="model-reference" hidden>
+          <img id="model-portrait" alt="角色卡内保存的原始肖像">
+          <figcaption><span id="model-source-label">卡内肖像</span>
+            <button type="button" id="model-source-switch" hidden>看卡面</button>
+          </figcaption>
+        </figure>
+        <div id="model-utilities" hidden>
+          <button type="button" id="model-tab-mmd" aria-label="MMD 本地播放器" aria-controls="model-mmd" aria-expanded="false" title="MMD 本地播放器">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="6" cy="17" rx="3" ry="2.5"/><ellipse cx="18" cy="15" rx="3" ry="2.5"/></svg>
+            <span>MMD</span>
+          </button>
+          <details class="model-effects" id="model-effects" hidden>
+            <summary aria-label="画面与物理" title="画面与物理">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/>
+              </svg><span>画面与物理</span>
+            </summary>
+            <div class="model-effects-panel">
+              <div class="model-effects-nav" role="group" aria-label="预览选项">
+                <button type="button" aria-controls="model-picture" aria-pressed="true">画面</button>
+                <button type="button" aria-controls="model-lighting" aria-pressed="false">光影</button>
+                <button type="button" aria-controls="model-post" aria-pressed="false">后期</button>
+                <button type="button" aria-controls="model-layers" aria-pressed="false">部件</button>
+                <button type="button" aria-controls="model-dynamics" aria-pressed="false">物理</button>
+              </div>
+              <section id="model-picture">
+                <div class="model-light-times" role="group" aria-label="昼夜预设">
+                  <button type="button" data-time="0" aria-pressed="true">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>白天</button>
+                  <button type="button" data-time="50" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16h20M5 20h14M7 16a5 5 0 0 1 10 0M12 4v3M4 8l2 2m12 0 2-2"/></svg>黄昏</button>
+                  <button type="button" data-time="100" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/><path d="M17 3v6m-3-3h6"/></svg>夜晚</button>
+                </div>
+                <input type="range" aria-label="昼夜过渡" id="model-time" min="0" max="100" value="0">
+                <label title="只切换背景，保持角色受光不变">背景<select id="model-background">
+                  <option value="auto">跟随昼夜</option>
+                  <option value="navy">深蓝</option>
+                  <option value="gray">中性灰</option>
+                </select></label>
+                <label>亮度<input type="range" id="model-brightness" min="30" max="170" value="100"></label>
+                <label>光照<select id="model-style"><option value="3">游戏风格</option><option value="1">卡通渲染</option><option value="2">柔和光照</option><option value="0">基础光照</option></select></label>
+                <label title="自动模式下，游戏风格在广色域屏幕上使用 P3。需要与标准网页配色一致时请选择 sRGB。">预览色域<select id="model-gamut">
+                  <option value="auto">自动</option>
+                  <option value="srgb">标准 sRGB</option>
+                  <option value="display-p3">广色域 P3</option>
+                </select></label>
+                <label>描边<input type="range" id="model-line" min="0" max="2" step=".05" value=".85"></label>
+                <label>睁眼程度<input type="range" id="model-eyes" min="0" max="100" value="100"></label>
+                <label>自动眨眼<input type="checkbox" id="model-blink" checked></label>
+                <label title="播放持续低于 26 FPS 时，临时降低渲染分辨率。暂停后恢复原分辨率。">动态分辨率<input type="checkbox" id="model-adaptive" checked></label>
+              </section>
+              <section id="model-lighting" hidden>
+                <label>光源角度<input type="range" id="model-angle" min="-160" max="160" value="0"></label>
+                <label title="调节预览中的镜面反光，不修改角色卡">动态高光<input type="range" id="model-gloss" min="0" max="200" value="100"></label>
+                <label>投影<input type="checkbox" id="model-shadows" checked></label>
+                <label title="游戏风格下，调节衣装等投在身体上的阴影，不改变皮肤自身的明暗">皮肤投影<input type="range" id="model-skin-shadow" min="0" max="100" value="8"></label>
+                <label>阴影深度<input type="range" id="model-shadow-depth" min="0" max="100" value="26"></label>
+                <label title="向左偏冷，向右偏暖，零为中性">阴影冷暖<input type="range" id="model-shadow-tone" min="-100" max="100" value="0"></label>
+                <label>边缘柔和<input type="range" id="model-softness" min="0" max="100" value="8"></label>
+                <p class="model-fx-note">阴影冷暖只调整暗部，向左偏冷，向右偏暖。</p>
+              </section>
+              <section id="model-post" hidden>
+                <label>后处理<input type="checkbox" id="model-post-enabled" checked></label>
+                <label title="优先使用本机游戏调色表，设为 0 可关闭">游戏调色<input type="range" id="model-grade" min="0" max="100" value="100"></label>
+                <label>泛光<input type="checkbox" id="model-bloom" checked></label>
+                <label>泛光强度<input type="range" id="model-bloom-gain" min="0" max="200" value="22"></label>
+                <label title="只调节轮廓外的光晕，不改变角色本身的亮度">轮廓光晕<input type="range" id="model-bloom-halo" min="0" max="200" value="100"></label>
+                <label title="提高阈值可以只保留最亮处的光晕">亮部阈值<input type="range" id="model-bloom-threshold" min="0" max="150" value="81"></label>
+                <label>扩散范围<input type="range" id="model-bloom-radius" min="30" max="250" value="100"></label>
+                <label>曝光<input type="range" id="model-exposure" min="-2" max="2" step=".05" value="0"></label>
+                <label>对比度<input type="range" id="model-contrast" min="50" max="150" value="100"></label>
+                <label>饱和度<input type="range" id="model-saturation" min="0" max="200" value="100"></label>
+                <label>整体冷暖<input type="range" id="model-temperature" min="-100" max="100" value="0"></label>
+                <label>环境遮蔽<input type="range" id="model-occlusion" min="0" max="100" value="13"></label>
+                <label title="对焦角色面部，增加远处的虚化程度">景深虚化<input type="range" id="model-aperture" min="0" max="100" value="0"></label>
+                <label>暗角<input type="range" id="model-vignette" min="0" max="100" value="10"></label>
+                <p class="model-fx-note">在「画面」里切换深蓝背景，更容易看清轮廓光晕。景深对焦面部。</p>
+              </section>
+              <section id="model-layers" hidden>
+                <div id="model-layer-buttons" role="group" aria-label="部件显示"></div>
+                <div class="model-layer-footer"><span id="model-layer-count" role="status"></span><button type="button" id="model-layer-reset" class="share-button">还原部件</button></div>
+              </section>
+              <section id="model-dynamics" hidden>
+                <label>动态骨骼<input type="checkbox" id="model-physics" checked></label>
+                <label title="跟随动作和拖动旋转，使用角色卡的物理参数">胸部物理<input type="checkbox" id="model-motion-chest" checked></label>
+                <div class="model-softbody-options">
+                  <label for="model-chest-profile">物理预设</label>
+                  <select id="model-chest-profile" aria-describedby="model-preset-result">
+                    <option value="natural" selected>自然（默认）</option>
+                    <option value="legacy">经典（旧版）</option>
+                  </select>
+                  <button type="button" id="model-preset-import" class="share-button" title="导入 MeinaForge 的 .sbpreset 文件，可多选">导入</button>
+                  <input type="file" id="model-preset-file" hidden accept=".sbpreset" multiple>
+                  <p id="model-preset-result" role="status" data-onion-literal></p>
+                </div>
+                <label>头发摆动<input type="checkbox" id="model-motion-hair" checked></label>
+                <label>衣装摆动<input type="checkbox" id="model-motion-clothes" checked></label>
+                <label>配件摆动<input type="checkbox" id="model-motion-accessory" checked></label>
+                <label>转动惯性<input type="range" id="model-inertia" min="0" max="200" value="100"></label>
+                <label>风力<input type="range" id="model-wind" min="0" max="100" value="0"></label>
+              </section>
+              <footer><span id="model-chains"></span><button type="button" id="model-defaults" class="share-button">恢复默认</button></footer>
+            </div>
+          </details>
+        </div>
+        <button id="model-focus" type="button" aria-label="隐藏控件" title="隐藏控件 (H)" aria-pressed="false" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></svg>
+        </button>
+        <div id="model-cardbar" class="model-dock" hidden>
+          <img id="model-avatar" alt="" hidden>
+          <div>
+            <h2 id="model-name" data-onion-literal>未载入角色卡</h2>
+            <p id="model-status" role="status">支持 KK / KKS</p>
+          </div>
+          <span id="model-batch" hidden>
+            <button type="button" id="model-prev-card" aria-label="上一张角色卡">‹</button>
+            <small id="model-card-index"></small>
+            <button type="button" id="model-next-card" aria-label="下一张角色卡">›</button>
+          </span>
+          <button type="button" id="model-change" title="载入角色卡" aria-label="载入角色卡">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5h7l2 3h8v3M3 19l3-8h16l-3 8z"/></svg><span>换卡</span>
+          </button>
+          <button type="button" id="model-stop" aria-label="结束预览" title="结束预览" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+          </button>
+        </div>
+        <button type="button" class="model-dock-handle" id="model-cardbar-handle" tabindex="-1" aria-controls="model-cardbar" aria-label="展开角色卡栏" title="展开角色卡栏"></button>
+        <div class="model-tools model-dock" id="model-tools" hidden>
+          <button type="button" id="model-minus" aria-label="缩小" title="缩小"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <input type="range" min="0.5" max="6" step="0.01" value="1" id="model-zoom" aria-label="镜头缩放">
+          <button type="button" id="model-plus" aria-label="放大" title="放大"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+          <span id="model-percent" title="拖动旋转 · 右键上下平移 · 滚轮缩放">100%</span>
+          <button type="button" data-view="reset" aria-label="复位" title="复位镜头"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 7"/></svg></button>
+        </div>
+        <button type="button" class="model-dock-handle" id="model-tools-handle" tabindex="-1" aria-controls="model-tools" aria-label="展开缩放栏" title="展开缩放栏"></button>
+      </div>
+      <div id="model-tabs" role="group" aria-label="角色预览选项" hidden>
+        <button id="model-tab-wear" aria-expanded="false" aria-controls="model-wear" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4 2 7l2 5 3-1v9h10v-9l3 1 2-5-6-3a4 4 0 0 1-8 0Z"/></svg>衣装</button>
+        <button id="model-tab-face" aria-expanded="false" aria-controls="model-face" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 10v1m6-1v1m-6 4q3 3 6 0"/></svg>面部</button>
+        <button id="model-tab-closet" aria-expanded="false" aria-controls="model-closet" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7a3 3 0 1 1 4 2.8q-1 .3-1 2L3 17q-2 2 1 2h16q3 0 1-2l-9-5"/></svg>换装</button>
+        <button id="model-tab-actions" aria-expanded="false" aria-controls="model-actions" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="15.5" cy="4" r="2"/><path d="m5 12 3-4 5 1 3 4h4m-7-4-3 6 5 2 1 5m-6-7-3 5H3"/></svg>动作</button>
+        <button id="model-tab-material" aria-expanded="false" aria-controls="model-material" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/><path d="M15 7q3 2 3 5"/></svg>材质</button>
+        <button id="model-tab-addons" aria-expanded="false" aria-controls="model-addons" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v6m6-6v6M6 9h12v3a6 6 0 0 1-12 0Zm6 9v3M4 9h16"/></svg>插件</button>
+      </div>
+      <p id="model-notice" role="status" hidden></p>
+      <aside class="model-panel" id="model-panel" aria-labelledby="model-panel-title" hidden>
+        <header><h2 id="model-panel-title">衣装</h2>
+          <button type="button" id="model-panel-close" aria-label="收起面板" title="收起面板 (Esc)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </header>
+        <div id="model-wear" class="model-pane" role="region" aria-labelledby="model-tab-wear" hidden>
+          <div class="model-section-title"><h3>服装方案</h3><span id="model-count"></span></div>
+          <div class="model-trial" id="model-trial" hidden><p>正在试穿</p><strong id="model-trial-name" data-onion-literal></strong><label id="model-hair-choice"><input type="checkbox" id="model-hair">显示角色原发型</label><button type="button" id="model-restore" class="share-button">还原卡内衣装</button></div>
+          <div id="model-outfits" data-onion-literal></div>
+          <label class="model-footwear" id="model-footwear" hidden>鞋类<select id="model-shoes" aria-label="鞋类"><option value="1">室外鞋</option><option value="0">室内鞋</option></select></label>
+          <details id="model-accessories" hidden><summary>配件显示</summary><div id="model-parts"></div></details>
+          <details id="model-selector" hidden>
+            <summary>身体模型 · UncensorSelector</summary>
+            <dl id="model-selector-info" data-onion-literal></dl>
+            <button type="button" class="share-button" id="model-selector-plugins">检查插件依赖</button>
+          </details>
+          <div id="model-obj" hidden>
+            <div class="model-material-heading">
+              <label><input type="checkbox" id="model-use-obj" checked> ObjImport</label>
+              <button type="button" class="share-button" id="model-plugins" title="将当前卡加入插件管理器的依赖检查队列">插件依赖</button>
+            </div>
+            <p id="model-obj-status" role="status" data-onion-literal></p>
+            <button type="button" id="model-obj-outfit" class="share-button" hidden></button>
+          </div>
+          <div id="model-materials" hidden>
+            <div class="model-material-heading">
+              <label><input type="checkbox" id="model-use-materials" checked> 应用卡内材质</label>
+              <button type="button" id="model-audit" class="share-button" aria-haspopup="dialog">匹配明细</button>
+            </div>
+            <p id="model-material-report" role="status" data-onion-literal></p>
+          </div>
+          <details id="model-notes" hidden><summary>资源提示</summary><div data-onion-literal></div></details>
+        </div>
+        <div id="model-addons" class="model-pane" role="region" aria-labelledby="model-tab-addons" hidden>
+          <div id="model-plugin-tabs" role="group" aria-label="插件类型" hidden>
+            <button type="button" id="model-native-tab" aria-controls="model-native-section" aria-pressed="true">Unity 插件</button>
+            <button type="button" id="model-card-tab" aria-controls="model-card-section" aria-pressed="false">卡内效果</button>
+            <button type="button" id="model-diagnosis-tab" aria-controls="model-diagnosis-section" aria-pressed="false">渲染诊断</button>
+          </div>
+          <section id="model-native-section" hidden>
+            <div class="model-section-title"><h3 id="model-native-title">预览插件</h3><span id="model-native-count" role="status"></span></div>
+            <div id="model-plugin-inventory">
+              <div class="model-row">
+                <select id="model-plugin-purpose" aria-label="按插件用途筛选">
+                  <option value="all">全部用途</option>
+                  <option value="motions">动作与姿势</option>
+                  <option value="source">动作导入</option>
+                  <option value="pose">姿势工具</option>
+                  <option value="timeline">时间轴</option>
+                  <option value="control">播放与调整</option>
+                  <option value="physics">物理与碰撞</option>
+                  <option value="builtin">专用适配</option>
+                </select>
+                <input type="search" id="model-inventory-search" aria-label="搜索插件" placeholder="名称、文件名或 GUID">
+                <button type="button" class="share-button" id="model-inventory-refresh">重新扫描</button>
+              </div>
+              <div class="plugin-filters" role="group" aria-label="筛选插件">
+                <button type="button" data-scope="all" aria-pressed="true">全部</button>
+                <button type="button" data-scope="now" aria-pressed="false">本次启用</button>
+                <button type="button" data-scope="default" aria-pressed="false">默认启用</button>
+                <button type="button" data-scope="error" aria-pressed="false">异常</button>
+              </div>
+              <p class="model-addon-note" id="model-inventory-title" role="status">正在读取本机列表…</p>
+            </div>
+            <div id="model-plugin-grid">
+              <div id="model-inventory-items" data-onion-literal></div>
+            </div>
+            <details id="model-plugin-links">
+              <summary>联动分组</summary>
+              <p class="model-addon-note">展开时可在列表中选择组号。同组一起启停，必要依赖自动联动。</p>
+            </details>
+            <details id="model-plugin-parameters" hidden>
+              <summary>BreastPhysicsController 参数</summary>
+              <p class="model-addon-note">使用这组预览参数，适用于没有插件记录的卡。应用后按游戏版本保存，不写回角色卡。</p>
+              <div id="model-parameter-list"></div>
+            </details>
+          <label id="model-native-look" hidden title="关闭时使用 Unity 兼容材质和光照参数。开启后优先使用游戏原生材质。">Unity 原生着色器<input id="model-native-lighting" type="checkbox"></label>
+            <p class="model-addon-note" id="model-plugin-warning">默认选择用于下次开卡。插件以当前用户权限运行，请只启用可信文件。</p>
+            <div id="model-plugin-actions">
+              <button type="button" id="model-plugin-restore" class="share-button">使用默认</button>
+              <button type="button" id="model-plugin-discard" class="share-button">撤销</button>
+              <button type="button" id="model-plugin-apply" class="share-button share-primary" disabled>应用更改</button>
+            </div>
+            <p class="model-addon-note" id="model-plugin-feedback" role="status"></p>
+          </section>
+          <section id="model-card-section">
+            <div class="model-section-title"><h3>卡内效果</h3><button type="button" id="model-addon-reset" class="share-button">恢复默认</button></div>
+            <p class="model-addon-note">这些开关控制角色卡里的数据，只影响本次预览。</p>
+          <div id="model-addon-list"></div>
+          <details id="model-addon-details">
+            <summary id="model-addon-summary">卡内插件记录</summary>
+            <p class="model-addon-note">本机状态来自插件管理器。未匹配可能是存档标识与插件名称不同。</p>
+            <div id="model-addon-records" data-onion-literal></div>
+          </details>
+          <button type="button" id="model-addon-check" class="share-button">在插件管理器中检查依赖</button>
+          </section>
+          <section id="model-diagnosis-section" aria-labelledby="model-diagnosis-tab" hidden>
+            <div id="model-diagnosis-rows" data-onion-literal></div>
+            <footer>
+              <button type="button" id="model-diagnosis-refresh" class="share-button">重新检查</button>
+              <button type="button" id="model-diagnosis-save" class="share-button">导出 JSON 报告</button>
+            </footer>
+            <p id="model-diagnosis-status" class="model-addon-note" role="status">展开各项查看详情。报告仅保存到本机。</p>
+          </section>
+        </div>
+        <div id="model-face" class="model-pane" role="region" aria-labelledby="model-tab-face" hidden>
+          <div class="model-section-title"><h3>面部表情</h3><button type="button" id="model-face-reset" class="share-button">重置</button></div>
+          <label class="model-adjust">睁眼程度<input type="range" id="model-face-eyes" min="0" max="100" value="100"></label>
+          <label class="model-adjust">张嘴程度<input type="range" id="model-mouth-open" min="0" max="100" value="0"></label>
+          <div class="model-section-title"><h3>眼型</h3><span id="model-eye-label"></span></div>
+          <div class="model-shapes" id="model-eye-grid"></div>
+          <div class="model-section-title"><h3>嘴型</h3><span id="model-mouth-label"></span></div>
+          <div class="model-shapes" id="model-mouth-grid"></div>
+        </div>
+        <div id="model-closet" class="model-pane" role="region" aria-labelledby="model-tab-closet" hidden>
+          <div class="model-section-title"><h3>服装卡</h3><span id="model-wardrobe-count"></span></div>
+          <div class="model-row">
+            <button type="button" id="model-folder" class="share-button">选择目录</button>
+            <button type="button" id="model-file" class="share-button share-primary">选择服装卡</button>
+          </div>
+          <div class="model-row">
+            <select id="model-library" aria-label="服装卡来源"><option value="kk">KK 服装目录</option><option value="kks">KKS 服装目录</option></select>
+            <select id="model-order" aria-label="排序"><option value="recent">最近修改</option><option value="name">名称排序</option></select>
+          </div>
+          <select id="model-subfolder" aria-label="筛选服装卡文件夹" hidden></select>
+          <input type="search" id="model-query" placeholder="搜索服装卡或文件夹" aria-label="搜索服装卡">
+          <p id="model-folder-name" data-onion-literal></p>
+          <div id="model-grid" data-onion-literal></div>
+          <div id="model-pages" hidden><button type="button" id="model-prev" class="share-button">上一页</button><span id="model-number"></span><button type="button" id="model-next" class="share-button">下一页</button></div>
+        </div>
+        <section id="model-mmd" class="model-pane" hidden aria-labelledby="model-tab-mmd">
+            <button type="button" id="model-mmd-folder" class="share-button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5h7l2 3h8v3M3 19l3-8h16l-3 8z"/></svg>
+              <strong>选择文件夹</strong><span>或拖到这里</span>
+            </button>
+            <input type="file" id="model-mmd-directory" webkitdirectory multiple hidden>
+            <div id="model-mmd-files"></div>
+            <p id="model-mmd-message" role="status">自动识别舞蹈、表情、镜头和配乐，包含子文件夹。</p>
+            <div class="model-row">
+              <button type="button" class="share-button share-primary" id="model-mmd-start" disabled>载入并播放</button>
+              <button type="button" class="share-button" id="model-mmd-stop" disabled>结束舞蹈</button>
+            </div>
+            <div class="mmd-options">
+              <label><input type="checkbox" id="model-mmd-loop" checked>循环</label>
+              <label><input type="checkbox" id="model-mmd-camera" disabled>跟随镜头</label>
+              <label>音量<input type="range" id="model-mmd-volume" min="0" max="100" value="50" aria-label="音乐音量"></label>
+            </div>
+            <div class="mmd-timeline">
+              <output id="model-mmd-time">0:00</output>
+              <input id="model-mmd-seek" type="range" aria-label="舞蹈进度" min="0" max="1" step="0.01" value="0" disabled>
+              <output id="model-mmd-length">0:00</output>
+            </div>
+            <p class="mmd-locked-note">结束舞蹈后可换卡、调整衣装与面部、切换动作或管理插件。</p>
+        </section>
+        <div id="model-actions" class="model-pane" role="region" aria-labelledby="model-tab-actions" hidden>
+          <div class="model-section-title"><h3>动作库</h3><span id="model-motion-count"></span></div>
+          <div class="model-row" id="model-motion-sources">
+            <select id="model-motion-kind" aria-label="动作来源">
+              <option value="editor">角色编辑器</option>
+              <option value="studio">Studio 原生动作</option>
+              <option value="loader">Animation Loader / 动作包</option>
+              <option value="poses">PoseLibrary 姿势</option>
+            </select>
+            <button type="button" id="model-motion-refresh" class="share-button" hidden>刷新</button>
+          </div>
+          <button id="model-pose-file" type="button" class="share-button" hidden>选择姿势文件（PNG / DAT）</button>
+          <p id="model-motion-note" role="status" hidden></p>
+          <div id="model-playback">
+            <p id="model-current" role="status" data-onion-literal>载入后显示动作</p>
+            <div class="model-row">
+              <button type="button" class="share-button" id="model-pause" disabled>暂停</button>
+              <select id="model-speed" aria-label="播放速度" disabled>
+                <option value="0.25">0.25 ×</option><option value="0.5">0.5 ×</option><option value="1" selected>1 ×</option><option value="1.5">1.5 ×</option><option value="2">2 ×</option>
+              </select>
+            </div>
+          </div>
+          <input type="search" id="model-search" placeholder="搜索动作名称或编号" aria-label="搜索动作" disabled>
+          <div id="model-list" aria-label="动作列表" data-onion-literal></div>
+          <button type="button" id="model-import-motion" class="share-button" title="导入兼容游戏动作曲线的 JSON">导入动作 JSON</button>
+          <input id="model-motion-file" type="file" accept=".json,application/json" hidden>
+        </div>
+        <div id="model-material" class="model-pane" role="region" aria-labelledby="model-tab-material" hidden>
+          <div class="model-section-title"><h3>MaterialEditor</h3><span id="me-count"></span></div>
+          <p id="me-info"></p>
+          <button type="button" class="share-button" id="me-compare" aria-pressed="false" hidden>对比原材质</button>
+          <div id="me-tools">
+            <input id="me-query" type="search" placeholder="搜索部位、材质或网格" aria-label="搜索材质">
+            <select id="me-material" aria-label="编辑材质" data-onion-literal></select>
+            <div id="me-properties">
+              <p id="me-target" data-onion-literal></p>
+              <section>
+                <div><strong>颜色</strong><button id="me-color-reset" type="button">还原</button></div>
+                <select id="me-color" aria-label="颜色属性" data-onion-literal></select>
+                <div class="me-swatch"><input id="me-picker" type="color" aria-label="选择颜色"><input id="me-hex" aria-label="十六进制颜色" maxlength="7" spellcheck="false"></div>
+                <div id="me-rgba" class="me-values"></div>
+              </section>
+              <section>
+                <div><strong>数值</strong><button id="me-float-reset" type="button">还原</button></div>
+                <select id="me-float" aria-label="数值属性" data-onion-literal></select>
+                <div class="me-range"><input type="range" id="me-slider" aria-label="调节数值"><input type="number" step="any" id="me-number" aria-label="输入数值"></div>
+              </section>
+              <section>
+                <div><strong>贴图</strong><button id="me-texture-reset" type="button">还原</button></div>
+                <select id="me-texture" aria-label="贴图属性" data-onion-literal></select>
+                <div class="me-map"><canvas id="me-preview" width="96" height="96" hidden></canvas><div>
+                  <button id="me-replace" type="button" class="share-button">替换 PNG</button>
+                  <input type="file" id="me-file" accept=".png,image/png" hidden>
+                  <p id="me-size" data-onion-literal></p>
+                </div></div>
+                <div id="me-uv" class="me-values"></div>
+              </section>
+              <section>
+                <div><strong>Shader 与渲染队列</strong><button id="me-shader-reset" type="button">还原</button></div>
+                <input id="me-shader" list="me-shader-list" aria-label="Shader 名称" maxlength="256" spellcheck="false" data-onion-literal>
+                <datalist id="me-shader-list" data-onion-literal></datalist>
+                <label class="me-range">渲染队列<input id="me-queue" type="number" min="-1" max="5000" step="1"></label>
+                <p>预览只模拟已支持的属性与 Shader。其他参数在游戏内生效取决于已安装的插件。</p>
+              </section>
+            </div>
+          </div>
+          <footer id="me-footer">
+            <p id="me-status" role="status" data-onion-literal></p>
+            <div class="model-row"><button type="button" id="me-reset" class="share-button">全部还原</button>
+              <button type="button" id="me-save" class="share-button share-primary">另存角色卡</button></div>
+          </footer>
+        </div>
+      </aside>
+    </section>
+    <dialog id="me-confirm" aria-labelledby="me-question">
+      <form method="dialog"><h3 id="me-question">放弃未保存的材质改动？</h3>
+        <p>当前预览中的改动还没有另存到角色卡。</p>
+        <div class="model-row"><button class="share-button" value="cancel" autofocus>继续编辑</button><button class="share-button" value="discard">放弃修改</button></div>
+      </form>
+    </dialog>
+    <dialog id="model-missing-dialog" aria-labelledby="model-missing-title" aria-describedby="model-missing-help">
+      <header><h2 id="model-missing-title">未找到的 Mod</h2>
+        <form method="dialog"><button class="share-button" autofocus>关闭</button></form>
+      </header>
+      <p id="model-missing-help">当前方案的部分资源未能载入。请检查 Mod 是否已安装、已启用并完成索引，或核对版本。</p>
+      <ul id="model-missing-rows" data-onion-literal></ul>
+      <footer><span>仅加入检查队列，不会自动下载。</span>
+        <button type="button" id="model-missing-send" class="share-button share-primary">前往 Mod 缺失补全</button>
+      </footer>
+    </dialog>
+    <dialog id="model-audit-dialog" aria-labelledby="model-audit-title">
+      <header><h2 id="model-audit-title">材质匹配明细</h2><form method="dialog"><button class="share-button">关闭</button></form></header>
+      <p id="model-audit-summary"></p>
+      <p>按当前服装方案统计。已隐藏的部件和其他服装状态单独列出，未定位的记录不会应用到其他材质。</p>
+      <div class="model-audit-scroll">
+        <table><thead><tr><th>部位</th><th>卡内名称</th><th>条数</th><th>未应用原因</th></tr></thead>
+        <tbody id="model-audit-rows" data-onion-literal></tbody></table>
+      </div>
+    </dialog>
     <section class="editor-page surface" id="editor-page" aria-labelledby="page-title" hidden>
       <svg class="editor-icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <symbol id="editor-icon-edit" viewBox="0 0 24 24"><path d="m13.5 6.5 4 4m-8 8-5 1 1-5L15.9 4.1a2.8 2.8 0 0 1 4 4L9.5 18.5Z"/></symbol>

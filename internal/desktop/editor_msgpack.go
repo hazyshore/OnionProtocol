@@ -137,6 +137,8 @@ func (x *editorMP) append(dst []byte) []byte {
 		switch v := x.value.(type) {
 		case nil:
 			return append(dst, 0xc0)
+		case float32:
+			return binary.BigEndian.AppendUint32(append(dst, 0xca), math.Float32bits(v))
 		case bool:
 			if v {
 				return append(dst, 0xc3)

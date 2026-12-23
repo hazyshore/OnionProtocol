@@ -395,7 +395,7 @@ func (r *modRepository) find(ctx context.Context, id string) (ModRow, error) {
 	if err != nil {
 		return row, err
 	}
-	err = db.QueryRowContext(ctx, `SELECT path,source_root,relative_path,file_name FROM zipmod_global_index WHERE source_key=? AND guid=?`, source, guid).Scan(&row.Path, &row.Root, &row.Relative, &row.File)
+	err = db.QueryRowContext(ctx, `SELECT path,source_root,relative_path,file_name,guid,primary_guid,enabled FROM zipmod_global_index WHERE source_key=? AND guid=?`, source, guid).Scan(&row.Path, &row.Root, &row.Relative, &row.File, &row.GUID, &row.Primary, &row.Enabled)
 	return row, err
 }
 

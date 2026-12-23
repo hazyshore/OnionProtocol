@@ -39,6 +39,8 @@ type App struct {
 	editorMediaMu    sync.Mutex
 	editorMedia      *editorMediaCache
 	editorBatch      editorBatchState
+	model            modelPreview
+	unity            unityHost
 	ctx              context.Context
 	ready            chan struct{}
 	startupModule    string
@@ -75,6 +77,8 @@ func Run() {
 	mux.HandleFunc("/mods/deep/", app.repository.deepBundle)
 	mux.HandleFunc(upgradeHashPrefix, app.upgradeContent)
 	mux.HandleFunc(scenePreviewPrefix, app.scenePreview)
+	mux.HandleFunc("/model/data", app.modelData)
+	mux.HandleFunc("/model/unity", app.unityFrame)
 	err = wails.Run(&options.App{
 		Title:            app.uiText("洋葱协议 V3"),
 		Width:            1380,
@@ -119,6 +123,8 @@ func Run() {
 			return !app.CanLeaveModRepository()
 		},
 		OnShutdown: func(context.Context) {
+			app.ModelUnityStop("")
+			app.ModelStop()
 			app.ArchiveCancel()
 			app.stopPluginStartupScans()
 			app.stopUpgradeSeeds()

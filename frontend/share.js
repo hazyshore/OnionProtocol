@@ -280,6 +280,11 @@
     cardDrop = {x:event.clientX, y:event.clientY, destination:target?.dataset.folderId, move:event.shiftKey, control:event.ctrlKey, forced:event.shiftKey || event.ctrlKey};
   }, {capture:true});
   window.runtime?.OnFileDrop?.((x, y, paths) => {
+    const model = get("model-page");
+    if (model && !model.hidden && paths?.length) {
+      model.dispatchEvent(new CustomEvent("onion:model-drop", {detail:paths[0]}));
+      return;
+    }
     if (!cards.hidden && paths?.length) {
       const sameDrop = cardDrop && cardDrop.x === x && cardDrop.y === y;
       const destination = document.elementFromPoint(x, y)?.closest(".rb-folder-row")?.dataset.folderId;
