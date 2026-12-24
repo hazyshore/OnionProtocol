@@ -46,6 +46,42 @@ func TestCardBrowserSharesV2ResourceData(t *testing.T) {
 	}
 }
 
+func TestCardBrowserGameFolders(t *testing.T) {
+	app, root, _, _ := newBrowserTransferTestApp(t)
+	base := filepath.Dir(root)
+	game := filepath.Join(base, "KK")
+	female := filepath.Join(game, "UserData", "chara", "female")
+	custom := filepath.Join(base, "自定义角色卡")
+	for _, dir := range []string{female, custom} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		indexTestWriter(t, dir)("角色.png", "KoiKatuChara")
+	}
+	if err := app.repository.setConfiguredPaths(map[string]string{
+		"kk_root": game, "kks_female": custom, "kk_scene": root, "kk_coordinate": root,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sources := app.CardBrowserGameFolders()
+	if len(sources) != 4 || sources[0].Key != "kk_female" || sources[0].Path != female || !sources[0].Available ||
+		sources[1].Key != "kk_male" || sources[1].Available || sources[1].Path == "" ||
+		sources[2].Key != "kks_female" || sources[2].Path != custom || !sources[2].Available ||
+		sources[3].Key != "kks_male" || sources[3].Available || sources[3].Path != "" {
+		t.Fatalf("unexpected character directories: %+v", sources)
+	}
+	if err := app.library.addBrowserRoots([]string{female, custom, female}); err != nil {
+		t.Fatal(err)
+	}
+	waitForScan(t, app.library)
+	if got := app.library.status().Roots; !slices.Equal(got, []string{root, female, custom}) {
+		t.Fatalf("unexpected roots: %v", got)
+	}
+	if got := app.library.browse("", "all", "name", 1); got.Total != 2 {
+		t.Fatalf("expected two game cards, got %d", got.Total)
+	}
+}
+
 func TestCardBrowserMultipleRootsTagsImportAndRename(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

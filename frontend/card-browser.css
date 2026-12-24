@@ -80,8 +80,14 @@
 .rb-tag-row i, .rb-folder-icon { display: inline-block; flex: none; width: 19px; height: 19px; background: var(--muted); mask: url("assets/tag-tree.svg") center / contain no-repeat; }
 .rb-folder-icon { mask-image: url("assets/Folder-Close.svg"); }
 [data-open="true"] .rb-folder-icon { mask-image: url("assets/Folder-Open.svg"); }
-.rb-folders-heading { display: flex; align-items: center; justify-content: space-between; padding: 10px 3px 6px 0; }
-.rb-folders-heading h2 { margin-bottom: 0; }
+.rb-folders-heading { display: flex; align-items: center; gap: 5px; padding: 10px 3px 6px 0; container-type: inline-size; }
+.rb-folders-heading h2 { margin: 0 auto 0 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rb-game-cards { min-width: 26px; height: 26px; padding: 0 6px; gap: 4px; font-size: 12px; color: var(--accent-dark); }
+#rb-game-cards svg { width: 15px; height: 15px; }
+@container (max-width: 208px) {
+  #rb-game-cards { padding: 0; }
+  #rb-game-cards span { display: none; }
+}
 #pick { min-width: 26px; height: 26px; padding: 0; color: var(--accent-dark); }
 #rb-folders { flex: 1; min-height: 104px; overflow: auto; padding: 0 2px 12px 0; scrollbar-width: thin; --rb-folder-indent: 14px; --rb-folder-row-height: 29px; --rb-folder-guide: var(--line); }
 #rb-folders .rb-tree-row { min-height: var(--rb-folder-row-height); }
@@ -123,6 +129,15 @@
 .rb-popover button { display: block; min-height: 28px; width: 100%; padding: 4px 10px; border: 0; border-radius: 5px; color: inherit; background: none; text-align: start; }
 .rb-popover button:hover, .rb-popover button[aria-pressed="true"] { background: var(--accent-soft); }
 .rb-popover hr { margin-block: 3px; border: 0; border-top: 1px solid var(--line); }
+#rb-game-folders { width: 274px; padding: 6px; }
+#rb-game-sources button { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 3px 10px; padding: 8px; }
+#rb-game-sources strong { font-size: 13px; }
+#rb-game-sources span, #rb-game-add-all { color: var(--accent-dark); font-weight: 650; }
+#rb-game-sources small { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
+#rb-game-sources button:disabled { background: transparent; opacity: .65; }
+#rb-game-sources button:disabled span { color: var(--muted); }
+.rb-game-actions { display: flex; align-items: center; justify-content: space-between; }
+.rb-game-actions button { width: auto; }
 .rb-results { --rb-gutter: 13px; flex: 1; min-height: 0; overflow: auto; padding-inline: var(--rb-gutter); scrollbar-width: thin; scrollbar-gutter: stable; position: relative; scroll-padding-top: calc(var(--rb-path-height, 0px) + 6px); }
 .rb-grid { position: relative; overflow-anchor: none; }
 .rb-grid-row { position: absolute; inset-inline: 3px; display: flex; align-items: flex-start; gap: 14px; contain: layout style; }

@@ -45,6 +45,8 @@
   let contextCard;
   let clipboardCheck = 0;
   let folderPreferences = {marks:{}, recent:[]};
+  const gameFolderLabels = new Map();
+  let refreshGameLabels = true, gameRequest;
   let duplicateGroups = [];
   const duplicateByID = new Map();
   let showingDuplicates = false;
@@ -602,7 +604,7 @@
     const nodes = new Map();
     const roots = actualRoots.map(root => {
       const key = multipleRoots ? `${root}|.` : ".";
-      const top = {path:key, name:currentName(root), count:0, children:[]};
+      const top = {path:key, name:gameFolderLabels.get(folderPathKey(root)) || currentName(root), count:0, children:[]};
       if (!nodes.has(key) && !renderedRoots.has(key)) expanded.add(key);
       renderedRoots.add(key);
       nodes.set(key, top);
@@ -1002,7 +1004,7 @@
     }
     const total = showingDuplicates ? listing.cards.length : listing.total;
     const location = get("rb-location");
-    location.textContent = showingDuplicates ? "重复卡片" : folder ? folderName(folder) :
+    location.textContent = showingDuplicates ? "重复卡片" : folder ? gameFolderLabels.get(folderPathKey(absolute(folder))) || folderName(folder) :
       kinds[filter] || ({all:"全部卡片",tags:"标签管理",kk:"恋活 · KK",kks:"恋活 Sunshine"})[filter] || filter.replace(/^tag:/,"");
     location.title = folder ? absolute(folder) : location.textContent;
     get("rb-total").textContent = filter === "tags" ? `${Object.keys(tagSettings.counts).length} 个标签` :
@@ -1170,7 +1172,15 @@
     if (detail === "cards") {
       schedulePaint();
       void run(updateScan);
+      if (refreshGameLabels && api?.CardBrowserGameFolders) {
+        refreshGameLabels = false;
+        void run(async () => {
+          await gameFolders();
+          if (!page.hidden && treeNodes.size) renderFolders();
+        });
+      }
     } else {
+      if (detail === "settings") refreshGameLabels = true;
       cardDrag.stop();
       focusView.close();
       if (lightbox.open) lightbox.close();
@@ -1197,7 +1207,8 @@
   results.addEventListener("scroll", schedulePaint, {passive:true});
 
   function openCurrentFolder(card) {
-    return api?.ShareOpenFolder?.(card ? absolute(parentOf(card.file), card.root || scan.root) : absolute(folder));
+    if (card) return api.RevealCardBrowserFile(card.id);
+    return api?.ShareOpenFolder?.(absolute(folder));
   }
 
   function copy(text) {
@@ -1292,7 +1303,7 @@
   useNative("refresh", async () => { tell(""); if (api?.RefreshCardBrowserRoot) await api.RefreshCardBrowserRoot(folder); else await api?.Refresh?.(); await updateScan(); });
   useNative("cancel", async () => { await api?.Cancel?.(); await updateScan(); });
   useNative("rb-clear", clearSelection);
-  useNative("rb-open-folder", () => openCurrentFolder([...selected.values()][0]));
+  useNative("rb-open-folder", () => openCurrentFolder(selected.values().next().value));
   useNative("rb-locate", async () => {
     if (selected.size !== 1 || !viewport) return;
     const view = viewport;
@@ -1627,7 +1638,7 @@
   useNative("rb-context-open", () => {
     const menu = get("rb-context-menu");
     menu.hidePopover();
-    return api?.ShareOpenFolder?.(menu.dataset.folder === "true" ? contextFile : contextFile.slice(0, contextFile.lastIndexOf("\\")));
+    return contextCard ? openCurrentFolder(contextCard) : api?.ShareOpenFolder?.(contextFile);
   });
   useNative("copy-path", () => { get("rb-context-menu").hidePopover(); return copy(contextFile); });
   useNative("rb-context-refresh", async () => {
@@ -1922,23 +1933,107 @@
     placeMenu(places,origin.left,origin.bottom+4);
   });
   get("rb-history").onclick = () => get("rb-context-history").click();
-  async function visitFolder(path) {
-      const target = folderPathKey(path);
-      const roots = scan.roots?.length ? scan.roots : [scan.root].filter(Boolean);
-      const root = roots.filter(value => target === folderPathKey(value) || target.startsWith(folderPathKey(value).replace(/\/$/, "") + "/")).sort((a, b) => b.length - a.length)[0];
-      if (!root) {
-        if (!api?.AddCardFolders) return;
-        await api.AddCardFolders([path]);
-        await updateScan();
-        await openBrowserFolder(`${path}|.`);
-        return;
-      }
-      const prefix = scan.roots?.length ? `${root}|` : "";
-      const relative = path.slice(root.length).replace(/^[\\/]+/, "").replaceAll("\\", "/") || ".";
-      expanded.add(prefix + ".");
-      for (let parent = relative; parent !== "."; parent = parentOf(parent)) expanded.add(prefix + parent);
-      await openBrowserFolder(prefix + relative);
+  function containingRoot(path) {
+    const target = folderPathKey(path);
+    const roots = scan.roots?.length ? scan.roots : [scan.root].filter(Boolean);
+    return roots.filter(value => target === folderPathKey(value) || target.startsWith(folderPathKey(value).replace(/\/$/, "") + "/")).sort((a, b) => b.length - a.length)[0];
   }
+  async function visitFolder(path) {
+    const root = containingRoot(path);
+    if (!root) {
+      if (!api?.AddCardFolders) return;
+      await api.AddCardFolders([path]);
+      await updateScan();
+      await openBrowserFolder(`${path}|.`);
+      return;
+    }
+    const prefix = scan.roots?.length ? `${root}|` : "";
+    const relative = path.slice(root.length).replace(/^[\\/]+/, "").replaceAll("\\", "/") || ".";
+    expanded.add(prefix + ".");
+    for (let parent = relative; parent !== "."; parent = parentOf(parent)) expanded.add(prefix + parent);
+    await openBrowserFolder(prefix + relative);
+  }
+
+  const gameButton = get("rb-game-cards"), gameMenu = get("rb-game-folders");
+  const gameSources = get("rb-game-sources"), addGames = get("rb-game-add-all");
+  gameButton.hidden = !api?.CardBrowserGameFolders || !api?.AddCardFolders;
+  function gameFolders() {
+    return gameRequest ||= api.CardBrowserGameFolders().then(sources => {
+      gameFolderLabels.clear();
+      for (const source of sources) {
+        if (source.available) gameFolderLabels.set(folderPathKey(source.path), source.label);
+      }
+      return sources;
+    }).finally(() => { gameRequest = null; });
+  }
+  async function openGameCards(paths) {
+    gameMenu.hidePopover();
+    gameButton.disabled = true;
+    try {
+      const missing = paths.filter(path => !containingRoot(path));
+      if (missing.length) {
+        await api.AddCardFolders(missing);
+        await updateScan();
+      }
+      clearTimeout(searchTimer);
+      search.value = "";
+      await visitFolder(paths[0]);
+      get("rb-folders").querySelector(".rb-tree-row.active")?.scrollIntoView({block:"nearest"});
+      if (missing.length) tell(`已添加 ${missing.length} 个游戏角色卡目录`);
+    } finally {
+      gameButton.disabled = false;
+    }
+  }
+  function placeGameMenu() {
+    const rect = gameButton.getBoundingClientRect();
+    const top = rect.bottom+gameMenu.offsetHeight+8 <= innerHeight ? rect.bottom+4 : rect.top-gameMenu.offsetHeight-4;
+    placeMenu(gameMenu,gameButton.parentElement.getBoundingClientRect().left,top);
+  }
+  new ResizeObserver(() => {
+    if (gameMenu.matches(":popover-open")) placeGameMenu();
+  }).observe(page);
+  gameMenu.addEventListener("beforetoggle", event => {
+    if (event.newState !== "open") return;
+    gameSources.textContent = "正在检查角色卡目录…";
+    addGames.hidden = true;
+  });
+  gameMenu.addEventListener("toggle", event => {
+    if (event.newState !== "open") return;
+    placeGameMenu();
+    void run(async () => {
+      let sources;
+      try { sources = await gameFolders(); }
+      catch (error) { gameSources.textContent = "无法读取游戏目录"; throw error; }
+      if (!gameMenu.matches(":popover-open")) return;
+      const additions = new Map();
+      gameSources.replaceChildren(...sources.map(({label,path,available}) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.disabled = !available;
+        const name = document.createElement("strong");
+        const action = document.createElement("span");
+        const location = document.createElement("small");
+        name.textContent = label;
+        location.dataset.onionLiteral = "";
+        location.textContent = path || "请先设置游戏根目录";
+        const added = available && containingRoot(path);
+        action.textContent = !available ? (path ? "不可用" : "未设置") : added ? "打开" : "添加";
+        button.title = location.textContent;
+        button.append(name,action,location);
+        if (available && !added) additions.set(folderPathKey(path),path);
+        button.onclick = () => run(() => openGameCards([path]));
+        return button;
+      }));
+      addGames.hidden = additions.size < 2;
+      addGames.onclick = () => run(() => openGameCards([...additions.values()]));
+      placeGameMenu();
+    });
+  });
+  get("rb-game-settings").onclick = () => {
+    gameMenu.hidePopover();
+    navigate("settings");
+    get("settings-paths-title").scrollIntoView({block:"start"});
+  };
   useNative("rb-context-rename-folder", async () => {
     closeContext();
     const key = contextFolder;

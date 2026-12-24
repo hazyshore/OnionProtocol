@@ -22,6 +22,7 @@ var (
 	browserOleUninit     = browserOLE.NewProc("OleUninitialize")
 	browserDoDragDrop    = browserOLE.NewProc("DoDragDrop")
 	browserParsePIDL     = browserShell.NewProc("SHParseDisplayName")
+	browserOpenAndSelect = browserShell.NewProc("SHOpenFolderAndSelectItems")
 	browserShellData     = browserShell.NewProc("SHCreateDataObject")
 	browserKeyState      = browserClipboardUser.NewProc("GetAsyncKeyState")
 
@@ -78,6 +79,43 @@ var browserDropSourceMethods = browserDropVTable{
 	}),
 }
 
+// The caller owns the absolute shell item and must release it with CoTaskMemFree.
+func browserFilePIDL(path string) (unsafe.Pointer, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	var pidl unsafe.Pointer
+	result, _, _ := browserParsePIDL.Call(uintptr(unsafe.Pointer(name)), 0, uintptr(unsafe.Pointer(&pidl)), 0, 0)
+	if int32(result) < 0 || pidl == nil {
+		return nil, fmt.Errorf("Windows 无法定位文件（%08x）", uint32(result))
+	}
+	return pidl, nil
+}
+
+func (a *App) RevealCardBrowserFile(id string) error {
+	paths, err := a.browserPathsForCards([]string{id})
+	if err != nil {
+		return err
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if result, _, _ := browserOleInitialize.Call(0); int32(result) < 0 {
+		return fmt.Errorf("无法初始化 Windows 资源管理器（%08x）", uint32(result))
+	}
+	defer browserOleUninit.Call()
+	pidl, err := browserFilePIDL(paths[0])
+	if err != nil {
+		return err
+	}
+	defer windows.CoTaskMemFree(pidl)
+	// With zero child items, the absolute PIDL identifies the file to select.
+	if result, _, _ := browserOpenAndSelect.Call(uintptr(pidl), 0, 0, 0); int32(result) < 0 {
+		return fmt.Errorf("无法在资源管理器中选中卡片（%08x）", uint32(result))
+	}
+	return nil
+}
+
 func browserFileDataObject(paths []string) (*browserShellObject, error) {
 	if len(paths) == 0 {
 		return nil, errors.New("没有要拖放的文件")
@@ -89,14 +127,9 @@ func browserFileDataObject(paths []string) (*browserShellObject, error) {
 		}
 	}()
 	for _, path := range paths {
-		name, err := windows.UTF16PtrFromString(path)
+		pidl, err := browserFilePIDL(path)
 		if err != nil {
 			return nil, err
-		}
-		var pidl unsafe.Pointer
-		result, _, _ := browserParsePIDL.Call(uintptr(unsafe.Pointer(name)), 0, uintptr(unsafe.Pointer(&pidl)), 0, 0)
-		if int32(result) < 0 || pidl == nil {
-			return nil, fmt.Errorf("Windows 无法读取拖放文件（%08x）", uint32(result))
 		}
 		pidls = append(pidls, pidl)
 	}

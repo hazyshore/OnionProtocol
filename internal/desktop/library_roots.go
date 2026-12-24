@@ -13,6 +13,35 @@ func (a *App) AddCardFolders(paths []string) error {
 	return a.library.addBrowserRoots(paths)
 }
 
+type CardBrowserGameFolder struct {
+	CompletionCardSource
+	Available bool `json:"available"`
+}
+
+// Use custom character directories first. Older profiles may only have a game root.
+func (a *App) CardBrowserGameFolders() []CardBrowserGameFolder {
+	folders := make([]CardBrowserGameFolder, 0, 4)
+	for _, source := range a.CompletionCardSources() {
+		game, kind, _ := strings.Cut(source.Key, "_")
+		if kind != "female" && kind != "male" {
+			continue
+		}
+		if source.Path == "" {
+			if root := a.repository.configuredPath(game + "_root"); filepath.IsAbs(root) {
+				source.Path = filepath.Join(root, "UserData", "chara", kind)
+			}
+		}
+		entry := CardBrowserGameFolder{CompletionCardSource: source}
+		if filepath.IsAbs(source.Path) {
+			if path, err := filepath.EvalSymlinks(source.Path); err == nil && readableSettingsDirectory(path) {
+				entry.Path, entry.Available = path, true
+			}
+		}
+		folders = append(folders, entry)
+	}
+	return folders
+}
+
 func (a *App) RemoveCardBrowserRoot(root string) error { return a.library.removeBrowserRoot(root) }
 
 func (a *App) ReorderCardBrowserRoots(source, before string) error {

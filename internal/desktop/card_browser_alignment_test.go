@@ -119,6 +119,32 @@ func TestCardBrowserV2RenameRules(t *testing.T) {
 	}
 }
 
+func TestCardBrowserRevealValidatesCurrentFile(t *testing.T) {
+	app, root, target, _ := newBrowserTransferTestApp(t)
+	const name = "角色, 01.png"
+	indexTestWriter(t, root)(name, "KoiKatuChara")
+	indexTestWriter(t, target)(name, "KoiKatuChara")
+	app.library.refresh()
+	waitForScan(t, app.library)
+	page := app.library.browse("", "all", "name", 1)
+	if len(page.Cards) != 2 {
+		t.Fatalf("expected two same-named cards, got %d", len(page.Cards))
+	}
+	for _, card := range page.Cards {
+		want := filepath.Join(root, card.File)
+		paths, err := app.browserPathsForCards([]string{card.ID})
+		if err != nil || len(paths) != 1 || paths[0] != want {
+			t.Fatalf("reveal target %v, %v, want %q", paths, err, want)
+		}
+		if err := os.Remove(want); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.RevealCardBrowserFile(card.ID); err == nil {
+			t.Fatal("accepted a missing card")
+		}
+	}
+}
+
 func TestCardBrowserNativeDragPublishesWindowsFileList(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

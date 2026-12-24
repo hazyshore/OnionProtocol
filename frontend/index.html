@@ -128,7 +128,22 @@
         <button type="button" data-filter="tag:收藏" class="rb-tree-row" aria-pressed="false"><span><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"/></svg>收藏卡片</span></button>
         <button type="button" data-filter="tags" class="rb-tree-row rb-tag-row" aria-pressed="false"><span><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"/></svg>标签管理</span><span id="rb-tag-count"></span></button>
       </nav>
-      <div class="rb-folders-heading"><h2 id="rb-folder-count">文件夹</h2><button type="button" class="rb-icon-btn" id="pick" title="添加文件夹或拖入文件夹" aria-label="添加文件夹或拖入文件夹" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11H3ZM12 10v6m-3-3h6"/></svg></button></div>
+      <div class="rb-folders-heading">
+        <h2 id="rb-folder-count">文件夹</h2>
+        <button type="button" class="rb-icon-btn" id="rb-game-cards" popovertarget="rb-game-folders" title="快捷添加游戏内角色卡" aria-label="快捷添加游戏内角色卡">
+          <svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="3.5"/><path d="M2.5 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M19 7v6m-3-3h6"/></svg>
+          <span>游戏角色卡</span>
+        </button>
+        <button type="button" class="rb-icon-btn" id="pick" title="添加文件夹或拖入文件夹" aria-label="添加文件夹或拖入文件夹" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11H3ZM12 10v6m-3-3h6"/></svg></button>
+      </div>
+      <div class="rb-popover" id="rb-game-folders" popover aria-label="游戏内角色卡">
+        <div id="rb-game-sources"></div>
+        <hr>
+        <div class="rb-game-actions">
+          <button type="button" id="rb-game-settings">设置游戏目录</button>
+          <button type="button" id="rb-game-add-all" hidden>全部添加</button>
+        </div>
+      </div>
       <div id="rb-folders" aria-label="文件夹树"></div>
     </aside>
     <div class="rb-splitter" id="rb-splitter" role="separator" tabindex="0" aria-label="调整文件夹栏宽度" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="560" aria-valuenow="246"></div>
