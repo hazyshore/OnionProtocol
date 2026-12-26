@@ -9,6 +9,64 @@ import (
 	"testing"
 )
 
+func TestPreviewClothingUnlockIsPerCoordinate(t *testing.T) {
+	cardWith := func(key string, value any) *editorCard {
+		fields, root := mpEditorMap(), mpEditorMap()
+		fields.set(key, mpEditorValue(value))
+		root.set("com.deathweasel.bepinex.clothingunlocker",
+			&editorMP{kind: 'a', items: []*editorMP{mpEditorValue(1), fields}})
+		return &editorCard{blocks: []*editorBlock{{name: "KKEx", data: root}}}
+	}
+	// MessagePack map with integer keys, including an explicitly locked outfit.
+	card := cardWith("ClothingUnlocked", []byte{0x82, 3, 0xc3, 4, 0xc2})
+	for _, i := range []int{-1, 0, 3, 4, 5} {
+		if previewClothingUnlocked(card, i, nil) != (i == 3) {
+			t.Errorf("wrong unlock for outfit %d", i)
+		}
+	}
+	for _, trial := range []*editorCard{nil, {}, cardWith("ClothingUnlockedCoordinate", false),
+		cardWith("ClothingUnlockedCoordinate", "false")} {
+		if previewClothingUnlocked(card, 3, &modelCoordinate{card: trial}) {
+			t.Error("inherited a different outfit's unlock")
+		}
+	}
+	trial := &modelCoordinate{card: cardWith("ClothingUnlockedCoordinate", true)}
+	if !previewClothingUnlocked(card, 4, trial) ||
+		previewClothingUnlocked(cardWith("ClothingUnlocked", []byte{0x81, 3}), 3, nil) {
+		t.Error("wrong external or malformed unlock")
+	}
+}
+
+func TestPreviewOnePieceUsesResolvedClothingList(t *testing.T) {
+	for _, tt := range []struct {
+		game             string
+		id               int
+		guid, coordinate string
+		want             bool
+	}{
+		{"KK", 2, "", "", true},
+		{"KK", 1, "", "", false},
+		{"KK", 300, "", "", false},
+		{"KKS", 300, "", "", true},
+		{"KK", 2, "custom", "", false},
+		{"KK", 2, "custom", "0", false},
+		{"KK", 9001, "custom", "2", true},
+	} {
+		part := modelFields{"role": "clothes", "index": 2, "categoryNo": 107, "slot": tt.id, "guid": tt.guid}
+		if tt.coordinate != "" {
+			part["runtimeTextures"] = map[string]string{"Coordinate": tt.coordinate}
+		}
+		ch := modelFields{"game": tt.game, "pieces": []modelFields{part}}
+		if got := materialSlotIndex(ch)["1/2"].OnePiece; got != tt.want {
+			t.Errorf("%+v got %t", tt, got)
+		}
+		part["missingZipmod"] = true
+		if materialSlotIndex(ch)["1/2"].OnePiece {
+			t.Fatal("missing suit hid a valid layer")
+		}
+	}
+}
+
 func TestPreviewModReportForSelectedParts(t *testing.T) {
 	missing := func(role string, index int, guid string) modelFields {
 		return modelFields{"role": role, "index": index, "guid": guid, "missingZipmod": true}

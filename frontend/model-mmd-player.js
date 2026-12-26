@@ -5,6 +5,8 @@ window.onionMmdPlayer=({get,begin,restore,seek,ended})=>{
   const reset=get("tools").querySelector('[data-view="reset"]');
   const labels={motion:"舞蹈 VMD",face:"表情 VMD",shots:"镜头 VMD",music:"配乐"};
   const slots={},selected={},choices={};
+  const nativeSelections=new Set();
+  let picking=false,pendingToken="";
   const hint="可拖入整个舞蹈文件夹，自动识别子目录里的镜头、表情和配乐。";
   let session=null,serial=0,rate=0,reading=false,dirty=false;
   const clock=t=>Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
@@ -65,6 +67,43 @@ window.onionMmdPlayer=({get,begin,restore,seek,ended})=>{
   function resetFiles(){
     for(const k of Object.keys(labels)){delete selected[k];delete choices[k];}
   }
+  // Keep old tracks usable on cancel, a failed scan, or while the previous
+  // song is still playing. Release native file access when no longer needed.
+  function releaseUnused(){
+    const keep=new Set(Object.values(choices).flat().map(item=>item.file.token));
+    if(session?.musicToken)keep.add(session.musicToken);
+    if(pendingToken)keep.add(pendingToken);
+    for(const token of nativeSelections){
+      if(keep.has(token))continue;
+      nativeSelections.delete(token);
+      window.onionDesktopApp.ModelReleaseMMD(token).catch(()=>{});
+    }
+  }
+  async function pickFiles(key,input){
+    const api=window.onionDesktopApp;
+    if(!api?.ModelChooseMMD){input.click();return;}
+    if(picking||reading)return;
+    const pending=serial;
+    picking=true;
+    try{
+      const {token,files}=await api.ModelChooseMMD(key);
+      if(!token)return;
+      pendingToken=token;
+      nativeSelections.add(token);
+      if(pending!==serial)return;
+      const media=files.map(({path,size},i)=>{
+        const url="/model/mmd?token="+encodeURIComponent(token)+"&i="+i;
+        return {name:path.split("/").pop(),size,webkitRelativePath:path,token,url,
+          async arrayBuffer(){
+            const response=await fetch(url,{cache:"no-store"});
+            if(!response.ok)throw Error("文件已更改或无法读取，请重新选择。");
+            return response.arrayBuffer();
+          }};
+      });
+      await choose(key,media,{folder:key==="folder"});
+    }catch(e){if(pending===serial)note(e.message||String(e),true);}
+    finally{picking=false;pendingToken="";releaseUnused();}
+  }
   async function choose(key,files,{folder=false,entries=null,alternative=null}={}){
     if(!files.length&&!entries&&!alternative)return;
     const op=++serial,current=()=>op===serial;
@@ -92,10 +131,10 @@ window.onionMmdPlayer=({get,begin,restore,seek,ended})=>{
       const summary=selected.motion?"已识别 "+clock(selected.motion.data.duration)+" 的舞蹈。":"请再选择舞蹈 VMD。";
       note(summary+(versions?"同类文件可下拉切换。":"")+(skipped?"已跳过 "+skipped+" 个不适用文件。":""));
     }catch(e){if(current())note(e.message||String(e),true);}
-    finally{if(current()){reading=false;update();}}
+    finally{if(current()){reading=false;releaseUnused();update();}}
   }
   const folderPicker=el("directory");
-  el("folder").onclick=()=>folderPicker.click();
+  el("folder").onclick=()=>pickFiles("folder",folderPicker);
   folderPicker.onchange=()=>{
     const files=[...folderPicker.files];folderPicker.value="";
     void choose("motion",files,{folder:true});
@@ -111,11 +150,12 @@ window.onionMmdPlayer=({get,begin,restore,seek,ended})=>{
     pick.type=clear.type="button";pick.className=clear.className="share-button";
     title.textContent=label;pick.append(title,info);clear.textContent="×";
     clear.title="移除"+label;clear.setAttribute("aria-label",clear.title);
-    pick.onclick=()=>input.click();
+    pick.onclick=()=>pickFiles(key,input);
     input.onchange=()=>{const files=[...input.files];input.value="";void choose(key,files);};
     clear.onclick=()=>{
       ++serial;reading=false;dirty=true;delete selected[key];delete choices[key];
       if(key==="motion")stop.click();
+      releaseUnused();
       note(session?"点击载入并播放以应用更改。":hint);update();
     };
     row.dataset.mmdSlot=key;
@@ -140,8 +180,9 @@ window.onionMmdPlayer=({get,begin,restore,seek,ended})=>{
     session=null;
     if(a){
       a.onloadedmetadata=a.onerror=null;
-      a.pause();URL.revokeObjectURL(a.src);a.removeAttribute("src");a.load();
+      a.pause();if(a.src.startsWith("blob:"))URL.revokeObjectURL(a.src);a.removeAttribute("src");a.load();
     }
+    releaseUnused();
     progress();update();
   }
   function jump(t){
@@ -185,7 +226,9 @@ window.onionMmdPlayer=({get,begin,restore,seek,ended})=>{
           progress();sync();
         };
         a.onerror=()=>{if(session===s)note("音乐解码失败，舞蹈继续播放。",true);};
-        a.src=URL.createObjectURL(selected.music.file);
+        const file=selected.music.file;
+        s.musicToken=file.token;
+        a.src=file.token?file.url:URL.createObjectURL(file);
         sync();
       }
       dirty=false;update();progress();

@@ -20,7 +20,18 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
   }
   function enqueue(fn){chain=chain.catch(()=>{}).then(fn);return chain;}
   function release(clear=false){
-    if(clear)plugins.clear();else plugins.report(null);
+    if(clear){
+      plugins.clear();
+      // Pixels belong to the card, not to the short-lived outfit viewer.
+      // Also clear on stop while there is no current viewer between loads.
+      if(available){
+        const canvas=get("image");
+        if(page.hasAttribute("data-unity-frame"))
+          canvas.getContext("2d")?.clearRect(0,0,canvas.width,canvas.height);
+        canvas.style.background="";
+        page.removeAttribute("data-unity-frame");
+      }
+    }else plugins.report(null);
     ++version;
     const old=session;
     session="";layout=null;loading=false;failed=false;
@@ -37,7 +48,8 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
       if(!valid())return;
       release();failed=true;sync();loadError?.();
       viewer.attachSurface(null);
-      notice("预览中断。请点击左上角的“重试”。"+String(e?.message||e).slice(0,120));
+      const retained=page.hasAttribute("data-unity-frame")?"画面停留在上一次预览。":"";
+      notice("预览中断。"+retained+"请点击左上角的“重试”。"+String(e?.message||e).slice(0,120));
     }
     loading=wanted;sync();
     try{
@@ -73,7 +85,9 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
         viewer.onTopEdits?.(layout.renderStatus.topEdits||[]);
       }
       viewer.attachSurface({url,layout,fps,waiting:page.hasAttribute("data-unity-pending"),onError:fail,onReady(){
-        if(valid()){loading=false;plugins.report(layout.plugins||{},layout.physicsApplied,layout.pluginEntries);sync();firstFrame?.();}
+        if(!valid())return;
+        page.setAttribute("data-unity-frame","");
+        loading=false;plugins.report(layout.plugins||{},layout.physicsApplied,layout.pluginEntries);sync();firstFrame?.();
       }});
     }catch(e){fail(e);}
   }
@@ -82,7 +96,6 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
     if(failed){failed=false;notice();preparing();}
     wanted=true;sync();void loaded();
   };
-  get("native-lighting").onchange=()=>get("time").dispatchEvent(new Event("input",{bubbles:true}));
   function restart(){
     release();
     if(!wanted)return;

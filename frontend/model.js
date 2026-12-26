@@ -3,13 +3,15 @@
   const get=id=>document.getElementById("model-"+id);
   const page=get("page"), canvas=get("image"), stage=get("stage");
   const effects=get("effects");
+  let toon;
+  const scenery=window.onionModelBackground(get);
   const wideDisplay=matchMedia("(color-gamut: p3)");
   const actions=get("list"), search=get("search"), controls=window.onionModelControls;
   const motionKind=get("motion-kind"),motionRefresh=get("motion-refresh"),motionNote=get("motion-note");
   let editorCatalog=[],libraryTicket=0,currentLabel="";
   const staticPose=()=>active===tPose.id||active.startsWith("poses-")||active.startsWith("pose-file-");
   const tPose={id:"T-pose",label:"T-pose · T 字站姿",sourceName:"T pose tpose T字 绑定姿势"};
-  let trialPath="", materialEditor;
+  let trialPath="", materialEditor, sculpt;
   let viewer, card, path, catalog=[], clips=new Map(), active="", paused=false;
   let ticket=0, motionTicket=0, pendingMotion=null, drag;
   const normalCamera={yaw:0,pitch:0,lift:0,zoom:1,closeUp:false,direction:"front"};
@@ -174,14 +176,34 @@
     viewer?.turn(camera.yaw-yaw,camera.pitch-pitch,(yaw+camera.yaw)/2);
   }
   canvas.oncontextmenu=e=>e.preventDefault();
+  let pickTicket=0;
   canvas.onpointerdown=e=>{
+    ++pickTicket;
     canvas.setPointerCapture(e.pointerId);
-    drag={x:e.clientX,y:e.clientY,move:e.button===2||e.shiftKey,...camera};
+    drag={x:e.clientX,y:e.clientY,move:e.button===2||e.shiftKey,pointer:e.pointerId,
+      click:e.button===0&&!e.shiftKey&&e.isPrimary!==false,...camera};
   };
+  canvas.onpointerup=async e=>{
+    if(!drag?.click||drag.pointer!==e.pointerId||Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>4)return;
+    drag=null;
+    const editor=materialEditor,owner=viewer,serial=++pickTicket;
+    if(!editor||!owner||page.hasAttribute("data-clean")||page.hasAttribute("data-unity-pending")||
+       (!panel.inert&&!panel.hidden&&page.dataset.panel!=="material"&&!e.ctrlKey))return;
+    const rect=canvas.getBoundingClientRect();
+    try{
+      const hit=await owner.pick((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height);
+      if(serial!==pickTicket||owner!==viewer||editor!==materialEditor||page.hidden)return;
+      if(hit&&editor.pick(hit))controls.inspect();
+      else if(!hit&&page.dataset.panel==="material")editor.hideOutline();
+    }catch(error){if(owner===viewer)controls.notice(String(error));}
+  };
+  canvas.onpointercancel=()=>{drag=null;};
   canvas.onlostpointercapture=()=>{drag=null;};
   canvas.onpointermove=e=>{
     if (!drag) return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(drag.click&&Math.hypot(dx,dy)<=4)return;
+    drag.click=false;
     if (drag.move) {mmd.manual();camera.lift=clamp(drag.lift+dy/canvas.clientHeight/camera.zoom,-.65,.7);}
     else orbit(drag.yaw-dx*.009,drag.pitch+dy*.007);
     view();
@@ -190,7 +212,11 @@
     e.preventDefault();
     zoom(camera.zoom*Math.exp(-e.deltaY*.001));
   };
-  new ResizeObserver(()=>view()).observe(stage);
+  // A panel or DPI transition can change the drawable area independently
+  // of the stage. Recompute the camera and output size in the same callback.
+  const viewportResize=new ResizeObserver(()=>view());
+  viewportResize.observe(stage);
+  viewportResize.observe(canvas,{box:"device-pixel-content-box"});
   effects.addEventListener("toggle",()=>{
     if (effects.open) controls.closePanel();
     view(300);
@@ -209,47 +235,47 @@
     const readout=document.createElement("span");
     readout.setAttribute("aria-hidden","true");
     input.after(readout);
-    const unit=input===get("angle")?"°":input===get("line")?"":input===get("exposure")?" EV":"%";
+    const unit=input===get("angle")?"°":input===get("exposure")?" EV":input===get("scene-blur")?" px":"%";
     return ()=>{
       const text=input.value+unit;
       if (readout.textContent!==text) readout.textContent=text;
       input.setAttribute("aria-valuetext",text);
     };
   });
-  controls.init({effects:applyEffects,layout:name=>detailView("face",name==="face"),
+  const sculptView=()=>detailView("face",page.dataset.panel==="face"||
+    (page.dataset.panel==="sculpt"&&sculpt?.closeUp()));
+  controls.init({effects:applyEffects,layout:name=>{
+    if(name==="sculpt")sculptView();
+    else detailView("face",name==="face");
+  },
     wear:i=>open(path,i,null,card.hasShoeChoice?card.shoes:-1,""),
     trial:coordinate=>open(path,card.outfit,null,card.shoes,coordinate)
   });
   const ratio=id=>Number(get(id).value)/100;
   function graphicDefaults(info,globals,keep) {
     const cfg=info.graphics||{};
-    const depth=cfg.shadowDepth??globals?.values?._ambientshadowG?.[3]??.26;
-    const line=globals?.values?._linewidthG;
-    // Convert the native width to the preview's pixel scale, then snap to .05.
-    const outline=line==null ? .85 : clamp(Math.round(line*2.75/.05)*.05,0,2);
+    toon.load(info,globals,keep);
     for (const [id,v] of [["shadows",cfg.selfShadow??true],["bloom",cfg.bloom??true]]) {
       const field=get(id);
       field.defaultChecked=v;
       if (!keep) field.checked=v;
     }
-    for (const [id,v] of [["line",Number(outline.toFixed(2))],
-      ["grade",cfg.grade===false?0:100],
+    for (const [id,v] of [["grade",cfg.grade===false?0:100],
       ["bloom-gain",viewer.hasMakerLookup?Math.round((cfg.bloomGain??1.5)*100):22],
       ["bloom-threshold",viewer.hasMakerLookup?88:81],
-      ["shadow-depth",Math.round(depth*100)],["occlusion",cfg.occlusion===false?0:13],
+      ["occlusion",cfg.occlusion===false?0:13],
       ["vignette",cfg.vignette===false?0:10],["aperture",cfg.depthOfField?12:0]]) {
       const field=get(id);
       field.defaultValue=String(v);
       if (!keep) field.value=String(v);
     }
   }
-  function postOptions(style) {
+  function postOptions() {
     const enabled=get("post-enabled").checked, bloom=get("bloom").checked;
     for (const field of get("post").querySelectorAll("input")) {
       if (field!==get("post-enabled")) field.disabled=!enabled||(!bloom&&field.id.startsWith("model-bloom-"));
     }
-    get("grade").disabled=!enabled||style!==3;
-    return {enabled,bloom,grade:style===3?ratio("grade"):0,gain:ratio("bloom-gain"),haloStrength:ratio("bloom-halo"),
+    return {enabled,bloom,grade:ratio("grade"),gain:ratio("bloom-gain"),haloStrength:ratio("bloom-halo"),
       threshold:ratio("bloom-threshold"),radius:ratio("bloom-radius"),
       exposure:Number(get("exposure").value),contrast:ratio("contrast"),saturation:ratio("saturation"),
       temperature:ratio("temperature"),occlusion:ratio("occlusion"),aperture:ratio("aperture"),vignette:ratio("vignette")};
@@ -295,10 +321,9 @@
   };
   function applyEffects() {
     if (!viewer) return;
-    const style=Number(get("style").value), physics=get("physics").checked;
+    const physics=get("physics").checked;
     if(viewer.hasMakerLookup){
-      const maker=style===3;
-      for(const [id,value] of [["bloom-gain",maker?Math.round((card.graphics?.bloomGain??1.5)*100):22],["bloom-threshold",maker?88:81]]){
+      for(const [id,value] of [["bloom-gain",Math.round((card.graphics?.bloomGain??1.5)*100)],["bloom-threshold",88]]){
         const field=get(id),follow=field.value===field.defaultValue;
         field.defaultValue=String(value);
         if(follow)field.value=String(value);
@@ -306,7 +331,8 @@
     }
     const time=get("time").value, background=get("background").value;
     // Keep dark text legible over both fixed backgrounds and the evening sky.
-    const lift=background==="navy" ? .30 : background==="gray" ? .16 : Math.max(0,Number(time)-50)*.0056;
+    scenery.update(card);
+    const lift=background==="scene" ? .20 : background==="navy" ? .30 : background==="gray" ? .16 : Math.max(0,Number(time)-50)*.0056;
     page.style.setProperty("--glass-lift",String(lift));
     for (const update of readings) update();
     for (const b of times) b.setAttribute("aria-pressed",String(time===b.dataset.time));
@@ -320,9 +346,7 @@
     const torsoProfile=profileSelect.value==="legacy"?"legacy":importedProfiles.get(profileSelect.value)?.profile;
     const moving=physics&&[...viewer.physicsRoles].some(role=>physicsGroups[role]);
     controls.updateParts();
-    get("shadows").disabled=get("line").disabled=get("gloss").disabled=style===0;
-    get("skin-shadow").disabled=style!==3 || !get("shadows").checked;
-    for (const id of ["shadow-depth","shadow-tone","softness"]) get(id).disabled=style===0;
+    get("skin-shadow").disabled=!get("shadows").checked;
     get("physics").disabled=!viewer.chains;
     get("blink").disabled=get("eyes").disabled=!viewer.hasEyelids;
     get("inertia").disabled=!moving;
@@ -331,15 +355,15 @@
     get("face-eyes").value=get("eyes").value;
     const gamut=get("gamut");
     get("adaptive").disabled=!viewer.direct;
-    const activeGamut=viewer.configure({style,physics,torsoProfile,adaptive:get("adaptive").checked,gamut:gamut.value,wide:wideDisplay.matches,
+    const activeGamut=viewer.configure({physics,torsoProfile,adaptive:get("adaptive").checked,gamut:gamut.value,wide:wideDisplay.matches,
       eyeShape:controls.face.eye,mouthShape:controls.face.mouth,
       background,skinShadow:ratio("skin-shadow"),
-      shadowDepth:ratio("shadow-depth"),shadowTone:ratio("shadow-tone"),softness:ratio("softness"),post:postOptions(style),
+      shadowDepth:ratio("shadow-depth"),shadowTone:ratio("shadow-tone"),softness:ratio("softness"),post:postOptions(),
       timeOfDay:Number(time)/100,brightness:Number(get("brightness").value)/100,blink:get("blink").checked,
       inertia:Number(get("inertia").value)/100,physicsGroups,
       mouthOpen:Number(get("mouth-open").value)/100,shadows:get("shadows").checked,eyeOpen:Number(get("eyes").value)/100,
       angle:Number(get("angle").value),gloss:Number(get("gloss").value)/100,
-      line:Number(get("line").value),wind:Number(get("wind").value)/100});
+      toon:toon.frame(),line:Math.round(ratio("line")*55)/20,wind:Number(get("wind").value)/100});
     const automatic=gamut.options[0];
     const name=activeGamut==="display-p3"?"P3":"sRGB";
     if (gamut.value==="auto") {
@@ -352,7 +376,9 @@
     view();
   }
   wideDisplay.addEventListener("change",applyEffects);
-  effects.addEventListener("input",applyEffects);
+  effects.addEventListener("input",event=>{
+    if(event.target!==get("toon-name"))applyEffects();
+  });
   get("defaults").onclick=()=>{
     for(const field of effects.querySelectorAll("input")) {
       if (field.type==="checkbox") field.checked=field.defaultChecked;
@@ -360,9 +386,9 @@
     }
     ++importVersion;
     profileSelect.value="natural";showProfile();
-    get("style").selectedIndex=0;
     get("gamut").value="auto";
     get("background").value="auto";
+    toon?.reset();
     viewer?.parts.reset();
     applyEffects();
   };
@@ -445,6 +471,7 @@
     }
   }
   function release(keep=false) {
+    if(!keep)scenery.clear();
     if(!keep){mmd.clear();beforeDance=null;lockDance(false);}
     else mmd.speed(0);
     unityController?.release(!keep);
@@ -452,6 +479,7 @@
     materialEditor?.dispose();
     materialEditor=null;
     if (!keep) {
+      sculpt?.clear();
       detailCameras.clear();camera=normalCamera;
       controls.clear();trialPath="";imports.clear();poseImports.clear();
     }
@@ -474,9 +502,11 @@
     get("name").textContent="未载入角色卡";
   }
   get("stop").onclick=async()=>{
+    if (sculpt && !await sculpt.canLeave()) return;
     if (materialEditor && !await materialEditor.canLeave()) return;
     ticket++;
     batch=[];
+    scenery.stop();
     release();
     display();
     await api?.ModelStop();
@@ -495,7 +525,7 @@
       danceLocks.clear();
       return;
     }
-    for(const id of ["change","prev-card","next-card","compare","tab-wear","tab-closet","tab-face","tab-actions","tab-addons"]){
+    for(const id of ["change","prev-card","next-card","compare","tab-wear","tab-closet","tab-face","tab-sculpt","tab-actions","tab-addons"]){
       const button=get(id);
       if(danceLocks.has(button))continue;
       danceLocks.set(button,{disabled:button.disabled,title:button.getAttribute("title")});
@@ -795,10 +825,12 @@
   let pluginState;
   // The host knows the card edition after parsing. -1 still requests the saved outfit.
   const defaultOutfit=-2;
-  async function open(file,outfit=defaultOutfit,existing=null,shoes=-1,coordinate="",selection=null) {
+  async function open(file,outfit=defaultOutfit,existing=null,shoes=-1,coordinate="",selection=null,draft=null) {
     if (!file) return;
     const request=ticket;
-    if ((materialEditor && !await materialEditor.canLeave()) || request!==ticket) return false;
+    if (!draft&&!existing&&sculpt&&!await sculpt.canLeave())return false;
+    const transfer=draft&&materialEditor?.canCarry();
+    if ((!transfer&&materialEditor && !await materialEditor.canLeave()) || request!==ticket) return false;
     if(!batch.includes(file))batch=[];
     const keep=!!viewer&&path===file&&outfit>=0;
     const switching=keep&&!coordinate&&!existing&&(outfit!==card.outfit||!!card.trialName);
@@ -812,7 +844,7 @@
     controls.notice();
     if (keep) {
       cancelMotionRead();
-      controls.busy(true);
+      controls.busy(true,switching&&page.hasAttribute("data-unity-frame"));
       if(switching)controls.outfitStage(outfit,6);
       get("change").disabled=true;
       get("loading").textContent=coordinate?"正在试穿服装卡…":"正在更新预览…";
@@ -835,7 +867,8 @@
       if (serial!==ticket) return;
       let info=existing;
       if (!info) {
-        if (state.fit===false) info=await api.ModelPreviewWithAdapters(file,outfit,shoes,coordinate,state.bones,false);
+        if (draft) info=await api.ModelPreviewSculpt(card.id,shoes,state.bones!==false,state.fit!==false,draft);
+        else if (state.fit===false) info=await api.ModelPreviewWithAdapters(file,outfit,shoes,coordinate,state.bones,false);
         else if (!state.bones) info=await api.ModelPreviewWithBones(file,outfit,shoes,coordinate,false);
         else if (coordinate) info=await api.ModelTryOn(file,outfit,shoes,coordinate);
         else if (shoes!==-1 && api.ModelOpenWithShoes) info=await api.ModelOpenWithShoes(file,outfit,shoes);
@@ -848,8 +881,13 @@
       const packet=await response.json();
       const {createViewer}=await import("./model-renderer.js");
       const {openMaterialEditor}=await import("./model-material-editor.js");
+      sculpt??=(await import("./model-sculpt.js")).sculptPanel(api,sculptView,
+        changes=>open(path,card.outfit,null,card.shoes,"",null,changes),
+        pose=>viewer?.sculptPose(pose),()=>materialEditor);
+      toon??=(await import("./model-lighting.js")).lightingPanel(get,applyEffects);
       if (serial!==ticket) return;
       const preview=preparePreview(info,state);
+      const carry=transfer&&materialEditor.hasDrafts()?materialEditor.takeDrafts():null;
       if (keep) release(true);
       const unityOnly=await unityController?.ready;
       if(serial!==ticket)return;
@@ -869,7 +907,10 @@
       const layers=state.overlays?Object.keys(info.overlays||{}).length:0;
       const report=[useEdits && total ? `当前匹配 ${matched} / ${total} 条` : "",...families,layers ? `KSOX ${layers} 层` : ""].filter(Boolean).join(" · ") || "使用基础材质";
       get("audit").hidden=!useEdits||!rows.length;
-      get("material-report").textContent=report;
+      const hiddenParts=viewer.materialReport.clothingHides;
+      const clothingNote=hiddenParts?.length?" · "+(state.clothingHides?"卡内隐藏":"已忽略隐藏设置")+
+        "「"+hiddenParts.slice(0,3).join("、")+(hiddenParts.length>3?"等":"")+"」（可在「插件」调整）":"";
+      get("material-report").textContent=report+clothingNote;
       showObjImport(info,useObj,useEdits);
       if (!keep) get("addon-details").open=false;
       renderPlugins(info,viewer,state,changePlugins);
@@ -895,8 +936,10 @@
         if(!pose.mmd)clips.set(active,pose);
       }
       controls.load(info,viewer,keep);
+      sculpt.load(info,file,packet.characterPreview,!!draft||!!existing);
       if(switching&&unityOnly)controls.outfitStage(info.outfit,8);
-      materialEditor=openMaterialEditor(viewer,info,file,useEdits);
+      materialEditor=openMaterialEditor(viewer,info,file,useEdits,sculpt,carry);
+      sculpt.bindMaterials();
       get("shoes").value=info.shoes??1;
       if (!keep) get("speed").value="1";
       paused=!!wasPaused;
@@ -925,7 +968,7 @@
         result.onTopEdits=indices=>{
           if(result!==viewer||!reconcileTopEdits(result.materialReport,indices))return;
           const r=result.materialReport;
-          get("material-report").textContent=[`当前匹配 ${r.matched} / ${r.total} 条`,`含 Unity 补载 ${r.recovered} 条`,...families].join(" · ");
+          get("material-report").textContent=[`当前匹配 ${r.matched} / ${r.total} 条`,`含 Unity 补载 ${r.recovered} 条`,...families].join(" · ")+clothingNote;
           get("audit").hidden=!r.rows.length;
           const updated=notes.filter(s=>!/^有 \d+ 条材质或渲染器记录未定位/.test(s));
           if(r.skipped)updated.push("有 "+r.skipped+" 条材质或渲染器记录未定位，可查看匹配明细。");
@@ -940,6 +983,7 @@
       viewer.visible(!page.hidden&&!document.hidden);
       unityController?.loaded();
       if(!unityOnly)controls.preload(info);
+      return true;
     } catch(e) {
       if (serial!==ticket) return;
       if (keep && viewer===previous) {
@@ -1013,7 +1057,7 @@
       if(active!==viewer)return;
       const report=inspectModel({...viewer.renderInputs,viewer,settings:pluginState,
         engine:get("engine").dataset.state,layout:unityController?.layout,
-        nativeOn:get("native-lighting").checked,notice:get("notice").textContent});
+        notice:get("notice").textContent});
       displayDiagnostics(get("diagnosis-rows"),report);
       feedback.textContent="展开各项查看详情。报告仅保存到本机。";
       if(exporting){

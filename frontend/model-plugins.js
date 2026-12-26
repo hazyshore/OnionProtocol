@@ -1,5 +1,6 @@
 // Recognise fixed data formats. Card-supplied names never select a script or DLL.
 export const defaults=Object.freeze({materials:true,overlays:true,objects:true,bones:true,hair:true,maker:false,
+  clothingHides:true,externalCoat:false,
   heels:true,extra:true,parents:true,dynamics:true,accessoryPhysics:true,hairShadows:true,coverage:true,shape:true,fit:true,breathing:null,shoulders:null});
 
 const adapters=new Map([
@@ -26,6 +27,7 @@ export function preparePreview(info,state) {
     dynamics:state.dynamics===false?null:data.dynamics,shape:state.shape===false?null:data.shape,
     ik:ik?.BreathingEnabled||ik?.ShoulderRotatorEnabled?ik:null};
   return {...info,heel:state.heels===false?null:info.heel,notes:[...(info.notes||[])],useOverlays:state.overlays,
+    clothingHides:state.clothingHides,externalCoat:state.externalCoat,
     maker:state.materials && state.maker===true ? info.maker : null,
     compatibility,
     objImport:state.objects?info.objImport:null,
@@ -47,6 +49,10 @@ export function pluginRows(info,viewer,state) {
     ["bones","ABMX",bones,"骨骼调整",info.boneFallback?"载入失败，已回退":`读取 ${bones} 条骨骼数据`],
     ["hair","HairAccessoryCustomizer",hair,"发饰配色、高光和描边",`匹配 ${viewer.hairSlots} / ${hair} 个槽位`]
   ];
+  if(state.materials&&report.clothingHides?.length)
+    rows.push(["clothingHides","按卡内设置隐藏服装部件",true,report.clothingHides.slice(0,4).join("、"),"已启用"]);
+  if(report.externalCoat)
+    rows.push(["externalCoat","显示外部仓库外套",true,"手套槽的附加外套","已显示",false]);
   if(info.heel){
     const source={local:"本机配置",archive:"鞋包配置",kk:"KK 同款配置",kks:"KKS 同款配置"}[info.heel.source];
     rows.push(["heels","Stiletto · 高跟鞋",true,source||"鞋型配置",info.heel.name+" · 高度 "+info.heel.height.toFixed(3)]);

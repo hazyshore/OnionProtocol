@@ -1,15 +1,5 @@
 import {postSettings} from "./model-postfx.js";
 
-// KK's saved depth is also used by native shaders. Convert only the
-// compatibility ramp under the Maker lookup, leaving native values intact.
-// A paired exposure / LUT / shadow sweep found half strength closer to the
-// reference for nine of ten garment regions. This is a preview calibration.
-export function compatibilityShadow(fx,native) {
-  const amount=fx.shadowDepth;
-  if(native || !fx.kkLookup || fx.style!==4 || !fx.post?.enabled)return amount;
-  return amount*(1-.5*Math.min(1,Math.max(0,fx.post.grade??0)));
-}
-
 // UnityComposite.cs, trailer bit 8. The optional gaze/time data always stays last.
 export function unityEffects(fx,ratio) {
   const p=postSettings({...fx.post,backdrop:fx.lighting.backdrop});
@@ -114,7 +104,6 @@ export function unityCanvas(canvas){
   const ctx=canvas.getContext("2d",{alpha:true,colorSpace})||canvas.getContext("2d");
   if(!ctx)throw Error("无法创建 Unity 画面显示层");
   const wideTarget=ctx.getContextAttributes?.().colorSpace==="display-p3";
-  const ratio=Math.min(devicePixelRatio,2);
   const quality=playbackResolution();
   let fullWidth=0,fullHeight=0,requestedWidth=0,requestedHeight=0,auto=false;
   function size(w,h){
@@ -122,21 +111,23 @@ export function unityCanvas(canvas){
     if(canvas.height!==h)canvas.height=h;
   }
   return {
-    ratio,
-    configure({gamut,wide,style}){
-      space=wideTarget&&(gamut==="display-p3"||(gamut==="auto"&&wide&&style===3))?"display-p3":"srgb";
+    get ratio(){return devicePixelRatio;},
+    configure({gamut,wide}){
+      space=wideTarget&&(gamut==="display-p3"||(gamut==="auto"&&wide))?"display-p3":"srgb";
       return space;
     },
     resize(width,height){
-      const scale=Math.min(ratio,4096/Math.max(width,height),Math.sqrt(3145728/(width*height)));
-      const w=Math.max(1,Math.floor(width*scale)),h=Math.max(1,Math.floor(height*scale));
+      // Read the current DPI on each resize (including moving to another
+      // monitor). Round physical pixels before applying transport limits.
+      const pw=Math.max(1,Math.round(width*devicePixelRatio)),ph=Math.max(1,Math.round(height*devicePixelRatio));
+      const scale=Math.min(1,4096/Math.max(pw,ph),Math.sqrt(3145728/(pw*ph)));
+      const w=Math.max(1,Math.floor(pw*scale)),h=Math.max(1,Math.floor(ph*scale));
       if(w===fullWidth&&h===fullHeight)return;
       quality.reset();
       fullWidth=requestedWidth=w;
       fullHeight=requestedHeight=h;
-      // Changing either backing dimension clears the last presented frame.
-      // Once there is an image, resize only in draw() with its replacement.
-      if(!frame)size(w,h);
+      // The shared canvas may still show the previous outfit, even when
+      // this presenter hasn't received its own first frame yet.
     },
     get reduced(){return quality.scale<1||canvas.width!==fullWidth||canvas.height!==fullHeight;},
     requestSize(adaptive){
@@ -148,13 +139,14 @@ export function unityCanvas(canvas){
     },
     draw(packed,w,h,vignette=0){
       if(requestedWidth!==w||requestedHeight!==h)return false;
-      // Keep the last frame visible until its replacement is ready.
-      size(w,h);
       if(!frame||frame.width!==w||frame.height!==h||frame.colorSpace!==space){
         frame=new ImageData(w,h,{colorSpace:space});
         rgba=new Uint32Array(frame.data.buffer);
       }
       unpackUnityFrame(packed,rgba,w,h);
+      // Resizing clears the canvas. Commit only after decoding succeeds,
+      // in the same task as the pixel upload.
+      size(w,h);
       ctx.putImageData(frame,0,0);
       if(vignette>0){
         if(mask?.width!==w||mask.height!==h)mask=vignetteMask(w,h);
@@ -167,7 +159,7 @@ export function unityCanvas(canvas){
     },
     dispose(){
       frame=rgba=mask=null;
-      ctx.clearRect(0,0,canvas.width,canvas.height);
+      requestedWidth=requestedHeight=0;
     }
   };
 }

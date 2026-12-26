@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws://127.0.0.1:*; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'">
   <title>洋葱协议 V3</title>
   <link rel="stylesheet" href="shell.css">
   <link rel="stylesheet" href="repository.css">
@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="card-browser.css">
   <link rel="stylesheet" href="card-focus.css">
   <link rel="stylesheet" href="model.css">
+  <link rel="stylesheet" href="model-sculpt.css">
   <script src="bridge.js" defer></script>
   <script src="shell.js" defer></script>
   <script src="motion.js" defer></script>
@@ -36,6 +37,7 @@
   <script src="model-unity.js" defer></script>
   <script src="model-axis.js" defer></script>
   <script src="model-mmd-player.js" defer></script>
+  <script src="model-background.js" defer></script>
   <script src="model.js" defer></script>
   <script src="repository.js" defer></script>
   <script src="repository-workflows.js" defer></script>
@@ -930,7 +932,8 @@
     </section>
     <section class="model-page" id="model-page" aria-labelledby="page-title" hidden>
       <div class="model-stage" id="model-stage">
-        <canvas id="model-image" aria-label="角色三维模型，拖动旋转，右键上下平移，滚轮缩放" hidden></canvas>
+        <img id="model-scenery" alt="" hidden>
+        <canvas id="model-image" aria-label="角色三维模型，单击选取物体，拖动旋转，右键上下平移，滚轮缩放" hidden></canvas>
         <div class="model-empty" id="model-empty">
           <svg viewBox="0 0 164 116" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
             <ellipse cx="82" cy="69" rx="76" ry="23" transform="rotate(-12 82 69)" stroke-dasharray="4 5"/>
@@ -1011,27 +1014,54 @@
                 <input type="range" aria-label="昼夜过渡" id="model-time" min="0" max="100" value="0">
                 <label title="只切换背景，保持角色受光不变">背景<select id="model-background">
                   <option value="auto">跟随昼夜</option>
+                  <option value="scene">游戏背景</option>
                   <option value="navy">深蓝</option>
                   <option value="gray">中性灰</option>
                 </select></label>
-                <label>亮度<input type="range" id="model-brightness" min="30" max="170" value="100"></label>
-                <label>光照<select id="model-style"><option value="3">游戏风格</option><option value="1">卡通渲染</option><option value="2">柔和光照</option><option value="0">基础光照</option></select></label>
-                <label title="自动模式下，游戏风格在广色域屏幕上使用 P3。需要与标准网页配色一致时请选择 sRGB。">预览色域<select id="model-gamut">
+                <div id="model-gallery" hidden>
+                  <div class="model-scene-tools">
+                    <button type="button" class="share-button" id="model-scene-prev" aria-label="上一张背景">‹</button>
+                    <span id="model-scene-name" aria-live="polite"></span>
+                    <button type="button" class="share-button" id="model-scene-next" aria-label="下一张背景">›</button>
+                  </div>
+                  <div id="model-scenes" role="group" aria-label="选择背景图"></div>
+                  <div id="model-scene-status" role="status"></div>
+                  <div class="model-row">
+                    <button type="button" class="share-button" id="model-scene-file">选择图片…</button>
+                    <button type="button" class="share-button" id="model-scene-refresh">重新扫描</button>
+                  </div>
+                  <label>背景虚化<input type="range" id="model-scene-blur" min="0" max="16" value="0"></label>
+                  <label>背景亮度<input type="range" id="model-scene-light" min="20" max="150" value="100"></label>
+                </div>
+                <label>角色亮度<input type="range" id="model-brightness" min="30" max="170" value="100"></label>
+                <label title="自动模式在广色域屏幕上使用 P3。需要与标准网页配色一致时请选择 sRGB。">预览色域<select id="model-gamut">
                   <option value="auto">自动</option>
                   <option value="srgb">标准 sRGB</option>
                   <option value="display-p3">广色域 P3</option>
                 </select></label>
-                <label>描边<input type="range" id="model-line" min="0" max="2" step=".05" value=".85"></label>
                 <label>睁眼程度<input type="range" id="model-eyes" min="0" max="100" value="100"></label>
                 <label>自动眨眼<input type="checkbox" id="model-blink" checked></label>
-                <label title="播放持续低于 26 FPS 时，临时降低渲染分辨率。暂停后恢复原分辨率。">动态分辨率<input type="checkbox" id="model-adaptive" checked></label>
+                <label title="默认保持原分辨率。开启后，播放持续低于 26 FPS 且画面传输量较大时临时降分辨率，暂停后恢复。">动态分辨率<input type="checkbox" id="model-adaptive"></label>
               </section>
               <section id="model-lighting" hidden>
+                <div id="model-toon">
+                  <div class="model-layer-footer"><strong>阴影与轮廓</strong><button id="model-toon-reset" type="button" class="share-button">恢复游戏设置</button></div>
+                  <label>预设<select id="model-toon-preset"></select></label>
+                  <label>阴影表现<select id="model-ramp"></select></label>
+                  <label>阴影密度<input type="range" id="model-shadow-depth" min="0" max="100" step=".1" value="26"></label>
+                  <label>轮廓密度<input type="range" id="model-line-depth" min="0" max="100" step=".1" value="100"></label>
+                  <label>轮廓宽度<input type="range" id="model-line" min="0" max="100" step=".1" value="30.7"></label>
+                  <div class="model-toon-save">
+                    <input id="model-toon-name" maxlength="32" placeholder="预设名称" aria-label="阴影预设名称">
+                    <button type="button" class="share-button" id="model-toon-save">保存</button>
+                    <button type="button" class="share-button" id="model-toon-delete" disabled>删除</button>
+                  </div>
+                  <p id="model-toon-note" role="status"></p>
+                </div>
                 <label>光源角度<input type="range" id="model-angle" min="-160" max="160" value="0"></label>
                 <label title="调节预览中的镜面反光，不修改角色卡">动态高光<input type="range" id="model-gloss" min="0" max="200" value="100"></label>
                 <label>投影<input type="checkbox" id="model-shadows" checked></label>
-                <label title="游戏风格下，调节衣装等投在身体上的阴影，不改变皮肤自身的明暗">皮肤投影<input type="range" id="model-skin-shadow" min="0" max="100" value="8"></label>
-                <label>阴影深度<input type="range" id="model-shadow-depth" min="0" max="100" value="26"></label>
+                <label title="调节衣装等投在身体上的阴影，不改变皮肤自身的明暗">皮肤投影<input type="range" id="model-skin-shadow" min="0" max="100" value="8"></label>
                 <label title="向左偏冷，向右偏暖，零为中性">阴影冷暖<input type="range" id="model-shadow-tone" min="-100" max="100" value="0"></label>
                 <label>边缘柔和<input type="range" id="model-softness" min="0" max="100" value="8"></label>
                 <p class="model-fx-note">阴影冷暖只调整暗部，向左偏冷，向右偏暖。</p>
@@ -1115,9 +1145,10 @@
       <div id="model-tabs" role="group" aria-label="角色预览选项" hidden>
         <button id="model-tab-wear" aria-expanded="false" aria-controls="model-wear" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4 2 7l2 5 3-1v9h10v-9l3 1 2-5-6-3a4 4 0 0 1-8 0Z"/></svg>衣装</button>
         <button id="model-tab-face" aria-expanded="false" aria-controls="model-face" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 10v1m6-1v1m-6 4q3 3 6 0"/></svg>面部</button>
+        <button id="model-tab-sculpt" aria-expanded="false" aria-controls="model-sculpt" aria-label="捏人" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3Q3 4 4 12t8 9q7-1 8-9M8 11h2m-1 5q3 2 6 0M17 2l1.5 4L22 7.5l-3.5 1.4L17 13l-1.6-4.1L12 7.5 15.4 6Z"/></svg>捏人</button>
         <button id="model-tab-closet" aria-expanded="false" aria-controls="model-closet" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7a3 3 0 1 1 4 2.8q-1 .3-1 2L3 17q-2 2 1 2h16q3 0 1-2l-9-5"/></svg>换装</button>
         <button id="model-tab-actions" aria-expanded="false" aria-controls="model-actions" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="15.5" cy="4" r="2"/><path d="m5 12 3-4 5 1 3 4h4m-7-4-3 6 5 2 1 5m-6-7-3 5H3"/></svg>动作</button>
-        <button id="model-tab-material" aria-expanded="false" aria-controls="model-material" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/><path d="M15 7q3 2 3 5"/></svg>材质</button>
+        <button id="model-tab-material" aria-label="饰品与材质" title="饰品与材质" aria-expanded="false" aria-controls="model-material" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/><path d="M15 7q3 2 3 5"/></svg>材质</button>
         <button id="model-tab-addons" aria-expanded="false" aria-controls="model-addons" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v6m6-6v6M6 9h12v3a6 6 0 0 1-12 0Zm6 9v3M4 9h16"/></svg>插件</button>
       </div>
       <p id="model-notice" role="status" hidden></p>
@@ -1129,7 +1160,7 @@
         </header>
         <div id="model-wear" class="model-pane" role="region" aria-labelledby="model-tab-wear" hidden>
           <div class="model-section-title"><h3>服装方案</h3><span id="model-count"></span></div>
-          <div class="model-trial" id="model-trial" hidden><p>正在试穿</p><strong id="model-trial-name" data-onion-literal></strong><label id="model-hair-choice"><input type="checkbox" id="model-hair">显示角色原发型</label><button type="button" id="model-restore" class="share-button">还原卡内衣装</button></div>
+          <div class="model-trial" id="model-trial" hidden><p>正在试穿</p><strong id="model-trial-name" data-onion-literal></strong><label id="model-hair-choice"><input type="checkbox" id="model-hair">显示角色原发型</label><label id="model-headwear-choice" hidden><input type="checkbox" id="model-trial-headwear">显示服装卡头饰和面具</label><button type="button" id="model-restore" class="share-button">还原卡内衣装</button></div>
           <div id="model-outfits" data-onion-literal></div>
           <label class="model-footwear" id="model-footwear" hidden>鞋类<select id="model-shoes" aria-label="鞋类"><option value="1">室外鞋</option><option value="0">室内鞋</option></select></label>
           <details id="model-accessories" hidden><summary>配件显示</summary><div id="model-parts"></div></details>
@@ -1202,7 +1233,6 @@
               <p class="model-addon-note">使用这组预览参数，适用于没有插件记录的卡。应用后按游戏版本保存，不写回角色卡。</p>
               <div id="model-parameter-list"></div>
             </details>
-          <label id="model-native-look" hidden title="关闭时使用 Unity 兼容材质和光照参数。开启后优先使用游戏原生材质。">Unity 原生着色器<input id="model-native-lighting" type="checkbox"></label>
             <p class="model-addon-note" id="model-plugin-warning">自动发现新增插件。仅勾选可信文件，默认选择下次开卡生效。入口启动后仍需验证实际效果。</p>
             <div id="model-plugin-actions">
               <button type="button" id="model-plugin-restore" class="share-button">使用默认</button>
@@ -1230,6 +1260,28 @@
             </footer>
             <p id="model-diagnosis-status" class="model-addon-note" role="status">展开各项查看详情。报告仅保存到本机。</p>
           </section>
+        </div>
+        <div id="model-sculpt" class="model-pane" role="region" aria-labelledby="model-tab-sculpt" hidden>
+          <p id="sc-unavailable" hidden></p>
+          <div id="sc-work">
+            <div class="sc-tabs" id="sc-modes">
+              <button type="button" data-mode="face">脸型</button>
+              <button type="button" data-mode="body">体型</button>
+            </div>
+            <div class="sc-actions">
+              <button type="button" class="share-button" id="sc-undo">撤销</button>
+              <button type="button" class="share-button" id="sc-redo">重做</button>
+              <button type="button" class="share-button" id="sc-reset">还原全部</button>
+            </div>
+            <div id="sc-scroll"><div id="sc-fields"></div></div>
+            <footer>
+              <p id="sc-status" role="status"></p>
+              <div class="model-row">
+                <button type="button" class="share-button" id="sc-apply">应用到预览</button>
+                <button type="button" class="share-button share-primary" id="sc-save">另存角色卡</button>
+              </div>
+            </footer>
+          </div>
         </div>
         <div id="model-face" class="model-pane" role="region" aria-labelledby="model-tab-face" hidden>
           <div class="model-section-title"><h3>面部表情</h3><button type="button" id="model-face-reset" class="share-button">重置</button></div>
@@ -1308,14 +1360,82 @@
           <input id="model-motion-file" type="file" accept=".json,application/json" hidden>
         </div>
         <div id="model-material" class="model-pane" role="region" aria-labelledby="model-tab-material" hidden>
-          <div class="model-section-title"><h3>MaterialEditor</h3><span id="me-count"></span></div>
-          <p id="me-info"></p>
-          <button type="button" class="share-button" id="me-compare" aria-pressed="false" hidden>对比原材质</button>
+          <div class="model-section-title"><h3>物体</h3><span id="me-count"></span></div>
+          <div id="me-objects">
+            <div class="me-toolbar"><button type="button" id="me-browse" aria-expanded="false" aria-controls="me-tree">物体列表</button><button type="button" id="me-hidden" aria-pressed="false">已隐藏 0</button><button type="button" id="me-clear">全部材质</button></div>
+            <div id="me-tree" hidden>
+              <input type="search" id="me-find" placeholder="搜索物体、部位或材质" aria-label="搜索物体">
+              <div id="me-rows" data-onion-literal></div>
+            </div>
+            <div id="sc-slots" hidden></div>
+            <div id="me-choice">
+              <div><small id="me-part"></small><strong id="me-object" data-onion-literal></strong></div>
+              <button type="button" id="me-hide" hidden></button>
+            </div>
+            <details id="me-renderer" hidden>
+              <summary>渲染器设置</summary>
+              <label>投射阴影<select id="me-cast"><option value="0">关闭</option><option value="1">开启</option><option value="2">双面</option><option value="3">仅阴影</option></select></label>
+              <label><input type="checkbox" id="me-receive">接收阴影</label>
+              <label><input type="checkbox" id="me-normals">重新计算法线</label>
+              <label><input type="checkbox" id="me-offscreen">离屏更新</label>
+              <small>显隐实时预览，其余渲染器属性另存后由游戏读取。</small>
+            </details>
+          </div>
+          <div class="me-toolbar" id="me-history"><button type="button" id="me-undo">撤销</button><button type="button" id="me-redo">重做</button><button type="button" id="me-compare" aria-pressed="false">对比原材质</button></div>
           <div id="me-tools">
             <input id="me-query" type="search" placeholder="搜索部位、材质或网格" aria-label="搜索材质">
             <select id="me-material" aria-label="编辑材质" data-onion-literal></select>
             <div id="me-properties">
               <p id="me-target" data-onion-literal></p>
+              <div id="me-program"><span>Shader</span><button id="me-program-name" type="button" data-onion-literal></button></div>
+              <div id="me-tabs" role="group" aria-label="材质编辑模式">
+                <button type="button" data-inspector="detail" aria-pressed="true">详细模式</button>
+                <button type="button" data-inspector="presets" aria-pressed="false">材质预设</button>
+                <button type="button" data-inspector="settings" aria-pressed="false">着色器设置</button>
+              </div>
+              <div id="me-detail" class="me-tab">
+                <div id="me-filter">
+                  <input type="search" id="me-search" placeholder="搜索属性或分组" aria-label="搜索属性或分组">
+                  <button type="button" id="me-modified" aria-pressed="false">已改动</button>
+                  <button type="button" id="me-fold">展开</button>
+                </div>
+                <div id="me-groups" data-onion-literal></div>
+                <p id="me-empty" hidden></p>
+              </div>
+              <div id="me-presets" class="me-tab" hidden>
+                <strong>本地预设</strong>
+                <p>保存当前材质的颜色与数值，应用时只修改同名属性。</p>
+                <div class="me-toolbar"><input id="me-preset-name" placeholder="预设名称" maxlength="48" aria-label="预设名称"><button type="button" id="me-store">保存预设</button></div>
+                <div id="me-library" data-onion-literal></div>
+                <strong>当前材质</strong>
+              <div class="me-toolbar"><button type="button" id="me-copy-values">复制参数</button><button type="button" id="me-paste-values" disabled>粘贴参数</button><button type="button" id="me-revert">还原材质</button></div>
+              </div>
+              <div id="me-settings" class="me-tab" hidden>
+              <section>
+                <div><strong>Shader 与渲染队列</strong><button id="me-shader-reset" type="button">还原</button></div>
+                <input id="me-shader" list="me-shader-list" aria-label="Shader 名称" maxlength="256" spellcheck="false" data-onion-literal>
+                <datalist id="me-shader-list" data-onion-literal></datalist>
+                <label class="me-range">渲染队列<input id="me-queue" type="number" min="-1" max="5000" step="1"></label>
+                <p>预览只模拟已支持的属性与 Shader。其他参数在游戏内生效取决于已安装的插件。</p>
+              </section>
+              <details id="me-advanced">
+                <summary>关键字与自定义属性</summary>
+                <div id="me-keywords" data-onion-literal></div>
+                <div class="me-toolbar">
+                  <select id="me-kind" aria-label="属性类型"><option value="keyword">关键字</option><option value="float">数值</option><option value="color">颜色</option><option value="texture">贴图</option></select>
+                  <input id="me-field" placeholder="_Property" aria-label="自定义属性名" maxlength="80" spellcheck="false">
+                  <button type="button" id="me-add">添加</button>
+                </div>
+              </details>
+              <details id="me-structure">
+                <summary>复制材质与重命名</summary>
+                <input id="me-new-name" maxlength="128" placeholder="新材质名称" aria-label="新材质名称" spellcheck="false">
+                <div class="me-toolbar"><button type="button" id="me-duplicate">创建副本</button><button type="button" id="me-rename">重命名</button><button type="button" id="me-cancel-name">取消</button></div>
+                <small id="me-structure-note" data-onion-literal></small>
+              </details>
+                <details id="me-raw">
+                  <summary>按属性类型编辑</summary>
+                  <div id="me-raw-fields">
               <section>
                 <div><strong>颜色</strong><button id="me-color-reset" type="button">还原</button></div>
                 <select id="me-color" aria-label="颜色属性" data-onion-literal></select>
@@ -1332,28 +1452,33 @@
                 <select id="me-texture" aria-label="贴图属性" data-onion-literal></select>
                 <div class="me-map"><canvas id="me-preview" width="96" height="96" hidden></canvas><div>
                   <button id="me-replace" type="button" class="share-button">替换 PNG</button>
+                  <button id="me-export" type="button" class="share-button">导出 PNG</button>
                   <input type="file" id="me-file" accept=".png,image/png" hidden>
                   <p id="me-size" data-onion-literal></p>
                 </div></div>
                 <div id="me-uv" class="me-values"></div>
               </section>
-              <section>
-                <div><strong>Shader 与渲染队列</strong><button id="me-shader-reset" type="button">还原</button></div>
-                <input id="me-shader" list="me-shader-list" aria-label="Shader 名称" maxlength="256" spellcheck="false" data-onion-literal>
-                <datalist id="me-shader-list" data-onion-literal></datalist>
-                <label class="me-range">渲染队列<input id="me-queue" type="number" min="-1" max="5000" step="1"></label>
-                <p>预览只模拟已支持的属性与 Shader。其他参数在游戏内生效取决于已安装的插件。</p>
-              </section>
+                  </div>
+                </details>
+              </div>
             </div>
           </div>
+          <p id="me-info"></p>
           <footer id="me-footer">
             <p id="me-status" role="status" data-onion-literal></p>
-            <div class="model-row"><button type="button" id="me-reset" class="share-button">全部还原</button>
+            <p id="me-draft" role="status" hidden></p>
+            <div class="model-row"><button type="button" id="me-reset" class="share-button">还原材质</button>
+              <button type="button" id="me-apply" class="share-button" hidden>应用到预览</button>
               <button type="button" id="me-save" class="share-button share-primary">另存角色卡</button></div>
           </footer>
         </div>
       </aside>
     </section>
+    <dialog id="sc-confirm" aria-labelledby="sc-question">
+      <form method="dialog"><h2 id="sc-question">放弃未保存的捏人与饰品调整？</h2>
+        <div class="model-row"><button class="share-button" value="cancel" autofocus>继续编辑</button><button class="share-button" value="discard">放弃调整</button></div>
+      </form>
+    </dialog>
     <dialog id="me-confirm" aria-labelledby="me-question">
       <form method="dialog"><h3 id="me-question">放弃未保存的材质改动？</h3>
         <p>当前预览中的改动还没有另存到角色卡。</p>

@@ -62,6 +62,21 @@ func modelWearingBones(card *editorCard, outfit int, external *modelCoordinate) 
 	if err != nil || external.card == nil {
 		return base, err
 	}
+	// Keep accessory-local adjustments on the retained hair only. Do not
+	// import global modifiers a second time or bring back the outgoing outfit.
+	if len(external.slots) > 0 {
+		local, e := modelBoneModifiers(card, outfit)
+		if e != nil {
+			return base, e
+		}
+		for _, row := range local {
+			location, _ := row["location"].(int)
+			if dest, ok := external.slots[location-10]; ok {
+				row["location"] = dest + 10
+				base = append(base, row)
+			}
+		}
+	}
 	overlay, err := readBoneModifiers(external.card, 0, false, true)
 	if err != nil {
 		return base, err

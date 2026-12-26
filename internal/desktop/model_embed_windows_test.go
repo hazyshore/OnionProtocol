@@ -61,9 +61,9 @@ func TestUnityFrameTrailers(t *testing.T) {
 			t.Fatalf("flags %g with %d floats got %d, want %d", flags, floats, w.Code, want)
 		}
 	}
-	for flags := 0; flags < 32; flags++ {
+	for flags := 0; flags < 64; flags++ {
 		n := base
-		for bit, extra := range []int{5, 5, 4, 14, 1} {
+		for bit, extra := range []int{5, 5, 4, 14, 1, 3} {
 			if flags&(1<<bit) != 0 {
 				n += extra
 			}
@@ -75,5 +75,7 @@ func TestUnityFrameTrailers(t *testing.T) {
 	check(8, base+14, true, 400)
 	check(16, base+1, true, 400)
 	check(32, base, false, 400)
+	check(32, base+3, true, 400)
+	check(64, base, false, 400)
 	check(8.5, base+14, false, 400)
 }

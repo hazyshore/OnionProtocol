@@ -129,6 +129,8 @@ func (a *App) ModelWardrobe(game, dir string) (ModelWardrobe, error) {
 type modelCoordinate struct {
 	parts *editorMP
 	card  *editorCard
+	hair  []modelFields
+	slots map[int]int
 }
 
 func readModelCoordinate(path, game string) (*modelCoordinate, error) {
@@ -209,7 +211,48 @@ func parseModelCoordinate(data []byte, game string) (*modelCoordinate, error) {
 		}
 		coordinate.blocks = []*editorBlock{{name: "KKEx", data: plugins}}
 	}
-	return &modelCoordinate{parts, coordinate}, nil
+	return &modelCoordinate{parts: parts, card: coordinate}, nil
+}
+
+func headAttachment(p modelFields) bool {
+	fields, _ := p["fields"].(modelFields)
+	parent, _ := fields["parentKey"].(string)
+	parent = strings.ToLower(parent)
+	return strings.HasPrefix(parent, "a_n_head") || strings.HasPrefix(parent, "a_n_hair") || strings.HasPrefix(parent, "cf_j_head") || strings.HasPrefix(parent, "a_n_face") || strings.HasPrefix(parent, "a_n_ear")
+}
+
+// Some characters have no hair pieces at all. Their hairstyle is assembled
+// from head-mounted accessory slots, including MoreAccessories entries.
+// Keep the source indices until Sideloader has resolved the original card.
+func trialHair(pieces []modelFields, used map[int]bool) ([]modelFields, map[int]int) {
+	var hair []modelFields
+	slots := map[int]int{}
+	next := 20
+	for _, p := range pieces {
+		category, _ := p["categoryNo"].(int)
+		converted := category >= 101 && category <= 104
+		fields, _ := p["fields"].(modelFields)
+		parent, _ := fields["parentKey"].(string)
+		hairPart := (category == 122 || category == 123) && (strings.HasPrefix(parent, "a_n_head") || strings.HasPrefix(parent, "a_n_hair") || strings.HasPrefix(parent, "cf_J_Head"))
+		if p["role"] != "accessory" || (!converted && !hairPart) {
+			continue
+		}
+		src := p["index"].(int)
+		dest := src
+		if used[dest] {
+			for next < previewSlotLimit && used[next] {
+				next++
+			}
+			if next == previewSlotLimit {
+				continue
+			}
+			dest = next
+		}
+		used[dest] = true
+		slots[src] = dest
+		hair = append(hair, p)
+	}
+	return hair, slots
 }
 
 // A coordinate replaces only clothes/accessories. Resolve its Mod references
@@ -219,16 +262,23 @@ func (a *App) resolveTryOn(ctx context.Context, card *editorCard, character mode
 		materials, notes := modelMaterials(card, outfit)
 		return materials, append(notes, a.modelResolveMods(ctx, card, character, materials.hairTargets, unresolved)...)
 	}
-	body, notes := modelMaterialParts(card, outfit, 1)
+	body, notes := modelMaterialSelection(card, outfit, 1, external.slots)
 	suit, warnings := modelMaterialParts(external.card, 0, 2)
 	notes = append(notes, warnings...)
 	var edits []modelEdit
-	for _, packet := range [][]byte{body.edits, suit.edits} {
+	for source, packet := range [][]byte{body.edits, suit.edits} {
 		if len(packet) == 0 {
 			continue
 		}
 		var rows []modelEdit
 		if json.Unmarshal(packet, &rows) == nil {
+			if source == 0 {
+				for i := range rows {
+					if rows[i].Object == 2 {
+						rows[i].Slot = external.slots[rows[i].Slot]
+					}
+				}
+			}
 			edits = append(edits, rows...)
 		}
 	}
@@ -249,8 +299,16 @@ func (a *App) resolveTryOn(ctx context.Context, card *editorCard, character mode
 			clothing = append(clothing, piece)
 		}
 	}
-	character["pieces"] = base
-	notes = append(notes, a.modelResolveMods(ctx, card, character, nil, unresolved)...)
+	character["pieces"] = append(base, external.hair...)
+	notes = append(notes, a.modelResolveMods(ctx, card, character, body.hairTargets, unresolved)...)
+	for _, piece := range character["pieces"].([]modelFields) {
+		if piece["role"] == "accessory" {
+			piece["index"] = external.slots[piece["index"].(int)]
+		}
+	}
+	if len(external.slots) > 0 {
+		notes = append(notes, fmt.Sprintf("试穿保留角色发型 · %d 个配件", len(external.slots)))
+	}
 	dress := modelFields{"coordinate": 0, "pieces": clothing, "externalCoordinate": true}
 	notes = append(notes, a.modelResolveMods(ctx, external.card, dress, suit.hairTargets, unresolved)...)
 	character["pieces"] = append(character["pieces"].([]modelFields), dress["pieces"].([]modelFields)...)

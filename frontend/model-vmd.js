@@ -2,7 +2,9 @@
 // and convert from MMD's -Z front into the preview's right-handed +Z front.
 import * as T from "./vendor/model/three.js";
 
-export function parseVmd(buffer){
+// Folder scans validate the same sections and values as playback, but only
+// need track names and durations. Avoid retaining a Three.js object per key.
+export function parseVmd(buffer,summary=false){
   const bytes=new Uint8Array(buffer),v=new DataView(buffer);
   if(bytes.length>64*1024*1024)throw Error("单个 VMD 不能超过 64 MB");
   const decoder=new TextDecoder("shift_jis");
@@ -41,15 +43,21 @@ export function parseVmd(buffer){
       if(map.size>=8192)throw Error("VMD 轨道过多");
       map.set(name,[]);
     }
-    map.get(name).push(key);
+    if(!summary)map.get(name).push(key);
   }
   const header=text(30);
   if(header!=="Vocaloid Motion Data 0002"&&header!=="Vocaloid Motion Data file")throw Error("请选择 VMD 动作文件");
   const model=text(header.endsWith("file")?10:20);
   let danceEnd=0;
   for(let i=count(111);i--;){
-    const name=text(15),f=frame(),p=pos(),q=new T.Quaternion(-num(),-num(),num(),num()).normalize();
-    add(bones,name,{f,p,q,curve:curve(64)});
+    const name=text(15),f=frame();
+    if(summary){
+      for(let j=0;j<7;j++)num();
+      take(64);add(bones,name);
+    }else{
+      const p=pos(),q=new T.Quaternion(-num(),-num(),num(),num()).normalize();
+      add(bones,name,{f,p,q,curve:curve(64)});
+    }
     danceEnd=Math.max(danceEnd,f);
   }
   for(let i=count(23);i--;){
@@ -57,8 +65,15 @@ export function parseVmd(buffer){
     add(expressions,name,{f,value:num()});
     danceEnd=Math.max(danceEnd,f);
   }
-  for(let i=count(61,true);i--;){
-    camera.push({f:frame(),distance:num(),p:pos(),angles:pos(),curve:curve(24),fov:uint(),ortho:!!bytes[take(1)]});
+  const cameraCount=count(61,true);
+  let cameraEnd=0;
+  for(let i=cameraCount;i--;){
+    const f=frame();
+    cameraEnd=Math.max(cameraEnd,f);
+    if(summary){
+      for(let j=0;j<7;j++)num();
+      take(29);
+    }else camera.push({f,distance:num(),p:pos(),angles:pos(),curve:curve(24),fov:uint(),ortho:!!bytes[take(1)]});
   }
   take(count(28,true)*28);
   take(count(9,true)*9);
@@ -66,10 +81,11 @@ export function parseVmd(buffer){
     const f=frame();take(1);
     for(let j=count(21);j--;)add(ik,text(20),{f,value:bytes[take(1)]});
   }
+  if(summary)return {bones,expressions,cameraCount,duration:danceEnd/30,cameraDuration:cameraEnd/30};
   const order=(a,b)=>a.f-b.f;
   for(const map of [bones,expressions,ik])for(const track of map.values())track.sort(order);
   camera.sort(order);
-  return {model,bones,expressions,ik,camera,duration:danceEnd/30,cameraDuration:(camera.at(-1)?.f||0)/30};
+  return {model,bones,expressions,ik,camera,cameraCount,duration:danceEnd/30,cameraDuration:cameraEnd/30};
 }
 
 function segment(keys,f){

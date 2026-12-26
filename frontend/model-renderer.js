@@ -5,7 +5,7 @@ import {encodeUnityClip} from "./model-motion.js";
 import * as T from "./vendor/model/three.js";
 
 import {createDynamics} from "./model-physics.js";
-import {createTurntable,orbitCenter} from "./model-turntable.js";
+import {createTurntable,orbitCenter,poseBounds} from "./model-turntable.js";
 import {createFraming} from "./model-framing.js";
 import {createMmdDance,mmdExpression} from "./model-mmd-rig.js";
 import {shotAt} from "./model-vmd.js";
@@ -123,6 +123,20 @@ export function eyeOrigin(data){
 
 export function makeRig(scene, rig) {
   const nodes=[], names=new Map();
+  // Keep the head's local hierarchy in the streamed palette. The reader's
+  // bind matrices already include its authored pose, so the new inverses
+  // cancel that pose at rest and only move the mesh when a slider changes.
+  if(rig.sculptHead&&rig.head?.nodes?.length&&!rig.sculptOffset){
+    const pivot=rig.body.nodes.findIndex(n=>n.name==="cf_s_head");
+    if(pivot>=0){
+      const start=rig.sculptOffset=rig.body.nodes.length;
+      for(const n of rig.head.nodes){
+        const item={...n,name:"@face/"+n.name,parent:n.parent<0?pivot:start+n.parent};
+        rig.body.nodes.push(item);
+        rig.body.restNodes.push(item);
+      }
+    }
+  }
   for (const item of rig.body.nodes) {
     const bone = new T.Bone();
     bone.name=item.name;
@@ -228,7 +242,8 @@ export function modelMesh(item, materials, buffer, rig, dynamics) {
   }
   attribute("skinIndex",data.skinIndex,4);
   attribute("skinWeight",data.skinWeight,4);
-  const bones=skin.joints.map(name => rig.names.get(name) || anchor);
+  const sculpt=skin.domain==="head"&&item.previewPart.role==="head";
+  const bones=skin.joints.map(name => (sculpt&&rig.names.get("@face/"+name))||rig.names.get(name)||anchor);
   // The per-renderer palette contains the card's shaped bind pose. Keep it when changing clips.
   const inverses=bones.map((bone,i)=>rig.inverse.get(bone).clone().multiply(transform).multiply(matrix(skin.matrices[i])));
   const mesh=new T.SkinnedMesh(g,materials);
@@ -379,7 +394,8 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
   const extraSlots=new Set(), compatStats={};
   const dynamics=createDynamics(rig,rigData.body.nodes,packet.characterPreview.hairColliders,packet.characterPreview);
   const images=new Map(packet.textures.map(t=>[t.id,t]));
-  const shading=createShading(images,info,packet.globals,useEdits,renderer?.capabilities.getMaxAnisotropy()??1,display?unityTextureHeaders(info.id):null);
+  const describeTexture=unityTextureHeaders(info.id);
+  const shading=createShading(images,info,packet.globals,useEdits,renderer?.capabilities.getMaxAnisotropy()??1,display?describeTexture:null);
   const post=renderer?createPostFX(renderer,lookup):null, focusPoint=new T.Vector3();
   const restUp=new T.Vector3(0,1,0).transformDirection(rig.inverse.get(rig.head));
   let surface, shown=true, lightingOptions, openness=1,browOpen=1,dance,player;
@@ -410,27 +426,34 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     shading.orientHair(restUp,rig.head.matrixWorld,table.root.matrix);
     // Keep focus on the face when turning the character or changing clips.
     const lens=renderCamera();
-    if(makerLens&&lightingOptions?.style>=3)
+    if(makerLens&&lightingOptions)
       light.position.copy(keyDirection).applyQuaternion(lens.quaternion).add(light.target.position);
     expression(time,lens);
     lens.updateMatrixWorld();
     focusPoint.setFromMatrixPosition(rig.head.matrixWorld).applyMatrix4(table.root.matrix).applyMatrix4(lens.matrixWorldInverse);
     if (surface) {
-      surface.request({playing:speed!==0,camera:lens,floor,hairUp:shading.hairUp,root:table.root,eyeShape:shownEye,mouthShape:shownMouth,openness,browOpen,lips:shownLips,lightingOptions,irisShift,time,mix:expressionMix,physics:dynamics.stream(),
+      // Unity evaluates the original clip curves. Include the fraction
+      // between solver ticks without speeding up the 60 Hz physics.
+      const motionTime=surface.smoothMotion&&sample?.encode?time+elapsed*speed:time;
+      surface.request({playing:speed!==0,camera:lens,floor,hairUp:shading.hairUp,root:table.root,eyeShape:shownEye,mouthShape:shownMouth,openness,browOpen,lips:shownLips,lightingOptions,irisShift,time:motionTime,mix:expressionMix,physics:dynamics.stream(),
         motion:sample?.encode?sample:null,poseEffects});
       if (surface.ready||surface.waiting) return;
     }
     if(display)return;
     if(!surface&&canvas.closest("[data-unity-pending],[data-unity-error]"))return;
-    post.draw(scene,lens,-focusPoint.z);
+    const hidden=meshes.filter(m=>m.visible&&m.userData.meHidden);
+    for(const mesh of hidden)mesh.visible=false;
+    try{post.draw(scene,lens,-focusPoint.z);}
+    finally{for(const mesh of hidden)mesh.visible=true;}
   }
   const materialSession=createMaterialSession(shading,draw);
+  materialSession.texture=id=>images.has(id)?describeTexture(images.get(id)):null;
   let materialReport,edits=[];
   const objStats={meshes:0,vertices:0,triangles:0};
   const meshes=[], faceController=faceShapes(null,packet.meshes,packet.characterPreview.faceEditor), floor=groundShadow();
   const irises=irisVisibility();
-  const accessories=new Map(), hairMeshes=[], parts=createPartGroups();
-  let suitHair=false;
+  const accessories=new Map(), hairMeshes=[], trialHeadwear=[], parts=createPartGroups();
+  const keptHair=new Set(info.trialHair), suitHeadwear=new Set(info.trialHeadwear);
   let eyeShape="def", mouthShape="def", lips=0;
   let shownEye,shownMouth,shownLips,expressionMix;
   const timeline=facialTimeline();
@@ -540,6 +563,32 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       n.quaternion.set(x,-y,-z,w);
     }
   };
+  const sculptRest=new Map();
+  function sculptPose(pose){
+    if(disposed||!rigData.sculptOffset)return;
+    const changed=new Map();
+    for(const area of ["face","body"]){
+      const start=area==="face"?rigData.sculptOffset:0;
+      const rows=pose[area]||[];
+      if(rows.length&&rows.length!==(start?rigData.head.nodes.length:rigData.sculptOffset))return;
+      rows.forEach((v,i)=>{
+        const n=start+i,item=rigData.body.nodes[n];
+        const rest=sculptRest.get(n)||[...item.position,...item.rotation,...item.scale];
+        if(v.length===10&&v.every(Number.isFinite)&&v.some((x,j)=>Math.abs(x-rest[j])>1e-7)){
+          sculptRest.set(n,rest);changed.set(n,v);
+        }
+      });
+    }
+    for(const [i,rest] of sculptRest){
+      const v=changed.get(i)||rest,item=rigData.body.nodes[i],bone=rig.nodes[i];
+      item.position=v.slice(0,3);item.rotation=v.slice(3,7);item.scale=v.slice(7);
+      bone.position.set(-v[0],v[1],v[2]);
+      bone.quaternion.set(v[3],-v[4],-v[5],v[6]);
+      bone.scale.fromArray(item.scale.map(jointScale));
+      if(!changed.has(i))sculptRest.delete(i);
+    }
+    table.updatePose();draw();
+  }
   function play(source) {
     reset();
     timeline.reset();
@@ -557,8 +606,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     table.updatePose();
     scene.updateMatrixWorld(true);
     dynamics.step(0,true,!player);
-    const box=new T.Box3();
-    for (const mesh of meshes) box.expandByObject(mesh,true);
+    const box=poseBounds(meshes);
     bareCenter=orbitCenter(rig,box);
     shoeCenter=unityOnly&&info.heel?.leg?orbitCenter(rig,box,info.heel):bareCenter;
     center.copy(parts.state("shoes")==="false"?bareCenter:shoeCenter);
@@ -595,7 +643,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     surface?.dispose();
     cancelAnimationFrame(raf);
     materialSession.dispose();
-    canvas.style.background="";
+    if(!display)canvas.style.background="";
     images.clear();
     for (const mesh of meshes) {
       mesh.geometry.dispose();
@@ -664,10 +712,9 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       mesh.renderOrder=Math.max(...mats.map(mat=>mat.userData.order||0));
       if (item.alwaysUpdate) mesh.frustumCulled=false;
       irises.add(mesh);
-      if (part.role==="hair") hairMeshes.push(mesh);
+      if (part.role==="hair"||part.role==="accessory"&&keptHair.has(part.partIndex)) hairMeshes.push(mesh);
+      if (part.role==="accessory"&&suitHeadwear.has(part.partIndex))trialHeadwear.push(mesh);
       if (part.role==="accessory" && part.categoryNo>=121) {
-        if (info.trialName && part.categoryNo===122 && /(?:^|[_ -])hair(?:$|[_ -])/i.test(part.asset))
-          suitHair=true;
         if (!accessories.has(part.partIndex)) accessories.set(part.partIndex,{label:part.asset||item.name,objects:[]});
         accessories.get(part.partIndex).objects.push(mesh);
       }
@@ -683,10 +730,13 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       meshes.push(mesh);
     }
     compatStats.extra=extraSlots.size;
+    if(!info.trialName&&useEdits)materialSession.disabled(packet.meshes,edits);
     if(!gazeSides.size)irisShift=null;
     compatStats.garmentLayers=shading.appliedGarments.size;
-    if (suitHair) for (const mesh of hairMeshes) mesh.visible=false;
-    for (const mesh of meshes) parts.add(mesh.userData.previewPart,mesh);
+    for (const mesh of meshes) {
+      const part=mesh.userData.previewPart;
+      parts.add(part.role==="accessory"&&keptHair.has(part.partIndex)?{role:"hair"}:part,mesh);
+    }
     play(rigData.source);
     table.root.add(floor);
   } catch(error) { dispose(); throw error; }
@@ -744,7 +794,10 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       draw();return;
     }
     elapsed+=seconds;
-    if (elapsed<tick) {if(redraw)draw();return;}
+    if (elapsed<tick) {
+      if(redraw||(speed&&sample?.encode&&surface?.smoothMotion&&surface.canSample))draw();
+      return;
+    }
     while (elapsed>=tick) {
       elapsed-=tick;
       time+=tick*speed;
@@ -777,31 +830,31 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     if (show) raf=requestAnimationFrame(frame);
   }
   function configure(options) {
-    const gamut=display?display.configure(options):previewGamut(renderer.getContext(),options.gamut,options.wide,options.style);
+    const gamut=display?display.configure(options):previewGamut(renderer.getContext(),options.gamut,options.wide);
     const angle=options.angle*Math.PI/180;
     const lighting=environment(options.timeOfDay,options.brightness,options.background);
     // KK's Maker directional light is a child of the camera with identity
     // rotation. Keep the authored elevation for the other sky presets.
-    if(makerLens&&options.style===3)lighting.height*=Math.min(1,(options.timeOfDay||0)*2);
+    if(makerLens)lighting.height*=Math.min(1,(options.timeOfDay||0)*2);
     canvas.style.background=lighting.background;
-    // Style 4 is the ungraded input to the shared game LUT. Style 3 keeps
-    // the original approximation when no local lookup can be read.
-    const style=lookup&&options.style===3&&options.post.enabled?4:options.style;
-    lightingOptions={...options,style,lighting,maker:makerGrade&&style===4,
-      kkLookup:makerLens&&makerGrade,hiddenGarments:hiddenGarments(parts)};
-    const elevation=options.style===3 ? lighting.height*.52 : lighting.height;
+    // The local game LUT expects an ungraded input. Keep the game's
+    // own colour response when post-processing or the LUT is unavailable.
+    const useLookup=!!lookup&&options.post.enabled;
+    lightingOptions={...options,useLookup,lighting,maker:makerGrade&&useLookup,
+      hiddenGarments:hiddenGarments(parts)};
+    const elevation=lighting.height*.52;
     light.position.set(2.8*Math.sin(angle),light.target.position.y+elevation,2.8*Math.cos(angle));
     keyDirection.subVectors(light.position,light.target.position);
     light.color.fromArray(lighting.key);
     sky.color.fromArray(lighting.fill);
     sky.groundColor.copy(groundTint).multiply(sky.color);
-    const shadows=options.style!==0 && options.shadows;
+    const shadows=options.shadows;
     light.shadow.radius=.75+3.25*(options.softness??0);
     if(renderer){renderer.shadowMap.autoUpdate=shadows;renderer.shadowMap.needsUpdate=shadows;}
     floor.visible=shadows;
     for (const mesh of meshes) mesh.receiveShadow=shadows && mesh.userData.receivesShadow;
-    shading.configure({...options,style,shadows,lighting,parts});
-    post?.configure({...options.post,backdrop:lighting.backdrop,maker:makerLens&&style===4});
+    shading.configure({...options,useLookup,lighting,parts});
+    post?.configure({...options.post,backdrop:lighting.backdrop,maker:makerLens&&useLookup});
     dynamics.configure(options.physics,options.wind,options.inertia,options.physicsGroups,options.torsoProfile);
     blink=options.blink??info.blink;
     eyeOpen=options.eyeOpen??1;
@@ -821,6 +874,20 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     }
     draw();
   }
+  async function pick(x,y){
+    const hit=await surface?.pick(x,y);
+    if(hit!==undefined)return hit;
+    // Compatibility with an older player that predates the ID buffer.
+    const lens=renderCamera(),ray=new T.Raycaster();
+    lens.updateMatrixWorld();table.root.updateMatrixWorld(true);
+    ray.setFromCamera(new T.Vector2(x*2-1,1-y*2),lens);
+    const targets=meshes.filter(m=>m.visible&&!m.userData.meHidden&&materialSession.byMesh.has(m));
+    for(const m of targets)if(m.isSkinnedMesh){
+      m.skeleton.update();m.boundingSphere=null;m.boundingBox=null;
+    }
+    const first=ray.intersectObjects(targets,false)[0];
+    return first?{mesh:first.object,index:first.face?.materialIndex??0}:null;
+  }
   const renderInputs={meshes,info,report:materialReport,warnings:packet.warnings||[]};
   let stockRequest;
   function stock(url){
@@ -836,8 +903,8 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       draw();
     })().catch(e=>{stockRequest=null;throw e;});
   }
-  return {stock,renderInputs,direct:!!display,hasMakerLookup:makerGrade,attachSurface,view,play,seekDance,advance,visible,dispose,configure,materialSession,materialReport,objStats,compatStats,hairSlots:shading.hairSlots.size,chains:dynamics.count,hasEyelids:faceController.hasEyelids,
-    faceOptions:faceController.list,initialEye:faceController.initialEye,accessories,hairMeshes,parts,physicsRoles:dynamics.roles,
+  return {sculptPose,stock,renderInputs,pick,direct:!!display,hasMakerLookup:makerGrade,attachSurface,view,play,seekDance,advance,visible,dispose,configure,materialSession,materialReport,objStats,compatStats,hairSlots:shading.hairSlots.size,chains:dynamics.count,hasEyelids:faceController.hasEyelids,
+    faceOptions:faceController.list,initialEye:faceController.initialEye,accessories,hairMeshes,trialHeadwear,parts,physicsRoles:dynamics.roles,
     supportsMotion(source){
       const hashes=new Set(rigData.bindingTable.map(b=>b[0]));
       if(source.static)return source.rotations.some(b=>rig.names.has(b.name))||!!source.base?.bindings.some(b=>hashes.has(b[0]));

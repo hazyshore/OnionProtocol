@@ -24,6 +24,7 @@ export function unityTextureHeaders(id){
     if(!width||!height||width*height>33554432)return null;
     const ratio=Math.min(1,96/Math.max(width,height));
     return {width,height,linear:!!img.textureId&&linearPng(new Uint8Array(header)),
+      original:()=>load(false),
       async thumbnail(){
         return createImageBitmap(await load(false),{imageOrientation:"flipY",premultiplyAlpha:"none",
           colorSpaceConversion:"none",resizeWidth:Math.max(1,Math.round(width*ratio)),

@@ -74,6 +74,7 @@ func Run() {
 	mux.HandleFunc(upgradeHashPrefix, app.upgradeContent)
 	mux.HandleFunc(scenePreviewPrefix, app.scenePreview)
 	mux.HandleFunc("/model/data", app.modelData)
+	mux.HandleFunc("/model/mmd", app.modelMMDMedia)
 	mux.HandleFunc("/model/unity", app.unityFrame)
 	err = wails.Run(&options.App{
 		Title:            app.uiText("洋葱协议 V3"),

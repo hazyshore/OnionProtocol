@@ -34,8 +34,40 @@ async function decodeThumbnail(bytes, names) {
   return null;
 }
 
+// A background gallery uses one short-lived worker per bundle. Decode each
+// landscape once, then release the archive and the full-size pixel buffers.
+async function backgrounds(bytes) {
+  const env = load(new Uint8Array(bytes));
+  initialized ||= initTexture({ wasmPath: new URL("./wasm/", self.location.href).href });
+  await initialized;
+  const assets = [...env.assets("Texture2D")].filter(asset =>
+    /^bg_(?!op$)[a-z0-9_]+$/i.test(asset.name) && isImage(asset));
+  assets.sort((a,b)=>a.name.localeCompare(b.name));
+  const source = new OffscreenCanvas(1,1), thumb = new OffscreenCanvas(192,108);
+  for (const asset of assets.slice(0,64)) {
+    try {
+      const size = imageInfo(asset);
+      if (size.width < 640 || size.width <= size.height || size.width * size.height > 8_400_000) continue;
+      const {rgba,width,height} = await decodeImage(asset);
+      source.width = width;
+      source.height = height;
+      source.getContext("2d",{alpha:false}).putImageData(new ImageData(new Uint8ClampedArray(rgba),width,height),0,0);
+      thumb.getContext("2d").drawImage(source,0,0,192,108);
+      self.postMessage({name:asset.name,thumb:await thumb.convertToBlob(),
+        image:await source.convertToBlob({type:"image/jpeg",quality:.96})});
+    } catch {
+      // Unsupported texture formats should not hide other scenes.
+    }
+  }
+}
+
 self.onmessage = async ({ data }) => {
   try {
+    if (data.mode === "backgrounds") {
+      await backgrounds(data.bytes);
+      self.postMessage(null);
+      return;
+    }
     if (data.mode === "sb3u") {
       const bytes = data.url ? await bundleChunks(data.url,data.size) : data.bytes;
       self.postMessage({ hash: sb3u(bytes) });

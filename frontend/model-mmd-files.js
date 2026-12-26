@@ -36,34 +36,38 @@ function role(data,file){
   if(!data)return "music";
   const standard=[...data.bones.keys()].filter(name=>body.test(name));
   const facial=[...data.expressions.keys()].some(name=>morph.test(name));
-  if(data.camera.length&&!standard.length)return "shots";
+  if(data.cameraCount&&!standard.length)return "shots";
   if(facial&&(!standard.length||standard.length<4&&/表情|口型|口形|lip|facial/i.test(file.name)))return "face";
   if(standard.length&&data.duration&&!prop.test(file.name))return "motion";
-  if(data.camera.length)return "shots";
+  if(data.cameraCount)return "shots";
   if(facial)return "face";
   return "";
 }
 
-export async function loadCandidate({file,path},slot){
+export async function loadCandidate({file,path},slot,summary=false){
   const audio=!/\.vmd$/i.test(file.name);
   if(!media.test(file.name))throw Error("请选择 VMD 或音频文件");
   if(!file.size||file.size>(audio?256:64)*1024*1024)throw Error(audio?"音乐文件为空或超过 256 MB":"VMD 为空或超过 64 MB");
-  const data=audio?null:parseVmd(await file.arrayBuffer());
+  const data=audio?null:parseVmd(await file.arrayBuffer(),summary);
   const kind=slot||role(data,file);
   if(kind==="motion"&&(!data?.duration||![...data.bones.keys()].some(n=>body.test(n))))throw Error("舞蹈 VMD 缺少标准人体骨骼或时长");
-  if(kind==="shots"&&!data?.camera.length)throw Error("所选 VMD 没有镜头轨道");
+  if(kind==="shots"&&!data?.cameraCount)throw Error("所选 VMD 没有镜头轨道");
   if(kind==="face"&&!data?.expressions.size)throw Error("所选 VMD 没有表情轨道");
   if(kind==="music"&&!audio)throw Error("请选择音频文件");
   if(!kind)throw Error("没有识别到可用的人体动作、表情或镜头");
   return {file,path,data,kind,duration:kind==="shots"?data.cameraDuration:data?.duration||0};
 }
 
-function rank(item,motion){
+const parent=item=>item.path.slice(0,item.path.lastIndexOf("/")+1);
+
+function rank(item,motion,companions){
   const {file,path,kind,duration}=item;
   const parts=path.split("/");
   let score=-parts.length;
-  if(kind==="motion")return score+(/舞蹈|動作|动作|motion|dance/i.test(file.name)?5:0)+Math.min(duration/60,4);
+  if(kind==="motion")return score+(companions.get(parent(item))||0)+
+    (/舞蹈|動作|动作|motion|dance/i.test(file.name)?5:0)+Math.min(duration/60,4);
   if(motion){
+    if(parent(item)===parent(motion))score+=24;
     const peer=motion.path.split("/");
     for(let i=0;i<Math.min(parts.length,peer.length)-1&&parts[i]===peer[i];i++)score+=12;
     if(duration&&Math.abs(duration-motion.duration)<2)score+=10;
@@ -84,21 +88,25 @@ export async function scanMmd(records,{slot,current=()=>true,progress=()=>{}}={}
     if(!current())return null;
     progress(i+1,files.length);
     let item;
-    try{item=await loadCandidate(record,files.length===1?slot:null);}
+    try{item=await loadCandidate(record,files.length===1?slot:null,files.length>1);}
     catch(error){lastError=error;skipped++;continue;}
     if(!current())return null;
     const {data,...candidate}=item;
     (groups[item.kind]??=[]).push(candidate);
-    // Hold at most one decoded clip per role. Alternate takes remain File
-    // handles and are decoded only when selected.
-    chosen[item.kind]??=item;
+    if(files.length===1)chosen[item.kind]=item;
   }
   if(!Object.keys(groups).length)throw lastError||Error("没有可用的 MMD 文件");
+  // When the selected root is a collection of songs, prefer a complete
+  // set in one directory over an unrelated file simply named motion.vmd.
+  const companions=new Map();
+  for(const [kind,weight] of [["music",32],["shots",12]]){
+    for(const dir of new Set((groups[kind]||[]).map(parent)))companions.set(dir,(companions.get(dir)||0)+weight);
+  }
   for(const key of ["motion","shots","face","music"]){
     const options=groups[key];
     if(!options)continue;
-    options.sort((a,b)=>rank(b,chosen.motion)-rank(a,chosen.motion)||a.path.localeCompare(b.path,"zh-CN",{numeric:true}));
-    if(chosen[key].file!==options[0].file)chosen[key]=await loadCandidate(options[0],key);
+    options.sort((a,b)=>rank(b,chosen.motion,companions)-rank(a,chosen.motion,companions)||a.path.localeCompare(b.path,"zh-CN",{numeric:true}));
+    if(!chosen[key])chosen[key]=await loadCandidate(options[0],key);
     if(!current())return null;
   }
   return {groups,chosen,skipped};

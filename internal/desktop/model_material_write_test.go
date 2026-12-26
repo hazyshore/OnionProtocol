@@ -112,3 +112,71 @@ func TestMaterialNewPluginAndInvalidLists(t *testing.T) {
 		t.Fatal("corrupt list overwritten")
 	}
 }
+
+func TestMEObjectAndMaterialRecords(t *testing.T) {
+	card := &editorCard{}
+	renderer := ModelMaterialChange{Kind: "renderer", Object: 2, Slot: 19, Name: "object (Instance)", Property: "0", Value: []float64{0}, Original: []float64{1}}
+	changes := []ModelMaterialChange{
+		renderer,
+		{Kind: "renderer", Object: 2, Slot: 19, Name: "object", Property: "1", Value: []float64{2}, Original: []float64{1}},
+		{Kind: "keyword", Object: 2, Slot: 19, Name: "paint", Property: "_OUTLINE_ON", Value: []float64{1}, Original: []float64{0}},
+		{Kind: "copy", Object: 2, Slot: 19, Name: "paint", Target: "paint.MECopy1"},
+		{Kind: "rename", Object: 2, Slot: 19, Renderer: "object", Name: "ribbon", Target: "trim"},
+		{Kind: "float", Object: 2, Slot: 19, Name: "ribbon", Property: "_BumpScale", Value: []float64{.25}, Original: []float64{1}},
+	}
+	if err := applyMaterialChanges(card, 3, changes); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := modelMaterials(card, 3)
+	var edits []modelEdit
+	if err := json.Unmarshal(m.edits, &edits); err != nil || len(edits) != 8 {
+		t.Fatal(err, string(m.edits))
+	}
+	for _, e := range edits {
+		switch e.Kind {
+		case "renderer":
+			if e.Name != "object" || e.Property == "0" && e.Value != float64(0) {
+				t.Fatal(e)
+			}
+		case "keyword":
+			if e.Value != true || e.Property != "OUTLINE_ON" {
+				t.Fatal(e)
+			}
+		case "rename":
+			if e.Renderer != "object" || e.Value != "trim" {
+				t.Fatal(e)
+			}
+		case "copy":
+			if e.Value != "paint.MECopy1" {
+				t.Fatal(e)
+			}
+		}
+	}
+	if other, _ := modelMaterials(card, 0); len(other.edits) != 0 {
+		t.Fatal("changed other coordinate")
+	}
+	renderer.Value = []float64{1}
+	renderer.Original = []float64{0}
+	if err := applyMaterialChanges(card, 3, []ModelMaterialChange{renderer}); err != nil {
+		t.Fatal(err)
+	}
+	fields, _ := materialFieldsForWrite(card)
+	rows := editorUnwrap(fields.at("RendererPropertyList")).items
+	if len(rows) != 2 || rows[0].at("Value").text() != "1" || rows[0].at("ValueOriginal").text() != "1" {
+		t.Fatal("failed to restore renderer")
+	}
+	if _, ok := rows[0].at("Property").integer(); !ok {
+		t.Fatal("renderer property must be an enum")
+	}
+	for _, bad := range []ModelMaterialChange{
+		{Kind: "renderer", Object: 2, Name: "obj", Property: "5", Value: []float64{1}, Original: []float64{0}},
+		{Kind: "renderer", Object: 2, Name: "obj", Property: "0", Value: []float64{2}, Original: []float64{0}},
+		{Kind: "keyword", Object: 4, Name: "skin", Property: "bad name", Value: []float64{1}, Original: []float64{0}},
+		{Kind: "rename", Object: 4, Name: "skin", Target: "test"},
+		{Kind: "copy", Object: 4, Name: "skin", Target: "skin"},
+	} {
+		if applyMaterialChanges(&editorCard{}, 0, []ModelMaterialChange{bad}) == nil {
+			t.Fatal(bad)
+		}
+	}
+}

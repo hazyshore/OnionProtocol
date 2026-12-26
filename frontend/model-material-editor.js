@@ -1,3 +1,9 @@
+import {previewMaterial} from "./model-materials.js";
+import {objectInspector} from "./model-object-editor.js";
+import {accessoryLink} from "./model-slot-material.js";
+import {inspectorPanel} from "./model-inspector.js";
+import {shaderProfiles} from "./model-shader-profiles.js";
+import {azNames,azProfile} from "./model-az-profiles.js";
 const get=id=>document.getElementById("me-"+id);
 const colorNames={_Color:"主色",_Color2:"副色",_Color3:"第三色",_ShadowColor:"阴影色",_shadowcolor:"阴影色",_LineColor:"描边色",_EmissionColor:"发光色",_SpecularColor:"高光色",_RimColor:"边缘光"};
 const floatNames={_ShadowExtend:"阴影范围",_ShadowPower:"阴影强度",_rimpower:"边缘光",_LineWidthS:"描边宽度",_Metallic:"金属度",_Glossiness:"光泽",_Smoothness:"光滑度",_SpecularPower:"高光强度",_Emission:"发光强度",_Cutoff:"透明裁切",_NormalScale:"法线强度",_BumpScale:"凹凸强度",_DetailNormalMapScale:"细节法线强度",_DetailMaskScale:"细节遮罩强度",_DetailRLineR:"细节红通道",_DetailBLineG:"细节蓝通道",_linetexon:"材质线条",_linewidth:"原生描边宽度",_outline:"原生描边",_ShadowExtendAnother:"第二层阴影范围"};
@@ -14,14 +20,18 @@ const encode=file=>new Promise((resolve,reject)=>{
   reader.readAsDataURL(file);
 });
 
-export function openMaterialEditor(viewer,info,path,useEdits) {
-  const {groups,apply}=viewer.materialSession;
+export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
+  const session=viewer.materialSession,{groups,objects,apply}=session;
+  const targetFor=key=>groups.get(key)||objects.get(key);
+  const undo=[],redo=[],custom=new Map();
+  let clipboard=null,object=null,outlineHidden=false;
+  get("advanced").open=get("structure").open=false;get("field").value="";
   const api=window.onionDesktopApp, drafts=new Map(), pending=new Set(), errors=new Map();
   const selector=get("material");
-  let active,disposed=false,saving=false,revision=0,saved=0,reading=false,comparing=false;
+  let active,fieldSource,disposed=false,saving=false,revision=0,saved=0,reading=false,comparing=false;
   const readonly=!useEdits || !!info.trialName || !groups.size;
   get("info").textContent=!groups.size?"没有可编辑材质":info.trialName?"试穿期间请先在「衣装」还原卡内衣装。":
-    !useEdits?"请先在「衣装」开启「应用卡内材质」。":"只编辑当前方案。头发与角色材质由所有方案共享。";
+    !useEdits?"请先在「衣装」开启「应用卡内材质」。":"另存为新卡。发型与身体材质由各套衣装共享。";
   get("tools").hidden=get("footer").hidden=readonly;
   get("query").value="";
   get("status").textContent="";
@@ -29,15 +39,78 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
   const delta=(kind,property="")=>drafts.get(active.key)?.get(kind+property);
   const all=()=>[...drafts.values()].flatMap(m=>[...m.values()]);
   const dirty=()=>drafts.size>0 && revision!==saved;
+  const locked=()=>saving||reading||comparing;
+  const canSaveMaterials=()=>!!drafts.size&&!locked()&&!pending.size&&!errors.size;
+  const panel=document.getElementById("model-material"),page=document.getElementById("model-page");
+  const accessorySlot=()=>object?.object===2?object.slot:!object&&active?.object===2?active.slot:null;
+  function outline(){
+    const visible=page.dataset.panel==="material"&&!panel.hidden&&!panel.hasAttribute("data-unbound-slot");
+    session.outline(!disposed&&!outlineHidden&&!comparing&&visible&&!page.hidden&&!page.hasAttribute("data-clean")&&
+      object&&!object.dormant&&!object.hidden?object:null);
+  }
+  const watch=new MutationObserver(outline);
+  watch.observe(page,{attributes:true,attributeFilter:["data-panel","data-clean","hidden"]});
+  watch.observe(panel,{attributes:true,attributeFilter:["hidden"]});
+  const inspector=objectInspector(session,readonly,{
+    read:(target,i)=>drafts.get(target.key)?.get("renderer"+i)?.value[0]??target.defaults[i],
+    write(target,i,value){
+      const original=target.defaults[i];
+      change("renderer",String(i),value===original?null:{value:[value],original:[original]},target);
+    },
+    focus(target,key,keepPosition){
+      object=target;
+      outlineHidden=false;
+      if(keepPosition)outline();
+      else if(!readonly)filter(key);
+      else refresh();
+      sculpt?.fromMaterial(target?.object===2?target.slot:null,keepPosition);
+    }
+  });
+  const baseFor=(kind,key)=>kind==="float"?[fieldSource.floats?.[key]??0]:fieldSource.colors?.[key]||[1,1,1,1];
+  const details=inspectorPanel({
+    edited:delta,texture:session.texture,hex,status,copy:parameters,paste:pasteParameters,
+    range:key=>azProfile(fieldSource?.shader,info.game)?.ranges[key],
+    value:(kind,key)=>delta(kind,key)?.value??baseFor(kind,key),
+    set(kind,key,value){
+      const original=baseFor(kind,key);
+      change(kind,key,same(original,value)?null:{value,original});
+      if(kind==="color"&&get(kind).value===key)showColor(value);
+      if(kind==="float"&&get(kind).value===key)showFloat();
+    },
+    reset(kind,key){change(kind,key,null);loadFields();},
+    resetGroup(rows){
+      const map=new Map(drafts.get(active.key));
+      const images=[];
+      for(const {kind,key} of rows){
+        const old=map.get(kind+key);
+        if(old?.bitmap)images.push(old.bitmap);
+        map.delete(kind+key);
+      }
+      commit(active,map);
+      if(images.length){undo.length=0;for(const img of images)img.close();}
+      loadFields();
+    }
+  });
   function refresh() {
     if (disposed) return;
     const n=all().length;
     get("count").textContent=n?(dirty()?n+" 项改动":n+" 项已另存"):groups.size+" 个材质";
+    get("history").hidden=readonly&&!sculpt?.available();
+    get("objects").inert=locked();
+    get("undo").disabled=locked()||!undo.length;
+    get("redo").disabled=locked()||!redo.length;
+    get("revert").disabled=!active||!drafts.has(active.key);
+    get("paste-values").disabled=!clipboard;
+    inspector.refresh();
+    outline();
+    if(active)details.sync();
     get("compare").hidden=readonly;
     get("compare").disabled=!n||saving||reading;
-    get("compare").textContent=comparing?"正在查看原材质 · 返回编辑":"对比原材质";
+    get("compare").textContent=comparing?"返回编辑":"对比原材质";
     get("compare").setAttribute("aria-pressed",String(comparing));
-    get("save").disabled=!n||saving||reading||comparing||!!pending.size||!!errors.size;
+    get("save").disabled=!canSaveMaterials();
+    get("footer").hidden=readonly&&!sculpt?.available();
+    sculpt?.syncMaterials();
     get("reset").disabled=!n||saving||reading||comparing;
     get("tools").inert=saving||reading||comparing;
     for (const kind of ["color","float","texture","shader"]) {
@@ -60,8 +133,14 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
     }
   }
   function update(g) {
+    if(!g)return;
     const rows=comparing?[]:[...(drafts.get(g.key)?.values()||[])];
-    const task=apply(g,rows);
+    if(g.meshes){
+      const enabled=rows.find(c=>c.property==="0")?.value[0]??g.defaults[0];
+      session.visibility(g,!enabled);
+      return;
+    }
+    const task=apply(g,rows.filter(r=>r.kind!=="rename"&&r.kind!=="copy"));
     const version=g.revision;
     pending.add(task);
     task.then(()=>{
@@ -76,18 +155,42 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
       }
     }).finally(()=>{pending.delete(task);refresh();});
   }
-  function change(kind,property,record) {
-    const map=drafts.get(active.key)||new Map();
-    const key=kind+property, previous=map.get(key);
-    if (!record && !previous) return;
-    if (record) map.set(key,{object:active.object,slot:active.slot,name:active.name,kind,property,...record});
+  function commit(g,map,field=""){
+    const before=drafts.get(g.key)||new Map();
+    const now=performance.now(),last=undo.at(-1);
+    sculpt?.materialEdited();
+    // Group a slider gesture, but never coalesce across an explicit save.
+    if(field&&last?.g===g&&field===last.field&&now-last.time<400&&revision!==saved&&!redo.length&&last.time>=(sculpt?.lastEdit()??0)){
+      last.after=map;last.time=last.stamp=now;
+    }else undo.push({g,before,after:map,field,time:now,stamp:now});
+    if(undo.length>80)undo.shift();
+    redo.length=0;
+    setDraft(g,map);
+  }
+  function setDraft(g,map){
+    if(map.size)drafts.set(g.key,map);else drafts.delete(g.key);
+    revision++;status("");update(g);refresh();
+  }
+  function replay(from,to,side){
+    if(locked()||!from.length)return;
+    const item=from.pop();
+    to.push(item);item.time=-Infinity;item.stamp=performance.now();
+    setDraft(item.g,item[side]);
+    if(item.g===active)select(true);
+  }
+  get("undo").onclick=()=>sculpt?.available()?sculpt.travel(false):replay(undo,redo,"before");
+  get("redo").onclick=()=>sculpt?.available()?sculpt.travel(true):replay(redo,undo,"after");
+  function change(kind,property,record,g=active){
+    const map=new Map(drafts.get(g.key));
+    const key=kind+property,previous=map.get(key);
+    if(!record&&!previous)return;
+    if(record)map.set(key,{object:g.object,slot:g.slot,name:g.name,kind,property,...record});
     else map.delete(key);
-    if (map.size) drafts.set(active.key,map); else drafts.delete(active.key);
-    if (previous?.bitmap && previous.bitmap!==record?.bitmap) previous.bitmap.close();
-    revision++;
-    status("");
-    update(active);
-    refresh();
+    commit(g,map,kind==="color"||kind==="float"?key:"");
+    // Replaced full-resolution images are not retained by history.
+    if(previous?.bitmap!==record?.bitmap){
+      undo.length=0;previous?.bitmap?.close();refresh();
+    }
   }
   function vectorFields(id,names,handler) {
     const node=get(id);
@@ -101,7 +204,7 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
       return input;
     });
   }
-  const colorBase=()=>active.source.colors?.[get("color").value]||[1,1,1,1];
+  const colorBase=()=>fieldSource.colors?.[get("color").value]||[1,1,1,1];
   const currentColor=()=>delta("color",get("color").value)?.value||colorBase();
   const rgba=vectorFields("rgba",["R","G","B","A"],(i,n)=>{
     const value=[...currentColor()];value[i]=n;setColor(value,i);
@@ -126,17 +229,18 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
 
   function showFloat() {
     const key=get("float").value;
-    const value=delta("float",key)?.value[0]??active.source.floats[key];
+    const value=delta("float",key)?.value[0]??fieldSource.floats?.[key]??0;
     const bar=get("slider");
-    bar.min=Math.min(0,value);
-    bar.max=Math.max(/Power|Scale|Emission|Width|rimpower/.test(key)?2:1,value);
+    const range=azProfile(fieldSource.shader,info.game)?.ranges[key];
+    bar.min=Math.min(range?.[0]??0,value);
+    bar.max=Math.max(range?.[1]??(/Power|Scale|Emission|Width|rimpower/.test(key)?2:1),value);
     bar.step="any";
     bar.value=value;get("number").value=round(value);
     refresh();
   }
   function number(value) {
     if (!Number.isFinite(value) || Math.abs(value)>1e6) return;
-    const property=get("float").value, base=active.source.floats[property];
+    const property=get("float").value, base=fieldSource.floats?.[property]??0;
     change("float",property,value===base?null:{value:[value],original:[base]});
   }
   get("float").onchange=showFloat;
@@ -166,7 +270,8 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
     const {mesh,index}=active.bindings[0];
     const slot=mesh.material[index].userData.textureSlots?.get(key);
     const file=comparing?null:delta("texture",key)?.file;
-    const status=slot?.status || (textureBase()?.texture||file?"当前预览未使用":"未绑定贴图");
+    const azMap=azProfile(fieldSource?.shader,info.game)?.textures.includes(key);
+    const status=azMap&& (file||textureBase()?.texture)?"AZ 贴图已指定":slot?.status || (textureBase()?.texture||file?"当前预览未使用":"未绑定贴图");
     const dimensions=slot?.width?" · "+slot.width+" × "+slot.height:"";
     get("size").textContent=(file?file.name+" · ":"")+status+dimensions;
   }
@@ -176,7 +281,8 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
     const values=[...(edit?.scale||source?.scale||[1,1]),...(edit?.offset||source?.offset||[0,0])];
     uv.forEach((input,i)=>input.value=round(values[i]));
     const mat=active.bindings[0].initial;
-    const image=edit?.bitmap||(["_MainTex","_BaseMap"].includes(key)?mat.map?.image:["_NormalMap","_BumpMap"].includes(key)?mat.normalMap?.image:null);
+    const fallback=(["_MainTex","_BaseMap"].includes(key)?mat.map?.image:["_NormalMap","_BumpMap"].includes(key)?mat.normalMap?.image:null);
+    get("export").disabled=!edit?.file&&!source?.texture;
     const canvas=get("preview");
     const ticket=++thumbnailRequest;
     canvas.hidden=true;
@@ -188,16 +294,30 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
       ctx.translate(48,48);ctx.scale(r,-r);
       ctx.drawImage(bitmap,-bitmap.width/2,-bitmap.height/2);
     }
-    if(image?.thumbnail){
-      image.thumbnail().then(bitmap=>{
-        try{paint(bitmap);}finally{bitmap.close();}
-      }).catch(()=>{if(!disposed&&ticket===thumbnailRequest)get("size").textContent="无法读取缩略图";});
-    }else if(image)paint(image);
+    if(edit?.bitmap)paint(edit.bitmap);
+    else if(source?.texture||fallback)Promise.resolve(session.texture(source?.texture)).then(async header=>{
+      if(disposed||ticket!==thumbnailRequest)return;
+      const image=header||fallback;
+      if(!image?.thumbnail){if(image)paint(image);return;}
+      const bitmap=await image.thumbnail();
+      try{paint(bitmap);}finally{bitmap.close();}
+    }).catch(()=>{if(!disposed&&ticket===thumbnailRequest)get("size").textContent="无法读取缩略图";});
     showTextureStatus();
     refresh();
   }
   get("texture").onchange=showTexture;
   get("replace").onclick=()=>get("file").click();
+  get("export").onclick=async()=>{
+    const file=delta("texture",get("texture").value)?.file;
+    const id=textureBase()?.texture;
+    reading=true;refresh();
+    try{
+      const bytes=file||await (await session.texture(id))?.original();
+      if(!bytes)throw Error("没有可用的 PNG 原图");
+      if(await api.ModelExportMaterialPNG(info.id,await encode(bytes)))status("已导出原尺寸贴图。");
+    }catch(e){status(String(e));}
+    finally{reading=false;refresh();}
+  };
   get("file").onchange=async e=>{
     const file=e.target.files[0];e.target.value="";
     if (!file) return;
@@ -229,12 +349,96 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
     if (shader && shader!==shaderOriginal) patch.shader=shader;
     if (queue!==queueOriginal) patch.queue=queue;
     change("shader","",patch.shader||patch.queue!=null?patch:null);
-    showShader();
+    select(true);
   };
   function loadFields() {
     showColor(currentColor());
     if (get("float").value) showFloat();
     showTexture();showShader();
+  }
+  const originalKeywords=()=>new Set(String(active.source.keywords||"").split(/\s+/).filter(k=>/^_[a-zA-Z0-9_]{1,80}$/.test(k)));
+  function advanced(){
+    const keys=originalKeywords(),box=get("keywords");
+    box.replaceChildren();
+    for(const name of new Set([...keys,...Object.keys(active.source.keywordEdits||{}),...custom.get(active.key)?.keyword||[]])){
+      const line=document.createElement("label"),input=document.createElement("input");
+      const original=Number(keys.has(name));
+      input.type="checkbox";input.checked=!!(delta("keyword",name)?.value[0]??original);
+      input.onchange=()=>change("keyword",name,Number(input.checked)===original?null:{value:[Number(input.checked)],original:[original]});
+      line.append(input,name);box.append(line);
+    }
+    const op=delta("rename")||delta("copy");
+    get("new-name").value=op?.target||"";
+    get("cancel-name").disabled=!op;
+    get("rename").disabled=new Set(active.bindings.map(b=>b.renderer)).size!==1;
+    get("structure-note").textContent=op?(op.kind==="rename"?"重命名为 ":"复制到 ")+op.target+" · 另存后重开生效":
+      get("rename").disabled?"多个渲染器共享该材质，请创建副本。":"结构变更在另存后重开生效。";
+  }
+  get("add").onclick=()=>{
+    const kind=get("kind").value,name="_"+get("field").value.trim().replace(/^_+/,"");
+    if(!/^_[a-zA-Z0-9_]{1,80}$/.test(name)){status("属性名仅支持字母、数字和下划线。");return;}
+    if(!custom.has(active.key))custom.set(active.key,{});
+    (custom.get(active.key)[kind]??=new Set()).add(name);
+    get("field").value="";
+    select(true);
+    if(kind==="keyword")get("keywords").lastChild?.scrollIntoView({block:"nearest"});
+    else{
+      get(kind).value=name;get(kind).onchange();
+      details.locate(kind,name);
+    }
+    status("已添加 "+name+"，修改值后写入。");
+  };
+  function structure(kind){
+    const target=get("new-name").value.trim(),map=new Map(drafts.get(active.key));
+    if(kind&&(!target||groups.has(active.object+"/"+active.slot+"/"+target)||all().some(c=>c.target===target))){
+      status("请输入未使用的材质名称。");return;
+    }
+    map.delete("rename");map.delete("copy");
+    if(kind)map.set(kind,{kind,object:active.object,slot:active.slot,name:active.name,renderer:active.bindings[0].renderer,target});
+    commit(active,map);advanced();
+  }
+  get("duplicate").onclick=()=>structure("copy");
+  get("rename").onclick=()=>structure("rename");
+  get("cancel-name").onclick=()=>structure(null);
+  get("revert").onclick=()=>{
+    const old=drafts.get(active.key);
+    commit(active,new Map());
+    for(const v of old?.values()||[])if(v.bitmap){v.bitmap.close();undo.length=0;}
+    select(true);
+  };
+  function parameters(){
+    const values=[];
+    for(const [kind,props] of [["float",fieldSource.floats],["color",fieldSource.colors]]){
+      for(const [property,base] of Object.entries(props||{})){
+        const value=delta(kind,property)?.value??(kind==="float"?[base]:base);
+        if(value?.every(Number.isFinite))values.push({kind,property,value:[...value]});
+      }
+    }
+    return values;
+  }
+  get("copy-values").onclick=()=>{
+    clipboard=parameters();get("paste-values").disabled=false;
+    status("已复制颜色与数值 · 粘贴仅应用同名属性。");
+  };
+  get("paste-values").onclick=()=>pasteParameters(clipboard);
+  function pasteParameters(values){
+    const map=new Map(drafts.get(active.key));
+    let count=0;
+    for(const row of values.slice(0,1024)){
+      const {kind,property,value}=row||{};
+      if(!["float","color"].includes(kind)||typeof property!=="string"||!Array.isArray(value)||
+         value.length!==(kind==="color"?4:1)||!value.every(n=>Number.isFinite(n)&&Math.abs(n)<=1e6))continue;
+      const props=fieldSource[kind==="float"?"floats":"colors"];
+      if(!props||!Object.hasOwn(props,property))continue;
+      const v=props[property];
+      if(v==null)continue;
+      const original=kind==="float"?[v]:v;
+      const key=kind+property;
+      if(same(value,original)){if(map.delete(key))count++;continue;}
+      map.set(key,{kind,property,value,original,object:active.object,slot:active.slot,name:active.name});count++;
+    }
+    if(count){commit(active,map);select(true);}
+    status("已更新 "+count+" 个同名属性。");
   }
   function properties(kind,keys,labels,first) {
     const list=get(kind);
@@ -248,46 +452,80 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
     }
     list.closest("section").hidden=!sorted.length;
   }
-  function select() {
+  function select(keep=false) {
+    const prior=keep===true?["color","float","texture"].map(k=>[k,get(k).value]):[];
     active=groups.get(selector.value);
     get("properties").hidden=!active;
     if (!active) {refresh();return;}
-    const {source,bindings}=active;
+    const {bindings}=active;
+    const swap=delta("shader");
+    const source=swap?.shader?previewMaterial(active.source,[swap]):active.source;
+    fieldSource=source;
     const targets=[...new Set(bindings.map(b=>b.renderer))];
-    get("target").textContent=targets.slice(0,2).join(" · ")+(targets.length>2?" 等 "+targets.length+" 个网格":"");
-    properties("color",Object.keys(source.colors||{}),colorNames,"_Color");
-    properties("float",Object.keys(source.floats||{}).filter(k=>Number.isFinite(source.floats[k])),floatNames);
-    const maps=source.textures.map(t=>t.property);
+    get("target").toggleAttribute("data-shared",targets.length>1);
+    get("target").textContent=targets.length>1?"共享材质 · 修改将作用于 "+targets.length+" 个渲染器":targets[0];
+    get("target").title=targets.join(" · ");
+    const more=custom.get(active.key)||{};
+    const az=azProfile(source.shader,info.game);
+    properties("color",[...Object.keys(source.colors||{}),...more.color||[]],colorNames,az?.defaults._BaseColor?"_BaseColor":"_Color");
+    properties("float",[...Object.keys(source.floats||{}).filter(k=>Number.isFinite(source.floats[k])),...more.float||[]],floatNames);
+    const maps=[...source.textures.map(t=>t.property),...az?.textures||[],...more.texture||[]];
     properties("texture",maps,mapNames,maps.includes("_BaseMap")&&!maps.includes("_MainTex")?"_BaseMap":"_MainTex");
+    for(const [id,key] of prior)if([...get(id).options].some(o=>o.value===key))get(id).value=key;
+    advanced();
+    details.build(active);
     loadFields();
   }
-  function filter() {
+  function filter(preferred) {
+    selector.hidden=!!object?.dormant;
     const text=get("query").value.trim().toLowerCase();
     selector.replaceChildren();
     for (const g of groups.values()) {
+      if(object&&!object.materials.has(g.key))continue;
       if (![g.label,g.name,g.source.shader,...g.bindings.map(b=>b.renderer)].join(" ").toLowerCase().includes(text)) continue;
       option(selector,g.key,g.name);
     }
     selector.disabled=!selector.options.length;
     if (selector.disabled) option(selector,"","没有匹配的材质");
-    else if (!text) selector.value=active?.key||[...groups.values()].find(g=>g.object===1&&g.slot===0&&!/emblem/i.test(g.name))?.key||selector.value;
+    else if (!text) {
+      const next=preferred||active?.key||[...groups.values()].find(g=>g.object===1&&g.slot===0&&!/emblem/i.test(g.name))?.key;
+      if([...selector.options].some(o=>o.value===next))selector.value=next;
+    }
     select();
   }
-  selector.onchange=select;
-  get("query").oninput=filter;
+  selector.onchange=()=>{
+    select();
+    sculpt?.fromMaterial(accessorySlot(),false);
+  };
+  get("query").oninput=()=>filter();
   const shaders=get("shader-list");
   shaders.replaceChildren();
-  for (const name of new Set([...groups.values()].map(g=>g.source.shader).concat(["Standard","Unlit/Texture","Shader Forge/main_opaque","Shader Forge/main_alpha"]))) {
+  for (const name of new Set([...groups.values()].map(g=>g.source.shader).concat([...azNames,...shaderProfiles.keys(),"Standard","Unlit/Texture","Shader Forge/main_opaque","Shader Forge/main_alpha"]))) {
     if (name) option(shaders,name,name);
   }
   for (const kind of ["color","float","texture","shader"]) get(kind+"-reset").onclick=()=>{
-    change(kind,kind==="shader"?"":get(kind).value,null);loadFields();
+    change(kind,kind==="shader"?"":get(kind).value,null);
+    if(kind==="shader")select(true);else loadFields();
   };
-  if (!readonly) filter();
+  if(carry){
+    for(const [key,map] of carry.rows){
+      drafts.set(key,map);
+      const g=targetFor(key);
+      if(g)update(g);
+      else errors.set(key,"找不到对应材质");
+    }
+    revision=carry.dirty?1:0;
+    for(const item of carry.history){
+      const g=targetFor(item.key);
+      if(g)undo.push({...item,g,time:-Infinity});
+    }
+    if(errors.size)status("部分编辑目标未载入，请还原后再另存。");
+  }
+  if (!readonly) filter(carry?.active);
   refresh();
   get("compare").onclick=()=>{
     comparing=!comparing;
-    for (const key of drafts.keys()) update(groups.get(key));
+    for (const key of drafts.keys()) update(targetFor(key));
     refresh();
   };
   async function canLeave() {
@@ -303,12 +541,14 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
     if (!await canLeave()||disposed) return;
     const keys=[...drafts.keys()];
     for (const change of all()) change.bitmap?.close();
-    drafts.clear();revision++;saved=revision;status("");
-    for (const key of keys) update(groups.get(key));
-    if (active) loadFields();
+    undo.length=redo.length=0;drafts.clear();revision++;saved=revision;status("");
+    for (const key of keys) update(targetFor(key));
+    if (active) select(true);
     refresh();
   };
-  get("save").onclick=async()=>{
+  get("apply").onclick=()=>sculpt?.run(false);
+  get("save").onclick=()=>sculpt?.available()?sculpt.run(true):saveMaterials();
+  async function saveMaterials(){
     saving=true;refresh();
     try {
       const target=await api.EditorChooseOutput(path,"card");
@@ -322,18 +562,79 @@ export function openMaterialEditor(viewer,info,path,useEdits) {
       const result=await api.ModelSaveMaterials(info.id,target,records);
       if (!result.verified) throw Error("新卡未通过校验");
       saved=revision;
-      status("已另存 · "+result.output+"。卡面沿用原图。");
-    } catch(error) {status(String(error));}
+      sculpt?.markSaved();
+      status("已另存 · "+result.output+"。卡面沿用原图。"+(sculpt?.pending()?"未应用的捏人与饰品调整没有写入。":""));
+      return result.output;
+    } catch(error) {status(String(error));return false;}
     finally {saving=false;refresh();}
   };
-  return {canLeave,dispose(){
-    disposed=true;
-    for (const change of all()) change.bitmap?.close();
-    drafts.clear();
-    for (const node of get("material").closest(".model-pane").querySelectorAll("input,select,button")) {
-      node.oninput=node.onchange=node.onclick=null;
+  function shortcut(e){
+    if(disposed||locked()||e.defaultPrevented||e.isComposing||e.repeat||
+       document.getElementById("model-material").hidden||document.getElementById("model-page").hidden||
+       document.querySelector("dialog[open]")||e.target.closest?.("input,textarea,select,[contenteditable]"))return;
+    if(e.key==="Delete"&&object&&!e.ctrlKey&&!e.altKey)get("hide").click();
+    else if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.code==="KeyZ"||e.code==="KeyY")){
+      get(e.shiftKey||e.code==="KeyY"?"redo":"undo").click();
+    }else return;
+    e.preventDefault();
+  }
+  window.addEventListener("keydown",shortcut);
+  const link=accessoryLink({session,inspector,readonly,locked,
+    current:()=>({object,active,source:fieldSource,delta}),hex,
+    update(key,record){
+      change("color",key,record);
+      if(get("color").value===key)showColor(currentColor());
+      details.build(active);
     }
-    selector.replaceChildren();
-    get("preview").width=96;
-  }};
+  });
+  return {canLeave,link,outline,accessorySlot,
+    get selected(){return object},
+    get selectedMaterial(){return active},
+    get shader(){return fieldSource?.shader},
+    get locked(){return locked()},
+    history(redoing){
+      if(locked())return;
+      const list=redoing?redo:undo,item=list.at(-1);
+      if(!item)return;
+      return {slot:item.g.object===2?item.g.slot:null,stamp:item.stamp,
+        run:()=>redoing?replay(redo,undo,"after"):replay(undo,redo,"before")};
+    },
+    forgetRedo(){redo.length=0;get("redo").disabled=true},
+    get count(){return all().length},
+    get canSave(){return canSaveMaterials()},
+    save:saveMaterials,
+    clearSlot(){inspector.choose(null)},
+    canCarry:()=>!readonly&&!locked()&&![...drafts.values()].some(map=>{
+      const c=map.values().next().value;
+      return c?.object===2&&sculpt?.replacing(c.slot);
+    }),
+    takeDrafts(){
+      const history=undo.filter(item=>drafts.has(item.g.key)).map(({g,...entry})=>({...entry,key:g.key}));
+      const snapshot={rows:new Map(drafts),dirty:dirty(),active:active?.key,history};
+      drafts.clear();
+      return snapshot;
+    },
+    hasDrafts:()=>drafts.size>0,pick:hit=>!disposed&&!locked()&&inspector.pick(hit),
+    // A background click dismisses the overlay only. Keep it dismissed
+    // through edits, compare and redraws until another explicit pick.
+    hideOutline(){
+      if(disposed||!object)return;
+      outlineHidden=true;
+      outline();
+    },
+    dispose(){
+      window.removeEventListener("keydown",shortcut);
+      watch.disconnect();
+      inspector.dispose();details.dispose();undo.length=redo.length=0;
+      disposed=true;
+      for (const change of all()) change.bitmap?.close();
+      drafts.clear();
+      for (const node of get("material").closest(".model-pane").querySelectorAll("input,select,button")) {
+        node.oninput=node.onchange=node.onclick=null;
+      }
+      selector.replaceChildren();
+      get("keywords").replaceChildren();
+      get("preview").width=96;
+    }
+  };
 }

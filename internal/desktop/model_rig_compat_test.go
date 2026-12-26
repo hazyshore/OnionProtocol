@@ -5,6 +5,45 @@ import (
 	"testing"
 )
 
+func TestOutfitMaskOwners(t *testing.T) {
+	row := map[string]string{"MainTex": "fabric", "ColorMaskTex": "dye"}
+	for _, kind := range previewMaskNames {
+		row["Over"+kind] = "mask"
+		row["Over"+kind+"AB"] = "bundle"
+	}
+	cases := []struct {
+		role        string
+		index       int
+		body, inner bool
+	}{
+		{"clothesPart", 2, false, false}, // decoration before the shirt
+		{"clothesPart", 1, false, true},
+		{"clothesPart", 0, true, false},
+		{"clothes", 0, true, false},
+		{"clothes", 2, false, false},
+	}
+	var pieces []modelFields
+	for _, c := range cases {
+		pieces = append(pieces, modelFields{"role": c.role, "index": c.index, "runtimeTextures": row})
+	}
+	got := scopeOutfitMasks(modelFields{"pieces": pieces})["pieces"].([]modelFields)
+	for i, c := range cases {
+		fields := got[i]["runtimeTextures"].(map[string]string)
+		for _, kind := range previewMaskNames {
+			want := c.body
+			if kind == "InnerMask" {
+				want = c.inner
+			}
+			if (fields["Over"+kind] != "") != want || (fields["Over"+kind+"AB"] != "") != want {
+				t.Errorf("%s %d %s: %v", c.role, c.index, kind, fields)
+			}
+		}
+		if fields["MainTex"] != "fabric" || fields["ColorMaskTex"] != "dye" || len(pieces[i]["runtimeTextures"].(map[string]string)) != 8 {
+			t.Fatal("changed an unrelated texture or shared source row", fields)
+		}
+	}
+}
+
 func TestRigLegacyAndCoordinateModifiers(t *testing.T) {
 	arr := func(items ...*editorMP) *editorMP { return &editorMP{kind: 'a', items: items} }
 	vec := func(n float32) *editorMP { return arr(mpEditorValue(n), mpEditorValue(n), mpEditorValue(n)) }

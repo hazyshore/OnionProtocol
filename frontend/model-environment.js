@@ -1,9 +1,9 @@
 // WebView2 colour-manages the canvas, unlike games which often present
 // display-relative RGB. P3 and sRGB share a transfer curve. Keep the game
 // values, change only the canvas primaries, never the texture colour space.
-export function previewGamut(gl,mode,wide,style) {
+export function previewGamut(gl,mode,wide) {
   if (!gl || !("drawingBufferColorSpace" in gl)) return "srgb";
-  const p3=mode==="display-p3" || (mode==="auto" && wide && style===3);
+  const p3=mode==="display-p3" || (mode==="auto" && wide);
   const target=p3?"display-p3":"srgb";
   if (gl.drawingBufferColorSpace!==target) {
     try { gl.drawingBufferColorSpace=target; }
@@ -29,6 +29,7 @@ export function environment(time=0,brightness=1,background="auto") {
   // Use the same transition for the CSS sky and the bloom compositor.
   // A fixed comparison background must leave all lighting untouched.
   const result={key:rgb("key"),fill:rgb("fill"),height:mix(a.height,b.height)};
+  if (background==="scene") return {...result,background:"",backdrop:.5};
   if (background==="navy") return {...result,background:"#091732",backdrop:0};
   if (background==="gray") return {...result,background:"#808080",backdrop:.5};
   return {...result,backdrop:index===0?mix(1,.77):mix(.77,.15),

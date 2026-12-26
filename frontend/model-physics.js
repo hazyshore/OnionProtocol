@@ -388,10 +388,19 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
     if (!skin.dynamicBindings || !skin.dynamics?.length) return bones;
     const local=skin.dynamics.map(profile=>{
       if(profile.noShake&&!profile.turnOnly)return null;
-      if (!profile.bones?.length || profile.previewWeight===0 || !["hair","accessory","clothes"].includes(profile.role)) return null;
+      if (!profile.bones?.length || !["hair","accessory","clothes"].includes(profile.role)) return null;
+      // A zero editor weight locks playback. For a manual turn only, use
+      // the original strand's joints without re-enabling its native solver.
+      // Explicitly disabled chains and duplicate layers keep their own rules.
+      if(profile.previewWeight===0){
+        if(role!=="hair"||profile.role!=="accessory"||profile.attachment?.domain!=="head"||
+           profile.version!==2||profile.turnPeer||profile.noShake||profile.bones.length<3)return null;
+        profile={...profile,turnOnly:true,previewWeight:.35,gravity:null,force:null};
+      }
       const id=profile.identity ? key(profile.identity) : profile;
       if (!chains.has(id)) {
         const chain=buildChain(profile,rig,anchor,hasGameRig);
+        if(chain.turnOnly)for(const p of chain.points)p.damping=Math.max(.22,p.damping);
         if(profile.follow)chain.follow=chains.get(profile.follow.key)?.points[profile.follow.node];
         if (role) chain.role=role;
         chains.set(id,chain);
@@ -488,7 +497,7 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
   function advance(chain,t,reset,skip=false) {
     const skirt=chain.skirt && hasLegRig;
     const lift=skirt ? drape(chain.points) : 0;
-    const wind=breeze*(1-.70*Math.min(lift,1))*(.65+.25*Math.sin(3.2*t)+.1*Math.sin(7.1*t));
+    const wind=chain.turnOnly?0:breeze*(1-.70*Math.min(lift,1))*(.65+.25*Math.sin(3.2*t)+.1*Math.sin(7.1*t));
     const root=chain.points[0];
     const strand=chain.role==="hair"||chain.role==="accessory"&&!chain.skirt;
     accelerationStep.copy(chain.force).add(chain.gravity);
@@ -559,6 +568,9 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
           else adjusted.setFromMatrixColumn(parent.driver.matrixWorld,chain.axis-1).normalize();
           offset.addScaledVector(adjusted,-adjusted.dot(offset));
         }
+        // Dormant strands may rest inside an authored collider. Bound the
+        // temporary deflection after contact, then restore segment length.
+        if(chain.turnOnly)offset.sub(along).clampLength(0,.35*length).add(along);
         if(offset.lengthSq()<1e-12)offset.copy(along);
         p.position.copy(parent.position).add(offset.setLength(length));
         if(contactFloor&&chain.role==="hair"&&p.position.y<p.radius*scale){
@@ -663,15 +675,16 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
 
   const currentPos=point(),restPos=point(),currentScale=point(),restScale=point();
   const currentRot=new Quaternion(),restRot=new Quaternion();
-  function publish(proxy,driver,delta,scale){
+  function publish(proxy,driver,delta,scale,turnOnly=false){
     const out=proxy.userData.correction;
     if(delta)out.copy(delta);
     else out.identity();
     if(scale)out.scale(scale);
-    if(held&&turnMix<1){
-      const base=held.palette.get(proxy);
+    if((held||turnOnly)&&turnMix<1){
+      const base=held?.palette.get(proxy);
       out.decompose(currentPos,currentRot,currentScale);
-      base.decompose(restPos,restRot,restScale);
+      if(base)base.decompose(restPos,restRot,restScale);
+      else {restPos.set(0,0,0);restRot.identity();restScale.set(1,1,1);}
       const mix=turnMix*turnMix*(3-2*turnMix);
       out.compose(restPos.lerp(currentPos,mix),restRot.slerp(currentRot,mix),restScale.lerp(currentScale,mix));
       proxy.matrixWorld.makeRotationFromQuaternion(restRot).setPosition(restPos)
@@ -705,7 +718,7 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
     for (const {proxy,driver,node,chain} of bindings) {
       if (enabled && chain.active) {
         const correction=chain.role==="chest"?chain.section(driver):node;
-        publish(proxy,driver,correction.delta,correction.scale);
+        publish(proxy,driver,correction.delta,correction.scale,chain.turnOnly);
       }
       else publish(proxy,driver);
     }

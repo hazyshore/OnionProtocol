@@ -5,12 +5,62 @@ import (
 	"context"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
 var previewMaskNames = []string{"BodyMask", "BraMask", "InnerMask"}
+
+// A collar or cape can carry a full set of copied shirt columns, even
+// when no shirt is worn. Only the owning controller applies each mask.
+func ownsOutfitMask(piece modelFields, kind string) bool {
+	switch kind {
+	case "BodyMask", "BraMask":
+		return piece["index"] == 0 && (piece["role"] == "clothes" || piece["role"] == "clothesPart")
+	case "InnerMask":
+		return piece["role"] == "clothesPart" && piece["index"] == 1
+	}
+	return false
+}
+
+// Scope resolved metadata before the worker cache lookup. Installed readers
+// may take the first mask on any subpart. Never edit shared catalog rows.
+func scopeOutfitMasks(character modelFields) modelFields {
+	pieces, _ := character["pieces"].([]modelFields)
+	var scoped []modelFields
+	for i, p := range pieces {
+		if p["role"] != "clothesPart" && p["role"] != "clothes" {
+			continue
+		}
+		row, _ := p["runtimeTextures"].(map[string]string)
+		var filtered map[string]string
+		for _, kind := range previewMaskNames {
+			key := "Over" + kind
+			if ownsOutfitMask(p, kind) || row[key] == "" || row[key] == "0" {
+				continue
+			}
+			if filtered == nil {
+				filtered = maps.Clone(row)
+			}
+			delete(filtered, key)
+			delete(filtered, key+"AB")
+		}
+		if filtered != nil {
+			if scoped == nil {
+				scoped = slices.Clone(pieces)
+			}
+			scoped[i] = maps.Clone(p)
+			scoped[i]["runtimeTextures"] = filtered
+		}
+	}
+	if scoped != nil {
+		character = maps.Clone(character)
+		character["pieces"] = scoped
+	}
+	return character
+}
 
 func (s *modelMaterialSet) maskTexture(kind string, data []byte) string {
 	return s.outfitTexture("coverage-"+kind, data)
@@ -124,7 +174,7 @@ func (a *App) recoverOutfitMasks(ctx context.Context, root string, ch modelField
 			if masks[kind] != "" || limited.Err() != nil {
 				continue
 			}
-			if p["index"] != 0 && !(p["role"] == "clothesPart" && p["index"] == 1 && kind == "InnerMask") {
+			if !ownsOutfitMask(p, kind) {
 				continue
 			}
 			ab, asset := fields["Over"+kind+"AB"], fields["Over"+kind]

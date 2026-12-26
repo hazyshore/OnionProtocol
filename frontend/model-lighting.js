@@ -1,0 +1,115 @@
+// Catalog IDs are game-specific. Mods can reuse both IDs and asset names.
+const stock=["完全平滑的阴影","深色清晰的阴影","深色平滑的阴影","带边界线的阴影","浅色平滑的阴影","浅色清晰的阴影","无阴影",
+  "叠加标准阴影","叠加平滑阴影","叠加渐变阴影","叠加环境阴影","叠加不规则阴影","叠加清晰阴影"];
+const percent=value=>Math.round(value*1000)/10;
+const keyOf=row=>(row.guid||"game").toLowerCase()+"/"+row.id;
+export function gameStyle(settings={},globals={}){
+  const maps=globals.ramps||[],values=globals.values||{};
+  const selected=maps.find(row=>row.texture===globals.textures?._RampG);
+  return {key:selected?keyOf(selected):"game/"+(settings.rampId??1),
+    shadow:percent(settings.shadowDepth??values._ambientshadowG?.[3]??.26),
+    density:percent(settings.lineDepth??(1-(values._LineColorG?.[3]??0))),
+    width:percent(settings.lineWidth??values._linewidthG??.307)};
+}
+export function styleList(ramps,saved){
+  const result=[{name:"深色平滑 · 78/96/63",key:"game/2",shadow:78,density:96,width:63},
+    {name:"完全平滑 1 · 78/96/63",key:"uppervolta.moreshadowtypes/850",shadow:78,density:96,width:63}];
+  for(const item of saved){
+    if(typeof item?.name==="string"&&item.name&&[item.shadow,item.density,item.width].every(x=>Number.isFinite(x)&&x>=0&&x<=100))
+      result.push({...item,user:true});
+  }
+  return result.map(row=>({...row,available:ramps.some(r=>keyOf(r)===row.key)}));
+}
+export function lightingPanel(get,refresh){
+  const ramp=get("ramp"),preset=get("toon-preset"),note=get("toon-note"),name=get("toon-name"),remove=get("toon-delete");
+  const fields={shadow:get("shadow-depth"),density:get("line-depth"),width:get("line")};
+  const hint="仅影响预览，不改写游戏设置或角色卡。";
+  let storage,defaults,ramps=[],saved=[],styles=[];
+  function read(){
+    return {key:ramp.value,shadow:+fields.shadow.value,density:+fields.density.value,width:+fields.width.value};
+  }
+  function apply(style){
+    ramp.value=style.key;
+    for(const [k,input] of Object.entries(fields))input.value=style[k];
+    sync();
+  }
+  function sync(){
+    const state=read(),matches=s=>Object.keys(state).every(k=>state[k]===s[k]);
+    const index=styles.findIndex(s=>s.user&&matches(s));
+    preset.value=matches(defaults)?"game":index>=0?String(index):String(styles.findIndex(matches));
+    remove.disabled=!styles[preset.value]?.user;
+    note.textContent=hint;
+    ramp.title=ramp.selectedOptions[0]?.title||ramp.selectedOptions[0]?.text||"";
+  }
+  function menu(){
+    styles=styleList(ramps,saved);
+    const custom=new Option("自定义","-1");custom.disabled=true;
+    preset.replaceChildren(new Option("游戏设置","game"),custom);
+    styles.forEach((s,i)=>{
+      const option=new Option(s.name+(s.available?"":"（未安装）"),String(i));
+      option.disabled=!s.available;
+      preset.add(option);
+    });
+  }
+  function reset(){
+    apply(defaults);
+    preset.value="game";remove.disabled=true;
+  }
+  function load(info,globals,keep){
+    const nextStorage="onion.lighting.v1."+info.game;
+    const last=storage===nextStorage&&(keep||preset.value!=="game")?read():null;
+    storage=nextStorage;
+    try{saved=JSON.parse(localStorage.getItem(storage));}catch{saved=[];}
+    if(!Array.isArray(saved))saved=[];
+    ramps=globals?.ramps||[];
+    defaults=gameStyle(info.graphics||{},globals);
+    ramp.replaceChildren();
+    for(const row of ramps){
+      const option=new Option(row.guid?row.name:stock[row.id]||row.name,keyOf(row));
+      option.title=row.name+" · "+(row.guid||info.game.toUpperCase())+" · "+row.id;
+      ramp.add(option);
+    }
+    ramp.disabled=!ramps.length;
+    if(!ramps.length)ramp.add(new Option("游戏设置",defaults.key));
+    menu();
+    if(last&&ramps.some(r=>keyOf(r)===last.key))apply(last);
+    else{
+      reset();
+      if(last)note.textContent="上次选择的阴影不可用，已恢复游戏设置。";
+    }
+    if(!keep)name.value="";
+    if(info.graphics?.rampId!=null&&!defaults.key.endsWith("/"+info.graphics.rampId))
+      note.textContent="游戏指定的阴影不可用，已改用本机可用的阴影。";
+  }
+  function store(list){
+    try{localStorage.setItem(storage,JSON.stringify(list));}
+    catch{note.textContent="无法保存，请检查本地存储。";return false;}
+    saved=list;menu();sync();return true;
+  }
+  preset.oninput=()=>{
+    const item=styles[preset.value];
+    if(preset.value==="game")reset();
+    else if(item?.available){
+      const chosen=preset.value;
+      apply(item);
+      preset.value=chosen;remove.disabled=!item.user;
+    }
+  };
+  for(const field of [ramp,...Object.values(fields)])field.addEventListener("input",sync);
+  get("toon-reset").onclick=()=>{reset();refresh();};
+  get("toon-save").onclick=()=>{
+    const title=name.value.trim();
+    if(!title){note.textContent="请输入预设名称。";name.focus();return;}
+    if(styles.some(s=>s.name===title)){note.textContent="已有同名预设，请换个名称。";return;}
+    if(store([...saved,{name:title,...read()}])){
+      name.value="";preset.value=String(styles.length-1);remove.disabled=false;
+      note.textContent="已保存到本机。";
+    }
+  };
+  remove.onclick=()=>{
+    const item=styles[preset.value];
+    if(item?.user&&store(saved.filter(s=>s?.name!==item.name)))note.textContent="已删除预设，当前画面保持不变。";
+  };
+  return {load,reset,frame:()=>({ramp:ramp.disabled?-1:ramp.selectedIndex,
+    lineWidth:+fields.width.value/100,lineDepth:+fields.density.value/100})};
+}

@@ -1,11 +1,20 @@
 // Match MaterialEditor data to the same object, slot and material as the game.
 // Never evaluate shader text or URLs from a card. Mod names select local profiles.
 import {eyeQueues,shaderProfiles} from "./model-shader-profiles.js";
+import {azProfile} from "./model-az-profiles.js";
 // Unity can append a material copy suffix after the runtime instance tag.
 const normalize=name=>String(name||"").replace(/\(Instance\)| Instance(?=\.|\s|$)/gi,"").trim();
 export {normalize as materialName};
 const property=name=>"_"+String(name).replace(/^_+/,"");
 const scope=(type,slot)=>type+"/"+slot;
+// A matching replacement set supplies its own colours. Do not reapply
+// the colour inherited from the original tights material to that atlas.
+export function mappedUTSHosiery(game,part,source){
+  return game==="kk"&&part.role==="clothes"&&[110,111].includes(part.categoryNo)&&
+    source.shader==="KKUTSalpha"&&!source.copied&&
+    ["_MainTex","_NormalMap","_ColorMask"].every(k=>source.edited?.has(k)&&
+      source.textures.some(t=>t.property===k&&(t.texture?.startsWith("me:")||t.draft?.bitmap)));
+}
 export function materialScope(part) {
   switch (part.role) {
     case "head": case "body": return scope(4,0);
@@ -19,6 +28,7 @@ export function materialScope(part) {
 
 export function shaderFamily(shader) {
   const name=(shader||"").trim().toLowerCase();
+  if(azProfile(shader))return "AZ";
   if (/kkuts|unitychan.*toon|unitytoon|uts2/.test(name)) return "KKUTS";
   if (/kkuss/.test(name)) return "KKUSS";
   if (/xukmi|(?:hair|skin|mainitem|mainalpha|mainopaque|eye\w*)plus/.test(name)) return "xukmi";
@@ -37,11 +47,16 @@ function override(input,rows,id,images,used,name=input.name) {
     switch (row.kind) {
       case "shader":
         if (row.value) {
-          const profile=result.game!=="kks"&&shaderProfiles.get(row.value);
+          const az=azProfile(row.value,result.game);
+          const profile=az||result.game!=="kks"&&shaderProfiles.get(row.value);
           // A replacement may come from another bundle. Do not carry the
           // prefab pass, default queue or an earlier swap's defaults into it.
           if(result.shader!==row.value){
             delete result.passState;
+            // The replacement's forward pass writes depth even when its
+            // transparent colour pass is queued before the body.
+            if(profile&&row.value==="Shader Forge/main_item_studio_alpha")
+              result.passState={write:1};
             if(result.profileQueue&&!result.explicitQueue)result.queue=-1;
           }
           result.shader=row.value;
@@ -49,11 +64,13 @@ function override(input,rows,id,images,used,name=input.name) {
           result.renderType=profile?.kind;
           result.profileQueue=row.queue==null&&!!profile;
           if(profile){
-            if(!(row.object===4&&eyeQueues.has(normalize(name))))result.queue=profile.queue;
+            if(az||!(row.object===4&&eyeQueues.has(normalize(name))))result.queue=profile.queue;
             for(const [key,v] of Object.entries(profile.defaults)){
               if(Array.isArray(v))result.colors[key]=v.slice();
               else result.floats[key]=v;
-              result.shaderDefaults.push(key);
+              // AZ starts with the actual Unity defaults, including HDR
+              // values. Only author edits should override those in Unity.
+              if(!az)result.shaderDefaults.push(key);
             }
           }
         }
@@ -99,7 +116,7 @@ export function previewMaterial(source,changes) {
       const original=source.textures.find(t=>t.property===c.property);
       return {...c,texture:c.bitmap?"draft:"+c.property:undefined,draft:{original,bitmap:c.bitmap}};
     }
-    return {...c,value:c.kind==="float"?c.value[0]:c.kind==="shader"?c.shader:c.value};
+    return {...c,value:c.kind==="float"?c.value[0]:c.kind==="keyword"?!!c.value[0]:c.kind==="shader"?c.shader:c.value};
   });
   return override(source,rows,source.id,new Map(),new Set());
 }
@@ -143,6 +160,47 @@ export function reconcileTopEdits(report,indices){
     report.recovered=(report.recovered||0)+count;
   }
   return count;
+}
+
+// Tessellated garments need the same textures in the shared mesh plan and
+// the Unity material pass. An accessory is eligible only after fitting it.
+function tessellatedFabric(source){
+  return source?.shader==="KKUTS_Tess"&&!source.copied&&source.edited?.has("shader")&&
+    source.edited.has("_TessExtrusionAmount")&&source.edited.has("_MainTex")&&
+    source.edited.has("_DetailMask")&&source.textures.some(t=>t.property==="_NormalMap"&&t.texture);
+}
+
+export function useTessellatedFabric(game,item,source){
+  const role=item.previewPart?.role;
+  return game==="kk"&&(role==="clothes"||role==="clothesPart"||
+    role==="accessory"&&item.fitOverInner==="overlay")&&tessellatedFabric(source);
+}
+
+// A converted top can have a negative displacement map over a separately
+// fitted shirt. Separate those two shells in the shaped pose, keeping the
+// waist trim on the same slot outside the hem. Do not change skin coverage.
+function resolveConvertedTops(meshes,sources){
+  const bound=item=>item.liveSkin?.domain==="body"&&!item.objImport&&item.shadowCastingMode!==3;
+  const uses=(item,check)=>item.geometry.groups.some(g=>g.count>0&&check(sources.get(item.materials[g.materialIndex])));
+  const inner=meshes.some(item=>bound(item)&&item.previewPart.role!=="accessory"&&
+    [105,200,210].includes(item.previewPart.categoryNo)&&/^o_inner_/i.test(item.object||item.name)&&
+    uses(item,tessellatedFabric));
+  if(!inner)return;
+  const outer=meshes.filter(item=>bound(item)&&item.previewPart.role==="accessory"&&
+    item.previewPart.categoryNo===105);
+  const displaced=s=>s?.shader==="KKUTS_Tess"&&!s.copied&&s.edited?.has("_HeightMapScale")&&
+    s.floats?._HeightMapScale<0&&s.edited.has("_MainTex")&&s.edited.has("_HeightTex")&&
+    s.textures.some(t=>t.property==="_HeightTex"&&t.texture?.startsWith("me:"));
+  const slots=new Set();
+  for(const item of outer){
+    if(!/^o_top_/i.test(item.object||item.name)||!uses(item,s=>displaced(s)&&tessellatedFabric(s)))continue;
+    item.fitOverInner="overlay";
+    slots.add(item.previewPart.partIndex);
+  }
+  for(const item of outer){
+    if(slots.has(item.previewPart.partIndex)&&/^c[fm]_o_bot_.*_op/i.test(item.object||item.name)&&uses(item,displaced))
+      item.fitOverInner="waist";
+  }
 }
 
 // A ClothesToAccessories inner shirt and an independently cut outer shirt
@@ -261,6 +319,15 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
     records.get(key).push(edit);
   }
   const meshes=[], dormant=new Map(), slots=new Map(), importedSlots=new Set(), importedEdits=new Set();
+  const clothingHides=new Set();
+  // Some glove-slot mods are entire outer garments. A repository-only
+  // layer can cover the installed shirt even though the game lacks it.
+  const externalCoat=info.materialSlots?.["1/4"]?.external&&packet.meshes.some(m=>
+    m.previewPart.role==="clothes"&&m.previewPart.partIndex===4&&
+    /^(?:c[fm]_)?o_top_/i.test(m.object||m.name)&&
+    m.liveSkin?.joints?.some(j=>/^cf_s_spine/.test(j))&&m.liveSkin.joints.some(j=>/^cf_s_waist/.test(j)))&&
+    packet.meshes.some(m=>["clothes","clothesPart"].includes(m.previewPart.role)&&
+      m.previewPart.partIndex===0&&m.enabled&&m.clothesStates.includes("normal"));
   const frontPasses=new Set();
   const bodyBindings=new Map();
   for(const b of info.accessoryBindings||[]){
@@ -268,6 +335,10 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
     bodyBindings.set(key,bodyBindings.has(key)?null:b);
   }
   const missingSlots=new Set();
+  // Clothing Unlocker overrides the coordinate restriction for this outfit.
+  // Normal state, renderer visibility and card edits still apply to both layers.
+  const onePiece=!info.clothingUnlocked&&info.materialSlots?.["1/2"]?.onePiece&&packet.meshes.some(m=>
+    m.previewPart.role==="clothes"&&m.previewPart.partIndex===2&&m.clothesStates.includes("normal"));
   for (const original of packet.meshes) {
     const item={...original,materials:[]};
     if(bodyBindings.size&&item.previewPart.role==="accessory"&&!item.objImport&&!item.liveSkin&&
@@ -289,7 +360,15 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
     const wrapped=converted?records.get(prefix+"CTA_"+renderer+"_")||[]:[];
     for (const edit of [...wrapped,...rendererEdits]) {
       if (edit.kind!=="renderer") continue;
-      if (!normal) { dormant.set(edit,"其他服装状态"); continue; }
+      if (!normal) {
+        if(!dormant.has(edit))dormant.set(edit,"其他服装状态");
+        continue;
+      }
+      // Ignore only an explicit clothing hide, never force the prefab on.
+      if(edit.object===1&&edit.property==="0"&&edit.value===0){
+        clothingHides.add(edit.name);
+        if(info.clothingHides===false){dormant.set(edit,"已关闭卡内服装隐藏设置");continue;}
+      }
       switch (edit.property) {
         case "0": item.enabled=!!edit.value; break;
         case "1": item.shadowCastingMode=edit.value; break;
@@ -304,8 +383,10 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
     // matrix as a rigid transform would poison the full animation with NaNs.
     const collapsed=part.role==="accessory"&&item.matrix?.length===16&&
       [0,1,2,4,5,6,8,9,10].every(i=>item.matrix[i]===0);
-    const hidden=!normal || !item.enabled || collapsed;
-    const reason=!normal?"其他服装状态":collapsed?"饰品缩放为零":"渲染器已隐藏";
+    const covered=onePiece&&part.role==="clothes"&&part.partIndex===3;
+    const omitCoat=externalCoat&&!info.externalCoat&&part.role==="clothes"&&part.partIndex===4;
+    const hidden=!normal || !item.enabled || collapsed || covered || omitCoat;
+    const reason=!normal?"其他服装状态":omitCoat?"外部仓库附加外套":covered?"连体衣装已覆盖":collapsed?"饰品缩放为零":"渲染器已隐藏";
     // Some prefabs contain null slots, even on valid skinned jackets.
     // Retain valid submeshes and remap their indices before adding copies.
     const remap=new Map(),ids=[];
@@ -444,6 +525,7 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
     meshes.push(item);
   }
   resolveLayeredTops(meshes,sources);
+  if(info.game==="kk")resolveConvertedTops(meshes,sources);
   // Classify by individual record, never by number of meshes sharing it.
   // A dormant target is identifiable but did not participate in this draw.
   const rows=new Map();
@@ -481,8 +563,13 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
   const notes=[];
   if(missingSlots.size)notes.push("未找到材质，已跳过对应子网格 · "+[...missingSlots].slice(0,12).join("、"));
   if (skipped) notes.push("有 "+skipped+" 条材质或渲染器记录未定位，可查看匹配明细。");
-  if (unknown.size) notes.push("以下 Shader 使用基础光照近似 · "+[...unknown].slice(0,8).join("、"));
+  if (unknown.size) notes.push("以下 Shader 使用兼容材质近似 · "+[...unknown].slice(0,8).join("、"));
   const report={matched:used.size,total:edits.length,families:[...families]};
+  if(externalCoat){
+    report.externalCoat=true;
+    if(!info.externalCoat)notes.push("游戏目录缺少附加外套，已保留原上衣。可在「插件」启用外部仓库外套。");
+  }
+  if(clothingHides.size)report.clothingHides=[...clothingHides];
   if(frontPasses.size)report.frontPasses=frontPasses.size;
   if(info.maker?.length)report.maker=applyMaker(meshes,sources,info.maker);
   return {sources,meshes,notes,report,diagnostics:{rows:[...rows.values()],inactive,skipped,imported:importedEdits.size}};

@@ -1,6 +1,6 @@
-import {applyDrawState,splitEyeFringes} from "./model-draw-state.js";
+import {applyDrawState,forwardState,splitEyeFringes} from "./model-draw-state.js";
 import * as T from "./vendor/model/three.js";
-import {shaderFamily} from "./model-materials.js";
+import {shaderFamily,mappedUTSHosiery} from "./model-materials.js";
 import {garmentGroup,garmentMaskBit} from "./model-environment.js";
 import {modUniforms, modLighting, configureMod} from "./model-mod-shaders.js";
 
@@ -52,7 +52,7 @@ function applyCoverage(shader,u) {
 const uniforms = `
 ${modUniforms}
 #include <shadowmask_pars_fragment>
-uniform float opStyle;
+uniform float opUseLookup;
 uniform float opGlossGain;
 uniform vec3 opKeyLight, opFillLight;
 uniform float opShadows;
@@ -127,8 +127,7 @@ uniform float opRim;
 // Lift the highlights and increase mid-tone separation in display space.
 // Black, white and saturated colours retain their endpoints.
 const lighting = `
-if (opStyle > 0.0) {
-  bool game = opStyle > 2.5;
+{
   vec3 V = normalize(vViewPosition);
   vec3 L = normalize(directionalLights[0].direction);
   vec3 H = (L+V)*inversesqrt(max(dot(L+V,L+V),1.e-6));
@@ -155,9 +154,9 @@ if (opStyle > 0.0) {
                  *smoothstep(.02,.14,dot(tintChroma,tintChroma));
     #endif
   #endif
-  float width = (game ? .06 : (opStyle < 1.5 ? 0.115 : 0.65)) + opFeather;
-  float lit = smoothstep(0.14-width,0.14+width,light);
-  if (game) {
+  float width = .06 + opFeather;
+  float lit;
+  {
     float threshold=opThreshold;
     #ifdef OP_NATIVE_CLOTH
       // Use a broader shadow band on grazing folds than on the face.
@@ -182,7 +181,7 @@ if (opStyle > 0.0) {
   }
   float edge = pow(1.-facing,3.0);
   float rim = edge*smoothstep(-0.25,0.6,light);
-  if (game) rim *= opRim;
+  rim *= opRim;
   vec3 shade = opShade;
   vec3 shine = vec3(0.);
   float value = 0.96+0.08*max(0.,light);
@@ -196,7 +195,7 @@ if (opStyle > 0.0) {
   #endif
   #ifdef OP_SKIN
     #ifdef OP_NATIVE_BODY
-    if (game) {
+    {
       // The composited MainTex already includes the card's skin tint.
       // The native detail mask stores local highlights in R and shading in G.
       shade *= mix(vec3(1.),opSkinShadow,vec3(.82,.82,.67));
@@ -211,21 +210,22 @@ if (opStyle > 0.0) {
       #endif
       float spec=smoothstep(opSkinHeight,1.,reflection);
       shine+=opSkinGloss*spec*opSkinPower*.34*lit*shadow;
-    } else
-    #endif
+    }
+    #else
     {
       shade = mix(shade,vec3(.98,.67,.64),.58);
       lit = smoothstep(-.23-width,.26+width,light);
       shadow = mix(1.,shadow,.74);
     }
+    #endif
     #ifdef OP_FACE
       lit = mix(lit,1.,.40);
       shadow = mix(1.,shadow,.64);
-      if (game) {
+      {
         #ifdef OP_SKINPLUS_BAKED
           // Soften the precomposed cheek/skin tint going into the game LUT.
           // Retain dark lip lines and the ungraded material path.
-          if(opStyle>3.5)base=mix(base,sqrt(max(base,vec3(0.))),smoothstep(.18,.62,max(base.r,max(base.g,base.b))));
+          if(opUseLookup>.5)base=mix(base,sqrt(max(base,vec3(0.))),smoothstep(.18,.62,max(base.r,max(base.g,base.b))));
         #endif
         // The green channel contains the lip seam, creases and nostril detail.
         #ifdef OP_DETAILS
@@ -240,7 +240,7 @@ if (opStyle > 0.0) {
       #ifdef OP_NATIVE_BODY
         lineStrength=opSkinLines;
       #endif
-      if (game) base *= 1.-texture2D(opLines,vUv).g*lineStrength*vec3(.18,.40,.38);
+      base *= 1.-texture2D(opLines,vUv).g*lineStrength*vec3(.18,.40,.38);
     #endif
     shine += rim * vec3(.15,.10,.08);
   #elif defined(OP_HAIR)
@@ -250,7 +250,7 @@ if (opStyle > 0.0) {
     #endif
     #ifdef OP_HAIR_DETAIL
       float strand = texture2D(opDetail,vUv).g;
-      base *= 1.-(game ? .66 : .39)*strand;
+      base *= 1.-.66*strand;
     #endif
     // Approximate the strand direction by projecting the animated head's
     // up axis onto the surface. The reflected band can cross UV seams.
@@ -262,7 +262,7 @@ if (opStyle > 0.0) {
     float offset = alongHair+.32;
     float band = exp2(-opHairSharpness*offset*offset);
     #ifdef OP_STOCK_GLOSS
-      if(game)band=0.;
+      band=0.;
     #endif
     float lobe = pow(reflection,3.)*smoothstep(-.05,.40,light);
     float gloss = 0.;
@@ -276,22 +276,22 @@ if (opStyle > 0.0) {
     #ifdef OP_HAIR_DETAIL
       strands=1.-.78*strand;
     #endif
-    float highlight = (.13*band*strands+.55*gloss)*lobe*shadow*opHairPower;
-    if (game) {
+    float highlight;
+    {
       highlight = (.20*band*strands+gloss*1.25)*lobe*shadow*opHairPower;
       // Keep fringe colour readable where the strand normals turn inward.
       lit = mix(lit,1.,.38);
       shadow = mix(1.,shadow,.6);
     }
     shine = (sqrt(base)*.74+vec3(.20,.18,.17))*highlight + rim*vec3(.20,.19,.21);
-    shade *= game ? .88 : .75;
+    shade *= .88;
     value *= 1.-.22*edge;
   #elif defined(OP_EYE)
     lit = 1.;
     shadow = 1.;
     value = 1.;
     #ifdef OP_LASH
-      if (game && opStyle<3.5) base*=vec3(.54,.40,.40);
+      if (opUseLookup<.5) base*=vec3(.54,.40,.40);
     #endif
     #if defined(OP_IRIS) && defined(USE_MAP)
       vec2 uv = vMapUv + .009*V.xy + .023*(normal.xy-H.xy);
@@ -301,13 +301,13 @@ if (opStyle > 0.0) {
       #ifdef OP_GLINT_B
         shine += opGlintColourB*texture2D(opGlintB,uv+vec2(0.,opGlintY.y)).a;
       #endif
-      if(opStyle<3.5)base = max(vec3(0.),base*1.10-.012);
+      if(opUseLookup<.5)base = max(vec3(0.),base*1.10-.012);
     #endif
   #else
     float specular = pow(reflection,36.)*.052*shadow;
     shine = vec3(specular) + rim*vec3(.10,.11,.13);
     value *= 1.-.18*edge;
-    if (game) {
+    {
       #ifdef OP_NATIVE_CLOTH
         // Packed clothing masks: reflective trim, painted folds, fine lines.
         // Sample before branching on any per-pixel mask to keep valid UV gradients.
@@ -350,7 +350,7 @@ if (opStyle > 0.0) {
     float balance=.96;
     #ifdef OP_NATIVE_CLOTH
       // Keep some cool light in coloured cloth, less on white piping.
-      if (game) balance=mix(.36,.90,smoothstep(.15,.74,min(min(base.r,base.g),base.b)));
+      balance=mix(.36,.90,smoothstep(.15,.74,min(min(base.r,base.g),base.b)));
     #endif
     shade=mix(shade,vec3(dot(shade,vec3(.2126,.7152,.0722))),cool*balance);
   #endif
@@ -361,10 +361,13 @@ if (opStyle > 0.0) {
     shade*=mix(vec3(1.),opAmbientShadow,opShadowDepth);
   #endif
   #if defined(OP_NATIVE_CLOTH) && defined(OP_BALANCE_SHADE)
-    if (game) {
+    {
       // The shaded band keeps the dominant dye channel. Attenuate the
       // others instead of multiplying all three by the same grey ambient.
       vec3 dominant=smoothstep(vec3(.55),vec3(.98),fabricHue*opShade);
+      #if !defined(OP_SHEER) && !defined(OP_PAINTED_CLOTH) && !defined(OP_UNLIT)
+        if(opUseLookup>.5)dominant=max(dominant,pow(clamp(fabricHue,0.,1.),vec3(.38))*smoothstep(.20,.70,max(base.r,max(base.g,base.b))));
+      #endif
       float density=opShadowDepth*opShadowDepth*opShadowDepth;
       vec3 band=opShade*dominant*mix(vec3(1.),opAmbientShadow,density);
       shade=mix(shade,band,shadeMatch*(1.-trim));
@@ -374,7 +377,7 @@ if (opStyle > 0.0) {
   #ifdef OP_PAINTED_HAIR
     // A linear painted atlas already has dark roots and inner locks.
     // Retain the authored shadow colour without multiplying ambient twice.
-    if(game){
+    {
       shade=mix(mix(vec3(1.),opShade,min(1.,opShadowDepth/.26)),shade,smoothstep(.26,.85,opShadowDepth));
       value=mix(value,1.,.8);
       shine*=.35;
@@ -383,10 +386,10 @@ if (opStyle > 0.0) {
   #ifdef OP_PAINTED_CLOTH
     // Direct-colour import atlases already have painted folds and shadows.
     // Keep the shadow control available above the maker's default depth.
-    if(game)shade=mix(vec3(1.),shade,.06+.94*smoothstep(.26,.85,opShadowDepth));
+    shade=mix(vec3(1.),shade,.06+.94*smoothstep(.26,.85,opShadowDepth));
   #endif
   #ifdef OP_NATIVE_CLOTH
-    if(opStyle>3.5){
+    if(opUseLookup>.5){
       float muted=1.-smoothstep(.08,.32,max(max(base.r,base.g),base.b)-min(min(base.r,base.g),base.b));
       shade=mix(shade,vec3(1.),muted*.79*(1.-smoothstep(.26,.85,opShadowDepth)));
     }
@@ -399,11 +402,11 @@ if (opStyle > 0.0) {
     vec3 warmth=exp2(opShadowTone*vec3(.50,.04,-.57));
     outgoingLight*=mix(vec3(1.),warmth,(1.-exposure)*min(1.,opShadowDepth/.26));
   #endif
-  if (opStyle>3.5) {
+  if (opUseLookup>.5) {
     #ifdef OP_NATIVE_CLOTH
       outgoingLight*=1.-clamp((relief*mix(.07,1.02,trim)+seam*.58)*opClothDetailGain,0.,.86);
     #endif
-  } else if (game) {
+  } else {
     vec3 rgb = sRGBTransferOETF(vec4(max(outgoingLight,vec3(0.)),1.)).rgb;
     #ifdef OP_NATIVE_BODY
       rgb *= vec3(1.,.993,.998);
@@ -451,7 +454,7 @@ if (opStyle > 0.0) {
   // controls here, preserving the original ramp and painted highlights.
   outgoingLight *= mix(opFillLight,opKeyLight,clamp(exposure*.72+rim*.2,0.,1.));
   #if defined(OP_EMBLEM_CLOTH) && defined(OP_RAMP)
-    if(game){
+    {
       vec3 pigment=diffuseColor.rgb*vec3(.788158,.866337,.980392);
       vec3 chroma=pigment/max(.00001,max(pigment.r,max(pigment.g,pigment.b)));
       vec3 tint=.4*(1.+chroma);
@@ -609,7 +612,7 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
   const failed=new Set();
   let pixelBudget=64*1024*1024;
   let remaining;
-  const opStyle=value(1), opShadows=value(1), opLine=value(.85), opPixel=value(new T.Vector2());
+  const opUseLookup=value(0), opShadows=value(1), opLine=value(.85), opPixel=value(new T.Vector2());
   const opHairUp=value(new T.Vector3(0,1,0)), opGlossGain=value(1);
   const ambient=globals?.values?._ambientshadowG;
   const opAmbientShadow=value(new T.Color().fromArray(ambient||[.019,.027,.039]));
@@ -752,15 +755,18 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     const garmentItem=["clothes","clothesPart"].includes(part.role)&&
       /^(?:Shader Forge|Koikano)\/main_item(?:_emission)?$/i.test(input.shader);
     const paintedItem=garmentItem&&!slot("_ColorMask")?.texture&&!input.runtimeClothes;
+    const replaced=changed("_MainTex")&&map&&!failed.has(main?.texture)&&
+      (main?.texture?.startsWith("me:")||main?.draft?.bitmap);
+    const mappedHose=replaced&&mappedUTSHosiery(info.game,part,input);
     const baked=map && !changed("_Color") && !changed("_Albedo") &&
-      (paintedItem||/runtime|character-/.test(images.get(main.texture)?.name) ||
+      (mappedHose||paintedItem||/runtime|character-/.test(images.get(main.texture)?.name) ||
        (changed("_MainTex") && (skin || ((hair || part.role==="accessory" || input.runtimeClothes) && !slot("_ColorMask")?.texture))));
     const mat=new T.MeshLambertMaterial({color:baked?0xffffff:tint,map,side:T.DoubleSide,
       alphaTest:input.floats?._Cutoff ?? input.floats?._alphaTest ?? .38});
     mat.userData.textureSlots=textureSlots;
     if (!live) surfaces.set(key,mat);
     else mat.addEventListener("dispose",()=>localMaps.forEach(map=>map.dispose()));
-    const u={opStyle,opShadows,opKeyLight,opFillLight,opGlossGain,opSeconds,opShade:value(color(changed("_shadowcolor")?input.colors._shadowcolor:input.colors?._ShadowColor,[.82,.84,.94]))};
+    const u={opUseLookup,opShadows,opKeyLight,opFillLight,opGlossGain,opSeconds,opShade:value(color(changed("_shadowcolor")?input.colors._shadowcolor:input.colors?._ShadowColor,[.82,.84,.94]))};
     Object.assign(u,{opAmbientShadow,opShadowDepth,opShadowTone,opFeather});
     const transforms=[];
     const rampShift=input.floats?._rampshift??0;
@@ -793,8 +799,6 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       /mayuge/i.test(input.name)?"Eyebrow":/eyeline.*up/i.test(input.name)?"Eyeline":"";
     // MaterialEditor replaces the already composited atlas. Offset-only
     // changes, and failed replacements using a fallback, retain its layers.
-    const replaced=changed("_MainTex")&&map&&!failed.has(main?.texture)&&
-      (main?.texture?.startsWith("me:")||main?.draft?.bitmap);
     if (layer && part.role!=="accessory" && !replaced) {
       for (const kind of ["Under","Over"]) {
         const id=overlays[layer+kind+side]||overlays[layer+kind];
@@ -834,7 +838,11 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       (input.floats?._alpha_a!=null||input.floats?._alpha_b!=null);
     if (mask?.texture && (mask.previewGarmentSlot!=null || changed("_AlphaMask") || headMask)) {
       await bind("opMask","OP_MASK",mask.texture,false,mask);
-      u.opMaskChannels=value(new T.Vector2(input.floats?._alpha_a??1,input.floats?._alpha_b??1));
+      // KK hair masks carry strand coverage in red. Green can be entirely
+      // black, unlike a two-channel body mask driven by the clothing state.
+      const strandMask=info.game==="kk"&&hair&&mask.previewGarmentSlot==null&&
+        /^(?:Shader Forge\/main_hair(?:_front)?|xukmi\/Hair(?:Front)?Plus(?:Tess)?(?:Reflect)?)$/i.test(input.shader);
+      u.opMaskChannels=value(new T.Vector2(input.floats?._alpha_a??1,input.floats?._alpha_b??(strandMask?0:1)));
       mat.userData.garmentBit=garmentMaskBit(mask.previewGarmentSlot);
       const garment=garmentGroup(mask.previewGarmentSlot);
       if (garment && !coverage.has(garment)) coverage.set(garment,value(1));
@@ -853,9 +861,14 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     }
     const native=family==="Unity" && !input.copied && /^(?:Shader Forge\/|koikano\/)?main_/i.test(input.shader);
     if (native && !skin && !eye && !changed("_ShadowColor") && !changed("_shadowcolor")) mat.defines.OP_BALANCE_SHADE=1;
-    const body=native && part.role==="body" && !face && !eye && !hair;
+    // SkinPlus inherits the body's detail, ramp, skin tint and specular
+    // controls. Keep them separate from the face and generic item lighting.
+    const plusBody=info.game==="kk"&&!input.copied&&input.sourceProfile==="main-skin"&&
+      /^xukmi\/SkinPlus(?:Tess)?(?:Reflect)?$/i.test(input.shader);
+    const body=(native||plusBody)&&part.role==="body"&&!face&&!eye&&!hair;
     if (body) {
       mat.defines.OP_NATIVE_BODY=1;
+      if(plusBody)mat.defines.OP_PLUS_BODY=1;
       u.opSkinShadowGain=opSkinShadowGain;
       u.opSkinShadow=value(color(input.colors?._skinshadow,[1,.82,.76]));
       u.opSkinGloss=value(color(input.colors?._SpecularColor,[.88,.88,.88]));
@@ -881,7 +894,10 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       mat.defines.OP_PAINTED_CLOTH=1;
     // Native hosiery stores coverage in the dyed MainTex alpha. Keep its
     // fractional values so the leg underneath contributes to the final tint.
-    if(cloth&&part.categoryNo===110&&/main_alpha$/i.test(input.shader)){
+    // A set can put its garters in tights (110) and the actual stockings
+    // in socks (111). Use the shader's coverage for both clothing slots.
+    const hosiery=part.categoryNo===110||part.categoryNo===111;
+    if(cloth&&hosiery&&/main_alpha$/i.test(input.shader)){
       mat.defines.OP_SHEER=1;
       mat.transparent=true;
       mat.depthWrite=false;
@@ -941,16 +957,22 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       if (outline && !changed("_LineColor")) line=color(outline);
       // Reused hair accessories can have a painted albedo but no dye data.
       // In that case the stock gradient would replace painted tips with white.
+      // HairAccessoryCustomizer can keep only the outline settings. With
+      // colour matching off, neutral prefab dyes are not a white gradient.
+      const neutralStrand=info.game==="kk"&&input.hairComponent?.strand&&accessory?.match===false&&
+        changed("_AlphaMask")&&[u.opRoot.value,u.opTip.value].every(c=>c.r>.995&&c.g>.995&&c.b>.995);
       const paintedHair=part.role==="accessory"&&changed("_MainTex")&&main?.texture?.startsWith("me:")&&
-        !gradient&&!changed("_ColorMask")&&!changed("_Color2")&&!changed("_Color3")&&
+        (!gradient||neutralStrand)&&!changed("_ColorMask")&&!changed("_Color2")&&!changed("_Color3")&&
         tint.r>.995&&tint.g>.995&&tint.b>.995;
-      if(!paintedHair)await bind("opColourMask","OP_HAIR_MASK",slot("_ColorMask")?.texture);
+      const neutralUTS=info.game==="kk"&&input.shader==="KKUTShair"&&part.role==="accessory"&&replaced&&
+        !changed("_ColorMask")&&[tint,u.opRoot.value,u.opTip.value].every(c=>c.r>.995&&c.g>.995&&c.b>.995);
+      if(!paintedHair&&!neutralUTS)await bind("opColourMask","OP_HAIR_MASK",slot("_ColorMask")?.texture);
       await bind("opDetail","OP_HAIR_DETAIL",slot("_DetailMask")?.texture);
       const prefix=input.id.split("/")[0]+"/";
       const gloss=input.hairConfigured?slot("_HairGloss")?.texture:slot("_HairGloss")?.texture || [...images.values()].find(t=>t.id?.startsWith(prefix)&&/_mh$/i.test(t.name))?.id;
       // A painted cutout atlas without a gloss mask already contains its
       // highlight. Do not add the procedural stock hair band after a UTS swap.
-      if(paintedSlot&&/^KKUTShair$/i.test(input.shader)&&!gloss&&!slot("_DetailMask")?.texture&&
+      if((neutralUTS||paintedSlot&&!slot("_DetailMask")?.texture)&&/^KKUTShair$/i.test(input.shader)&&!gloss&&
          !changed("_specular")&&!changed("_HighColor_Power")&&accessory?.gloss!==true)
         u.opHairPower.value=0;
       if(map?.userData.linearAlbedo&&/^xukmi\/Hair(?:Front)?Plus/i.test(input.shader)&&
@@ -959,6 +981,12 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
         if(changed("_MainTex")&&!slot("_ColorMask")?.texture)mat.defines.OP_PAINTED_HAIR=1;
       }
       await bind("opGloss","OP_HAIR_GLOSS",gloss);
+      // Untinted, precoloured Plus hair with a detail map has no separate
+      // stock dye gradient or gloss atlas.
+      if(info.game==="kk"&&!input.copied&&/^xukmi\/Hair(?:Front)?Plus$/i.test(input.shader)&&
+         map&&!map.userData.linearAlbedo&&u.opDetail&&!u.opColourMask&&!u.opGloss&&
+         tint.r>.995&&tint.g>.995&&tint.b>.995&&!changed("_MainTex")&&!changed("_Color"))
+        mat.defines.OP_PLUS_ALBEDO=1;
       // The stock gloss atlas defines the specular lobe. A second
       // procedural band at the same UV would count its highlight twice.
       if(native&&u.opGloss&&info.game==="kk")mat.defines.OP_STOCK_GLOSS=1;
@@ -1012,6 +1040,13 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       }
     }
     await configureMod({input,mat,family,u,slot,bind,color,value,changed});
+    // A late queue and alpha blending do not imply ZWrite Off. Keep the
+    // prefab's depth-writing pass for overlapping panels on the same atlas.
+    if(info.game==="kk"&&part.guid&&(cloth||part.role==="accessory")&&
+       mat.transparent&&!mat.depthWrite&&mat.opacity===1&&!input.copied&&!mat.defines.OP_SHEER&&
+       /^Shader Forge\/main_(?:alpha|item_studio_alpha)$/.test(input.shader)&&
+       !["_ZWrite","_AlphaOptionZWrite","_SrcBlend","_DstBlend"].some(changed)&&
+       forwardState(input)?.write===1)mat.depthWrite=true;
     // Stock items use RGB as three ordered tint masks. This is independent
     // of whether MaterialEditor saved overrides for the second/third tint.
     const itemMask=slot("_ColorMask");
@@ -1027,6 +1062,11 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       }
     }
     applyDrawState(mat,input,pass,layeredFringe&&haveWhite&&haveIris);
+    // Plus replacements retain the garment's coverage and fabric highlight.
+    if(hosiery&&part.role==="clothes"&&info.game!=="kks"&&!input.copied&&mat.transparent&&
+       /^xukmi\/MainAlphaPlus(?:Tess)?$/i.test(input.shader)&&!mat.defines.OP_SURFACE&&
+       !mat.defines.OP_CAPTURE&&!changed("_SrcBlend")&&!changed("_DstBlend"))
+      mat.defines.OP_PLUS_HOSIERY=1;
     mat.userData.depthFirst=info.game==="kk"&&mat.transparent&&!eye&&
       /^(KKUTSalpha|IBL_Shader_alpha)$/.test(input.shader)&&!changed("_ZWrite");
     if(input.insideFringe&&mat.userData.fringeAlpha==null)mat.visible=false;
@@ -1088,9 +1128,6 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
             #else
               xy+=(vec2(detailNormal.r*detailNormal.a,detailNormal.g)*2.-1.)*opNormalPower;
             #endif
-          #endif
-          #if defined(OP_NATIVE_BODY) && !defined(OP_ME_NORMAL)
-            if (opStyle>2.5)
           #endif
           normal=normalize(tbn*vec3(xy,sqrt(max(0.,1.-dot(xy,xy)))));
         `);
@@ -1157,11 +1194,11 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     line.frustumCulled=false;
     line.renderOrder=2;
     mesh.add(line);
-    line.visible=opStyle.value!==0 && opLine.value>0;
+    line.visible=opLine.value>0;
     outlines.set(mesh,line);
   }
 
-  function configure({style,shadows,line,lighting,parts,gloss=1,shadowDepth=ambient?.[3]??.26,shadowTone=0,softness=0,skinShadow=.08}) {
+  function configure({useLookup=false,shadows,line,lighting,parts,gloss=1,shadowDepth=ambient?.[3]??.26,shadowTone=0,softness=0,skinShadow=.08}) {
     opSkinShadowGain.value=Math.max(0,Math.min(1,skinShadow));
     opShadowDepth.value=Math.max(0,Math.min(1,shadowDepth));
     opShadowTone.value=Math.max(-1,Math.min(1,shadowTone));
@@ -1170,10 +1207,10 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     opKeyLight.value.fromArray(lighting.key);
     opFillLight.value.fromArray(lighting.fill);
     for (const [group,uniform] of coverage) uniform.value=parts.state(group)==="false"?0:1;
-    opStyle.value=style;
+    opUseLookup.value=useLookup?1:0;
     opLine.value=line;
     opShadows.value=shadows ? 1 : 0;
-    for (const mesh of outlines.values()) mesh.visible=style!==0 && line>0;
+    for (const mesh of outlines.values()) mesh.visible=line>0;
   }
 
   function release(mat) {

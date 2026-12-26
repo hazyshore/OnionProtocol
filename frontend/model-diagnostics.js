@@ -8,7 +8,7 @@ const fail=s=>s==="failed"||String(s).startsWith("error:");
 
 // Always read the current draw bindings. A card record, an installed plugin
 // and a shader bound to a renderer are three different pieces of evidence.
-export function inspectModel({meshes,info,report,settings,viewer,warnings,engine,layout,nativeOn,notice}){
+export function inspectModel({meshes,info,report,settings,viewer,warnings,engine,layout,notice}){
   const rows=[],issues=[],materials=new Set(),roles=new Map(),unknown=[],textures=[],hair=[],shaders=new Set();
   const add=(label,value,details=[],review=false)=>{
     rows.push({label,value,details:list(details),review});
@@ -102,21 +102,33 @@ export function inspectModel({meshes,info,report,settings,viewer,warnings,engine
         "主贴图替换、衣装状态或缺少骨骼组件都可能使部分记录不参与当前绘制。"],pending.length>0);
   }
   const fallback=native?.fallback||[];
+  const azBound=(native?.shaders||[]).filter(name=>name.startsWith("Az/"));
+  const azMissing=fallback.filter(name=>name.startsWith("Az/"));
+  if(azBound.length||azMissing.length)add("AZ 着色器",azBound.length+" 种已绑定",[
+    ...azBound,...azMissing.map(name=>name+" · 兼容材质"),
+    azMissing.length?"请检查对应游戏版本的 Az.Shader 模组及 MaterialEditor。旧版还需 StandardMigrationToV5。":"",
+    "统计载入角色时的 Unity 绑定，不含之后的临时试改。"],azMissing.length>0);
   if(native?.recovered)add("上衣补载",native.recovered+" 个绘制层",[
     "基础网格解析后另行匹配 "+(native.topEdits?.length||0)+" 条材质属性。仅统计实际写入的属性。"
   ]);
   const draft=[...viewer.materialSession.groups.values()].some(g=>g.changes?.length);
+  const routes={faceOutline:"保留脸部轮廓",layeredAlpha:"保留衣料透明层",cutoutHair:"保留发片裁剪",paintedHairTint:"保留发饰主色"};
+  const automatic=(native?.alignedReasons||[]).map(reason=>routes[reason]).filter(Boolean);
+  const assisted=[["contours","脸部描边"],["alphaRepairs","透明混合"],["cutouts","发片裁剪"],["maskDyes","遮罩染色"]]
+    .filter(([key])=>native?.[key]>0).map(([key,label])=>label+" "+native[key]+" 组");
   const shaderValue=engine==="webgl"?"WebGL 兼容模式":engine==="error"?"Unity 启动失败":
-    !native?engine==="starting"?"读取中":"未返回数据":!nativeOn?"兼容模式":draft?"材质试改中":native.bound+" / "+native.total+" 原生";
+    !native?engine==="starting"?"读取中":"未返回数据":draft?"材质试改中":native.bound+" / "+native.total+" 原生";
   add("着色器",shaderValue,[
     engine==="error"?notice:"",
-    native?"原生模式初始绑定 "+native.bound+" / "+native.total+" 个绘制组，含原版服装。":"",
+    native?"自动选择 · 原生绑定 "+native.bound+" / "+native.total+" 个绘制组，含原版服装。":"",
     native?.requested?"指定着色器匹配 "+native.matched+" / "+native.requested+" 组":"",
     native?.bound?"已绑定 · "+names(native.shaders||[]):"",
+    assisted.length?"原生材质辅助处理 · "+assisted.join("、"):"",
+    automatic.length?"自动兼容 · "+automatic.join("、"):"",
     fallback.length?"沿用兼容材质 · "+names(fallback):"",
-    unknown.length?"基础光照近似 · "+names(list(unknown)):"",
+    unknown.length?"兼容材质近似 · "+names(list(unknown)):"",
     draft?"试改期间仅列出初始绑定。":"",
-    "模型引用 · "+names([...shaders])],!!(engine==="error"||unknown.length||nativeOn&&fallback.length));
+    "模型引用 · "+names([...shaders])],!!(engine==="error"||unknown.length||fallback.length));
   const entries=info.plugins||[],unmapped=entries.filter(e=>!recordSummary(e,info,viewer,settings));
   const live=engine==="ready"?Object.entries(layout?.plugins||{}):[];
   const failed=live.filter(([,status])=>fail(status));
@@ -129,7 +141,7 @@ export function inspectModel({meshes,info,report,settings,viewer,warnings,engine
     "仅识别存档 "+unmapped.length+" 条。此项不代表插件缺失。",
     ...unmapped.map(x=>x.id)],failed.length>0||!!reduced);
   add("资源提示",resources.length?resources.length+" 条需核对":"无缺失提示",resources.length?resources:["未收到读取失败或资源缺失提示。"],resources.length>0);
-  return {schema:"onion.preview.v1",game:info.game,outfit:info.outfit,engine,nativeOn:!!nativeOn,
+  return {schema:"onion.preview.v1",game:info.game,outfit:info.outfit,engine,
     rows,issues,bindings,bindingCount:groups,materialAudit,adapters,initialNative:native||null,warnings:warningsAll,
     plugins:live.map(([key,state])=>({key:clean(key),state:clean(state)}))};
 }

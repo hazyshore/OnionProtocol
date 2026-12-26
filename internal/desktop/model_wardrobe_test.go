@@ -3,11 +3,68 @@ package desktop
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"image/color"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestTrialHairReservesImportedAccessorySlots(t *testing.T) {
+	piece := func(index, category int, parent string) modelFields {
+		return modelFields{"role": "accessory", "index": index, "categoryNo": category, "fields": modelFields{"parentKey": parent}}
+	}
+	used := map[int]bool{6: true, 20: true, 21: true}
+	hair, remap := trialHair([]modelFields{
+		piece(6, 122, "a_n_headside"), piece(7, 123, "a_n_headtop"), piece(20, 101, "a_n_headside"),
+		piece(21, 112, "a_n_waist"), piece(22, 122, "a_n_hand_L"), piece(23, 126, "a_n_bust"),
+	}, used)
+	if len(hair) != 3 || len(remap) != 3 || remap[6] != 22 || remap[7] != 7 || remap[20] != 23 || hair[0]["index"] != 6 {
+		t.Fatal("lost the original Sideloader index or collided with the suit", remap)
+	}
+}
+
+func TestIndependentOutfitMaterialIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "card.png")
+	_, texture := makeEditorFixture(t, path)
+	card, err := readEditorCard(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fields := editorPluginData(card.block("KKEx").data.at(editorMaterialID))
+	row := func(object, slot, index int) *editorMP {
+		r := mpEditorMap()
+		for name, value := range map[string]any{"ObjectType": object, "Slot": slot, "CoordinateIndex": index, "MaterialName": "Hair", "TexID": 17, "Property": "MainTex"} {
+			r.set(name, mpEditorValue(value))
+		}
+		return r
+	}
+	setRows := func(rows ...*editorMP) {
+		fields.set("MaterialTexturePropertyList", mpEditorValue((&editorMP{kind: 'a', items: rows}).append(nil)))
+	}
+	decode := func(set modelMaterialSet) []modelEdit {
+		var rows []modelEdit
+		if err := json.Unmarshal(set.edits, &rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	setRows(row(2, 20, 6), row(1, 1, 6), row(4, 0, 0))
+	suit, _ := modelMaterialParts(card, 0, 2)
+	if len(decode(suit)) != 2 || !bytes.Equal(suit.textures["suit-17"].data, texture) {
+		t.Fatal("missing nonzero coordinate edits")
+	}
+	base, _ := modelMaterialSelection(card, 6, 1, map[int]int{20: 32})
+	edits := decode(base)
+	if len(edits) != 2 || edits[0].Object != 2 || edits[0].Slot != 20 || edits[1].Object != 4 || edits[0].Texture != "17" {
+		t.Fatal(edits)
+	}
+	setRows(row(2, 20, 6), row(1, 1, 0))
+	mixed, _ := modelMaterialParts(card, 0, 2)
+	if rows := decode(mixed); len(rows) != 1 || rows[0].Object != 1 {
+		t.Fatal("mixed outfits", rows)
+	}
+}
 
 func TestPreviewOutfitIndex(t *testing.T) {
 	for _, tc := range []struct {

@@ -1,4 +1,22 @@
-import {Object3D,Vector3} from "./vendor/model/three.js";
+import {Box3,Object3D,Vector3} from "./vendor/model/three.js";
+
+// Accessories can include unused or transparent geometry well below the
+// soles. Keep them in the framing, but anchor the floor to feet and shoes.
+// The Unity heel controller still calibrates its own warped shoe geometry.
+export function poseBounds(meshes) {
+  const box=new Box3(), bounds=new Box3();
+  let contact=Infinity;
+  for(const mesh of meshes){
+    bounds.setFromObject(mesh,true);
+    box.union(bounds);
+    if(!mesh.visible||mesh.userData.shadowOnly)continue;
+    const part=mesh.userData.previewPart;
+    if(part?.role==="body"||part?.role==="clothes"&&(part.partIndex===7||part.partIndex===8))
+      contact=Math.min(contact,bounds.min.y);
+  }
+  if(Number.isFinite(contact))box.min.y=contact;
+  return box;
+}
 
 // Sample in character space once per pose. Moving shoes, hair and accessories
 // must not drag the camera around during an animation. The height is for

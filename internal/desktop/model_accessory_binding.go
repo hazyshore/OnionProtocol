@@ -25,6 +25,7 @@ type accessoryBinding struct {
 
 type accessoryMesh struct {
 	Name           string
+	Object         string
 	RendererSource struct{ File, PathID string }
 	PreviewPart    struct {
 		Role      string

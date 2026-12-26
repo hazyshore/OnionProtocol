@@ -85,6 +85,7 @@ func (a *App) modelExternalParts(ctx context.Context, character modelFields) (mo
 			if lookup(guid, part["categoryNo"].(int), part["slot"].(int), candidate) {
 				delete(candidate, "warning")
 				delete(candidate, "missingZipmod")
+				candidate["externalPreview"] = true
 				part = candidate
 				resolved[guid] = true
 			}
@@ -120,14 +121,39 @@ func modelResourceFiles(game string) []string {
 }
 
 type previewMaterialSlot struct {
-	GUID    string `json:"guid,omitempty"`
-	ID      int    `json:"id"`
-	Missing bool   `json:"missing,omitempty"`
+	GUID     string `json:"guid,omitempty"`
+	ID       int    `json:"id"`
+	Missing  bool   `json:"missing,omitempty"`
+	OnePiece bool   `json:"onePiece,omitempty"`
+	External bool   `json:"external,omitempty"`
+}
+
+// Category 107 controls whether the separate lower underlayer is worn.
+// Stock rows are not in runtimeTextures. These are Coordinate=2 in the
+// KK/KKS catalogs. Never apply a stock ID to a mod sharing its number.
+func onePieceUnderlayer(p modelFields, game string) bool {
+	if p["role"] != "clothes" || p["index"] != 2 || p["categoryNo"] != 107 || p["missingZipmod"] == true {
+		return false
+	}
+	if row, ok := p["runtimeTextures"].(map[string]string); ok {
+		return row["Coordinate"] == "2"
+	}
+	if guid, _ := p["guid"].(string); guid != "" {
+		return false
+	}
+	switch p["slot"] {
+	case 2, 10, 16, 17, 18, 19, 20, 21, 22, 23, 206:
+		return game == "KK" || game == "KKS"
+	case 300, 307:
+		return game == "KKS"
+	}
+	return false
 }
 
 // Report the selected package without exposing local paths or saved fields.
 func materialSlotIndex(ch modelFields) map[string]previewMaterialSlot {
 	out := map[string]previewMaterialSlot{}
+	game, _ := ch["game"].(string)
 	for _, p := range ch["pieces"].([]modelFields) {
 		role, _ := p["role"].(string)
 		i, _ := p["index"].(int)
@@ -146,7 +172,10 @@ func materialSlotIndex(ch modelFields) map[string]previewMaterialSlot {
 		}
 		guid, _ := p["guid"].(string)
 		id, _ := p["slot"].(int)
-		out[fmt.Sprintf("%d/%d", section, i)] = previewMaterialSlot{guid, id, p["missingZipmod"] == true}
+		out[fmt.Sprintf("%d/%d", section, i)] = previewMaterialSlot{
+			External: p["externalPreview"] == true,
+			GUID:     guid, ID: id, Missing: p["missingZipmod"] == true, OnePiece: onePieceUnderlayer(p, game),
+		}
 	}
 	return out
 }
@@ -229,7 +258,7 @@ func (a *App) loadModelPacket(ctx context.Context, root string, character modelF
 			}
 		}
 	}
-	packet, err := a.sessionPacket(ctx, root, character, mark, nil)
+	packet, err := a.sessionPacket(ctx, root, scopeOutfitMasks(character), mark, nil)
 	if err == nil {
 		*slots = materialSlotIndex(character)
 		unresolved.collect(character)

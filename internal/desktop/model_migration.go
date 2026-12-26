@@ -13,8 +13,9 @@ import (
 // Resolve only declarations in enabled manifests. In particular, the
 // repository's fuzzy GUID aliases are not slot migration instructions.
 type previewCatalog struct {
-	entries map[string]ModRow
-	rules   map[previewID]previewID
+	entries     map[string]ModRow
+	rules       map[previewID]previewID
+	rampSources []modelFields
 }
 type previewID struct {
 	guid           string

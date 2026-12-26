@@ -29,13 +29,108 @@ export function unityDrawState(draw,source,eye){
   return Number.isInteger(queue)&&queue>=1000&&queue<=5000?{...draw,queue}:draw;
 }
 
+// A painted KKS hair accessory without a dye mask ignores the native
+// colour property. Keep untouched atlases native. Use the same tint path
+// for a live ME override and its saved equivalent.
+export function paintedHairTint(game,part,source,data,tint){
+  return game==="kks"&&part?.role==="accessory"&&!source.copied&&
+    source.shader==="Shader Forge/main_hair"&&!data.eye&&data.kind===1&&!data.blend&&
+    data.cutoff>0&&data.gradient<0&&source.edited?.has("_MainTex")&&
+    source.textures.some(t=>t.property==="_MainTex"&&t.texture)&&
+    source.textures.every(t=>!t.texture||t.property==="_MainTex")&&
+    !!tint?.slice(0,3).some(v=>Math.abs(v-1)>1e-5);
+}
+
 // Share the resolved uniforms between initial scene export and live edits.
 // Material names select predefined profiles only, never executable code.
+export function alignedReason(game,part,source,data){
+  if(source.edited?.has("_Color")&&paintedHairTint(game,part,source,data,source.colors?._Color))return "paintedHairTint";
+  if(game!=="kk"||!part||source.copied||data.eye)return;
+  const shader=source.shader, edited=key=>source.edited?.has(key);
+  // The native portrait path suppresses the stock outline to avoid extra
+  // mouth and eyelid strokes. Preserve a face which depends on that contour.
+  if(part.role==="head"&&data.face&&shader==="Shader Forge/main_skin"&&
+     data.aligned.ink?.width>0&&source.floats?._outline>0&&
+     !edited("shader")&&!["_outline","_OutlineOn","_LineWidthS"].some(edited)&&
+     source.keywordEdits?._OUTLINE_ON!==false)return "faceOutline";
+  if(!edited("_MainTex"))return;
+  const atlasOnly=source.textures.every(t=>!t.texture||t.property==="_MainTex");
+  if(!atlasOnly)return;
+  // A cutout fringe on a converted accessory needs its alpha test. The
+  // original opaque hair pass can otherwise expose the whole atlas.
+  if(part.role==="accessory"&&data.kind===1&&!data.blend&&data.cutoff>0&&
+     /^(?:Shader Forge\/main_hair|Shader Forge\/main_hair_front)$/.test(shader))return "cutoutHair";
+  if(!["clothes","clothesPart"].includes(part.role)||!part.guid||!data.blend)return;
+  if(shader==="Shader Forge/main_alpha"&&!edited("shader")||
+     shader==="Shader Forge/main_item_studio_alpha"&&edited("shader")&&data.depthWrite)
+    return "layeredAlpha";
+}
+
+// Native RGB can be paired with a contour or an alpha-only pass. These
+// require a known forward state and cannot be applied to arbitrary layers.
+export function nativeSurfacePlan(game,part,source,surface,reason,repeated=false){
+  if(!["kk","kks"].includes(game)||!part||source.copied||surface.eye||source.insideFringe||
+     surface.mask>=0||surface.draw?.write)return;
+  const {shader,edited}=source;
+  const changed=k=>!!edited?.has(k);
+  if(["_ZTest","_ZWrite","_Cull","_CullOption","_SrcBlend","_DstBlend","_Stencil","_StencilRef",
+      "_StencilComp","_StencilPass","_AlphaOptionZWrite","_Cutoff","_alpha"].some(changed))return;
+  if(game!=="kk"&&part.role!=="accessory")return;
+  if(reason==="faceOutline"&&surface.main>=0&&surface.face&&shader==="Shader Forge/main_skin")return {contour:true};
+  if(surface.over>=0||surface.under>=0)return;
+  // main_hair with a painted cutout atlas and no dye mask ignores the ME
+  // tint on reload. Match the live cutout draft for explicitly tinted slots.
+  if(reason==="cutoutHair"&&changed("_Color")&&surface.gradient<0&&
+     source.colors?._Color?.slice(0,3).some(v=>Math.abs(v-1)>1e-5))return;
+  if(reason==="cutoutHair"&&!repeated&&surface.depthWrite&&shader==="Shader Forge/main_hair"&&
+     surface.main>=0&&!changed("shader"))return {cutout:true};
+  if(reason==="cutoutHair"||surface.kind===1||!["clothes","clothesPart","accessory"].includes(part.role))return;
+  if(surface.opacity!==1||!surface.depthWrite||surface.aligned?.depthFirst||surface.aligned?.sheer||
+     surface.draw?.zTest!==4||source.runtimeClothes?.useColor)return;
+  const mapped=k=>source.textures?.some(t=>t.property===k&&t.texture);
+  if(part.role==="accessory"&&!surface.blend&&shader==="Shader Forge/main_item"&&surface.aligned?.itemMask&&
+     mapped("_ColorMask")&&!mapped("_AlphaMask")&&!changed("shader")&&
+     (surface.main>=0||!mapped("_MainTex")&&!changed("_MainTex")))return {maskDye:true};
+  if(part.role==="accessory"&&!surface.blend&&shader==="KKUTSitem"&&changed("shader")&&
+     mapped("_MainTex")&&surface.main>=0&&!mapped("_AlphaMask"))return {direct:true};
+  if(game!=="kk"||surface.main<0||!mapped("_MainTex")||mapped("_AlphaMask")||mapped("_ColorMask")||mapped("_ColMask"))return;
+  // Equal-depth coverage must run once per surface. Do not infer a simple
+  // opacity from studio layers, shared cutouts, or a custom blend equation.
+  if(surface.blend){
+    if(repeated||shader!=="Shader Forge/main_alpha"||surface.draw.cull!==0||
+       surface.draw.src!==5||surface.draw.dst!==10||!(surface.draw.queue>2500)||
+       !source.textures.every(t=>!t.texture||t.property==="_MainTex"))return;
+    return {restoreAlpha:true};
+  }
+  if(reason||part.role==="clothes"&&[107,108,110,111].includes(part.categoryNo))return;
+  if(shader==="Shader Forge/main_opaque"||shader==="Shader Forge/main_item"||
+      shader==="Shader Forge/main_alpha"||shader==="KKUTSitem"&&changed("shader")||
+      shader==="xukmi/MainOpaquePlus"&&mapped("_NormalMap")&&mapped("_ReflectionMapCap"))
+    return {direct:true};
+}
+
 export function unityMaterial(mat,source,eye,tex){
   const get=k=>mat.unityParameters?.[k]?.value;
   const rgb=c=>c?.clone().convertLinearToSRGB().toArray()||[1,1,1];
   const flags=mat.defines;
   const kind=flags.OP_HAIR?1:flags.OP_SKIN?2:flags.OP_EYE?3:flags.OP_NATIVE_CLOTH?4:0;
+  // Keep the authored ramp extent separate from the compatibility threshold.
+  // Bodies and generated clothing dyes use different masks from face shading.
+  const extend=source.floats?._ShadowExtend;
+  const rampSurface=flags.OP_NATIVE_BODY||flags.OP_NATIVE_CLOTH&&source.runtimeClothes?.useColor;
+  const standardRamp=!!rampSurface&&source.game!=="kks"&&Number.isFinite(extend)&&!mat.transparent&&
+    !source.copied&&!flags.OP_UNLIT&&!flags.OP_SHEER&&!flags.OP_PAINTED_CLOTH&&
+    !["_AnotherRamp","_rampshift","_rampcontrast"].some(k=>source.edited?.has(k));
+  const tinted=!!(source.edited?.has("_ShadowColor")||source.edited?.has("_shadowcolor"));
+  // An edited shadow colour replaces the stock tint, not the light ramp.
+  // Zero is a valid extent. Keep eligibility independent from band width.
+  const dyedCloth=standardRamp&&!tinted&&!!flags.OP_NATIVE_CLOTH;
+  const tintedCloth=standardRamp&&tinted&&!!flags.OP_NATIVE_CLOTH&&source.shader==="Shader Forge/main_opaque";
+  // An imported garment can include socks, straps and shoes on one atlas.
+  // Select by the resolved shader, including live edits, never by slot.
+  const rimV=source.floats?._rimV;
+  const mainAlpha=kind===4&&!eye&&source.game!=="kks"&&source.shader==="Shader Forge/main_alpha"&&
+    !source.copied&&!flags.OP_UNLIT&&Number.isFinite(rimV)&&Number.isFinite(source.floats._rimpower);
   // Export the resolved surface parameters after card tints, overlays and edits.
   // Colours in this block are linear, unlike the legacy game material fields.
   const v=k=>get(k)?.toArray();
@@ -52,6 +147,10 @@ export function unityMaterial(mat,source,eye,tex){
     native:!!(flags.OP_NATIVE_HAIR||flags.OP_NATIVE_BODY||flags.OP_NATIVE_FACE),
     balance:!!flags.OP_BALANCE_SHADE,unlit:!!flags.OP_UNLIT,sheer:!!flags.OP_SHEER,linearMain:!!flags.OP_LINEAR_MAIN,
     paintedCloth:!!flags.OP_PAINTED_CLOTH,itemMask:!!flags.OP_ITEM_MASK,
+    mainAlpha,rimV:mainAlpha?Math.min(1,Math.max(0,rimV)):0,
+    plusHosiery:!!flags.OP_PLUS_HOSIERY,
+    plusBody:!!flags.OP_PLUS_BODY,plusAlbedo:!!flags.OP_PLUS_ALBEDO,
+    edgeExtend:standardRamp&&!tinted?Math.min(1,Math.max(0,extend)):0,dyedCloth,tintedCloth,
     band:[get("opThreshold"),get("opRampContrast"),get("opRim"),get("opTrimThreshold")??0],
     skinShadow:v("opSkinShadow"),skinGloss:v("opSkinGloss"),
     skin:[get("opSkinPower")??0,get("opSkinHeight")??.985,get("opSkinLines")??1,flags.OP_SKINPLUS_BAKED?1:0],

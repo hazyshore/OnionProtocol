@@ -53,6 +53,24 @@ func unpackPreviewField(v *editorMP) *editorMP {
 	}
 	return editorUnwrap(v)
 }
+
+// Clothing Unlocker stores a coordinate-indexed MessagePack map on a card.
+// Trying on an external outfit replaces that selection, even if it has no flag.
+func previewClothingUnlocked(card *editorCard, outfit int, external *modelCoordinate) bool {
+	const plugin = "com.deathweasel.bepinex.clothingunlocker"
+	var flag *editorMP
+	if external != nil {
+		if external.card == nil {
+			return false
+		}
+		flag = previewPlugin(external.card, plugin).at("ClothingUnlockedCoordinate")
+	} else if card != nil && outfit >= 0 {
+		table := unpackPreviewField(previewPlugin(card, plugin).at("ClothingUnlocked"))
+		flag = table.at(strconv.Itoa(outfit))
+	}
+	return flag != nil && flag.value == true
+}
+
 func previewRecordDetail(c *editorCard, id string) string {
 	switch strings.ToLower(id) {
 	case "marco.authordata":
@@ -244,6 +262,37 @@ func readModelCompatibility(card *editorCard, outfit int, external *modelCoordin
 	}
 	out.Dynamics = readDynamicEdits(source, coord)
 	out.AccessoryPhysics = readAccessoryPhysics(source, coord)
+	if external != nil && len(external.slots) > 0 {
+		for _, slot := range external.slots {
+			if slot >= 20 {
+				out.Extra++
+			}
+		}
+		for _, e := range readDynamicEdits(card, outfit) {
+			if dest, ok := external.slots[e.Slot]; ok {
+				e.Slot = dest
+				out.Dynamics = append(out.Dynamics, e)
+			}
+		}
+		for _, e := range readAccessoryPhysics(card, outfit) {
+			if dest, ok := external.slots[e.Slot]; ok {
+				e.Slot = dest
+				out.AccessoryPhysics = append(out.AccessoryPhysics, e)
+			}
+		}
+		parents := unpackPreviewField(previewPlugin(card, parentDataID).at("accParents")).at(strconv.Itoa(outfit))
+		for src, dest := range external.slots {
+			key := parents.at(strconv.Itoa(src)).text()
+			if len(key) == 0 || len(key) >= 512 {
+				continue
+			}
+			if out.parentHashes == nil {
+				out.parentHashes = map[int]string{}
+			}
+			out.parentHashes[dest] = key
+		}
+		out.ParentCount = len(out.parentHashes)
+	}
 	if f := previewPlugin(card, "orange.spork.advikplugin"); f != nil {
 		out.IK = modelFields{}
 		for _, k := range strings.Fields("BreathingEnabled ShoulderRotatorEnabled IndependentShoulders ReverseShoulderL ReverseShoulderR EnableSpineFKHints EnableShoulderFKHints EnableToeFKHints EnableHeelzHoverAll EnableHeelzHoverLeftFoot EnableHeelzHoverRightFoot") {

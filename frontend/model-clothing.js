@@ -1,6 +1,6 @@
 import {Matrix4, Vector3, BufferAttribute} from "./vendor/model/three.js";
 
-// Some exported garments have a second, inward-facing UV layout on the exact
+// Some exported garments and hair have an inward-facing UV layout on the exact
 // same surface. When both passes draw both sides the lining wins the depth
 // tie. Split just the paired triangles, preserving single sheets and trims.
 export function separateLining(g,sources) {
@@ -9,7 +9,7 @@ export function separateLining(g,sources) {
   const atlas=new Map();
   for(const group of g.groups){
     const src=sources[group.materialIndex];
-    if(!src||src.copied||!/^Shader Forge\/main_(opaque|alpha)$/i.test(src.shader)||
+    if(!src||src.copied||!/^Shader Forge\/main_(opaque|alpha|hair(?:_front)?)$/i.test(src.shader)||
        ["_Cull","_CullMode","_CullOption"].some(k=>src.edited?.has(k)||src.floats?.[k]!=null))continue;
     const texture=src.textures?.find(t=>t.property==="_MainTex")?.texture;
     if(!texture)continue;
@@ -95,7 +95,10 @@ export function fitOverInner(mesh,skin,rig,layer){
     if(!weight||Math.abs(blend.determinant())<1e-7)continue;
     p.fromBufferAttribute(position,i);
     const y=(d.copy(p).applyMatrix4(blend).y-hipY)/height;
-    const fade=Math.min(1,weight*2,(y+.19)/.25,(1.16-y)/.16);
+    // Leave a tucked hem inside the waist trim, with full clearance at
+    // the upper torso. The accessory and the shirt retain their skin weights.
+    const lower=layer==="overlay"?(y-.08)/.14:(y+.19)/.25;
+    const fade=Math.min(1,weight*2,lower,(1.16-y)/.16);
     if(fade<=0)continue;
     blend.setPosition(0,0,0);
     d.fromBufferAttribute(normal,i).transformDirection(blend).multiplyScalar(gap*fade).applyMatrix4(blend.invert());

@@ -11,17 +11,40 @@ function partLabel(object,slot,part) {
 // MaterialEditor targets every matching material within a slot. Keep separate
 // draw bindings so that a shared Unity material never changes an unrelated slot.
 export function createMaterialSession(shading,redraw) {
-  const groups=new Map();
+  const groups=new Map(),objects=new Map(),byMesh=new WeakMap();
+  let selected=null;
+  function outline(object){
+    if(selected===object)return;
+    for(const m of selected?.meshes||[])delete m.userData.meFocus;
+    selected=object;
+    for(const m of selected?.meshes||[])m.userData.meFocus=true;
+    if(!disposed)redraw();
+  }
   let disposed=false,version=0;
   function register(mesh,item,sources) {
     const scope=materialScope(item.previewPart);
     if (!scope || item.shadowCastingMode===3) return;
     const [object,slot]=scope.split("/").map(Number);
     if (!Number.isInteger(slot)) return;
+    const renderer=materialName(item.object||item.name);
+    if(!renderer)return;
+    const objectKey="r/"+scope+"/"+renderer;
+    if(!objects.has(objectKey))objects.set(objectKey,{
+      key:objectKey,object,slot,name:renderer,label:partLabel(object,slot,item.previewPart),
+      meshes:[],materials:new Set(),names:new Set(),defaults:[1,item.shadowCastingMode??1,
+        Number(item.receiveShadows!==false),Number(!!item.recalculateNormals),Number(!!item.alwaysUpdate)]
+    });
+    const target=objects.get(objectKey);
+    target.meshes.push(mesh);
+    target.names.add(item.name);
+    const slots=[];
+    byMesh.set(mesh,{target,slots});
     item.materials.forEach((id,index)=>{
       const source=sources.get(id), name=materialName(source.name);
       if (!name) return;
       const key=scope+"/"+name;
+      slots[index]=key;
+      target.materials.add(key);
       if (!groups.has(key)) groups.set(key,{key,object,slot,name,source,
         label:partLabel(object,slot,item.previewPart),bindings:[],revision:0});
       groups.get(key).bindings.push({mesh,index,source,part:item.previewPart,
@@ -58,13 +81,36 @@ export function createMaterialSession(shading,redraw) {
       for (const [b,mat] of next) if (mat!==b.initial) shading.release(mat);
     }
   }
+  function visibility(target,hidden){
+    target.hidden=hidden;
+    for(const mesh of target.meshes)mesh.userData.meHidden=hidden;
+    redraw();
+  }
+  // Renderers disabled in a saved card are omitted by the scene compiler.
+  // Keep their names for a scoped re-enable on the next save and reload.
+  function disabled(items,edits){
+    const states=new Map();
+    for(const e of edits)if(e.kind==="renderer"&&e.property==="0")
+      states.set(e.object+"/"+e.slot+"/"+materialName(e.name),e.value);
+    if(!states.size)return;
+    for(const item of items){
+      const part=item.previewPart,scope=materialScope(part);
+      const name=materialName(item.object||item.name),id=scope+"/"+name,key="r/"+id;
+      if(!scope||!name||states.get(id)!==0||objects.has(key)||!item.clothesStates?.includes("normal"))continue;
+      const [object,slot]=scope.split("/").map(Number);
+      objects.set(key,{key,object,slot,name,label:partLabel(object,slot,part),names:new Set([item.name]),
+        materials:new Set(),meshes:[],defaults:[0],hidden:true,dormant:true});
+    }
+  }
   function dispose() {
     disposed=true;
+    outline(null);
+    objects.clear();
     for (const g of groups.values()) for (const b of g.bindings) {
       const mat=b.mesh.material[b.index];
       if (mat!==b.initial) shading.release(mat);
     }
     groups.clear();
   }
-  return {groups,register,apply,dispose,get version(){return version;}};
+  return {groups,objects,byMesh,register,disabled,apply,visibility,outline,dispose,get version(){return version;}};
 }

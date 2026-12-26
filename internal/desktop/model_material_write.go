@@ -4,9 +4,38 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+// Only a complete image may leave the preview. Never use a material name
+// or a path supplied by a card as the save destination.
+func (a *App) ModelExportMaterialPNG(id string, png []byte) (bool, error) {
+	a.model.Lock()
+	active := a.model.id
+	a.model.Unlock()
+	if id == "" || id != active {
+		return false, errors.New("预览已切换，请重新选择贴图")
+	}
+	if err := editorValidImage(png, true); err != nil {
+		return false, err
+	}
+	<-a.ready
+	path, err := a.saveFileDialog(runtime.SaveDialogOptions{Title: "导出原尺寸贴图", DefaultFilename: "texture.png",
+		Filters: []runtime.FileFilter{{DisplayName: "PNG 贴图", Pattern: "*.png"}}})
+	if err != nil || path == "" {
+		return false, err
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".png") {
+		path += ".png"
+	}
+	err = shareWriteNew(path, func(f *os.File) error { _, e := f.Write(png); return e })
+	return err == nil, err
+}
 
 // A patch refers to a MaterialEditor target, never to the transient WebGL ID.
 // The coordinate and file version come from the active preview.
@@ -15,6 +44,8 @@ type ModelMaterialChange struct {
 	Object         int       `json:"object"`
 	Slot           int       `json:"slot"`
 	Name           string    `json:"name"`
+	Renderer       string    `json:"renderer"`
+	Target         string    `json:"target"`
 	Property       string    `json:"property"`
 	Value          []float64 `json:"value"`
 	Original       []float64 `json:"original"`
@@ -35,12 +66,16 @@ func (a *App) ModelSaveMaterials(id, target string, changes []ModelMaterialChang
 	m := &a.model
 	m.Lock()
 	path, token, outfit, active := m.sourcePath, m.sourceToken, m.outfit, m.id
+	sculpt := m.sculpt
 	m.Unlock()
 	if id == "" || id != active || token == "" {
 		return EditorResult{}, errors.New("请先载入角色卡并还原卡内衣装")
 	}
 	card, err := editorLoadVersion(path, token)
 	if err != nil {
+		return EditorResult{}, err
+	}
+	if err = sculpt.apply(card, outfit); err != nil {
 		return EditorResult{}, err
 	}
 	if err = applyMaterialChanges(card, outfit, changes); err != nil {
@@ -98,6 +133,10 @@ func materialName(name string) string {
 }
 
 func materialRow(list *editorMP, c ModelMaterialChange, outfit int) *editorMP {
+	nameKey := "MaterialName"
+	if c.Kind == "renderer" {
+		nameKey = "RendererName"
+	}
 	if c.Object > 2 {
 		outfit = 0
 	}
@@ -109,16 +148,35 @@ func materialRow(list *editorMP, c ModelMaterialChange, outfit int) *editorMP {
 		if obj != c.Object || !ok || obj != 4 && slot != c.Slot || obj <= 2 && coord != outfit {
 			continue
 		}
-		if materialName(r.at("MaterialName").key()) == c.Name && (c.Kind == "shader" || strings.TrimLeft(r.at("Property").key(), "_") == c.Property) {
+		if materialName(r.at(nameKey).key()) != c.Name {
+			continue
+		}
+		switch c.Kind {
+		case "shader":
 			return r
+		case "copy":
+			if r.at("MaterialCopyName").key() == c.Target {
+				return r
+			}
+		case "rename":
+			if materialName(r.at("Renderer").key()) == c.Renderer {
+				return r
+			}
+		default:
+			if strings.TrimLeft(r.at("Property").key(), "_") == c.Property {
+				return r
+			}
 		}
 	}
 	r := mpEditorMap()
 	r.set("ObjectType", mpEditorValue(c.Object))
 	r.set("CoordinateIndex", mpEditorValue(outfit))
 	r.set("Slot", mpEditorValue(c.Slot))
-	r.set("MaterialName", mpEditorValue(c.Name))
-	if c.Kind != "shader" {
+	r.set(nameKey, mpEditorValue(c.Name))
+	if c.Kind == "renderer" {
+		prop, _ := strconv.Atoi(c.Property)
+		r.set("Property", mpEditorValue(prop))
+	} else if c.Kind != "copy" && c.Kind != "rename" && c.Kind != "shader" {
 		r.set("Property", mpEditorValue(c.Property))
 	}
 	list.items = append(list.items, r)
@@ -133,7 +191,8 @@ func applyMaterialChanges(card *editorCard, outfit int, changes []ModelMaterialC
 	if err != nil {
 		return err
 	}
-	keys := map[string]string{"color": "MaterialColorPropertyList", "float": "MaterialFloatPropertyList", "shader": "MaterialShaderList", "texture": "MaterialTexturePropertyList"}
+	keys := map[string]string{"color": "MaterialColorPropertyList", "float": "MaterialFloatPropertyList", "shader": "MaterialShaderList", "texture": "MaterialTexturePropertyList",
+		"renderer": "RendererPropertyList", "keyword": "MaterialKeywordPropertyList", "copy": "MaterialCopyList", "rename": "MaterialNamePropertyList"}
 	// Decode only modified lists. Unrelated plugin blobs and unknown fields
 	// stay intact, including ValueOriginal on an existing property.
 	changed := map[string]*editorMP{}
@@ -158,8 +217,15 @@ func applyMaterialChanges(card *editorCard, outfit int, changes []ModelMaterialC
 		c.Name = materialName(c.Name)
 		c.Property = strings.TrimLeft(strings.TrimSpace(c.Property), "_")
 		key := keys[c.Kind]
-		if key == "" || c.Object < 1 || c.Object > 4 || c.Slot < 0 || c.Slot > 1024 || c.Object == 4 && c.Slot != 0 || len(c.Name) == 0 || len(c.Name) > 512 || len(c.Property) > 160 || c.Kind != "shader" && c.Property == "" {
+		if key == "" || c.Object < 1 || c.Object > 4 || c.Slot < 0 || c.Slot > 1024 || c.Object == 4 && c.Slot != 0 || len(c.Name) == 0 || len(c.Name) > 512 || len(c.Property) > 160 || c.Kind != "shader" && c.Kind != "copy" && c.Kind != "rename" && c.Property == "" {
 			return invalid
+		}
+		if c.Kind == "copy" || c.Kind == "rename" {
+			c.Target = materialName(c.Target)
+			c.Renderer = materialName(c.Renderer)
+			if c.Target == "" || c.Target == c.Name || len(c.Target) > 512 || c.Kind == "rename" && (c.Renderer == "" || len(c.Renderer) > 512) {
+				return invalid
+			}
 		}
 		for _, values := range [][]float64{c.Value, c.Original, c.Scale, c.ScaleOriginal, c.Offset, c.OffsetOriginal} {
 			for _, n := range values {
@@ -172,6 +238,29 @@ func applyMaterialChanges(card *editorCard, outfit int, changes []ModelMaterialC
 		if e != nil {
 			return e
 		}
+		// The plugin creates copies before applying renderer-specific renames.
+		// Resolve the displayed name back through this renderer's rename chain.
+		if c.Kind == "copy" && c.Renderer != "" && fields.at(keys["rename"]) != nil {
+			names, err := load(keys["rename"], 'a')
+			if err != nil {
+				return err
+			}
+			for i := len(names.items) - 1; i >= 0; i-- {
+				r := names.items[i]
+				object, _ := r.at("ObjectType").integer()
+				slot, ok := r.at("Slot").integer()
+				index, _ := r.at("CoordinateIndex").integer()
+				if !ok || object != c.Object || object != 4 && slot != c.Slot || object <= 2 && index != outfit {
+					continue
+				}
+				if materialName(r.at("Renderer").key()) == c.Renderer && materialName(r.at("Value").key()) == c.Name {
+					c.Name = materialName(r.at("MaterialName").key())
+					if c.Name == "" || c.Name == c.Target || len(c.Name) > 512 {
+						return invalid
+					}
+				}
+			}
+		}
 		row := materialRow(list, c, outfit)
 		initField := func(k string, v *editorMP) {
 			if row.at(k) == nil {
@@ -179,6 +268,44 @@ func applyMaterialChanges(card *editorCard, outfit int, changes []ModelMaterialC
 			}
 		}
 		switch c.Kind {
+		case "renderer", "keyword":
+			max := 1.
+			if c.Kind == "renderer" {
+				if len(c.Property) != 1 || c.Property[0] < '0' || c.Property[0] > '4' {
+					return invalid
+				}
+				if c.Property == "1" {
+					max = 3
+				}
+			} else {
+				if len(c.Property) > 80 {
+					return invalid
+				}
+				for _, ch := range c.Property {
+					if ch != '_' && (ch < '0' || ch > '9') && (ch < 'a' || ch > 'z') && (ch < 'A' || ch > 'Z') {
+						return invalid
+					}
+				}
+			}
+			for _, v := range [][]float64{c.Value, c.Original} {
+				if len(v) != 1 || v[0] != math.Trunc(v[0]) || v[0] < 0 || v[0] > max {
+					return invalid
+				}
+			}
+			value := func(n float64) *editorMP {
+				if c.Kind == "keyword" {
+					return mpEditorValue(n == 1)
+				}
+				return mpEditorValue(strconv.Itoa(int(n)))
+			}
+			row.set("Value", value(c.Value[0]))
+			initField("ValueOriginal", value(c.Original[0]))
+		case "copy":
+			row.set("MaterialCopyName", mpEditorValue(c.Target))
+		case "rename":
+			row.set("Renderer", mpEditorValue(c.Renderer))
+			row.set("Value", mpEditorValue(c.Target))
+			initField("ValueOriginal", mpEditorValue(c.Name))
 		case "color":
 			if len(c.Value) != 4 || len(c.Original) != 4 {
 				return invalid
@@ -270,7 +397,52 @@ func applyMaterialChanges(card *editorCard, outfit int, changes []ModelMaterialC
 			}
 		}
 	}
-	for _, key := range []string{keys["color"], keys["float"], keys["shader"], keys["texture"], "TextureDictionary"} {
+	// ME looks up properties by the final name. Carry over the source
+	// overrides, including edits made in this session. Keep original rows
+	// intact for other renderers sharing this name and reuse texture IDs.
+	for _, c := range changes {
+		if c.Kind != "copy" && c.Kind != "rename" {
+			continue
+		}
+		for _, kind := range []string{"color", "float", "keyword", "texture", "shader"} {
+			key := keys[kind]
+			if fields.at(key) == nil && changed[key] == nil {
+				continue
+			}
+			list, e := load(key, 'a')
+			if e != nil {
+				return e
+			}
+			var source []*editorMP
+			for _, r := range list.items {
+				object, _ := r.at("ObjectType").integer()
+				slot, ok := r.at("Slot").integer()
+				index, _ := r.at("CoordinateIndex").integer()
+				if !ok || object != c.Object || object != 4 && slot != c.Slot || object <= 2 && index != outfit {
+					continue
+				}
+				name := materialName(r.at("MaterialName").key())
+				if name == materialName(c.Target) {
+					return errors.New("该槽位已有同名材质记录，请换一个名称")
+				}
+				if name == materialName(c.Name) {
+					source = append(source, r)
+				}
+			}
+			if len(list.items)+len(source) > 65536 {
+				return errors.New("材质记录过多，无法安全复制")
+			}
+			for _, r := range source {
+				clone, e := decodeEditorMP(r.append(nil))
+				if e != nil {
+					return e
+				}
+				clone.set("MaterialName", mpEditorValue(materialName(c.Target)))
+				list.items = append(list.items, clone)
+			}
+		}
+	}
+	for _, key := range []string{keys["color"], keys["float"], keys["shader"], keys["texture"], keys["renderer"], keys["keyword"], keys["copy"], keys["rename"], "TextureDictionary"} {
 		if v := changed[key]; v != nil {
 			if old := fields.at(key); old != nil && old.kind == v.kind {
 				continue

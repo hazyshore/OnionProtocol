@@ -75,6 +75,9 @@
     }
     get("layer-count").textContent="已显示 "+shown+" / "+count+" 组";
     get("hair").checked=model.hairMeshes.some(m=>m.visible);
+    const headwear=get("trial-headwear");
+    headwear.checked=model.trialHeadwear.some(m=>m.visible);
+    headwear.indeterminate=headwear.checked&&model.trialHeadwear.some(m=>!m.visible);
     for (const box of get("parts").querySelectorAll("input")) {
       box.checked=model.accessories.get(Number(box.dataset.index)).objects.some(m=>m.visible);
     }
@@ -261,6 +264,14 @@
       for (const m of model.hairMeshes) m.visible=e.target.checked;
       effects();
     };
+    get("headwear-choice").hidden=!model.trialHeadwear.length;
+    const headwear=get("trial-headwear");
+    headwear.indeterminate=false;
+    headwear.checked=model.trialHeadwear.some(m=>m.visible);
+    headwear.onchange=()=>{
+      for(const m of model.trialHeadwear)m.visible=headwear.checked;
+      effects();
+    };
     get("restore").onclick=()=>wear(info.outfit);
     get("parts").replaceChildren();
     get("accessories").hidden=!model.accessories.size;
@@ -367,7 +378,7 @@
       if (selected&&current) trial(selected);
     } catch(e) {notice(String(e));}
   };
-  function busy(on) {
+  function busy(on,progressOnButton=false) {
     if(on){
       cancelPoll();
       Array.from(get("outfits").children).forEach((b,i)=>{
@@ -375,7 +386,7 @@
       });
     }
     opening=on;
-    get("loading").hidden=!on||!current;
+    get("loading").hidden=!on||!current||progressOnButton;
     for(const pane of get("page").querySelectorAll(".model-pane")) pane.inert=on;
     for (const t of launchers) t.disabled=on||!current||t.hasAttribute("data-mmd-locked");
   }
@@ -402,7 +413,9 @@
     busy(false);
     if (tabName()==="closet") tab("wear");
   }
-  window.onionModelControls={face,load,clear,notice,busy,preload,outfitStage,updateParts,closePanel,init(callbacks){
+  window.onionModelControls={face,load,clear,notice,busy,preload,outfitStage,updateParts,closePanel,
+    inspect(){if(!opening&&current&&tabName()!=="material")tab("material");},
+    init(callbacks){
     ({effects,wear,trial,layout}=callbacks);
     clear();
   },drop(file){

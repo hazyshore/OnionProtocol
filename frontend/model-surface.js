@@ -1,7 +1,67 @@
 import {bindCharacter} from "./model-character.js";
-import {unityEffects,frameMeter,compatibilityShadow} from "./model-unity-frame.js";
-import {unityMaterial,liningSurface} from "./model-unity-material.js";
+import {unityEffects,frameMeter} from "./model-unity-frame.js";
+import {unityMaterial,liningSurface,paintedHairTint} from "./model-unity-material.js";
 import * as T from "./vendor/model/three.js";
+
+// Frames arrive in submission order. Limit outstanding work in request()
+// and return to the normal app transport on connection failure.
+export function frameStream(address){
+  if(typeof WebSocket==="undefined"||!/^ws:\/\/127\.0\.0\.1:\d{1,5}\/[a-zA-Z0-9]+$/.test(address))return null;
+  let socket,closed=false;
+  const waiting=[];
+  try{socket=new WebSocket(address);}catch{return null;}
+  socket.binaryType="arraybuffer";
+  function close(){
+    if(closed)return;
+    closed=true;
+    socket.close();
+    for(const reply of waiting.splice(0))reply(null);
+  }
+  socket.onclose=socket.onerror=close;
+  socket.onmessage=event=>waiting.shift()?.(event.data);
+  return {
+    get ready(){return !closed&&socket.readyState===1;},
+    send(data){
+      return new Promise(resolve=>{
+        const timeout=setTimeout(close,6000);
+        waiting.push(frame=>{clearTimeout(timeout);resolve(frame);});
+        try{socket.send(data);}catch{close();}
+      });
+    },close
+  };
+}
+
+// WebView can deliver several socket messages between two refreshes.
+// Pace completed frames against the display. Never let a burst build an
+// unbounded delay or charge the FPS counter for discarded frames.
+export function playbackPresenter(clock=()=>performance.now()){
+  const queue=[];
+  let raf=0,last=-Infinity;
+  function paint(now){
+    raf=0;
+    if(!queue.length)return;
+    const wall=clock();
+    // On fast displays avoid back-to-back 4 ms flashes. Permit a shorter
+    // gap to drain bursts, and skip stale frames on slower displays.
+    while(queue.length>1&&wall-queue[0].arrived>14)queue.shift();
+    if(now-last>=5.4||queue.length===3||wall-queue[0].arrived>=10){
+      last=now;
+      queue.shift().show();
+    }
+    if(queue.length)raf=requestAnimationFrame(paint);
+  }
+  return {
+    push(show){
+      if(queue.length===3)queue.shift();
+      queue.push({arrived:clock(),show});
+      if(!raf)raf=requestAnimationFrame(paint);
+    },
+    clear(){
+      if(raf)cancelAnimationFrame(raf);
+      queue.length=0;raf=0;last=-Infinity;
+    }
+  };
+}
 
 // Bind the live V3 skeleton to the scene exported for Unity. Rigid parts
 // use their local transform because the turntable is sent separately.
@@ -12,26 +72,31 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
   // and floor are followed by one visibility flag per mesh and joint TRS.
   const header=48;
   const simulation=layout.clipSampling?6:layout.rig?3:0;
-  const extended=new Float32Array(header+parts.length+10*bones.length+simulation+5+14+1+4+5);
-  const pose=extended.subarray(0,-29);
+  const poseSize=header+parts.length+10*bones.length+simulation;
+  const extended=new Float32Array(poseSize+5+14+1+4+5+3);
+  const pose=extended.subarray(0,poseSize);
   const pos=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3();
   function pack({camera,floor,hairUp,root,eyeShape,mouthShape,openness,lips,lightingOptions:fx,playing,physics},width,height) {
     const [w,h]=present.requestSize(playing&&fx.adaptive);
     const ratio=Math.min(1,4096/Math.max(w,h),Math.sqrt(3145728/(w*h)));
     const {Eyes,Mouths}=layout.expressions;
     const deg=180/Math.PI, p=camera.position, t=root.position;
-    const native=document.getElementById("model-native-lighting").checked;
+    // Keep the 48-float frame layout compatible with existing players.
+    // Word 22 requests native bindings. Word 27 describes the LUT input.
     pose.set([Math.max(1,Math.floor(w*ratio)),Math.max(1,Math.floor(h*ratio)),
       p.x,p.y,-p.z,-camera.rotation.x*deg,t.x,t.y,-t.z,-root.rotation.y*deg,
       camera.fov,camera.aspect,camera.userData?.vmd?.shift??camera.projectionMatrix.elements[8],
       Eyes?.findIndex(v=>v.Key===eyeShape)??0,Mouths?.findIndex(v=>v.Key===mouthShape)??0,openness,lips,
-      fx.angle,...fx.lighting.key,Math.atan2(fx.lighting.height*(fx.style>=3 ? .52 : 1),2.8)*deg,
-      native?2:0,fx.line*.001,
-      ...fx.lighting.fill,fx.style,fx.gloss,compatibilityShadow(fx,native),fx.shadowTone,fx.softness*.24,fx.skinShadow,
+      fx.angle,...fx.lighting.key,Math.atan2(fx.lighting.height*.52,2.8)*deg,
+      2,fx.line*.001,
+      ...fx.lighting.fill,fx.useLookup?4:3,fx.gloss,fx.shadowDepth,fx.shadowTone,fx.softness*.24,fx.skinShadow,
       fx.shadows?1:0,fx.line,hairUp.x,hairUp.y,-hairUp.z,width,height,
       fx.post.enabled?fx.post.occlusion:0,floor.position.x,floor.position.y,-floor.position.z,
       floor.scale.x,floor.scale.y,fx.hiddenGarments,0]);
-    for(let i=0;i<parts.length;i++)pose[header+i]=parts[i]?.visible===false?0:1;
+    for(let i=0;i<parts.length;i++){
+      const mesh=parts[i];
+      pose[header+i]=mesh?.visible===false||mesh?.userData?.meHidden?0:mesh?.userData?.meFocus?2:1;
+    }
     let at=header+parts.length;
     for(const m of bones){
       if(m){
@@ -45,6 +110,15 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     if(simulation)pose.set(layout.clipSampling?physics:physics.slice(0,3),at);
   }
   const meshIndex=new Map(parts.map((m,i)=>[m,i]));
+  async function pick(x,y){
+    if(!layout.renderStatus?.picking||closed||!api.ready)return;
+    const word=v=>Math.max(0,Math.min(65535,Math.floor(v*65536)));
+    const response=await fetch(url+"&pick",{method:"POST",body:new Uint16Array([word(x),word(y)]),cache:"no-store"});
+    if(!response.ok)throw Error("Unity 物体选取失败");
+    const {part,sub}=await response.json();
+    if(closed||!parts[part])return null;
+    return {mesh:parts[part],index:layout.meshes[part].slots?.[sub]??sub};
+  }
   let sent=-1,lastMotion=null;
   async function changeClip(motion,effects){
     const data=motion?motion.encode(effects):new ArrayBuffer(0);
@@ -69,9 +143,14 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         // into the current user-selected PNG array.
         const data=unityMaterial(b.mesh.material[b.index],b.source,0,m=>files.get(m?.image)??-1);
         const {slots,instance}=layout.meshes[part];
-        if(!slots)entries.push({part,slot:b.index,data});
+        const dye=g.changes.find(c=>c.kind==="color"&&c.property==="_Color");
+        // An empty native property list uses the fully resolved surface.
+        const aligned=dye&&paintedHairTint(b.source.game,b.part,b.source,data,dye.value);
+        const fields=aligned?[]:g.changes.map(({kind,property,value,bitmap,scale,offset,shader,queue})=>
+          ({kind,property,value,scale,offset,shader,queue:queue??-2,image:files.get(bitmap)??-1}));
+        if(!slots)entries.push({part,slot:b.index,data,fields});
         else slots.forEach((sourceSlot,slot)=>{
-          if(sourceSlot===b.index)entries.push({part,instance,slot,
+          if(sourceSlot===b.index)entries.push({part,instance,slot,fields,
             data:b.mesh.geometry.groups[slot]?.lining?liningSurface(data,b.source):data});
         });
       }
@@ -90,23 +169,33 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     sent=version;
   }
   const meter=frameMeter(fps);
-  let closed=false,busy=false,pending=null,shown=true,generation=0;
+  const stream=frameStream(layout.frameStream);
+  const playback=playbackPresenter();
+  // During playback one frame can be on the wire while two GPU slots
+  // alternate. Older players support only one active render at a time.
+  const limit=layout.asyncFrames?3:2;
+  let closed=false,busy=0,pipelined=false,pending=null,shown=true,generation=0;
   function visible(show){
     if(shown===show)return;
     shown=show;
+    playback.clear();
     generation++;
     pending=null;
   }
   async function request(state) {
     if(closed||!shown)return;
-    if(busy){pending=state;return;}
+    // Clips, material updates and still frames drain all submissions first.
+    const fast=api.ready&&state.playing&&stream?.ready&&sent===materialSession.version&&
+      (!layout.clipSampling||lastMotion===state.motion);
+    if(busy&&(!fast||!pipelined||busy>=limit)){pending=state;return;}
     // A queued pose may run after the page is hidden. Unity uses these CSS
     // dimensions to scale outlines and post effects, even at a fixed resolution.
     const {clientWidth:width,clientHeight:height}=canvas;
     if(!width||!height)return;
     const token=generation;
     const stale=()=>closed||token!==generation;
-    busy=true;
+    busy++;
+    pipelined=fast;
     try{
       // Snapshot the rig with its own clock. Uploading edited textures can
       // yield while the next animation frame is already changing the rig.
@@ -146,32 +235,61 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         extended[length+4]=state.time||0;
         length+=5;
       }
+      if(layout.renderStatus?.liveLighting&&state.lightingOptions.toon){
+        const {ramp,lineDepth,lineWidth}=state.lightingOptions.toon;
+        pose[47]+=32;
+        extended.set([ramp,lineDepth,lineWidth],length);
+        length+=3;
+      }
       const [w,h]=pose;
       if(layout.clipSampling&&lastMotion!==state.motion)await changeClip(state.motion,state.poseEffects);
       if(stale())return;
       if(sent!==materialSession.version)await sendDrafts();
       if(stale())return;
-      const response=await fetch(url,{method:"POST",body:extended.subarray(0,length),cache:"no-store"});
-      if(!response.ok)throw Error((await response.text())||"Unity 画面传输中断 ("+response.status+")");
-      const packed=new Uint32Array(await response.arrayBuffer());
-      if(stale()||width!==canvas.clientWidth||height!==canvas.clientHeight)return;
-      if(!present.draw(packed,w,h,vignette))return;
-      meter.present();
-      if(fps){
-        const title=w+" × "+h+" · "+(present.reduced?"动态分辨率，暂停可查看原分辨率":"实际更新帧率，静止时按需刷新");
-        if(fps.title!==title)fps.title=title;
+      const body=extended.subarray(0,length);
+      let buffer;
+      if(fast){
+        buffer=await stream.send(body);
+        if(!buffer){
+          if(!stale()&&!pending)pending=state;
+          return;
+        }
+      }else{
+        const response=await fetch(url,{method:"POST",body,cache:"no-store"});
+        if(!response.ok)throw Error((await response.text())||"Unity 画面传输中断 ("+response.status+")");
+        buffer=await response.arrayBuffer();
       }
-      if(!api.ready){api.ready=true;onReady();}
+      if(stale())return;
+      function showFrame(){
+        if(stale()||width!==canvas.clientWidth||height!==canvas.clientHeight)return;
+        try{
+          if(!present.draw(new Uint32Array(buffer),w,h,vignette))return;
+          meter.present();
+          if(fps){
+            const title=w+" × "+h+" · "+(present.reduced?"动态分辨率，暂停可查看原分辨率":"实际更新帧率，静止时按需刷新");
+            if(fps.title!==title)fps.title=title;
+          }
+          if(!api.ready){api.ready=true;onReady();}
+        }catch(e){if(!stale())onError(e);}
+      }
+      if(fast&&layout.asyncFrames)playback.push(showFrame);
+      else{playback.clear();showFrame();}
     }catch(e){if(!stale())onError(e);}
     finally{
-      busy=false;
+      busy--;
       if(pending&&!closed){const next=pending;pending=null;void request(next);}
     }
   }
-  const api={ready:false,waiting,request,visible,dispose(){
-    closed=true;pending=null;
-    meter.dispose();
-    delete canvas.dataset.unityLinked;
-  }};
+  const api={ready:false,waiting,request,visible,pick,
+    get smoothMotion(){return layout.clipSampling&&stream?.ready;},
+    get canSample(){return busy<limit;},
+    dispose(){
+      closed=true;pending=null;
+      playback.clear();
+      stream?.close();
+      meter.dispose();
+      delete canvas.dataset.unityLinked;
+    }
+  };
   return api;
 }

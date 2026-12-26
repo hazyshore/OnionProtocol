@@ -8,6 +8,26 @@ import (
 	"testing"
 )
 
+func TestPreviewHeadTargets(t *testing.T) {
+	got := previewHeadTargets([]modelEdit{
+		{Object: 1, Kind: "texture", Name: "shirt"},
+		{Object: 3, Kind: "renderer", Name: "fringe"},
+		{Object: 4, Kind: "color", Name: "iris (Instance)"},
+		{Object: 4, Kind: "texture", Name: "iris"},
+		{Object: 4, Kind: "renderer", Name: "lid"},
+		{Object: 4, Kind: "rename", Name: "line", Renderer: "lid"},
+	})
+	want := [][2]string{{"", "iris"}, {"lid", ""}, {"lid", "line"}}
+	if len(got) != len(want) {
+		t.Fatal(got)
+	}
+	for i, v := range want {
+		if got[i] != v {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestModelMaterialEdits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "material.png")
 	_, texture := makeEditorFixture(t, path)

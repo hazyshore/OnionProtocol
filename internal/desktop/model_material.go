@@ -33,7 +33,29 @@ type modelMaterialSet struct {
 	edits       []byte
 	textures    map[string]modelTexture
 	hairTargets map[int]string
+	headTargets [][2]string
 	overlays    map[string]string
+}
+
+// Identify edited surfaces without sending the worker any edit values or
+// texture data. A rename must match the material on that specific renderer.
+func previewHeadTargets(edits []modelEdit) [][2]string {
+	var targets [][2]string
+	seen := make(map[[2]string]bool)
+	for _, e := range edits {
+		if e.Object != 4 || e.Name == "" {
+			continue
+		}
+		target := [2]string{e.Renderer, strings.TrimSuffix(e.Name, " (Instance)")}
+		if e.Kind == "renderer" {
+			target = [2]string{e.Name, ""}
+		}
+		if !seen[target] {
+			seen[target] = true
+			targets = append(targets, target)
+		}
+	}
+	return targets
 }
 
 // KSOX keeps per-coordinate texture references separately from MaterialEditor.
@@ -295,6 +317,10 @@ func fitPreviewQueues(edits []modelEdit) []string {
 }
 
 func modelMaterialParts(card *editorCard, outfit, scope int) (modelMaterialSet, []string) {
+	return modelMaterialSelection(card, outfit, scope, nil)
+}
+
+func modelMaterialSelection(card *editorCard, outfit, scope int, keep map[int]int) (modelMaterialSet, []string) {
 	var set modelMaterialSet
 	ex := card.block("KKEx")
 	if ex == nil || ex.data == nil {
@@ -314,23 +340,53 @@ func modelMaterialParts(card *editorCard, outfit, scope int) (modelMaterialSet, 
 	var notes []string
 	var edits []modelEdit
 	ids := map[string]bool{}
-	for _, spec := range []struct{ name, kind string }{
+	specs := []struct{ name, kind string }{
 		{"MaterialCopyList", "copy"}, {"MaterialNamePropertyList", "rename"}, {"MaterialShaderList", "shader"},
 		{"RendererPropertyList", "renderer"}, {"MaterialFloatPropertyList", "float"}, {"MaterialKeywordPropertyList", "keyword"},
 		{"MaterialColorPropertyList", "color"}, {"MaterialTexturePropertyList", "texture"},
-	} {
+	}
+	// A standalone coordinate may retain the originating wardrobe index.
+	// Never merge several outfits when the plugin saved a mixed table.
+	lists := map[string]*editorMP{}
+	sourceIndex, mixed := -1, false
+	for _, spec := range specs {
 		raw := fields.at(spec.name)
 		if raw == nil || raw.kind == 0 && raw.value == nil {
 			continue
 		}
 		list := editorUnwrap(raw)
+		lists[spec.name] = list
+		if scope != 2 || list == nil {
+			continue
+		}
+		for _, row := range list.items {
+			typ, _ := row.at("ObjectType").integer()
+			if typ == 1 || typ == 2 {
+				index, _ := row.at("CoordinateIndex").integer()
+				if sourceIndex == -1 && index >= 0 {
+					sourceIndex = index
+				} else if index != sourceIndex || index < 0 {
+					mixed = true
+				}
+			}
+		}
+	}
+	if scope == 2 && !mixed && sourceIndex >= 0 {
+		outfit = sourceIndex
+	}
+	for _, spec := range specs {
+		list, exists := lists[spec.name]
+		if !exists {
+			continue
+		}
 		if list == nil || list.kind != 'a' {
 			notes = append(notes, "MaterialEditor 无法解析 "+spec.name)
 			continue
 		}
 		for _, row := range list.items {
 			if edit, ok := readModelEdit(row, spec.kind, outfit); ok {
-				if scope == 1 && edit.Object <= 2 || scope == 2 && edit.Object > 2 {
+				_, retained := keep[edit.Slot]
+				if scope == 1 && (edit.Object == 1 || edit.Object == 2 && !retained) || scope == 2 && edit.Object > 2 {
 					continue
 				}
 				if len(edits) >= 16384 {
@@ -352,6 +408,7 @@ func modelMaterialParts(card *editorCard, outfit, scope int) (modelMaterialSet, 
 	notes = append(notes, fitPreviewQueues(edits)...)
 	set.edits, _ = json.Marshal(edits)
 	set.hairTargets = modelHairTargets(edits)
+	set.headTargets = previewHeadTargets(edits)
 	if len(ids) == 0 {
 		return set, notes
 	}

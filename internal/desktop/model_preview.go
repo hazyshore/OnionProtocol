@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -21,6 +22,9 @@ type modelPreview struct {
 	cancel                  context.CancelFunc
 	id, root                string
 	sourcePath, sourceToken string
+	sculpt                  *sculptRequest
+	sculptPose              json.RawMessage
+	sampler                 modelSession
 	unityInfo               ModelInfo
 	unityToken              string
 	unityTop                modelFields
@@ -35,6 +39,7 @@ type modelPreview struct {
 	states                  map[string]bool
 	motionBindings          []uint32
 	library                 externalMotions
+	mmd                     map[string][]mmdMedia
 	// Optional in-process benchmark observer. Never receives paths or card data.
 	observe  func(string)
 	session  modelSession
@@ -42,6 +47,7 @@ type modelPreview struct {
 }
 
 type ModelInfo struct {
+	Sculpt            modelFields                    `json:"sculpt,omitempty"`
 	Heel              *previewHeel                   `json:"heel,omitempty"`
 	Compatibility     modelCompatibility             `json:"compatibility"`
 	ID                string                         `json:"id"`
@@ -50,11 +56,14 @@ type ModelInfo struct {
 	Outfits           int                            `json:"outfits"`
 	OutfitNames       []string                       `json:"outfitNames"`
 	TrialName         string                         `json:"trialName,omitempty"`
+	TrialHair         []int                          `json:"trialHair,omitempty"`
+	TrialHeadwear     []int                          `json:"trialHeadwear,omitempty"`
 	Outfit            int                            `json:"outfit"`
 	SavedOutfit       int                            `json:"savedOutfit"`
 	Shoes             int                            `json:"shoes"`
 	HasShoeChoice     bool                           `json:"hasShoeChoice"`
 	MaterialSlots     map[string]previewMaterialSlot `json:"materialSlots,omitempty"`
+	ClothingUnlocked  bool                           `json:"clothingUnlocked,omitempty"`
 	UnresolvedMods    previewModReport               `json:"unresolvedMods,omitempty"`
 	HairColors        []any                          `json:"hairColors"`
 	HairTints         []ModelHairTint                `json:"hairTints"`
@@ -213,25 +222,33 @@ func modelCharacterWearing(card *editorCard, outfit int, external *modelCoordina
 			add("clothes", i, 105+min(i, 7), n, part)
 		}
 	}
-	occupied := map[int]bool{}
-	if list := accessories.at("parts"); list != nil {
-		for i, part := range list.items {
-			kind, _ := part.at("type").integer()
-			if id, valid := part.at("id").integer(); valid && previewAccessoryType(kind) && id >= 0 && i < previewSlotLimit {
-				add("accessory", i, kind, id, part)
-				occupied[i] = true
+	addAccessories := func(accessories *editorMP, source *editorCard, coord int) map[int]bool {
+		occupied := map[int]bool{}
+		if list := accessories.at("parts"); list != nil {
+			for i, part := range list.items {
+				kind, _ := part.at("type").integer()
+				if id, valid := part.at("id").integer(); valid && previewAccessoryType(kind) && id >= 0 && i < previewSlotLimit {
+					add("accessory", i, kind, id, part)
+					occupied[i] = true
+				}
 			}
 		}
-	}
-	source, coord := card, outfit
-	if external != nil {
-		source, coord = external.card, -1
-	}
-	for _, slot := range moreAccessoryParts(source, coord) {
-		if !occupied[slot.index] {
-			addPiece("accessory", slot.index, slot.kind, slot.id, slot.fields)
-			occupied[slot.index] = true
+		for _, slot := range moreAccessoryParts(source, coord) {
+			if !occupied[slot.index] {
+				addPiece("accessory", slot.index, slot.kind, slot.id, slot.fields)
+				occupied[slot.index] = true
+			}
 		}
+		return occupied
+	}
+	if external == nil {
+		addAccessories(accessories, card, outfit)
+	} else {
+		used := addAccessories(accessories, external.card, -1)
+		end := len(pieces)
+		addAccessories(editorCoordinateSegment(sets[outfit], 1), card, outfit)
+		external.hair, external.slots = trialHair(pieces[end:], used)
+		pieces = pieces[:end:end]
 	}
 	game := strings.ToUpper(card.game)
 	return modelFields{
@@ -315,10 +332,14 @@ func (a *App) ModelStop() {
 	m.states = nil
 	m.motionBindings = nil
 	m.library.clear()
+	m.mmd = nil
 	m.id = ""
 	m.pending = ""
 	m.root = ""
 	m.sourcePath, m.sourceToken = "", ""
+	m.sculpt = nil
+	m.sculptPose = nil
+	m.sampler.clear()
 	m.unityInfo, m.unityToken, m.unityTop = ModelInfo{}, "", nil
 }
 
@@ -341,6 +362,10 @@ func (a *App) ModelPreviewWithBones(path string, outfit, shoes int, coordinatePa
 }
 
 func (a *App) ModelPreviewWithAdapters(path string, outfit, shoes int, coordinatePath string, useBones, useFit bool) (ModelInfo, error) {
+	return a.previewSculpt(path, outfit, shoes, coordinatePath, useBones, useFit, nil)
+}
+
+func (a *App) previewSculpt(path string, outfit, shoes int, coordinatePath string, useBones, useFit bool, sculpt *sculptRequest) (ModelInfo, error) {
 	var info ModelInfo
 	if shoes < -1 || shoes > 1 {
 		return info, errors.New("鞋类选项无效")
@@ -378,12 +403,12 @@ func (a *App) ModelPreviewWithAdapters(path string, outfit, shoes int, coordinat
 	if mark == nil {
 		mark = func(string) {}
 	}
-	return a.readModelOutfit(ctx, id, path, outfit, shoes, coordinatePath, useBones, useFit, mark, nil)
+	return a.readModelOutfit(ctx, id, path, outfit, shoes, coordinatePath, useBones, useFit, mark, nil, sculpt)
 }
 
 // Preloads use exactly the foreground request, including Mod resolution and
 // retry rules, but may only populate the reader cache, never the live model.
-func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoes int, coordinatePath string, useBones, useFit bool, mark func(string), warm *outfitJob) (ModelInfo, error) {
+func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoes int, coordinatePath string, useBones, useFit bool, mark func(string), warm *outfitJob, sculpt *sculptRequest) (ModelInfo, error) {
 	var info ModelInfo
 	m := &a.model
 	card, err := readEditorCard(path)
@@ -410,6 +435,9 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	}
 	automatic := outfit == -1 || outfit == -2
 	outfit = previewOutfitIndex(card.game, outfit, saved)
+	if err := sculpt.apply(card, outfit); err != nil {
+		return info, err
+	}
 	var external *modelCoordinate
 	if coordinatePath != "" {
 		external, err = readModelCoordinate(coordinatePath, card.game)
@@ -470,6 +498,12 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	mark("character")
 	unresolved := previewModReport{}
 	materials, notes := a.resolveTryOn(ctx, card, character, outfit, external, unresolved)
+	for _, piece := range character["pieces"].([]modelFields) {
+		if piece["role"] == "head" && len(materials.headTargets) != 0 {
+			piece["headTargets"] = materials.headTargets
+			break
+		}
+	}
 	mark("mods")
 	if ctx.Err() != nil {
 		return info, ctx.Err()
@@ -503,6 +537,13 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	mark("extras")
 	inventory := a.PluginInventory(card.game)
 	character["sliderUnlocker"] = modelSliderUnlocker(root, card.game, inventory)
+	var sculptData modelFields
+	if warm == nil && external == nil && sculpt == nil {
+		sculptData = sculptBase(card, outfit)
+		if sculptData != nil {
+			sculptData["unlocked"] = character["sliderUnlocker"]
+		}
+	}
 	mark("inventory")
 	var plugins []modelPluginEntry
 	var hairAccessories map[int]modelHairAccessory
@@ -514,6 +555,16 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 			hairCard, hairOutfit = external.card, -1
 		}
 		hairAccessories = modelHairAccessories(hairCard, hairOutfit)
+		if external != nil && len(external.slots) > 0 {
+			if hairAccessories == nil {
+				hairAccessories = map[int]modelHairAccessory{}
+			}
+			for slot, hair := range modelHairAccessories(card, outfit) {
+				if dest, ok := external.slots[slot]; ok {
+					hairAccessories[dest] = hair
+				}
+			}
+		}
 		selector = a.modelSelector(ctx, card, inventory, character["sex"].(int))
 	}
 	if objInfo != nil {
@@ -550,6 +601,13 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		return info, ctx.Err()
 	}
 	graphics := readModelGraphics(root, card.game)
+	modRoot := a.repository.configuredPath(card.game + "_mods")
+	if modRoot == "" {
+		modRoot = filepath.Join(root, "mods")
+	}
+	if installed, e := a.previewMods(ctx, card.game, modRoot); e == nil && installed != nil && len(installed.rampSources) > 0 {
+		character["rampSources"] = installed.rampSources
+	}
 	if graphics != nil {
 		character["graphics"] = graphics
 	}
@@ -581,13 +639,14 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		return info, err
 	}
 	mark("worker")
-	var reply struct {
+	type outfitReply struct {
 		Warnings         []string
 		Meshes           []accessoryMesh
 		Materials        []previewEyeMaterial
 		CharacterPreview struct {
-			BoneRoots []modelBoneRoot
-			Motion    struct {
+			SculptPose json.RawMessage
+			BoneRoots  []modelBoneRoot
+			Motion     struct {
 				Catalog      []struct{ ID string }
 				BindingTable [][2]uint32
 				Body         struct{ Nodes []modelRigNode }
@@ -598,9 +657,22 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 			}
 		}
 	}
+	var reply outfitReply
 	if err = json.Unmarshal(packet, &reply); err != nil {
 		m.session.reject(packet)
 		return info, err
+	}
+	// Two installed mods can carry the same virtual bundle with different
+	// renderer splits. Validate one alternative against the actual card.
+	if alt, targets := previewSplitCandidate(character, reply.Meshes, materials.edits); alt != nil {
+		var next outfitReply
+		var slots map[string]previewMaterialSlot
+		data, _, e := a.loadModelPacket(ctx, root, alt, slices.Clone(notes), mark, &slots, previewModReport{})
+		if e == nil && json.Unmarshal(data, &next) == nil && len(next.Warnings) <= len(reply.Warnings) &&
+			previewSplitMatches(next.Meshes, targets) {
+			character, packet, reply, selectedSlots = alt, data, next, slots
+			notes = append(notes, fmt.Sprintf("已按卡内分件记录匹配同路径资源 · %d 个饰品槽", len(targets)))
+		}
 	}
 	roles := map[string]bool{}
 	for _, p := range reply.CharacterPreview.Parts {
@@ -697,7 +769,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	}
 	mark("verify")
 	m.wardrobe = nil
-	if external == nil && count > 1 {
+	if external == nil && count > 1 && sculpt == nil {
 		m.session.tagOutfit(packet, group, outfit)
 		m.wardrobe = &outfitPlan{group: group, stages: make([]int, count)}
 	}
@@ -709,6 +781,8 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	m.id, m.pending, m.portrait = id, "", nil
 	m.root, m.packet, m.states = root, packet, states
 	m.sourcePath, m.sourceToken, m.outfit = card.path, card.token, outfit
+	m.sculpt = sculpt
+	m.sculptPose = reply.CharacterPreview.SculptPose
 	if external != nil {
 		m.sourceToken = ""
 	}
@@ -723,6 +797,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	a.logs.add("角色预览", "%s · %s · %d 个动作", strings.ToUpper(card.game), filepath.Base(card.path), len(states))
 	info = ModelInfo{ID: id, Game: card.game, Title: name, Outfits: count, HairColors: colors, HairTints: tints, Notes: notes, Emblem: emblem, HasPortrait: len(m.portrait) > 0, EyesOpen: 1, Blink: true}
 	info.Heel = heel
+	info.Sculpt = sculptData
 	info.HiddenHead = hiddenHead
 	info.AccessoryBindings = bindings
 	m.maker, info.Maker = makerImage, makerState
@@ -739,10 +814,26 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	info.BoneCount, info.BoneFallback = boneCount, boneFallback
 	info.Outfit, info.SavedOutfit, info.Shoes, info.HasShoeChoice = outfit, saved, shoes, hasShoes
 	info.MaterialSlots = selectedSlots
+	info.ClothingUnlocked = previewClothingUnlocked(card, outfit, external)
 	info.UnresolvedMods = unresolved
 	info.OutfitNames = modelOutfitNames(card, count)
 	if external != nil {
 		info.TrialName = strings.TrimSuffix(filepath.Base(coordinatePath), filepath.Ext(coordinatePath))
+		kept := map[int]bool{}
+		for _, slot := range external.slots {
+			kept[slot] = true
+		}
+		for _, piece := range character["pieces"].([]modelFields) {
+			if piece["role"] != "accessory" {
+				continue
+			}
+			slot := piece["index"].(int)
+			if kept[slot] {
+				info.TrialHair = append(info.TrialHair, slot)
+			} else if headAttachment(piece) || piece["hairToAccessory"] == true {
+				info.TrialHeadwear = append(info.TrialHeadwear, slot)
+			}
+		}
 	}
 	if status := card.block("Status"); status != nil && status.data != nil {
 		info.EyesLook, _ = status.data.at("eyesLookPtn").integer()
@@ -812,6 +903,11 @@ func (a *App) modelData(w http.ResponseWriter, r *http.Request) {
 			packet, mime = m.maker, "image/png"
 		case "grade":
 			gradeGame, root = m.unityInfo.Game, m.root
+		case "background":
+			root = m.root
+			m.Unlock()
+			modelBackground(w, r, root)
+			return
 		case "emblem":
 			bundle, root = m.emblemBundle, m.root
 		case "edits":

@@ -162,7 +162,7 @@ func (p *outfitPlan) next(current int, entries []modelPacketEntry) int {
 func (a *App) preloadOutfit(ctx context.Context, path string, p *outfitPlan, j *outfitJob) {
 	defer close(j.done)
 	defer j.cancel()
-	_, err := a.readModelOutfit(ctx, "", path, j.index, j.group.shoes, "", j.group.bones, j.group.fit, j.mark, j)
+	_, err := a.readModelOutfit(ctx, "", path, j.index, j.group.shoes, "", j.group.bones, j.group.fit, j.mark, j, nil)
 	m := &a.model
 	m.Lock()
 	defer m.Unlock()
