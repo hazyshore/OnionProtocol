@@ -44,7 +44,6 @@ type App struct {
 	unity            unityHost
 	ctx              context.Context
 	ready            chan struct{}
-	startupModule    string
 }
 
 func Run() {
@@ -56,16 +55,12 @@ func Run() {
 	}
 	profile := filepath.Join(cacheDir, "OnionProtocol")
 	app := &App{
-		library:       newLibrary(filepath.Join(profile, "CardBrowser")),
-		repository:    newModRepository(filepath.Join(profile, "V3"), filepath.Join(profile, "cache"), legacyModConfig(profile)),
-		archive:       archiveState{file: filepath.Join(profile, "V3", "archive.json"), legacy: legacyConfigFiles(profile)},
-		software:      softwareState{file: filepath.Join(profile, "V3", "software-settings.json"), legacy: legacyConfigFiles(profile)},
-		about:         aboutState{file: filepath.Join(profile, "V3", "update-check.json")},
-		ready:         make(chan struct{}),
-		startupModule: "unpack",
-	}
-	if *folder != "" {
-		app.startupModule = "cards"
+		library:    newLibrary(filepath.Join(profile, "CardBrowser")),
+		repository: newModRepository(filepath.Join(profile, "V3"), filepath.Join(profile, "cache"), legacyModConfig(profile)),
+		archive:    archiveState{file: filepath.Join(profile, "V3", "archive.json"), legacy: legacyConfigFiles(profile)},
+		software:   softwareState{file: filepath.Join(profile, "V3", "software-settings.json"), legacy: legacyConfigFiles(profile)},
+		about:      aboutState{file: filepath.Join(profile, "V3", "update-check.json")},
+		ready:      make(chan struct{}),
 	}
 	app.library.logs, app.repository.logs, app.share.logs = &app.logs, &app.logs, &app.logs
 	preferences, _ := app.software.preferences()
@@ -147,7 +142,7 @@ func Run() {
 	}
 }
 
-func (a *App) StartupModule() string { return a.startupModule }
+func (a *App) StartupModule() string { return "cards" }
 
 func (a *App) ChooseFolder() (bool, error) {
 	<-a.ready

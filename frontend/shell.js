@@ -1,6 +1,5 @@
 (() => {
   const pages = [
-    ["unpack", "解包 / 打包", "解包、伪装打包与分卷处理"],
     ["cards", "卡片浏览器", "浏览 KK / KKS 的角色卡、服装卡和场景卡"],
     ["model", "角色预览", "用游戏模型查看角色，切换镜头和动作"],
     ["editor", "角色卡编辑", "低风险字段安全写回，默认另存为并支持覆盖前自动备份"],
@@ -10,6 +9,7 @@
     ["upgrade", "Mod 升级", "读取 KKManager 官方清单，预览并安全更新 Modpack"],
     ["plugins", "插件管理器", "静态扫描 BepInEx 插件，检查依赖并安全安装、启停和归档"],
     ["scenes", "场景卡工具", "分析 KK/KKS Studio 场景卡与 Timeline，提取内嵌角色"],
+    ["unpack", "解包 / 打包", "解包、伪装打包与分卷处理"],
     ["logs", "运行日志", "查看环境检测、目录变更、任务进度与输出验证记录"],
     ["settings", "软件设置", "管理游戏路径和应用偏好"],
     ["about", "关于", "洋葱协议版本信息"],
@@ -109,10 +109,7 @@
   }
   new ResizeObserver(positionModuleMarker).observe(navigation);
   document.addEventListener("DOMContentLoaded", () => {
-    if (!activePage) void showPage("unpack");
-    void window.onionDesktopApp?.StartupModule?.().then(id => {
-      if (id === "cards" && activePage === "unpack") return showPage(id);
-    }).catch(() => {});
+    if (!activePage) void showPage("cards");
   }, {once:true});
   window.addEventListener("onion:locale", () => {
     for (const [id, title] of pages) {
