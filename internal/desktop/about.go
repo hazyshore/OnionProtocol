@@ -196,7 +196,8 @@ var aboutExternalPages = map[string]string{
 	"afdian-claim":     defaultCompletionEndpoint + "afdian/claim",
 	"kofi-subscribe":   "https://ko-fi.com/hazyshore",
 	"kofi-claim":       defaultCompletionEndpoint + "kofi/claim",
-	"developer":        "https://space.bilibili.com/58672844",
+	"developer":        "https://github.com/hazyshore",
+	"project":          "https://github.com/hazyshore/OnionProtocol",
 	"qq":               "https://qm.qq.com/cgi-bin/qm/qr?k=KPzBbAVoMOy1HMuLOANEadpnD1evW9J5&jump_from=webapi&authKey=ptXjvx4SvmUipcx615O7gLBNPYdutoatFzDg4Aa/anyUYup7kp03os63OY8QqX1x",
 }
 
