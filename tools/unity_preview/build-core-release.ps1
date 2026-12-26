@@ -16,7 +16,7 @@ $work=Join-Path $repo "build/unity-preview/$Batch"
 $destination=Join-Path $repo "build/$Batch-release"
 $runtime=Join-Path $work 'runtime'
 $log=Join-Path $work 'release.log'
-$binary=(Get-Command $Node -CommandType Application -ErrorAction Stop).Source
+$binary=(Get-Command $Node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $notice=(Resolve-Path -LiteralPath $NodeLicense).Path
 if ((Test-Path -LiteralPath $work) -or (Test-Path -LiteralPath $destination)){
     throw '构建目录已存在，请使用新的批次名'
