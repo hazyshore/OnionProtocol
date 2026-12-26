@@ -1,6 +1,6 @@
 // Internal dragging stays inside the WebView. Sending a Windows file drag
 // before the pointer leaves it cancels the DOM drop in the desktop build.
-window.createCardDrag = function({page, tree, select, selected, destination, external, start, expand}) {
+window.createCardDrag = function({page, tree, select, selected, destination, external, start, expand, transferLimit, tell}) {
   let gesture, timer, frame, hover, ghost, last, suppressClick = false;
   const clearHover = () => {
     clearTimeout(timer);
@@ -38,7 +38,9 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
         if (tree.scrollTop !== before) frame=requestAnimationFrame(paint);
       }
     }
-    const text = (ctrlKey ? "复制 " : "移动 ") + gesture.ids.length + " 张" +
+    const gameCard = external && gesture.ids.length===1 && gesture.card.kind!=="scene";
+    const text = !target && gameCard ? "拖到游戏读取，拖到文件夹分类" :
+      (ctrlKey ? "复制 " : "移动 ") + gesture.ids.length + " 张" +
       (target ? "  ·  " + (target.querySelector(".rb-folder-name")?.textContent || target.firstChild.textContent) : "  ·  拖到文件夹");
     if (ghost.lastChild.textContent !== text) ghost.lastChild.textContent = text;
     ghost.style.transform = 'translate3d('+Math.max(0,Math.min(x+14,innerWidth-235))+'px,'+Math.max(0,Math.min(y+14,innerHeight-78))+'px,0)';
@@ -68,11 +70,20 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
   function escape(e) {
     if(e.key==="Escape") {e.preventDefault();e.stopPropagation();stop();}
   }
+  function handOff(e,g) {
+    if(!external || (e.clientX>=0 && e.clientX<innerWidth && e.clientY>=0 && e.clientY<innerHeight))return false;
+    stop();
+    external(g.ids);
+    return true;
+  }
   function finish(e) {
     const g=gesture;
     if(!g || g.id!==e.pointerId) return;
     if(!g.active){stop();return}
     e.preventDefault();
+    if(g.blocked){stop();return}
+    // WebView2 can coalesce the last mouse move into the release.
+    if(handOff(e,g))return;
     const row=document.elementFromPoint(e.clientX,e.clientY)?.closest(".rb-folder-row[data-folder-id]");
     const key=row && page.contains(row) ? row.dataset.folderId : null;
     stop();
@@ -82,10 +93,19 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
     const g=gesture;
     if (!g || g.id!==e.pointerId) return;
     if (!(e.buttons&1)) {stop();return}
+    if(g.blocked)return;
     if (!g.active) {
       if (Math.hypot(e.clientX-g.x,e.clientY-g.y)<6) return;
       g.active=true;
       if(!selected.has(g.card.id)) select(g.card);
+      if(selected.size>transferLimit){
+        // Consume the matching pointerup/click so a refused drag cannot
+        // accidentally deselect the card under the pointer.
+        g.blocked=true;
+        page.setPointerCapture(g.id);
+        tell("一次最多可拖动 4,096 张卡片，发送至检查队列不受此限制。");
+        return;
+      }
       g.ids=Array.from(selected.keys());
       if(!g.ids.length){stop();return}
       start();
@@ -100,11 +120,7 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
       ghost.append(img,document.createElement("span"));
       document.body.append(ghost);
     }
-    if(external && (e.clientX<0 || e.clientX>=innerWidth || e.clientY<0 || e.clientY>=innerHeight)) {
-      stop();
-      external(g.ids);
-      return;
-    }
+    if(handOff(e,g))return;
     last=e;
     if(!frame) frame=requestAnimationFrame(paint);
   }

@@ -162,6 +162,24 @@ func (a *App) CompletionChooseCardSource(key string) (string, error) {
 func (a *App) CompletionQueuePaths(paths []string) (CompletionQueue, error) {
 	return a.collectCompletionCards(paths, "", "")
 }
+
+// Browser cards have already been identified. Resolve only the selected IDs
+// here. CompletionCheck reopens the actual files before checking dependencies.
+func (a *App) CompletionBrowserCards(ids []string) ([]CompletionCard, error) {
+	catalog, _ := a.library.browserCardSnapshot()
+	out := make([]CompletionCard, 0, len(ids))
+	for _, id := range ids {
+		card, ok := catalog.cardByID(id)
+		if !ok || card.Root == "" {
+			return nil, errors.New("所选卡片已变化或尚未识别，请刷新卡片浏览器后重试")
+		}
+		path := cardBrowserFullPath(card)
+		game := a.completionGame(&cardMetadata{Game: card.Game}, path, "")
+		out = append(out, CompletionCard{Path: path, Name: filepath.Base(path), Game: game, Kind: card.Kind})
+	}
+	return out, nil
+}
+
 func (a *App) CompletionGameQueue(game, kind string) (CompletionQueue, error) {
 	if game != "kk" && game != "kks" {
 		return CompletionQueue{}, errors.New("游戏类型无效")

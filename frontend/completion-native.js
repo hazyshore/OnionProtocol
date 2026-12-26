@@ -175,14 +175,17 @@
   const progressStatus=get("completion-cloud-progress-message");
   const cancelButton=get("completion-cloud-cancel");
   const progressRow=get("completion-cloud-progress-row");
+  let cancelLocal;
   cancelButton.addEventListener("click",()=>{
     cancelButton.disabled=true;
     progressStatus.textContent="正在取消…";
+    if (cancelLocal) { cancelLocal(); return; }
     void run(()=>api.ModRepositoryCancel());
   });
-  async function working(title,callback) {
+  async function working(title,callback,cancel) {
     if (busy) return;
     busy=true;
+    cancelLocal=cancel;
     controls();
     note("");
     progressRow.hidden=false;
@@ -191,7 +194,7 @@
     progressStatus.textContent=title;
     let active=true;
     let polling=false;
-    const timer=setInterval(async()=>{
+    const timer=cancel ? null : setInterval(async()=>{
       if (polling || cancelButton.disabled) return;
       polling=true;
       try {
@@ -210,6 +213,7 @@
     try {return await callback();}
     finally {
       active=false;
+      cancelLocal=null;
       clearInterval(timer);
       progressRow.hidden=true;
       busy=false;
@@ -460,6 +464,29 @@
     if (busy || !paths?.length) return;
     const result=await working("正在添加卡片…",()=>api.CompletionQueuePaths(paths));
     if (result) addNativeCards(result);
+  }
+  // Keep each WebView message small and publish only complete selections.
+  // The gallery may refresh while the queue is being assembled.
+  function addBrowserCards(ids) {
+    return run(async()=>{
+      if (!ids.length || busy) return;
+      let canceled=false;
+      const result=await working("正在添加所选卡片…",async()=>{
+        const batchSize=2048;
+        const cards=[];
+        progress.max=ids.length;
+        progress.value=0;
+        for(let i=0;i<ids.length;i+=batchSize){
+          const batch=await api.CompletionBrowserCards(ids.slice(i,i+batchSize));
+          if(canceled){note("已取消添加，原队列保持不变。");return;}
+          cards.push(...batch);
+          progress.value=cards.length;
+          progressStatus.textContent="正在添加卡片 · "+number.format(cards.length)+" / "+number.format(ids.length);
+        }
+        return {cards};
+      },()=>{canceled=true;});
+      if(result)addNativeCards(result);
+    });
   }
   page.addEventListener("onion:completion-drop",({detail})=>run(()=>addPaths(detail)));
   async function choose(folder) {
@@ -766,7 +793,7 @@
   });
   window.addEventListener("onion:mod-sources-changed", resetReport);
   window.addEventListener("onion:mod-index-changed", resetReport);
-  window.onionCompletionNative={choose,addConfigured,saveCloudSettings,refreshCardSources};
+  window.onionCompletionNative={choose,addConfigured,addBrowserCards,get busy(){return busy;},saveCloudSettings,refreshCardSources};
   paint();
 })();
 

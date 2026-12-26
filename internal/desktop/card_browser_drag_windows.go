@@ -48,6 +48,7 @@ type browserDropVTable struct {
 type browserDropSource struct {
 	vtable *browserDropVTable
 	refs   atomic.Uint32
+	target browserGameTarget
 }
 
 var browserDropSourceMethods = browserDropVTable{
@@ -65,11 +66,17 @@ var browserDropSourceMethods = browserDropVTable{
 	}),
 	AddRef:  windows.NewCallback(func(obj *browserDropSource) uintptr { return uintptr(obj.refs.Add(1)) }),
 	Release: windows.NewCallback(func(obj *browserDropSource) uintptr { return uintptr(obj.refs.Add(^uint32(0))) }),
-	QueryContinueDrag: windows.NewCallback(func(_ *browserDropSource, escape, keys uint32) uintptr {
+	QueryContinueDrag: windows.NewCallback(func(source *browserDropSource, escape, keys uint32) uintptr {
 		if escape != 0 {
 			return 0x00040101 // DRAGDROP_S_CANCEL
 		}
 		if keys&1 == 0 {
+			// End OLE before handing the file to the game's legacy drop
+			// receiver. Otherwise Windows can also deliver a second copy.
+			source.target = browserGameUnderCursor()
+			if source.target.window != 0 {
+				return 0x00040101
+			}
 			return 0x00040100 // DRAGDROP_S_DROP
 		}
 		return 0
@@ -144,31 +151,41 @@ func browserFileDataObject(paths []string) (*browserShellObject, error) {
 	return obj, nil
 }
 
-func (a *App) DragCardBrowserFiles(ids []string) error {
+func (a *App) DragCardBrowserFiles(ids []string) (string, error) {
 	if len(ids) == 0 || len(ids) > browserTransferLimit {
-		return errors.New("请选择要拖放的卡片")
+		return "", errors.New("请选择要拖放的卡片")
 	}
 	if !browserDragActive.CompareAndSwap(false, true) {
-		return nil
+		return "", nil
 	}
 	defer browserDragActive.Store(false)
+	// Capture the target before filesystem work in case the mouse button
+	// is already up by the time the WebView bridge starts the OLE loop.
+	initial := browserGameUnderCursor()
 	paths, err := a.browserPathsForCards(ids)
 	if err != nil {
-		return err
+		return "", err
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if result, _, _ := browserOleInitialize.Call(0); int32(result) < 0 {
-		return fmt.Errorf("无法启动 Windows 文件拖放（%08x）", uint32(result))
+		return "", fmt.Errorf("无法启动 Windows 文件拖放（%08x）", uint32(result))
 	}
 	defer browserOleUninit.Call()
 	obj, err := browserFileDataObject(paths)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer obj.release()
 	if state, _, _ := browserKeyState.Call(1); state&0x8000 == 0 {
-		return nil // The user released the button before the desktop bridge started.
+		if key, _, _ := browserKeyState.Call(0x1b); key&0x8000 != 0 || initial.window == 0 {
+			return "", nil
+		}
+		target := browserGameUnderCursor()
+		if target.window != initial.window || target.pid != initial.pid {
+			return "", nil
+		}
+		return target.drop(paths)
 	}
 	source := &browserDropSource{vtable: &browserDropSourceMethods}
 	source.refs.Store(1)
@@ -179,7 +196,10 @@ func (a *App) DragCardBrowserFiles(ids []string) error {
 	result, _, _ := browserDoDragDrop.Call(uintptr(unsafe.Pointer(obj)), uintptr(unsafe.Pointer(source)),
 		browserDropEffectCopy|browserDropEffectMove, uintptr(unsafe.Pointer(&effect)))
 	if int32(result) < 0 {
-		return fmt.Errorf("Windows 文件拖放失败（%08x）", uint32(result))
+		return "", fmt.Errorf("Windows 文件拖放失败（%08x）", uint32(result))
 	}
-	return nil
+	if source.target.window != 0 {
+		return source.target.drop(paths)
+	}
+	return "", nil
 }

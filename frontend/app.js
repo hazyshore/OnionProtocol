@@ -10,7 +10,17 @@
   const prevPage = get("rb-page-up"), nextPage = get("rb-page-down");
   let pageMotion;
   const inspector = get("inspector");
+  // Bulk selections store offsets in the current strip. Only materialize a
+  // complete card when a command needs more than its ID or summary columns.
   const selected = new Map();
+  const transferLimit = 4096; // Windows drag and clipboard only.
+  function selectedCard(value, view = viewport) {
+    return typeof value === "number" ? stripCard(view, value) : value;
+  }
+  const firstSelected = () => selectedCard(selected.values().next().value);
+  function* selectedCards() {
+    for (const value of selected.values()) yield selectedCard(value);
+  }
   const expanded = new Set(["."]);
   const kinds = {character:"角色卡", coordinate:"服装卡", scene:"场景卡"};
   const sortNames = {name:"按文件名", modified:"按修改时间", size:"按文件大小"};
@@ -709,7 +719,7 @@
     grid.classList.toggle("rb-selecting", multiple || selected.size > 1);
     get("rb-fav-selected").textContent = allStarred() ? "取消收藏" : "收藏";
     get("rb-selection-tools").hidden=!multiple||filter==="tags";
-    for(const id of ["rb-fav-selected","rb-tag-selected","rb-rename-selected"])get(id).disabled=!selected.size;
+    for(const id of ["rb-fav-selected","rb-tag-selected","rb-rename-selected","rb-check-selected"])get(id).disabled=!selected.size;
     for (const button of grid.querySelectorAll(".rb-tile[aria-pressed]")) {
       const active = selected.has(button.dataset.id);
       button.classList.toggle("active", active);
@@ -726,19 +736,27 @@
           {duration:185,easing:easeOut});
       }
     }
-    const items = [...selected.values()];
-    const card = items.length === 1 ? items[0] : null;
+    const total = selected.size;
+    const card = total === 1 ? firstSelected() : null;
+    let characters = false, bytes = 0;
+    const details = inspector.classList.contains("is-open");
+    for (const value of selected.values()) {
+      const indexed = typeof value === "number";
+      if ((indexed ? viewport.strip.kinds[value] : value.kind) === "character") characters = true;
+      if (details) bytes += indexed ? viewport.strip.sizes[value] : value.bytes;
+      else if (characters) break;
+    }
     focusView.syncSelection(card);
-    const isFolder = !items.length && Boolean(folder);
+    const isFolder = !total && Boolean(folder);
     const tags = filter === "tags";
     const preview = get("preview");
     const placeholder = get("preview-placeholder");
     const name = get("detail-name");
     const clear = get("rb-clear");
-    clear.disabled = !items.length;
-    clear.hidden = !items.length;
-    get("rb-import").disabled = !items.length;
-    get("rb-send").hidden = !items.length;
+    clear.disabled = !total;
+    clear.hidden = !total;
+    get("rb-import").disabled = !total;
+    get("rb-send").hidden = !total;
     const locate = get("rb-locate");
     locate.hidden = !card;
     locate.disabled = !card || !viewport?.positions.has(card);
@@ -746,20 +764,20 @@
     get("rb-open-folder").disabled = !scan.root;
     get("rb-open-folder").hidden = tags;
     get("rb-detail-tags").hidden = !card;
-    get("details").hidden = !items.length && !isFolder && !tags;
-    get("rb-detail-title").textContent = items.length > 1 ? "多选信息" : "基本信息";
+    get("details").hidden = !total && !isFolder && !tags;
+    get("rb-detail-title").textContent = total > 1 ? "多选信息" : "基本信息";
     get("rb-card-info").hidden = !card || card.kind !== "character";
     get("rb-edit-card").hidden = !card || card.kind !== "character";
     get("rb-model").hidden = !card || card.kind !== "character" || !get("model-page");
-    get("send-card-to-editor").hidden = !items.some(item => item.kind === "character");
-    get("send-card-to-plugins").hidden = !items.length;
+    get("send-card-to-editor").hidden = !characters;
+    get("send-card-to-plugins").hidden = !total;
     get("send-card-to-scene").hidden = !card || card.kind !== "scene";
-    get("rb-send-share").hidden = !items.length;
-    get("rb-send-mods").hidden = !items.length;
+    get("rb-send-share").hidden = !total;
+    get("rb-send-mods").hidden = !total;
     get("preview-stage").hidden = tags;
     get("rb-palette").hidden = tags;
     get("preview-stage").dataset.landscape = String(card?.kind === "scene");
-    if (!inspector.classList.contains("is-open")) return;
+    if (!details) return;
     if (card) {
       const source = media("preview", card);
       if (preview.getAttribute("src") !== source) {
@@ -790,15 +808,15 @@
       preview.removeAttribute("src");
       get("rb-palette").replaceChildren();
       placeholder.hidden = false;
-      placeholder.textContent = items.length > 1 ? `已选 ${items.length} 张卡片` : isFolder ? "文件夹" : "选择资源";
-      name.value = isFolder ? folderName(folder) : items.length > 1 ? `选中 ${items.length} 项` : "-";
+      placeholder.textContent = total > 1 ? `已选 ${total} 张卡片` : isFolder ? "文件夹" : "选择资源";
+      name.value = isFolder ? folderName(folder) : total > 1 ? `选中 ${total} 项` : "-";
       name.title = isFolder ? absolute(folder) : "";
       if (tags) {
         const count = Object.keys(tagSettings.counts).length;
         name.value = `标签管理 (${count})`;
         pushDetails([["标签数", String(count)], ["已标记资源", String(tagSettings.tagged)], ["未标记资源", String(Math.max(0,(listing.counts.all || 0)-tagSettings.tagged))]]);
-      } else if (items.length > 1) {
-        pushDetails([["已选资源", `${items.length} 项`], ["文件大小", formatBytes(items.reduce((sum, item) => sum + item.bytes, 0))]]);
+      } else if (total > 1) {
+        pushDetails([["已选资源", `${total} 项`], ["文件大小", formatBytes(bytes)]]);
       } else if (isFolder) {
         pushDetails([["文件夹", name.value], ["资源数", `${listing.total} 项`]]);
       }
@@ -867,6 +885,7 @@
 
   const cardDrag = window.createCardDrag({
     page, tree:get("rb-folders"), selected, select:card=>selectCard(card),
+    transferLimit, tell,
     start:()=>{
       focusView.close();
       if (page.classList.contains("rb-hide-tree")) showTree(true);
@@ -877,9 +896,12 @@
       if (action) await fileOperation(action,{ids,destination:key});
     }),
     external:api?.DragCardBrowserFiles ? ids=>{
-      const drag = {ids, paths:new Set([...selected.values()].map(card => folderPathKey(cardPath(card))))};
+      const drag = {ids, paths:new Set(Array.from(selectedCards(),card => folderPathKey(cardPath(card))))};
       window.onionNativeCardDrag = drag;
-      void run(() => api.DragCardBrowserFiles(ids)).finally(() => {
+      void run(async () => {
+        const message = await api.DragCardBrowserFiles(ids);
+        if (message) tell(message);
+      }).finally(() => {
         setTimeout(() => { if (window.onionNativeCardDrag === drag) window.onionNativeCardDrag = undefined; }, 800);
       });
     } : null
@@ -1042,10 +1064,17 @@
     const response = await fetchPage(1, query);
     if (!response || revision !== request || response.revision < scan.revision) return;
     const restore = background ? capturePosition() : null;
-    const retained = new Map([...selected.values()].map(card => [cardPath(card),card]));
+    const oldView = viewport;
+    const retained = new Map(selected);
+    const previousPaths = new Set();
+    for (const value of retained.values()) {
+      if (typeof value !== "number") previousPaths.add(cardPath(value));
+    }
     const clicked = background && viewport?.clicked;
     selected.clear();
-    for (const card of response.cards) if (kinds[card.kind] && retained.has(cardPath(card))) selected.set(card.id, card);
+    for (const card of response.cards) {
+      if (kinds[card.kind] && (retained.has(card.id) || previousPaths.has(cardPath(card)))) selected.set(card.id, card);
+    }
     if (response.folders) folders = response.folders;
     else if (api.BrowseCardFolder) folders = [];
     listing = {...response, query};
@@ -1061,15 +1090,13 @@
       }
     }
     if (response.strip && (retained.size || clicked)) {
-      const wanted = new Set([...retained.values()].map(card => card.id));
-      if (clicked) wanted.add(clicked);
-      for (let i=0; i<response.total && wanted.size; i++) {
+      for (let i=0; i<response.total; i++) {
         const id = response.strip.ids[i];
-        if (!wanted.delete(id)) continue;
-        const card = stripCard(viewport,i);
-        if (kinds[card.kind]) selected.set(id, card);
-        else if (card.kind === "pending" && retained.get(cardPath(card))?.id === id) {
-          const old = retained.get(cardPath(card));
+        if (!retained.has(id) && clicked !== id) continue;
+        const kind = response.strip.kinds[i];
+        if (kinds[kind]) selected.set(id, i);
+        else if (kind === "pending" && retained.has(id)) {
+          const old = selectedCard(retained.get(id), oldView);
           viewport.positions.set(old,i);
           selected.set(id,old);
         }
@@ -1303,11 +1330,11 @@
   useNative("refresh", async () => { tell(""); if (api?.RefreshCardBrowserRoot) await api.RefreshCardBrowserRoot(folder); else await api?.Refresh?.(); await updateScan(); });
   useNative("cancel", async () => { await api?.Cancel?.(); await updateScan(); });
   useNative("rb-clear", clearSelection);
-  useNative("rb-open-folder", () => openCurrentFolder(selected.values().next().value));
+  useNative("rb-open-folder", () => openCurrentFolder(firstSelected()));
   useNative("rb-locate", async () => {
     if (selected.size !== 1 || !viewport) return;
     const view = viewport;
-    const card = selected.values().next().value;
+    const card = firstSelected();
     const index = view.positions.get(card);
     if (index == null) return;
     const cards = await loadCards(view, Math.floor(index / view.size));
@@ -1322,16 +1349,21 @@
     tile.scrollIntoView({block:"nearest", inline:"nearest"});
     tile.focus({preventScroll:true});
   });
-  get("rb-multi").onclick = () => {
-    multiple = !multiple;
+  function setMultiple(value) {
+    multiple = value;
     get("rb-multi").setAttribute("aria-pressed", String(multiple));
     get("rb-multi").title = multiple ? "退出多选" : "多选";
     get("rb-multi").setAttribute("aria-label",get("rb-multi").title);
     if (!multiple && selected.size > 1) clearSelection();
     else repaintSelection();
-  };
+  }
+  get("rb-multi").onclick = () => setMultiple(!multiple);
   function allStarred() {
-    return !!selected.size && [...selected.values()].every(card=>card.tags?.includes("收藏"));
+    for (const [id,value] of selected) {
+      const tags = typeof value === "number" ? viewport.strip.tags?.[id] : value.tags;
+      if (!tags?.includes("收藏")) return false;
+    }
+    return selected.size > 0;
   }
   async function toggleStars() {
     if (!selected.size) return;
@@ -1341,29 +1373,30 @@
   useNative("rb-fav-selected",toggleStars);
   get("rb-tag-selected").onclick = () => get("rb-tag-card").click();
   get("rb-rename-selected").onclick = () => get(selected.size>1 ? "rb-context-bulk-rename" : "rb-context-rename").click();
-  function selectVisibleList(invert) {
+  function selectResults(invert) {
     const view = viewport;
-    if (!view || scan.candidates) { tell("请等待卡片识别完成再全选"); return; }
-    if (!view.local && !view.strip) return;
-    if (view.total - (invert ? selected.size : 0) > 4096) {
-      tell("一次最多可拖动 4,096 张卡片，请先缩小筛选范围。");
+    if (!view || grid.hidden) return;
+    if (scan.candidates || (!view.strip && listing.cards.length !== view.total)) {
+      tell("请等待卡片识别完成再全选");
       return;
     }
-    const next = new Map();
+    selectionRequest++;
+    view.clicked = null;
+    const excluded = invert ? new Set(selected.keys()) : null;
+    selected.clear();
     for (let i=0;i<view.total;i++) {
       const id = view.strip ? view.strip.ids[i] : listing.cards[i].id;
-      if (invert && selected.has(id)) continue;
-      const card = view.strip ? stripCard(view,i) : listing.cards[i];
-      if (kinds[card.kind]) next.set(id,card);
+      if (excluded?.has(id)) continue;
+      const kind = view.strip ? view.strip.kinds[i] : listing.cards[i].kind;
+      if (kinds[kind]) selected.set(id,view.strip ? i : listing.cards[i]);
     }
-    selectionRequest++;
-    selected.clear();
-    for(const [id,card] of next)selected.set(id,card);
     anchor=null;
-    repaintSelection();
+    focusedCard = selected.keys().next().value;
+    tell("");
+    setMultiple(true);
   }
-  get("rb-select-all").onclick=()=>selectVisibleList(false);
-  get("rb-invert").onclick=()=>selectVisibleList(true);
+  get("rb-select-all").onclick=()=>selectResults(false);
+  get("rb-invert").onclick=()=>selectResults(true);
 
   // Start a marquee in a gutter. Starting on a card must still initiate
   // normal Windows file drag. Only visit mounted tiles during edge scroll.
@@ -1601,7 +1634,7 @@
 
   const preview = get("preview");
   get("preview-stage").onclick = () => {
-    if (selected.size === 1) showImage(selected.values().next().value);
+    if (selected.size === 1) showImage(firstSelected());
   };
   preview.onload = () => {
     preview.hidden = false;
@@ -1816,7 +1849,7 @@
   useNative("rb-context-detail", () => { closeContext(); setDetail(true); });
   async function renameCards() {
     closeContext();
-    const cards = [...selected.values()];
+    const cards = [...selectedCards()];
     const result = await ask("重命名", "", cards.map(card => ({label:filename(card), value:filename(card), required:true})), "预览重命名");
     if (result) await fileOperation("rename", {names:Object.fromEntries(cards.map((card, index) => [card.id, result[index]]))});
   }
@@ -1840,6 +1873,10 @@
   useNative("rb-context-delete", async () => { closeContext(); await fileOperation("delete"); });
   async function copyBrowserSelection(cut, key = "") {
     if (!api?.SetCardBrowserClipboard) return;
+    if (!key && selected.size > transferLimit) {
+      tell("剪贴板一次最多可传输 4,096 张卡片。");
+      return;
+    }
     const ids = key ? [] : selectedIDs();
     if (!key && !ids.length) return;
     await api.SetCardBrowserClipboard(ids, key, cut);
@@ -2247,12 +2284,16 @@
   }
   get("rb-tag-search").oninput = renderTagItems;
   get("rb-card-info").onclick = () => {
-    const card = [...selected.values()][0];
+    const card = firstSelected();
     if (card) showDialog("角色卡详细信息", `${filename(card)}\n${cardPath(card)}\n${card.width} × ${card.height} · ${formatBytes(card.bytes)}`);
   };
 
   function navigate(name) { document.querySelector(`[data-module="${name}"]`).click(); }
-  const paths = (kind) => [...selected.values()].filter(card => !kind || card.kind === kind).map(cardPath);
+  function paths(kind) {
+    const result = [];
+    for (const card of selectedCards()) if (!kind || card.kind === kind) result.push(cardPath(card));
+    return result;
+  }
   useNative("rb-model", () => {
     const path = paths("character")[0];
     if (!path || !get("model-page")) return;
@@ -2284,11 +2325,17 @@
     await window.onionShareUI.addCards(paths());
     navigate("share");
   });
-  useNative("rb-send-mods", () => {
-    if (!window.onionCompletionNative) return;
-    get("completion-page").dispatchEvent(new CustomEvent("onion:completion-drop", {detail:paths()}));
+  function sendToCompletion() {
+    if (!selected.size) return;
+    const completion = window.onionCompletionNative;
+    if (!completion) { tell("Mod 缺失补全暂不可用"); return; }
+    if (completion.busy) { tell("检查队列正忙，请等待当前任务完成后重试。"); return; }
+    const ids = selectedIDs();
     navigate("completion");
-  });
+    return completion.addBrowserCards(ids);
+  }
+  useNative("rb-check-selected", sendToCompletion);
+  useNative("rb-send-mods", sendToCompletion);
   const sendMenu = get("rb-send-menu");
   sendMenu.addEventListener("click", event => {
     if (event.target.closest("button") && sendMenu.matches(":popover-open")) sendMenu.hidePopover();
@@ -2328,7 +2375,7 @@
     const view = viewport;
     if (!view) return;
     const token = ++imageRequest;
-    const currentIndex = focus ? view.positions.get(selected.values().next().value) : imageIndex;
+    const currentIndex = focus ? view.positions.get(firstSelected()) : imageIndex;
     for (let i = currentIndex + delta; i >= 0 && i < view.total; i += delta) {
       const number = Math.floor(i / view.size);
       const chunk = view.pages.get(number);
@@ -2420,7 +2467,7 @@
         !event.target.closest?.("input, textarea, select, [contenteditable], button:not(.rb-tile)") && !page.querySelector(":popover-open")) {
       const button = event.target.closest?.(".rb-tile");
       const index = Number(button?.dataset.index);
-      const card = button && viewport ? viewport.pages.get(Math.floor(index / viewport.size))?.[index % viewport.size] : selected.get(focusedCard) || selected.values().next().value;
+      const card = button && viewport ? viewport.pages.get(Math.floor(index / viewport.size))?.[index % viewport.size] : selectedCard(selected.get(focusedCard)) || firstSelected();
       if (card && kinds[card.kind]) {
         event.preventDefault();
         if (!event.repeat) showImage(card);
@@ -2429,13 +2476,13 @@
     if (event.ctrlKey && !event.altKey && !event.repeat && !document.querySelector("dialog[open]") &&
         !event.target.closest?.("input, textarea, select, [contenteditable]") && !window.getSelection()?.toString()) {
       const key = event.key.toLowerCase();
-      if (key==="a" && multiple && !grid.hidden) {
+      if (key==="a" && !grid.hidden && !event.shiftKey && !page.querySelector(":popover-open")) {
         event.preventDefault();
-        selectVisibleList(false);
+        selectResults(false);
         return;
       }
       const focusedFolder = event.target.closest?.("[data-folder-id]")?.dataset.folderId || "";
-      const card = selected.get(focusedCard) || selected.values().next().value;
+      const card = selectedCard(selected.get(focusedCard)) || firstSelected();
       if ((key === "c" || key === "x") && api?.SetCardBrowserClipboard &&
           (focusedFolder ? !registeredRoot(focusedFolder) : selected.size)) {
         event.preventDefault();

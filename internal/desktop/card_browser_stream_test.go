@@ -10,8 +10,66 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
+
+func TestBrowserCompletionBeyondDragLimit(t *testing.T) {
+	const count = browserTransferLimit + 73
+	files := make(map[string]indexedFile, count)
+	for i := range count {
+		files[fmt.Sprintf("group/%05d.png", i)] = indexedFile{Card: &cardMetadata{Kind: "character", Game: "kks", Width: 252, Height: 352}}
+	}
+	app := &App{library: &library{current: buildCatalog(t.TempDir(), files)}}
+	view := app.CardBrowserList("", "character", "name-desc", "", false)
+	if view.Total != count || view.Strip == nil || len(view.Strip.IDs) != count {
+		t.Fatal("incomplete card strip")
+	}
+	queue, err := app.CompletionBrowserCards(view.Strip.IDs)
+	if err != nil || len(queue) != count {
+		t.Fatalf("queued %d cards: %v", len(queue), err)
+	}
+	for i, card := range queue {
+		if card.Name != fmt.Sprintf("%05d.png", count-1-i) || card.Kind != "character" || card.Game != "kks" {
+			t.Fatalf("wrong queue entry %d: %+v", i, card)
+		}
+	}
+	if partial, err := app.CompletionBrowserCards([]string{view.Strip.IDs[0], "stale"}); err == nil || len(partial) != 0 {
+		t.Fatal("stale selection returned a partial queue")
+	}
+}
+
+func TestBrowserCompletionMatchesFileQueue(t *testing.T) {
+	repo, _, store, root := modFixture(t)
+	app := &App{library: newLibrary(t.TempDir()), repository: repo}
+	completionFixtureMod(t, filepath.Join(store, "example.zipmod"), "com.example.available")
+	if _, err := repo.build(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	completionTestCard(t, filepath.Join(root, "a.png"), []completionRequirement{{GUID: "com.example.missing"}}, nil)
+	indexTestWriter(t, root)("b.png", "KoiKatuClothes")
+	indexTestWriter(t, root)("c.png", "KoiKatuStudio")
+	app.library.open(root, false)
+	waitForScan(t, app.library)
+	list := app.CardBrowserList("", "all", "name", "", false)
+	var ids, paths []string
+	for _, card := range list.Cards {
+		ids = append(ids, card.ID)
+		paths = append(paths, cardBrowserFullPath(card))
+	}
+	want, err := app.CompletionQueuePaths(paths)
+	if err != nil || len(want.Cards) != 3 {
+		t.Fatalf("file queue: %+v %v", want, err)
+	}
+	got, err := app.CompletionBrowserCards(ids)
+	if err != nil || !slices.Equal(got, want.Cards) {
+		t.Fatalf("browser queue: %+v, expected %+v: %v", got, want.Cards, err)
+	}
+	report, err := app.CompletionCheck(got)
+	if err != nil || completionFixtureRows(report)["com.example.missing"].Local != "not_found" {
+		t.Fatalf("missing dependency not reported: %+v %v", report.Rows, err)
+	}
+}
 
 func TestBrowserViewportPriorityAndDraftIsolation(t *testing.T) {
 	root, oldRoot := t.TempDir(), t.TempDir()
