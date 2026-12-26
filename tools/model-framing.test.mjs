@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createFraming} from "../frontend/model-framing.js";
+
+const full={yaw:0,pitch:0,lift:0,focus:0,fov:23,shift:0,distance:4};
+const drawer={...full,shift:210,distance:4.6};
+function frames(camera,start,end){
+  for(let t=start+16;t<end;t+=16)camera.sample(t);
+  return camera.sample(end);
+}
+
+test("drawer pan and fit travel together, reverse from the current frame and finish exactly",()=>{
+  const camera=createFraming();
+  camera.set(full,0);
+  camera.set(drawer,10,300);
+  const half=frames(camera,10,160);
+  assert.ok(half.shift>0&&half.shift<210&&half.distance>4&&half.distance<4.6);
+  const reverse=camera.set(full,160,300);
+  assert.ok(Math.abs(half.distance-reverse.distance)<1e-10);
+  assert.equal(reverse.shift,half.shift);
+  assert.ok(frames(camera,160,290).shift<half.shift);
+  assert.deepEqual(frames(camera,290,460),full);
+  assert.equal(camera.moving,false);
+});
+
+test("duplicate layout events do not restart easing and dragging stays live",()=>{
+  const camera=createFraming();
+  camera.set(full,0);
+  camera.set(drawer,10,300);
+  frames(camera,10,150);
+  camera.set({...drawer},150,300);
+  const drag=camera.set({...drawer,yaw:.45},160,null);
+  assert.equal(drag.yaw,.45);
+  assert.ok(drag.shift>0&&drag.shift<210);
+  assert.equal(frames(camera,160,310).shift,210);
+  assert.equal(camera.moving,false);
+});
+
+test("presets take the short orbit, interpolate lens and allow an immediate reduced-motion reset",()=>{
+  const camera=createFraming();
+  camera.set({...full,yaw:Math.PI*2-.2},0);
+  camera.set({...drawer,fov:13,focus:1,distance:1.2},10,340);
+  const close=frames(camera,10,180);
+  assert.ok(Math.abs(close.yaw)<.2&&close.focus>0&&close.focus<1&&close.fov<23&&close.fov>13);
+  assert.deepEqual(camera.set(full,200,0),full);
+  assert.equal(camera.moving,false);
+});
+test("a slow first layout cannot consume the entire transition in one frame",()=>{
+  const camera=createFraming();
+  camera.set(full,0);
+  camera.set(drawer,10,300);
+  assert.ok(camera.sample(230).shift<drawer.shift*.1);
+  assert.deepEqual(camera.sample(1000),drawer);
+});

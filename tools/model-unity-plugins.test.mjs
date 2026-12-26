@@ -1,0 +1,115 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
+
+const window={};
+runInNewContext(readFileSync(new URL("../frontend/model-unity-plugins.js",import.meta.url),"utf8"),{window});
+const {link,toggle}=window.onionPluginSelection;
+test("preview filters distinguish discovery, startup and libraries",()=>{
+  const {inCategory}=window.onionPluginSelection;
+  const plugin={added:true,candidate:true,started:false,library:false};
+  assert.ok(inCategory("added",plugin));
+  assert.ok(inCategory("candidate",plugin));
+  assert.equal(inCategory("started",plugin),false);
+  assert.equal(inCategory("library",plugin),false);
+  assert.equal(inCategory("started",{started:true}),true);
+  assert.equal(inCategory("library",{library:true}),true);
+});
+test("dependency diagnostics name only unavailable entries and retain the original cause",()=>{
+  const {loadProblem}=window.onionPluginSelection;
+  const needs=new Map([["consumer",["api","overlay","side","lib"]]]);
+  const report={consumer:"error:依赖未就绪",api:"1.47",overlay:"error:初始化异常",side:"error:无法加载组件 XUnity.Common",lib:"library"};
+  const label=k=>({overlay:"OverlayMods",side:"Sideloader"}[k]||k);
+  assert.equal(loadProblem("consumer",report,needs,label),"依赖未就绪 · OverlayMods、Sideloader");
+  assert.equal(loadProblem("side",report,needs,label),"无法加载组件 XUnity.Common");
+  report.side="started";
+  assert.equal(loadProblem("consumer",report,needs,label),"依赖未就绪 · OverlayMods");
+  assert.equal(loadProblem("side",report,needs,label),"");
+});
+const keys=["api","material","bones","color","bpc","colliders"];
+function valid(state,links){
+  if(["material","bones","bpc","colliders"].some(k=>state.has(k)))assert.ok(state.has("api"));
+  for(const a of keys)for(const b of keys){
+    if(links[a]&&links[a]===links[b])assert.equal(state.has(a),state.has(b));
+  }
+}
+test("Unity dependencies enable the API unit without changing independent colour settings",()=>{
+  const current=new Set(["color"]);
+  toggle(current,{},"material",true);
+  assert.deepEqual(current,new Set(["api","color","material"]));
+  toggle(current,{},"bones",true);
+  toggle(current,{},"api",false);
+  assert.deepEqual(current,new Set(["color"]));
+});
+test("linked plugins keep current and default selections independent",()=>{
+  const current=new Set(["api","material"]),defaults=new Set(),links={};
+  link([current,defaults],links,"material",1);
+  link([current,defaults],links,"bones",1);
+  assert.deepEqual(current,new Set(["api","bones","material"]));
+  assert.equal(defaults.size,0);
+  toggle(defaults,links,"bones",true);
+  toggle(current,links,"material",false);
+  assert.deepEqual(current,new Set(["api"]));
+  assert.deepEqual(defaults,new Set(["api","material","bones"]));
+});
+test("all user groupings preserve transitive constraints on enable, disable and regroup",()=>{
+  for(let mask=0;mask<4**keys.length;mask++){
+    const links={},current=new Set(["color"]),defaults=new Set(keys);
+    keys.forEach((k,i)=>link([current,defaults],links,k,Math.floor(mask/4**i)%4));
+    valid(current,links);valid(defaults,links);
+    for(const k of keys)for(const on of [false,true]){
+      const next=new Set(on?current:defaults);
+      toggle(next,links,k,on);
+      valid(next,links);
+      assert.equal(next.has(k),on);
+      for(const n of keys){
+        const copy=new Set(next),groups={...links};
+        link([copy],groups,n,1);valid(copy,groups);
+      }
+    }
+  }
+});
+test("a blank card can opt in to either physical adapter or link both",()=>{
+  const now=new Set(),saved=new Set(),groups={};
+  toggle(now,groups,"bpc",true);
+  assert.deepEqual(now,new Set(["bpc","api"]));
+  link([now,saved],groups,"bpc",3);link([now,saved],groups,"colliders",3);
+  assert.deepEqual(now,new Set(["bpc","api","colliders"]));
+  assert.equal(saved.size,0);
+  toggle(saved,groups,"colliders",true);
+  toggle(now,groups,"api",false);
+  assert.equal(now.size,0);
+  assert.deepEqual(saved,new Set(["api","bpc","colliders"]));
+});
+
+test("local files obey dependencies, user groups and cycles without coupling the two columns",()=>{
+  const deps=window.onionPluginSelection.graph([
+    {key:"dll-a",needs:["dll-b"]},{key:"dll-b",needs:["api","dll-a"]},{key:"dll-c",needs:[]}
+  ]);
+  const current=new Set(),defaults=new Set(),groups={};
+  link([current,defaults],groups,"dll-c",5,deps);
+  link([current,defaults],groups,"dll-a",5,deps);
+  toggle(current,groups,"dll-c",true,deps);
+  assert.deepEqual(current,new Set(["dll-a","dll-b","dll-c","api"]));
+  toggle(current,groups,"api",false,deps);
+  assert.equal(current.size+defaults.size,0);
+});
+
+test("motion filters separate sources, poses, controls and physics without modifying selections",()=>{
+  const {purpose,inCategory}=window.onionPluginSelection;
+  for(const [file,category] of [["PoseLib.KK.dll","pose"],["KKS_PoseTools.dll","pose"],
+    ["AnimationLoader.Koikatu.dll","source"],["CharaAnime.dll","source"],
+    ["Timeline.dll","timeline"],["KK_TimelineFlowControl.dll","timeline"],
+    ["KKS_AnimationController.dll","control"],["KKSPE.dll","control"],
+    ["KK_AdvIKPlugin.dll","control"],["KK_Colliders.dll","physics"]]){
+    const item={purpose:purpose({file}),local:true};
+    assert.equal(item.purpose.category,category,file);
+    assert.ok(inCategory(category,item));
+    assert.equal(inCategory("motions",item),category!=="physics");
+    assert.equal(inCategory("builtin",item),false);
+  }
+  assert.equal(purpose({file:"unrelated.dll",guid:"org.fox.poselib"}).category,"pose");
+  assert.equal(purpose({file:"AnimalTextures.dll"}),null);
+  assert.equal(purpose({file:"AnimationCurveEditor.Old.dll"}),null);
+});
