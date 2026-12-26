@@ -69,10 +69,11 @@ func upgradeDecodeCatalog(game string, artifact upgradeArtifact, raw []byte) ([]
 		!strings.EqualFold(data.Game, game) || !data.Complete || data.Cancelled || data.Packs == nil {
 		return nil, errors.New("镜像更新清单不完整或游戏类型不符")
 	}
-	for _, pack := range data.Packs {
+	for i, pack := range data.Packs {
 		if pack.Status != "complete" || pack.Error != "" || pack.Files == nil || pack.Version < 0 || pack.Version > 5 {
 			return nil, errors.New("镜像清单包含不完整的 Modpack")
 		}
+		data.Packs[i].catalogSHA = strings.ToLower(artifact.SHA)
 	}
 	return data.Packs, nil
 }
@@ -443,6 +444,9 @@ func (a *App) upgradeCheck(ctx context.Context, target UpgradeGame, prefs upgrad
 		manifests, err = a.upgradeMirror(ctx, client, target.Game, mirrorURL, force)
 		if err == nil {
 			plan.Source = "镜像清单"
+			if len(manifests) > 0 {
+				plan.catalogSHA = manifests[0].catalogSHA
+			}
 		} else if ctx.Err() == nil {
 			mirrorURL = ""
 			plan.Warnings = append(plan.Warnings, "镜像清单不可用 · "+err.Error())

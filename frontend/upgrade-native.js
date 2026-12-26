@@ -204,7 +204,7 @@
         if (file.safe && isExtra(file)) availableExtras += 1;
         if (!selected.has(file.id)) continue;
         chosen.push(file);
-        if (!isExtra(file)) downloads.push(file);
+        if (!isExtra(file) && !file.cached) downloads.push(file);
       }
       safeUpdates += eligible;
       if (!view) continue;
@@ -222,8 +222,9 @@
     selectVisible.disabled = disabled || !eligible.length;
     selectVisible.checked = eligible.length > 0 && visibleChecked === eligible.length;
     selectVisible.indeterminate = visibleChecked > 0 && visibleChecked < eligible.length;
-    const downloads = chosen.filter(file => !isExtra(file));
-    const extras = chosen.length - downloads.length;
+    const downloads = chosen.filter(file => !isExtra(file) && !file.cached);
+    const extras = chosen.filter(isExtra).length;
+    const cached = chosen.length - downloads.length - extras;
     backupExtras.disabled = disabled || !availableExtras;
     backupExtras.checked = availableExtras > 0 && extras === availableExtras;
     backupExtras.indeterminate = extras > 0 && extras < availableExtras;
@@ -237,6 +238,7 @@
     const extraText = extras ? "备份 " + extras + " 个清单外文件" : "";
     const summary = get("upgrade-download-size");
     summary.replaceChildren(...(chosen.length ? [element("span", "", downloadText)] : [element("span", "", "勾选文件后可开始更新。")]));
+    if (cached) summary.append(" · ", element("span", "", "待复核 " + cached + " 个"));
     if (extraText) summary.append(" · ", element("span", "", extraText));
     const reveal = get("upgrade-reveal-file");
     if (reveal) reveal.disabled = disabled;
@@ -415,7 +417,7 @@
     if (folder) nameCopy.append(element("small", "upgrade-ellipsis", folder));
     open.append(icon("file"), nameCopy, icon("chevron", "upgrade-disclosure"));
     row.insertCell().append(open);
-    const action = actionLabels[file.action] || file.action;
+    const action = file.cached ? "已暂存" : actionLabels[file.action] || file.action;
     const change = badge(file.safe ? action : "已忽略", file.safe ? file.action : "");
     if (file.reason) change.title = file.reason;
     row.insertCell().append(change);
@@ -542,6 +544,7 @@
     if (changed && failed) reminders.unshift("部分 Modpack 的清单不可用。");
     note([...after.slice(0, 1), summary], failed > 0 && !changed, failed || reminders.length ? "warning" : "check");
     diagnostics.open = false;
+    diagnostics.querySelector("summary").textContent = "查看清单提醒";
     diagnostics.hidden = !reminders.length;
     diagnostics.querySelector("ul").replaceChildren(...reminders.map(text => element("li", "", text)));
     renderPacks();
@@ -563,26 +566,48 @@
     });
   }
   function batchMessage(batch, prefix) {
-    const details = [...(batch.errors || []), ...(batch.warnings || [])].slice(0, 5);
-    const lines = [prefix + " · " + (labels[batch.status] || batch.status), ...details];
+    const details = [...(batch.errors || []), ...(batch.warnings || [])];
+    const entries = batch.items || [];
+    const applied = entries.filter(item => item.status === "applied").length;
+    const cached = entries.filter(item => item.status === "cached").length;
+    const failed = entries.filter(item => item.status === "failed").length;
+    const heading = [prefix, labels[batch.status] || batch.status];
+    if (prefix === "升级结果" && entries.length) {
+      if (applied) heading.push("已更新 " + applied + " 个");
+      if (cached) heading.push("已暂存 " + cached + " 个");
+      if (failed) heading.push("失败 " + failed + " 个");
+    }
+    const lines = [heading.join(" · ")];
+    if (cached && !retry.hidden) lines.push("未完成的包暂未写入游戏。点击「重试失败项」会复核已暂存文件，只下载缺失或损坏的文件。");
+    lines.push(...details.slice(0, 2));
     const problem = details.length > 0 || batch.status === "failed";
     note(lines, problem, problem ? "warning" : "check");
+    if (details.length > 2) {
+      diagnostics.querySelector("summary").textContent = "查看全部错误和提醒（" + details.length + "）";
+      diagnostics.querySelector("ul").replaceChildren(...details.map(text => element("li", "", text)));
+      diagnostics.open = false;
+      diagnostics.hidden = false;
+    }
     return lines;
   }
   async function apply() {
     if (!plan || !selected.size || job || lockedOptions) return;
     const current = plan;
     const chosen = items().filter(item => selected.has(item.id));
-    const downloads = chosen.filter(item => !isExtra(item));
-    const extras = chosen.length - downloads.length;
+    const downloads = chosen.filter(item => !isExtra(item) && !item.cached);
+    const extras = chosen.filter(isExtra).length;
+    const cached = chosen.length - downloads.length - extras;
     const bytes = size(totalBytes(downloads));
     const download = downloads.some(item => item.remoteSize < 0) ? bytes + "（部分文件大小未知）" : bytes;
     const summary = facts([
       ["游戏目录", current.root || currentGame()?.root, true],
+      ...(cached ? [["复核已暂存文件", String(cached)]] : []),
       ["下载文件", String(downloads.length)], ["预计下载量", download],
       ["备份未列入清单的文件", String(extras)]
     ]);
-    if (!(await confirm("确认升级", "下载并校验后写入游戏目录，替换前会备份本地原文件。", summary, "确认并开始更新"))) return;
+    const prompt = (cached ? "暂存文件缺失或校验失败时会重新下载。" : "") +
+      "每个 Modpack 所选文件全部校验通过后才写入游戏，替换前会备份原文件。";
+    if (!(await confirm("确认升级", prompt, summary, "确认并开始更新"))) return;
     if (current !== plan) {
       note("更新计划已失效，请重新检查", true);
       return;
@@ -619,7 +644,7 @@
       ["开始时间", stamp(started_at)], ["结束时间", stamp(finished_at)], ["备份大小", size(bytes)]
     ]);
     const messages = [...(selectedBatch.errors || []), ...(selectedBatch.warnings || [])];
-    detail.replaceChildren(body, ...messages.slice(-5).map(text => element("p", "upgrade-note", text)));
+    detail.replaceChildren(body, ...messages.map(text => element("p", "upgrade-note", text)));
   }
   function renderHistory() {
     get("upgrade-history-caption").textContent = gameValue().toUpperCase() + " · " + batches.length + " 个批次";

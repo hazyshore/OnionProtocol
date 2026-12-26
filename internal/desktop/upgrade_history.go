@@ -296,8 +296,11 @@ var upgradeCacheFilename = regexp.MustCompile(`^[a-f0-9]{64}(\.[A-Za-z0-9_-]{1,1
 func (a *App) upgradePruneStaging(root string, batches []UpgradeBatch, days int) {
 	cutoff := time.Now().Add(-time.Duration(min(3650, max(1, days))) * 24 * time.Hour)
 	for _, batch := range batches {
+		if batch.Status == "partial" && !slices.ContainsFunc(batch.Items, func(item UpgradeBatchItem) bool { return item.Status == "cached" }) {
+			continue
+		}
 		if batch.Recoverable || batch.Finished <= 0 || !time.Unix(int64(batch.Finished), 0).Before(cutoff) ||
-			!slices.Contains([]string{"completed", "cancelled", "failed", "restored"}, batch.Status) || a.activeUpgradeSeed(filepath.Dir(batch.Manifest)) {
+			!slices.Contains([]string{"completed", "cancelled", "failed", "partial", "restored"}, batch.Status) || a.activeUpgradeSeed(filepath.Dir(batch.Manifest)) {
 			continue
 		}
 		staging := filepath.Join(filepath.Dir(batch.Manifest), "staging")

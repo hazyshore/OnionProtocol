@@ -20,6 +20,7 @@ import (
 const upgradeMaxFile = int64(16 << 30)
 
 type UpgradeBatch struct {
+	CatalogSHA  string             `json:"catalog_sha256,omitempty"`
 	ID          string             `json:"batch_id"`
 	Game        string             `json:"game"`
 	Root        string             `json:"game_root"`
@@ -89,7 +90,7 @@ func (a *App) UpgradeApply(id string, choices []string, extras bool) (_ UpgradeB
 	a.upgrade.plan, a.upgrade.transfer = nil, transfer
 	a.upgrade.mu.Unlock()
 	defer func() { a.upgrade.mu.Lock(); a.upgrade.transfer = nil; a.upgrade.mu.Unlock() }()
-	batch, err := a.upgradeRunBatch(ctx, target, packs, transfer, plan.prefs)
+	batch, err := a.upgradeRunBatch(ctx, target, packs, transfer, plan)
 	a.rememberUpgradeRetry(plan, packs, batch)
 	if batch.ID != "" {
 		a.logs.add("Mod 升级", "%s 批次 %s · %s · %d 个文件，%d 项错误", batch.Game, batch.ID, batch.Status, len(batch.Items), len(batch.Errors))
@@ -156,11 +157,12 @@ func newUpgradeBatch(target UpgradeGame) (UpgradeBatch, error) {
 	return batch, saveUpgradeBatch(&batch)
 }
 
-func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []upgradeSelectedPack, transfer *upgradeTransfer, prefs upgradePreferences) (UpgradeBatch, error) {
+func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []upgradeSelectedPack, transfer *upgradeTransfer, plan *UpgradePlan) (UpgradeBatch, error) {
 	batch, err := newUpgradeBatch(target)
 	if err != nil {
 		return batch, err
 	}
+	batch.CatalogSHA = plan.catalogSHA
 	client := a.upgradeClient()
 	defer client.CloseIdleConnections()
 	var completed int
@@ -170,12 +172,20 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 		}
 		batch.GUIDs = append(batch.GUIDs, group.id)
 		start := len(batch.Items)
-		err := a.upgradeRunPack(ctx, client, &batch, group, transfer, i, len(groups), prefs)
+		err := a.upgradeRunPack(ctx, client, &batch, group, transfer, i, len(groups), plan.prefs)
 		if err == nil {
 			completed++
 			continue
 		}
-		batch.Errors = append(batch.Errors, group.name+" · "+err.Error())
+		if errors.Is(err, errUpgradeIncomplete) {
+			for _, entry := range batch.Items[start:] {
+				if entry.Status == "failed" {
+					batch.Errors = append(batch.Errors, group.name+" · "+entry.Path+" · "+entry.Error)
+				}
+			}
+		} else {
+			batch.Errors = append(batch.Errors, group.name+" · "+err.Error())
+		}
 		for k := len(batch.Items) - 1; k >= start; k-- {
 			item := &batch.Items[k]
 			// A completed replace can precede the final journal write.
@@ -188,7 +198,11 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 					item.Status, item.Journal = "rolled_back", "rolled_back"
 				}
 			default:
-				if item.Status != "failed" {
+				// Do not expose partial staging to the history "resume" action.
+				// Retry uses these bytes only after rechecking the full selection.
+				if item.Journal == "verified" && item.NewSHA != "" && item.Action != "extra" && item.Error == "" {
+					item.Status = "cached"
+				} else if item.Status != "failed" {
 					item.Status = "rolled_back"
 				}
 				item.Journal = "rolled_back"
@@ -272,8 +286,32 @@ func (a *App) upgradeRunPack(ctx context.Context, client *http.Client, batch *Up
 	return nil
 }
 
+var errUpgradeIncomplete = errors.New("部分文件下载或校验失败")
+
 func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *UpgradeBatch, pack upgradeSelectedPack, start int, transfer *upgradeTransfer, prefs upgradePreferences) error {
-	torrent, err := a.upgradeTorrentPack(ctx, client, batch, pack, transfer, prefs)
+	// Revalidate prior downloads before asking any network backend for files.
+	pending := upgradeSelectedPack{id: pack.id, name: pack.name, torrent: pack.torrent}
+	var indices []int
+	for i, item := range pack.items {
+		if err := transfer.wait(ctx); err != nil {
+			return err
+		}
+		entry := &batch.Items[start+i]
+		if item.Cached && a.upgradeReuse(ctx, batch, entry, item, transfer) {
+			continue
+		}
+		indices = append(indices, i)
+		pending.items = append(pending.items, item)
+	}
+	if len(indices) != len(pack.items) {
+		if err := saveUpgradeBatch(batch); err != nil {
+			return err
+		}
+	}
+	if len(indices) == 0 {
+		return nil
+	}
+	torrent, err := a.upgradeTorrentPack(ctx, client, batch, pending, transfer, prefs)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -292,17 +330,21 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 		size  int64
 		err   error
 	}
-	tasks := make(chan int, len(pack.items))
+	tasks := make(chan int, len(indices))
 	results := make(chan stagedItem)
 	stages := make([]string, len(pack.items))
-	for i := range pack.items {
+	for _, i := range indices {
 		stages[i] = batch.Items[start+i].Staged
 		tasks <- i
 	}
 	close(tasks)
-	for range min(len(pack.items), max(1, prefs.DirectWorkers)) {
+	for range min(len(indices), max(1, prefs.DirectWorkers)) {
 		go func() {
 			for index := range tasks {
+				if ctx.Err() != nil {
+					results <- stagedItem{index: index, err: ctx.Err()}
+					continue
+				}
 				item := pack.items[index]
 				result := stagedItem{index: index}
 				if item.Action != "extra" {
@@ -318,28 +360,33 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 		}()
 	}
 	var failure error
-	for range pack.items {
+	for range indices {
 		result := <-results
 		entry := &batch.Items[start+result.index]
 		if result.err != nil {
-			entry.Status, entry.Error = "failed", result.err.Error()
-			if failure == nil {
-				failure = fmt.Errorf("%s · %w", entry.Path, result.err)
-				cancel()
+			if ctx.Err() == nil {
+				entry.Status, entry.Error = "failed", result.err.Error()
+				failure = errUpgradeIncomplete
 			}
 			continue
 		}
 		entry.NewSHA, entry.NewSize = result.sha, result.size
 		entry.Status, entry.Journal = "staged", "verified"
-		if err := saveUpgradeBatch(batch); err != nil && failure == nil {
-			failure = err
-			cancel()
+		if ctx.Err() == nil {
+			if err := saveUpgradeBatch(batch); err != nil {
+				failure = err
+				cancel()
+			}
 		}
 	}
-	return failure
+	if failure != nil {
+		return failure
+	}
+	return ctx.Err()
 }
 
 func (a *App) upgradeStageFile(ctx context.Context, client *http.Client, batch *UpgradeBatch, staged string, item UpgradeItem, transfer *upgradeTransfer, aria string, limit int, torrentFile string) (string, int64, error) {
+	item.Cached = false // A missing or invalid staged copy needs a new transfer.
 	if _, err := upgradeBatchAsset(batch, staged); err != nil {
 		return "", 0, err
 	}
@@ -353,41 +400,13 @@ func (a *App) upgradeStageFile(ctx context.Context, client *http.Client, batch *
 	if item.RemoteSize > upgradeMaxFile {
 		return "", 0, errors.New("文件大小超过限制")
 	}
-	var last error
 	if torrentFile != "" {
 		sha, n, err := a.upgradeCopyVerified(ctx, staged, item, transfer, func() (io.ReadCloser, error) { return os.Open(torrentFile) })
-		if err == nil {
-			return sha, n, nil
+		if err == nil || item.remote.URL == "" && item.remote.fallback == "" {
+			return sha, n, err
 		}
-		last = err
 	}
-	for _, raw := range []string{item.remote.URL, item.remote.fallback} {
-		if raw == "" {
-			continue
-		}
-		if err := transfer.wait(ctx); err != nil {
-			return "", 0, err
-		}
-		if cache, err := a.upgradeAriaCache(ctx, batch.Root, aria, raw, item, transfer, limit); err == nil {
-			sha, n, err := a.upgradeCopyVerified(ctx, staged, item, transfer, func() (io.ReadCloser, error) { return os.Open(cache) })
-			if err == nil {
-				return sha, n, nil
-			}
-			if ctx.Err() == nil {
-				_ = os.Remove(cache)
-				_ = os.Remove(cache + ".aria2")
-			}
-		}
-		sha, size, err := a.upgradeCopyVerified(ctx, staged, item, transfer, func() (io.ReadCloser, error) { return a.upgradeOpen(ctx, client, raw) })
-		if err == nil {
-			return sha, size, nil
-		}
-		last = err
-	}
-	if last == nil {
-		last = errors.New("文件缺少下载地址")
-	}
-	return "", 0, last
+	return a.upgradeDownload(ctx, client, batch, staged, item, transfer, aria, limit)
 }
 
 func (a *App) upgradeCopyVerified(ctx context.Context, staged string, item UpgradeItem, transfer *upgradeTransfer, open func() (io.ReadCloser, error)) (string, int64, error) {
@@ -403,8 +422,12 @@ func (a *App) upgradeCopyVerified(ctx context.Context, staged string, item Upgra
 			return err
 		}
 		defer in.Close()
+		phase := "正在下载并校验"
+		if item.Cached {
+			phase = "正在复核已下载文件"
+		}
 		stream := &upgradeProgressStream{Reader: upgradeStream{ctx, in, transfer}, onBytes: func(n int64) {
-			a.repository.report("正在下载并校验", int(n), int(max(0, item.RemoteSize)), item.Path)
+			a.repository.report(phase, int(n), int(max(0, item.RemoteSize)), item.Path)
 		}}
 		size, err = io.Copy(io.MultiWriter(out, digest, crc), io.LimitReader(stream, maxSize+1))
 		if err != nil {

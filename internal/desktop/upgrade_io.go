@@ -187,14 +187,29 @@ func upgradeResponse(client *http.Client, req *http.Request) (*http.Response, er
 		if req.Context().Err() != nil {
 			return nil, req.Context().Err()
 		}
-		return nil, errors.New("无法连接更新源")
+		var dns *net.DNSError
+		var network net.Error
+		switch {
+		case errors.As(err, &dns):
+			return nil, transientDownload("更新源域名解析失败")
+		case errors.As(err, &network) && network.Timeout():
+			return nil, transientDownload("连接更新源超时")
+		}
+		return nil, transientDownload("无法连接更新源")
 	}
 	if reply.StatusCode < 200 || reply.StatusCode >= 300 {
 		reply.Body.Close()
 		if reply.StatusCode == http.StatusNotFound {
 			return nil, os.ErrNotExist
 		}
-		return nil, fmt.Errorf("更新源返回 HTTP %d", reply.StatusCode)
+		message := fmt.Sprintf("更新源返回 HTTP %d", reply.StatusCode)
+		switch reply.StatusCode {
+		case 408, 429, 500, 502, 503, 504:
+			return nil, transientDownload(message)
+		case 401, 403:
+			message += "，访问被拒绝"
+		}
+		return nil, errors.New(message)
 	}
 	return reply, nil
 }
@@ -323,8 +338,8 @@ func (s *upgradeProcessStream) Read(p []byte) (int, error) {
 		s.waited = true
 		if err := s.cmd.Wait(); err != nil {
 			var status *exec.ExitError
-			if s.failure == "FTP 文件读取失败" && errors.As(err, &status) && status.ExitCode() == 78 {
-				return n, os.ErrNotExist
+			if s.failure == "FTP 文件读取失败" && errors.As(err, &status) {
+				return n, upgradeFTPError(status.ExitCode())
 			}
 			return n, errors.New(s.failure)
 		}
@@ -354,7 +369,7 @@ func upgradeFTP(ctx context.Context, u *url.URL) (io.ReadCloser, error) {
 	// The URL is passed over stdin so inherited FTP credentials do not appear
 	// in arguments, logs or the upgrade plan sent to the frontend.
 	config := "url = \"" + strings.NewReplacer("\\", "\\\\", "\"", "\\\"").Replace(u.String()) + "\"\n"
-	cmd := exec.CommandContext(ctx, binary, "--disable", "--silent", "--fail", "--proto", "=ftp", "--connect-timeout", "15", "--speed-limit", "1", "--speed-time", "30", "--config", "-")
+	cmd := exec.CommandContext(ctx, binary, "--disable", "--globoff", "--silent", "--fail", "--proto", "=ftp", "--connect-timeout", "15", "--speed-limit", "1", "--speed-time", "30", "--config", "-")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	cmd.Stdin = strings.NewReader(config)
 	pipe, err := cmd.StdoutPipe()

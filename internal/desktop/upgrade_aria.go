@@ -59,7 +59,7 @@ func (a *App) upgradeAriaCache(ctx context.Context, root, binary, raw string, it
 	}
 	args := []string{"--no-conf=true", "--enable-rpc=false", "--allow-overwrite=true", "--auto-file-renaming=false",
 		"--continue=true", "--file-allocation=none", "--check-integrity=true", "--auto-save-interval=1",
-		"--console-log-level=error", "--summary-interval=0", "--max-tries=2", "--timeout=30", "--input-file=-"}
+		"--console-log-level=error", "--summary-interval=0", "--max-tries=1", "--connect-timeout=15", "--timeout=30", "--input-file=-"}
 	if limit > 0 {
 		args = append(args, fmt.Sprintf("--max-overall-download-limit=%d", limit))
 	}

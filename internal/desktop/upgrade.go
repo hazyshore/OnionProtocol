@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/sys/windows"
@@ -63,8 +64,9 @@ type upgradeState struct {
 }
 
 type upgradeTransfer struct {
-	mu     sync.Mutex
-	resume chan struct{}
+	mu       sync.Mutex
+	resume   chan struct{}
+	cooldown map[string]time.Time
 }
 
 func (t *upgradeTransfer) pause(paused bool) {
@@ -425,6 +427,9 @@ func (a *App) UpgradeCheck(game string, force bool) (_ UpgradePlan, logErr error
 	prefs := a.upgradePrefs()
 	a.upgrade.mu.Unlock()
 	plan, err := a.upgradeCheck(ctx, target, prefs, force)
+	if err == nil {
+		plan.findCached(ctx, target)
+	}
 	if ctx.Err() != nil {
 		return UpgradePlan{}, modErr("检查 Mod 更新", ctx.Err())
 	}

@@ -21,13 +21,14 @@ import (
 const upgradeHistoryDir = "OnionProtocol_Backups/ModUpdates"
 
 type UpgradePlan struct {
-	ID       string        `json:"id"`
-	Game     string        `json:"game"`
-	Root     string        `json:"root"`
-	Source   string        `json:"source"`
-	Tasks    []UpgradeTask `json:"tasks"`
-	Warnings []string      `json:"warnings"`
-	prefs    upgradePreferences
+	ID         string        `json:"id"`
+	Game       string        `json:"game"`
+	Root       string        `json:"root"`
+	Source     string        `json:"source"`
+	Tasks      []UpgradeTask `json:"tasks"`
+	Warnings   []string      `json:"warnings"`
+	prefs      upgradePreferences
+	catalogSHA string
 }
 
 type UpgradeTask struct {
@@ -55,6 +56,9 @@ type UpgradeItem struct {
 	RemoteTime int64  `json:"remoteTime"`
 	Method     string `json:"method"`
 	Reason     string `json:"reason"`
+	Cached     bool   `json:"cached,omitempty"`
+	cacheBatch string
+	cacheSHA   string
 	remote     upgradeRemote
 	snapshot   upgradeFile
 }
@@ -90,6 +94,7 @@ type upgradeManifest struct {
 	TorrentFile     string             `json:"torrent_file_name"`
 	TorrentRoot     string             `json:"torrent_server_path"`
 	TorrentArtifact upgradeArtifact    `json:"torrent_artifact"`
+	catalogSHA      string
 	torrent         *upgradeTorrentSpec
 }
 type upgradeRemote struct {
