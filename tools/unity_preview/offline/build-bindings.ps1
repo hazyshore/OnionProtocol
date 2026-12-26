@@ -1,6 +1,6 @@
 param([string]$Python="python",[ValidatePattern('^[a-zA-Z0-9-]+$')][string]$TestFolder)
 $ErrorActionPreference='Stop'
-$base=(Resolve-Path "$PSScriptRoot/../../../build/unity-preview").Path
+$base=(New-Item -ItemType Directory -Force -Path "$PSScriptRoot/../../../build/unity-preview").FullName
 if($TestFolder){$base=Join-Path $base $TestFolder}
 $dir="$base/offline/binding-build"
 [void](New-Item -ItemType Directory -Path $dir -Force)

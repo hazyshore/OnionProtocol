@@ -20,6 +20,8 @@ OutputBaseFilename=OnionProtocol.V3.Setup-{#DisplayVersion}
 SetupIconFile=..\icon.ico
 UninstallDisplayIcon={app}\OnionProtocol.V3.exe
 VersionInfoVersion={#ReleaseVersion}
+VersionInfoTextVersion={#DisplayVersion}
+VersionInfoProductTextVersion={#DisplayVersion}
 VersionInfoProductName=OnionProtocol V3
 #ifdef DistributionID
 VersionInfoDescription=OnionProtocol V3 Setup ({#DistributionID})

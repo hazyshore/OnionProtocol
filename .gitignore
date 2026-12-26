@@ -8,6 +8,7 @@ venv/
 env/
 
 # Build and packaging outputs
+/op_preview_*_windows_amd64.syso
 build/
 dist/
 .local/
