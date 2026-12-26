@@ -68,10 +68,49 @@ func pluginDocFile(file string) bool {
 	return slices.Contains([]string{"", ".txt", ".md", ".markdown", ".rst", ".rtf"}, strings.ToLower(filepath.Ext(file))) && pluginDocumentation.MatchString(filepath.Base(file))
 }
 
+// Some catalogs list only dependencies outside the package. A dependency on
+// another verified declaration may be omitted, but any listed kind must match.
+func pluginSwitchDependencies(candidates []PluginRecord, versions map[string]string, listed []pluginCloudDependency) ([]pluginCloudDependency, error) {
+	type dependencyKey struct{ guid, kind string }
+	expected := map[dependencyKey]bool{}
+	listedGUIDs := map[string]bool{}
+	for _, dep := range listed {
+		guid := strings.ToLower(dep.GUID)
+		listedGUIDs[guid] = true
+		expected[dependencyKey{guid, strings.ToLower(upgradeFirst(dep.Kind, "hard"))}] = true
+	}
+	actual := map[dependencyKey]bool{}
+	dependencies := slices.Clone(listed)
+	for _, candidate := range candidates {
+		for _, decl := range candidate.Declarations {
+			if decl.GUID == "" {
+				continue
+			}
+			for _, dep := range decl.Dependencies {
+				if dep.GUID == "" {
+					continue
+				}
+				guid, kind := strings.ToLower(dep.GUID), strings.ToLower(dep.Kind)
+				bundled := versions[guid] != "" && !strings.EqualFold(decl.GUID, dep.GUID)
+				if bundled && !listedGUIDs[guid] && (kind == "hard" || kind == "soft") {
+					// Keep the DLL's minimum version for the installation checks.
+					dependencies = append(dependencies, pluginCloudDependency{GUID: dep.GUID, Kind: kind, Minimum: dep.Minimum})
+					continue
+				}
+				actual[dependencyKey{guid, kind}] = true
+			}
+		}
+	}
+	if !maps.Equal(actual, expected) {
+		return nil, errors.New("DLL 实际依赖 GUID 或依赖类型与云端清单不符")
+	}
+	return dependencies, nil
+}
+
 func (a *App) preparePluginSwitch(ctx context.Context, inv PluginInventory, plan *PluginInstallPlan, candidates []PluginRecord, release PluginCloudRelease) error {
 	plan.TargetVersion = release.Version
 	versions := map[string]string{}
-	var guids, processes, dependencies []string
+	var guids, processes []string
 	for _, candidate := range candidates {
 		for _, decl := range candidate.Declarations {
 			if decl.GUID == "" {
@@ -86,11 +125,6 @@ func (a *App) preparePluginSwitch(ctx context.Context, inv PluginInventory, plan
 			for _, p := range decl.Processes {
 				pluginAddText(&processes, strings.ToLower(p))
 			}
-			for _, dep := range decl.Dependencies {
-				if dep.GUID != "" {
-					pluginAddText(&dependencies, strings.ToLower(dep.GUID)+"\x00"+strings.ToLower(dep.Kind))
-				}
-			}
 		}
 	}
 	if !pluginSameTextSet(guids, release.GUIDs) {
@@ -104,12 +138,9 @@ func (a *App) preparePluginSwitch(ctx context.Context, inv PluginInventory, plan
 	if len(release.GUIDVersions) == 0 && !slices.ContainsFunc(guids, func(guid string) bool { return versions[guid] == release.Version }) {
 		return errors.New("云端版本与 DLL 实际声明不符")
 	}
-	var expected []string
-	for _, dep := range release.Dependencies {
-		pluginAddText(&expected, strings.ToLower(dep.GUID)+"\x00"+strings.ToLower(upgradeFirst(dep.Kind, "hard")))
-	}
-	if !pluginSameTextSet(expected, dependencies) {
-		return errors.New("DLL 实际依赖 GUID 或依赖类型与云端清单不符")
+	dependencies, err := pluginSwitchDependencies(candidates, versions, release.Dependencies)
+	if err != nil {
+		return err
 	}
 	if !pluginSameTextSet(processes, release.Processes) {
 		return errors.New("DLL 实际进程限制与云端清单不符")
@@ -269,7 +300,7 @@ func (a *App) preparePluginSwitch(ctx context.Context, inv PluginInventory, plan
 	for guid, version := range versions {
 		final[guid] = version
 	}
-	for _, dep := range release.Dependencies {
+	for _, dep := range dependencies {
 		actual := final[strings.ToLower(dep.GUID)]
 		if actual == "" && dep.Kind != "soft" {
 			pluginAddText(&plan.Blockers, "缺少硬依赖："+dep.GUID)

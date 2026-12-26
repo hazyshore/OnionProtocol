@@ -292,6 +292,52 @@ func TestPluginSignedCloudInstallAndSubmission(t *testing.T) {
 	}
 }
 
+func TestPluginSwitchBundledDependencies(t *testing.T) {
+	inv := PluginInventory{root: t.TempDir()}
+	core := PluginDependency{GUID: "Core", Kind: "hard", Minimum: "2.0"}
+	external := PluginDependency{GUID: "external", Kind: "soft"}
+	listed := pluginCloudDependency{GUID: "EXTERNAL", Kind: "soft"}
+	for _, tc := range []struct {
+		name     string
+		actual   []PluginDependency
+		catalog  []pluginCloudDependency
+		mismatch bool
+		blocker  string
+	}{
+		{"external only catalog", []PluginDependency{core, external}, []pluginCloudDependency{listed}, false, ""},
+		{"explicit internal dependency", []PluginDependency{core}, []pluginCloudDependency{{GUID: "core", Kind: "hard"}}, false, ""},
+		{"internal soft dependency", []PluginDependency{{GUID: "core", Kind: "soft"}}, nil, false, ""},
+		{"unknown internal kind", []PluginDependency{{GUID: "core", Kind: "unknown"}}, nil, true, ""},
+		{"internal version too low", []PluginDependency{{GUID: "core", Kind: "hard", Minimum: "2.1"}}, nil, false, "依赖版本不足：core"},
+		{"missing external provider", []PluginDependency{core, {GUID: "other", Kind: "hard"}}, []pluginCloudDependency{{GUID: "other", Kind: "hard"}}, false, "缺少硬依赖：other"},
+		{"unlisted external dependency", []PluginDependency{core, external}, nil, true, ""},
+		{"extension data is not a provider", []PluginDependency{{GUID: "save.data", Kind: "hard"}}, nil, true, ""},
+		{"external type changed", []PluginDependency{{GUID: "external", Kind: "hard"}}, []pluginCloudDependency{listed}, true, ""},
+		{"internal type changed", []PluginDependency{core}, []pluginCloudDependency{{GUID: "core", Kind: "soft"}}, true, ""},
+		{"listed dependency absent", []PluginDependency{core}, []pluginCloudDependency{listed}, true, ""},
+		{"unlisted self dependency", []PluginDependency{{GUID: "app", Kind: "hard"}}, nil, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidates := []PluginRecord{
+				{Declarations: []PluginDeclaration{{GUID: "app", Version: "1.0", Dependencies: tc.actual}}},
+				{Declarations: []PluginDeclaration{{GUID: "CORE", Version: "2.0"}}, ExtData: []string{"save.data"}},
+			}
+			release := PluginCloudRelease{Package: "fixture.pack", Version: "1.0", GUIDs: []string{"app", "core"}, Dependencies: tc.catalog}
+			var plan PluginInstallPlan
+			err := new(App).preparePluginSwitch(context.Background(), inv, &plan, candidates, release)
+			if tc.mismatch {
+				if err == nil || !strings.Contains(err.Error(), "DLL 实际依赖") {
+					t.Fatalf("expected dependency mismatch, got %v", err)
+				}
+				return
+			}
+			if err != nil || strings.Join(plan.Blockers, ",") != tc.blocker {
+				t.Fatalf("blockers = %v, err = %v", plan.Blockers, err)
+			}
+		})
+	}
+}
+
 func TestPluginCloudVersionChoicesRetainInstalledHiddenAndBeta(t *testing.T) {
 	release := func(id, version, channel, status string) PluginCloudRelease {
 		return PluginCloudRelease{ID: id, Version: version, Channel: channel, Status: status, Games: []string{"kk"}}
