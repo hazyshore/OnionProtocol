@@ -87,6 +87,15 @@ func TestUnityInventoryChangeDetection(t *testing.T) {
 	if stamp() != before {
 		t.Fatal("removal missed")
 	}
+	if err := os.Mkdir(filepath.Join(dir, "core"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "core", "BepInEx.dll"), []byte("core"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if stamp() == before {
+		t.Fatal("BepInEx core change missed")
+	}
 }
 
 func TestUnitySoftAssemblyReferenceRemainsOptional(t *testing.T) {

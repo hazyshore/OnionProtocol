@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Collections.Generic;
 using System.Collections;
 using System.Xml;
@@ -14,14 +13,16 @@ using Object=UnityEngine.Object;
 // Never take DLL names, probing paths or hashes from a character or scene.
 internal sealed partial class PluginLab {
 #pragma warning disable 0649
-    [Serializable] sealed class Pin {public string game,file,sha;}
+    [Serializable] sealed class Pin {public string game,file,sha,legacy;}
     [Serializable] sealed class Index {public Pin[] files;}
 #pragma warning restore 0649
     readonly string root,game;
     readonly Dictionary<string,Pin> pins;
     readonly Dictionary<string,Assembly> loaded=new Dictionary<string,Assembly>();
+    readonly Dictionary<string,string> failures=new Dictionary<string,string>();
     const BindingFlags Any=BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
     Type colorType,boneEditor;
+    MethodInfo applyLegacyColor;
     MonoBehaviour corrector;
     Component bloom;
     MethodInfo setTexture;
@@ -77,8 +78,16 @@ internal sealed partial class PluginLab {
     public string Report(Actor actor){
         string Status(string key,bool ok,string assembly){
             if(!Wants(key))return "off";
-            if(!ok||!loaded.TryGetValue(assembly,out var lib))return "failed";
-            return lib.GetName().Version.ToString();
+            if(!ok||!loaded.TryGetValue(assembly,out var lib)){
+                if(failures.TryGetValue("base",out var common))return "error:"+common;
+                if(failures.TryGetValue(key,out var why))return "error:"+why;
+                if(key!="color"&&key!="api"&&events==null)return "error:依赖未就绪";
+                return "failed";
+            }
+            // ColorCorrector r18.2 uses the generic assembly version 1.0.
+            return key=="color"&&applyLegacyColor!=null
+                ?lib.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version??lib.GetName().Version.ToString()
+                :lib.GetName().Version.ToString();
         }
         return JsonUtility.ToJson(new PluginReport{
             api=Status("api",events!=null,game+"API"),
@@ -94,7 +103,7 @@ internal sealed partial class PluginLab {
     public void Activate(Actor actor){
         if(events!=null && Supports(actor.data.game)){
             try{events.Activate(actor);return;}
-            catch(Exception ex){Problem("KKAPI reload",ex);CloseEvents();}
+            catch(Exception ex){RecordFailure("api",game+"API reload",ex);CloseEvents();}
         }
         actor.portrait?.Apply();
         ReapplyFilter();
@@ -110,27 +119,34 @@ internal sealed partial class PluginLab {
             var db=Load("Assembly-CSharp").GetType("DynamicBone",true);
             var editor=boneEditor??Load(game+"_DynamicBoneEditor").GetType("KK_Plugins.DynamicBoneEditor.DynamicBoneData",true);
             return new NativeHair(bones,chains,data.contacts,db,editor,role);
-        }catch(Exception e){Problem("DynamicBone",e);return null;}
+        }catch(Exception e){RecordFailure("bones","DynamicBoneEditor",e);return null;}
     }
     public static void Problem(string stage,Exception ex){
         var why=ex.GetBaseException();
         Debug.LogWarning($"BRIDGE {stage} unavailable {why.GetType().Name}: {why.Message}\n{why.StackTrace}");
     }
+    void RecordFailure(string key,string stage,Exception ex){
+        var cause=ex.GetBaseException();
+        const string prefix="unverified ";
+        failures[key]=cause is InvalidDataException&&cause.Message.StartsWith(prefix,StringComparison.Ordinal)
+            ?cause.Message.Substring(prefix.Length)+" 文件版本未验证"
+            :cause is PendingTrust||cause is InvalidDataException?cause.Message
+            :cause is MissingMemberException?stage+" 接口不匹配"
+            :cause is FileNotFoundException||cause is DirectoryNotFoundException
+                ?stage+" 缺少组件":stage+" · "+Explain(ex);
+        Problem(stage,ex);
+    }
     Assembly Load(string id){
         if(loaded.TryGetValue(id,out var cached))return cached;
         var pin=pins[id];
-        string path=Path.GetFullPath(Path.Combine(root,pin.file));
+        string path=LibraryPath(pin);
+        if(!File.Exists(path))throw new InvalidDataException("找不到 "+id+".dll");
         Assembly assembly;
         // BepInEx.Paths inspects its own Location during initialization.
         // Keep the verified file open without write/delete sharing until
         // Mono has mapped it. Other modules need no disk probing context.
-        using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
-        using(var reader=new BinaryReader(file))
-        using(var hash=SHA256.Create()){
-            if(file.Length>32<<20)throw new InvalidDataException("assembly too large");
-            byte[] bytes=reader.ReadBytes((int)file.Length);
-            var digest=BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
-            if(digest!=pin.sha)throw new InvalidDataException("unverified "+id);
+        using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+            byte[] bytes=VerifyLibrary(id,pin,path,file,out var digest);
             if(id=="Assembly-CSharp"&&game=="KK"&&selection!=null&&Wants("local")){
                 try{bytes=PortImageCalls(bytes,digest);}
                 catch(Exception ex){Problem("legacy image calls",ex);}
@@ -150,6 +166,15 @@ internal sealed partial class PluginLab {
         Type groupType=field.FieldType.GetGenericArguments()[1];
         var def=groupType.GetGenericArguments()[1];
         var kind=me.GetType("MaterialEditorAPI.MaterialAPI+ShaderPropertyType",true);
+        // The descriptor changed within MaterialEditor 3.x. Match the
+        // actual constructor, including optional texture sampling attributes.
+        var ctor=def.GetConstructors().Where(c=>{
+            var p=c.GetParameters();
+            return p.Length>=2&&p[0].ParameterType==typeof(string)&&p[1].ParameterType==kind&&
+                p.Skip(2).All(x=>x.ParameterType==typeof(string));
+        }).OrderByDescending(c=>c.GetParameters().Length).FirstOrDefault();
+        if(ctor==null)throw new MissingMethodException(def.FullName,".ctor");
+        var parameters=ctor.GetParameters();
         var xml=new XmlDocument{XmlResolver=null};
         using(var stream=me.GetManifestResourceStream("KK_Plugins.Resources.default.xml"))xml.Load(stream);
         var texture=Enum.Parse(kind,"Texture");
@@ -159,35 +184,45 @@ internal sealed partial class PluginLab {
             var group=(IDictionary)Activator.CreateInstance(groupType);
             foreach(XmlElement p in shader.SelectNodes("Property[@Type='Texture']")){
                 string n=p.GetAttribute("Name");
-                group[n]=Activator.CreateInstance(def,new object[]{n,texture,null,null,p.GetAttribute("AnisoLevel"),
-                    p.GetAttribute("FilterMode"),p.GetAttribute("WrapMode"),null,null,null,null});
+                object[] args=new object[parameters.Length];
+                args[0]=n;args[1]=texture;
+                for(int i=2;i<args.Length;i++){
+                    switch(parameters[i].Name){
+                        case "anisoLevel":args[i]=p.GetAttribute("AnisoLevel");break;
+                        case "filterMode":args[i]=p.GetAttribute("FilterMode");break;
+                        case "wrapMode":args[i]=p.GetAttribute("WrapMode");break;
+                    }
+                }
+                group[n]=ctor.Invoke(args);
             }
             table[key]=group;
         }
         if(!table.Contains("default"))table["default"]=Activator.CreateInstance(groupType);
         Debug.Log("BRIDGE MaterialEditor XML groups="+table.Count);
     }
-    public PluginLab(string root,string game,string shaderPack,string selected=""){
+    public PluginLab(string root,string game,string shaderPack,string selected="",string trusted="",string pluginRoot=""){
         if(!string.IsNullOrEmpty(selected)){
             selection=new HashSet<string>(selected.Split(','));
             if((Wants("material")||Wants("bones")||Wants("colliders")||Wants("bpc"))&&!Wants("api"))throw new InvalidDataException("Missing preview API group");
             Debug.Log("PREVIEW plugins "+selected);
         }
         this.root=root;this.game=game;
+        bepRoot=string.IsNullOrEmpty(pluginRoot)?Path.Combine(root,"BepInEx"):pluginRoot;
+        if(selection!=null)approved.UnionWith(trusted.Split(','));
         pins=JsonUtility.FromJson<Index>(Resources.Load<TextAsset>("PluginPins").text).files
             .Where(p=>p.game==game).ToDictionary(p=>Path.GetFileNameWithoutExtension(p.file));
         try{
-            foreach(string lib in new[]{"Mono.Cecil","MonoMod.Utils","MonoMod.RuntimeDetour","0Harmony","BepInEx"})Load(lib);
+            foreach(string lib in coreLibraries)Load(lib);
             Configure();
             Load("Assembly-CSharp-firstpass");
             Load("Assembly-CSharp");
             configured=true;
-        }catch(Exception e){Problem("base",e);return;}
+        }catch(Exception e){RecordFailure("base","base",e);return;}
         if(selection!=null&&Wants("api"))StartEvents();
         if(selection!=null&&events==null)return;
         if(selection!=null&&Wants("bones")){
             try{boneEditor=Load(game+"_DynamicBoneEditor").GetType("KK_Plugins.DynamicBoneEditor.DynamicBoneData",true);}
-            catch(Exception ex){Problem("DynamicBoneEditor",ex);}
+            catch(Exception ex){RecordFailure("bones","DynamicBoneEditor",ex);}
         }
         if(!Wants("material"))return;
         try{BindLighting();}catch(Exception ex){Problem("lighting setup",ex);}
@@ -195,13 +230,15 @@ internal sealed partial class PluginLab {
             var me=Load(game+"_MaterialEditor");
             var api=me.GetType("MaterialEditorAPI.MaterialAPI",true);
             setTexture=api.GetMethod("SetTexture",new[]{typeof(GameObject),typeof(string),typeof(string),typeof(Texture)});
-            if(!materialReady)throw new MissingMethodException("SetTexture");
+            if(!materialReady)throw new MissingMethodException("MaterialAPI","SetTexture");
             setColor=api.GetMethod("SetColor",new[]{typeof(GameObject),typeof(string),typeof(string),typeof(Color)});
             setFloat=api.GetMethod("SetFloat",new[]{typeof(GameObject),typeof(string),typeof(string),typeof(float)});
+            if(setColor==null||setFloat==null||new[]{setColor,setFloat,setTexture}.Any(m=>!m.IsStatic||m.ReturnType!=typeof(bool)))
+                throw new MissingMethodException("MaterialAPI setters");
             if(game=="KK")TextureRules(me);
             wardrobeShaders=new WardrobeShaders(root,game,shaderPack,me);
             Debug.Log("BRIDGE MaterialEditor public API resolved");
-        }catch(Exception e){setTexture=setColor=setFloat=null;Problem("MaterialEditor",e);}
+        }catch(Exception e){setTexture=setColor=setFloat=null;RecordFailure("material","MaterialEditor",e);}
     }
     void Configure(){
         var bep=Load("BepInEx");
@@ -216,8 +253,16 @@ internal sealed partial class PluginLab {
         string config=Path.Combine(home,"BepInEx");
         Directory.CreateDirectory(Path.Combine(config,"config"));
         var paths=bep.GetType("BepInEx.Paths",true);
-        paths.GetMethod("SetExecutablePath",Any).Invoke(null,new object[]{
-            Path.Combine(home,"OnionPreview.exe"),config,Path.Combine(Application.dataPath,"Managed"),new string[0]});
+        // Never fall back to a signature without an isolated config root.
+        var configure=paths.GetMethods(Any).Where(m=>m.IsStatic&&m.Name=="SetExecutablePath")
+            .OrderByDescending(m=>m.GetParameters().Length).FirstOrDefault(m=>{
+                var p=m.GetParameters();
+                return p.Length>=2&&p.Length<=4&&p.Take(3).All(x=>x.ParameterType==typeof(string))&&
+                    (p.Length<4||p[3].ParameterType==typeof(string[]));
+            });
+        if(configure==null)throw new MissingMethodException("BepInEx.Paths","SetExecutablePath");
+        var args=new object[]{Path.Combine(home,"OnionPreview.exe"),config,Path.Combine(Application.dataPath,"Managed"),Array.Empty<string>()};
+        configure.Invoke(null,args.Take(configure.GetParameters().Length).ToArray());
         string actual=(string)paths.GetProperty("ConfigPath",Any).GetValue(null);
         if(!string.Equals(Path.GetFullPath(actual),Path.GetFullPath(Path.Combine(config,"config")),StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("unexpected config path");
@@ -230,7 +275,7 @@ internal sealed partial class PluginLab {
             var ext=Load(game=="KKS"?"KKS_ExtensibleSaveFormat":"ExtensibleSaveFormat");
             events=new CharacterEvents(scripts,Load(game+"API"),Load("BepInEx"),ext,ReapplyFilter);
         }
-        catch(Exception ex){Problem("KKAPI events",ex);}
+        catch(Exception ex){RecordFailure("api",game+"API events",ex);}
     }
     public void StartFilter(Camera cam,bool inspect){
         if(!configured)return;
@@ -251,7 +296,15 @@ internal sealed partial class PluginLab {
             }
         }
         if(!Wants("color"))return;
+        try{AttachFilter(cam,first);}
+        catch(Exception ex){RecordFailure("color","ColorCorrector",ex);}
+    }
+    void AttachFilter(Camera cam,Assembly first){
         colorType=Load(game=="KK"?"ColorCorrector":"KKS_ColorCorrector").GetType("ColorCorrector.ColorCorrector",true);
+        if(colorType.GetMethod("SetEffects",Any,null,Type.EmptyTypes,null)==null){
+            applyLegacyColor=colorType.GetMethod("SetEffects",Any,null,new[]{typeof(bool),typeof(float)},null);
+            if(applyLegacyColor==null)throw new MissingMethodException("ColorCorrector","SetEffects");
+        }
         var bloomType=first.GetType("UnityStandardAssets.ImageEffects.BloomAndFlares",true);
         cam.gameObject.tag="MainCamera";
         bloom=cam.gameObject.AddComponent(bloomType);
@@ -260,11 +313,13 @@ internal sealed partial class PluginLab {
         if(!corrector)throw new InvalidOperationException("plugin component missing");
         Debug.Log("BRIDGE ColorCorrector attached");
     }
-    void SetOption(string name,object value){
-        var entry=colorType.GetProperty(name,Any).GetValue(corrector);
+    PropertyInfo Option(string name,out object entry){
+        entry=colorType.GetProperty(name,Any).GetValue(corrector);
         if(entry==null)throw new InvalidOperationException("plugin Start incomplete");
-        entry.GetType().GetProperty("Value").SetValue(entry,value);
+        return entry.GetType().GetProperty("Value");
     }
+    void SetOption(string name,object value)=>Option(name,out var entry).SetValue(entry,value);
+    object ReadOption(string name)=>Option(name,out var entry).GetValue(entry);
     public float SetBloom(float value){
         SetOption("BloomStrength",value);
         var result=(float)bloom.GetType().GetField("bloomIntensity",Any).GetValue(bloom);
@@ -276,10 +331,18 @@ internal sealed partial class PluginLab {
     // On a cache hit, keep the camera setting and reapply it through the DLL.
     public void ReapplyFilter(){
         if(!bloomReady)return;
-        try{colorType.GetMethod("SetEffects",Any).Invoke(corrector,null);}
+        try{
+            if(applyLegacyColor!=null)
+                applyLegacyColor.Invoke(corrector,new[]{ReadOption("SaturationEnabled"),ReadOption("BloomStrength")});
+            else colorType.GetMethod("SetEffects",Any,null,Type.EmptyTypes,null).Invoke(corrector,null);
+        }
         catch(Exception ex){bloomReady=false;Problem("activation",ex);}
     }
     public void VerifyFilter(Camera cam){
+        try{CheckFilter(cam);}
+        catch(Exception ex){bloomReady=false;RecordFailure("color","ColorCorrector",ex);}
+    }
+    void CheckFilter(Camera cam){
         if(!corrector)return;
         bool state=cam.enabled;
         try{
@@ -288,8 +351,10 @@ internal sealed partial class PluginLab {
         }finally{cam.enabled=state;}
         // KKS defers the first scene notification. If a previous session
         // persisted 0.25, reassigning it alone emits no SettingChanged.
-        SetOption("OverrideBloomStrength",false);
-        SetOption("OverrideBloomStrength",true);
+        if(colorType.GetProperty("OverrideBloomStrength",Any)!=null){
+            SetOption("OverrideBloomStrength",false);
+            SetOption("OverrideBloomStrength",true);
+        }
         float a=SetBloom(.25f),b=SetBloom(.85f);
         bloomReady=Mathf.Abs(a-.25f)<.001f && Mathf.Abs(b-.85f)<.001f;
         if(!bloomReady)throw new InvalidOperationException("plugin did not control bloom");

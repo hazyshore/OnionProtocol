@@ -73,7 +73,7 @@ def compile_probe(player,root,game,folder):
     subprocess.run(['dotnet',compiler,'-nologo','-target:library','-nostdlib','-out:'+str(dll),*['-r:'+str(x) for x in refs],source],check=True)
     return dll
 
-def launch(player,root,game,scene,out,paths,kinds=None):
+def launch(player,root,game,scene,out,paths,kinds=None,*,trusted=(),expect_config=True):
     assert player.name=='OnionPreview.exe' and player.is_file()
     assert (scene/'card1.ready').is_file()
     (out/'local-plugins').mkdir()
@@ -88,6 +88,7 @@ def launch(player,root,game,scene,out,paths,kinds=None):
     name='Local\\OnionPreview-'+uuid.uuid4().hex
     log=out/'unity.log'
     args=[player,'-batchmode','-force-d3d11','-lighting','v3','-surface',name,'-nativeRoot',root,'-edition',game,'-logFile',log,'-results',out,'-plugins','effects','-previewPlugins','api,material,bones,color,local','-stream','yes','-sceneRoot',scene,'-cards','card1']
+    if trusted:args.extend(['-previewTrust',','.join(trusted)])
     with tempfile.TemporaryDirectory(prefix="OnionUnity-") as work, mmap.mmap(-1,32*1024*1024,tagname=name) as mm:
         proc=subprocess.Popen(args,cwd=work,env={**os.environ,'ONION_PREVIEW_QA':'1'},creationflags=subprocess.CREATE_NO_WINDOW)
         try:
@@ -99,22 +100,30 @@ def launch(player,root,game,scene,out,paths,kinds=None):
             mm[:4]=b'\xff'*4
             try:proc.wait(7)
             except subprocess.TimeoutExpired:proc.kill();proc.wait()
-        assert (Path(work)/'PluginLab'/game/'BepInEx'/'config').is_dir(),log
+        if expect_config:assert (Path(work)/'PluginLab'/game/'BepInEx'/'config').is_dir(),log
     assert proc.returncode==0,log
     return log.read_text('utf8',errors='replace'),json.loads((out/'local-status.json').read_text('utf8'))['items']
 
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('game',choices=['KK','KKS'])
+    p.add_argument('--legacy-kk',action='store_true',help='Check the KK 5.4.22 / KKAPI 1.39 preview adapters')
+    p.add_argument('--trust',action='append',default=[],metavar='TOKEN',help='Explicitly reviewed adapter token from plugin-trust.json')
     for field in ['player','root','scene','out']:p.add_argument(field,type=lambda x:Path(x).resolve())
     a=p.parse_args()
     a.out.mkdir(parents=True)
     dll=compile_probe(a.player,a.root,a.game,a.out)
-    log,rows=launch(a.player,a.root,a.game,a.scene,a.out,[dll])
+    log,rows=launch(a.player,a.root,a.game,a.scene,a.out,[dll],trusted=a.trust)
     print(rows,flush=True)
     checks=['PROBE '+k for k in ['base','harmony','consumer','controller','reloaded','outfit','coordinated']]
     assert all(log.count(k)==1 for k in checks) and 'UNEXPECTED' not in log,log[-2300:]
     assert sorted(checks,key=log.index)==checks
     assert rows[0]['status'].startswith('partial:2/7')
+    if a.legacy_kk:
+        status=json.loads((a.out/'plugins.json').read_text('utf8'))
+        assert a.game=='KK' and 'CHAIN initialized 5.4.22.0' in log
+        assert status['api']=='1.39.0.0' and status['material']=='3.5.0.0',status
+        assert status['bones'] in ('1.0.5.0','unused') and status['color']=='18.2',status
+        assert 'BRIDGE ColorCorrector verified' in log and 'EVENT ReloadChara returned' in log
     for value in ['CharaStudio','2.0.0','插件冲突','依赖循环']:assert value in str(rows)
     print(a.game,'registry, version, conflict, process, cycle, controller and events OK')

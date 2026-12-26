@@ -36,9 +36,16 @@ internal sealed class CharacterEvents : IDisposable {
         reloaded=stream.GetEvent("CharacterReloaded",All);
         var args=api.GetType("KKAPI.Chara.CharaReloadEventArgs",true);
         character=args.GetProperty("ReloadedCharacter",All);
-        publish=stream.GetMethod("OnCharacterReloaded",All);
-        var log=api.GetType("KKAPI.Utilities.ApiEventExecutionLogger",true);
-        logger=log.GetMethod("GetEventLogger",All).Invoke(null,null);
+        // KKAPI 1.39 dispatches with just ChaControl. Newer builds add an event logger.
+        var log=api.GetType("KKAPI.Utilities.ApiEventExecutionLogger");
+        if(log!=null){
+            var factory=log.GetMethod("GetEventLogger",All,null,Type.EmptyTypes,null);
+            if(factory!=null){
+                publish=stream.GetMethod("OnCharacterReloaded",All,null,new[]{control,log},null);
+                if(publish!=null)logger=factory.Invoke(null,null);
+            }
+        }
+        if(publish==null)publish=stream.GetMethod("OnCharacterReloaded",All,null,new[]{control},null);
         if(character==null||publish==null||reloaded==null)throw new MissingMemberException("KKAPI reload signature");
         listener=Delegate.CreateDelegate(reloaded.EventHandlerType,this,GetType().GetMethod("Receive",All));
         afterReload=callback;
@@ -53,18 +60,24 @@ internal sealed class CharacterEvents : IDisposable {
             var bind=configType.GetMethods().Single(m=>m.Name=="Bind"&&m.GetParameters().Length==4&&m.GetParameters()[3].ParameterType==typeof(string));
             setting.SetValue(null,bind.MakeGenericMethod(typeof(bool)).Invoke(cfg,new object[]{"KKAPI","DebugLogging",false,"Local preview event log"}));
         }
-        reload=stream.GetMethod("ReloadChara",All);
-        loadCoordinate=stream.GetMethod("OnCoordinateBeingLoaded",All);
+        reload=stream.GetMethod("ReloadChara",All,null,new[]{control},null);
+        loadCoordinate=stream.GetMethod("OnCoordinateBeingLoaded",All,null,new[]{control,scripts.GetType("ChaFileCoordinate",true)},null);
         fileProperty=info.GetProperty("chaFile",All);
         nowCoordinate=control.GetProperty("nowCoordinate",All);
         coordinateEvent=stream.GetEvent("CoordinateLoaded",All);
-        var coordArgs=api.GetType("KKAPI.Chara.CoordinateEventArgs",true);
-        coordinateCharacter=coordArgs.GetProperty("Character",All);
-        coordinateValue=coordArgs.GetProperty("LoadedCoordinate",All);
-        coordinateListener=Delegate.CreateDelegate(coordinateEvent.EventHandlerType,this,GetType().GetMethod("ReceiveCoordinate",All));
+        var coordArgs=api.GetType("KKAPI.Chara.CoordinateEventArgs");
+        coordinateCharacter=coordArgs?.GetProperty("Character",All);
+        coordinateValue=coordArgs?.GetProperty("LoadedCoordinate",All);
         reloaded.AddEventHandler(null,listener);
-        try{coordinateEvent.AddEventHandler(null,coordinateListener);}
-        catch{reloaded.RemoveEventHandler(null,listener);throw;}
+        // Coordinate notifications are optional. They must not take the
+        // character event stream down on builds without this extension.
+        if(coordinateEvent!=null&&coordinateCharacter!=null&&coordinateValue!=null&&loadCoordinate!=null){
+            try{
+                var handler=Delegate.CreateDelegate(coordinateEvent.EventHandlerType,this,GetType().GetMethod("ReceiveCoordinate",All));
+                coordinateEvent.AddEventHandler(null,handler);
+                coordinateListener=handler;
+            }catch(Exception e){PluginLab.Problem("coordinate events",e);}
+        }
         Debug.Log("EVENT subscribed "+api.GetName().Name);
         if(Array.IndexOf(Environment.GetCommandLineArgs(),"-shaderProbe")>=0){
             var methods=control.GetMethods(All);
@@ -240,7 +253,8 @@ internal sealed class CharacterEvents : IDisposable {
                     }
                 }catch(Exception ex){Debug.LogWarning("EVENT reduced route "+ex.GetBaseException());}
             }
-            if(delivered==before)publish.Invoke(null,new object[]{actor.identity,logger});
+            if(delivered==before)publish.Invoke(null,publish.GetParameters().Length==1
+                ?new object[]{actor.identity}:new object[]{actor.identity,logger});
         }
         finally{pending=null;}
         if(delivered!=before+1)throw new InvalidOperationException("Unexpected reload dispatch count");
@@ -251,7 +265,7 @@ internal sealed class CharacterEvents : IDisposable {
         disposed=true;
         try{SwitchIdentity(null);}catch(Exception ex){PluginLab.Problem("KKAPI release",ex);}
         reloaded.RemoveEventHandler(null,listener);
-        coordinateEvent.RemoveEventHandler(null,coordinateListener);
+        if(coordinateListener!=null)coordinateEvent.RemoveEventHandler(null,coordinateListener);
         Debug.Log("EVENT coordinate unsubscribed count="+clothes);
         Debug.Log("EVENT unsubscribed count="+delivered);
     }

@@ -21,9 +21,9 @@ internal sealed partial class PluginLab {
     public string ReadPhysics(Actor actor){
         if(selection!=null&&events!=null){
             if(Wants("bpc"))try{ReadBoneParameters(actor.data.physicsSettings);}
-                catch(Exception ex){Problem("BreastPhysicsController",ex);}
+                catch(Exception ex){RecordFailure("bpc","BreastPhysicsController",ex);}
             if(Wants("colliders"))try{ReadColliders();}
-                catch(Exception ex){physics.capsules.Clear();physics.floor=false;Problem("Colliders",ex);}
+                catch(Exception ex){physics.capsules.Clear();physics.floor=false;RecordFailure("colliders","Colliders",ex);}
         }
         return JsonUtility.ToJson(physics);
     }

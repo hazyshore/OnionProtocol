@@ -6,6 +6,24 @@ import {runInNewContext} from "node:vm";
 const window={};
 runInNewContext(readFileSync(new URL("../frontend/model-unity-plugins.js",import.meta.url),"utf8"),{window});
 const {link,toggle}=window.onionPluginSelection;
+test("adapter approvals are separate from select-all, links and dependency choices",()=>{
+  const {reviewFiles,waitingForTrust}=window.onionPluginSelection;
+  const review=(group,id)=>({group,token:id.repeat(64),sha:"a".repeat(64),path:"plugins/Example.dll"});
+  const files=[review("core","1"),review("api","2"),review("bones","3"),review("local","4"),review("color","5"),review("api","!")];
+  const enabled=new Set();
+  const visible=()=>Array.from(reviewFiles(files,enabled),f=>f.group);
+  assert.deepEqual(visible(),[]);
+  toggle(enabled,{material:1,bones:1},"material",true);
+  assert.deepEqual(visible(),["core","api","bones"]);
+  assert.ok(!files.some(f=>enabled.has(f.token)));
+  enabled.add("dll-example");
+  assert.deepEqual(visible(),["core","api","bones","local"]);
+  const pending=new Set(visible());
+  assert.ok(waitingForTrust("api","error:KKAPI 等待确认信任",pending));
+  assert.ok(waitingForTrust("material","error:依赖未就绪",pending));
+  assert.ok(!waitingForTrust("color","error:找不到 ColorCorrector.dll",pending));
+  assert.ok(!waitingForTrust("material","error:依赖未就绪",new Set()));
+});
 test("preview filters distinguish discovery, startup and libraries",()=>{
   const {inCategory}=window.onionPluginSelection;
   const plugin={added:true,candidate:true,started:false,library:false};

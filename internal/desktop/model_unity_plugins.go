@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math"
@@ -14,12 +15,23 @@ var unityPluginDefaults = []string{"api", "material", "bones", "color"}
 var unityPluginKeys = []string{"api", "material", "bones", "color", "bpc", "colliders"}
 
 type UnityPluginChoices struct {
+	Trusted    []string       `json:"trusted,omitempty"`
 	Parameters []float64      `json:"parameters,omitempty"`
 	Enabled    []string       `json:"enabled"`
 	Links      map[string]int `json:"links"`
 }
 
 func (p UnityPluginChoices) validate() error {
+	if len(p.Trusted) > 128 {
+		return errors.New("请清理旧的插件授权")
+	}
+	seenTrust := map[string]bool{}
+	for _, token := range p.Trusted {
+		if _, err := hex.DecodeString(token); len(token) != 64 || err != nil || seenTrust[token] {
+			return errors.New("无效或重复的预览组件授权")
+		}
+		seenTrust[token] = true
+	}
 	if len(p.Parameters) != 0 && len(p.Parameters) != 4 {
 		return errors.New("物理参数数量无效")
 	}

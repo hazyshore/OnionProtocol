@@ -27,7 +27,8 @@
   {"game":"KK","file":"BepInEx/plugins/KK_Plugins/KK_Colliders.dll","sha":"6abaf1e11ed132315884d9286a28fcc078d0fe646ad910de3ee2b1fcaaa4f85a"},
   {"game":"KKS","file":"BepInEx/plugins/KKS_BreastPhysicsController.dll","sha":"8ef1c60b1826c80bc24fd4aa18d80d6277206dd3abcc82ab7214ddfbf6c54875"},
   {"game":"KKS","file":"BepInEx/plugins/KKS_Plugins/KKS_Colliders.dll","sha":"b36fa63ac90b64836ed7c8c2ea9828586d483186130e750d234aa0fdab8139d7"},
-  {"game":"KK","file":"BepInEx/plugins/KK_BepisPlugins/ExtensibleSaveFormat.dll","sha":"8582ac74c07e4db2401a4cdbfcc192c0105c9fafb5d2b158d47795db30d425c4"},
+  {"game":"KK","file":"BepInEx/plugins/KK_BepisPlugins/ExtensibleSaveFormat.dll","sha":"8582ac74c07e4db2401a4cdbfcc192c0105c9fafb5d2b158d47795db30d425c4",
+   "legacy":"7797ecab38960246ae429e12261381d1fd9f4e2df6b5f28817ee2d067bcce669"},
   {"game":"KKS","file":"BepInEx/plugins/KKS_BepisPlugins/KKS_ExtensibleSaveFormat.dll","sha":"78ebaf7498d0f77417e017bc39f3718b3d556dde093e9417e259867a3a1b99a3"},
   {
    "game":"KKS",
@@ -37,6 +38,7 @@
   {
    "game": "KK",
    "file": "BepInEx/core/BepInEx.dll",
+   "legacy": "2674d3aecf3097bee817abe7e8bbcc42bf583df51402069d5fcd4fbed55017ce",
    "sha": "8255b28902886085c578b9e427d3073c97002db85176d2090cdeda90ef14ce70"
   },
   {
@@ -72,16 +74,19 @@
   {
    "game": "KK",
    "file": "BepInEx/plugins/KK_BepisPlugins/ColorCorrector.dll",
+   "legacy": "c68c3abb9e4c62d886b515dee1100e19da92ab23d04693e738157cc37cafaa86",
    "sha": "eccb1af475c71ad663eaf2e4631e1224effa531308d2ad41f7c57b665e34e7c8"
   },
   {
    "game": "KK",
    "file": "BepInEx/plugins/KK_Plugins/KK_MaterialEditor.dll",
+   "legacy": "f521dd763a658ca8ec2cb2cbbf9dada2e20094f417ace7f54796c9d70b83f4d0",
    "sha": "51b2189d5a6b985d69afa436f3776b6e51dccfa61f812a20cac7414653f6bad2"
   },
   {
    "game": "KK",
    "file": "BepInEx/plugins/KK_Plugins/KK_DynamicBoneEditor.dll",
+   "legacy": "6c05476030417d26b2920707c28c89b27e82c3b426f5650b6694fc9af5190c7f",
    "sha": "dfdca78ff893b31b5f13f6f69cd85088fb77e3bd7eaa12c78d8570fb3cc22cac"
   },
   {
@@ -92,6 +97,7 @@
   {
    "game": "KK",
    "file": "BepInEx/plugins/KKAPI.dll",
+   "legacy": "d9c4c61c6973f368fd4ac2d3f9c09020d5c9d078cec220d42fb19261fb984d9b",
    "sha": "c0f201565f106747d821867a88d7e3a018bf3a87340a90ac3b680c30b25d6562"
   },
   {

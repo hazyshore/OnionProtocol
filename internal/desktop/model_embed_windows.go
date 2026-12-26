@@ -62,6 +62,7 @@ type unityLayout struct {
 	RenderStatus  json.RawMessage     `json:"renderStatus,omitempty"`
 	Physics       json.RawMessage     `json:"physics,omitempty"`
 	Plugins       map[string]string   `json:"plugins"`
+	PluginTrust   json.RawMessage     `json:"pluginTrust,omitempty"`
 	PluginEntries map[string][]string `json:"pluginEntries,omitempty"`
 	Recovery      *struct {
 		Joints []struct {
@@ -476,7 +477,7 @@ func (a *App) ModelUnityOpen(id string, plugins UnityPluginChoices, settings map
 	go func() {
 		defer close(s.done)
 		defer cancel()
-		if err := s.run(ctx, a, base, dir, game, path, id, plugins.Enabled, settings); err != nil && ctx.Err() == nil {
+		if err := s.run(ctx, a, base, dir, game, path, id, plugins, settings); err != nil && ctx.Err() == nil {
 			s.status("error", err.Error())
 			a.logs.add("角色预览", "Unity · %v", err)
 		} else {
@@ -517,7 +518,8 @@ func (repo *modRepository) previewShaderPackage(edition, root string) string {
 	defer file.Close()
 	return row.Path
 }
-func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path, id string, plugins []string, settings map[string]any) error {
+func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path, id string, choices UnityPluginChoices, settings map[string]any) error {
+	plugins := choices.Enabled
 	work, err := os.MkdirTemp("", "OnionUnity-")
 	if err != nil {
 		return err
@@ -554,6 +556,12 @@ func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path
 		builtin = append(builtin, "local")
 	}
 	if len(plugins) > 0 {
+		if len(choices.Trusted) > 0 {
+			args = append(args, "-previewTrust", strings.Join(choices.Trusted, ","))
+		}
+		if inv, e := app.pluginLocation(game); e == nil && sameModPath(root, inv.root) {
+			args = append(args, "-previewBepRoot", inv.BepInEx)
+		}
 		args = append(args, "-plugins", "effects", "-previewPlugins", strings.Join(builtin, ","))
 	}
 	if slices.Contains(plugins, "material") {
@@ -684,6 +692,9 @@ func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path
 				layout.RenderStatus = status
 			}
 			if len(plugins) > 0 {
+				if trust, e := os.ReadFile(filepath.Join(work, "plugin-trust.json")); e == nil && len(trust) <= 128<<10 && json.Valid(trust) {
+					layout.PluginTrust = trust
+				}
 				status, e := os.ReadFile(filepath.Join(work, "plugins.json"))
 				if e != nil || json.Unmarshal(status, &layout.Plugins) != nil {
 					return errors.New("请更新 Unity 播放器后重试")

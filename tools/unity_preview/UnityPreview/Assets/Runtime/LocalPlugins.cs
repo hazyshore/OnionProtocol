@@ -58,6 +58,7 @@ internal sealed partial class PluginLab {
         var cause=ex.GetBaseException();
         if(cause is FileNotFoundException||cause is FileLoadException)return Failure(cause.Message,"依赖项无法加载");
         if(cause is BadImageFormatException)return "程序集格式不兼容";
+        if(cause is MissingMemberException)return "插件接口不匹配";
         if(cause is TypeLoadException||cause is ReflectionTypeLoadException)return Failure(cause.Message,"类型不兼容或缺少游戏组件");
         return "初始化失败 · "+cause.GetType().Name;
     }
@@ -94,7 +95,7 @@ internal sealed partial class PluginLab {
         foreach(var item in local.items){
             if(!System.Text.RegularExpressions.Regex.IsMatch(item.key??"","^dll-[a-f0-9]{64}$"))throw new InvalidDataException("Invalid local plugin key");
             if(!string.IsNullOrEmpty(item.error)){item.status="error:"+item.error;continue;}
-            if(!configured){item.status="error:运行环境未就绪";continue;}
+            if(!configured){item.status="error:"+(failures.TryGetValue("base",out var reason)?reason:"运行环境未就绪");continue;}
             try{
                 string file=Path.Combine(output,"local-plugins",item.key+".dll");
                 using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read))
@@ -110,6 +111,7 @@ internal sealed partial class PluginLab {
                 }
             }catch(Exception ex){item.status="error:"+Explain(ex);Problem("Local assembly",ex);}
         }
+        if(!configured)return;
         // Resolve only referenced game support libraries from verified pins.
         // Other plugin DLLs still require explicit selection by content hash.
         foreach(var id in local.items.Where(i=>i.assembly!=null).SelectMany(i=>i.assembly.GetReferencedAssemblies())
@@ -142,7 +144,8 @@ internal sealed partial class PluginLab {
             StartChain(candidates.Where(e=>e.error==null&&!e.item.status.StartsWith("error:")).ToList());
         }catch(Exception ex){
             Problem("chainloader",ex);
-            foreach(var item in local.items)if(item.assembly!=null)item.status="error:"+Explain(ex);
+            foreach(var item in local.items)if(item.assembly!=null&&item.kind=="plugin"&&item.status=="library")
+                item.status="error:BepInEx · "+Explain(ex);
         }
     }
     public void ReportLocal(string output){

@@ -1194,6 +1194,12 @@
           </div>
           <section id="model-native-section" hidden>
             <div class="model-section-title"><h3 id="model-native-title">预览插件</h3><span id="model-native-count" role="status"></span></div>
+            <details id="model-plugin-trust" hidden>
+              <summary id="model-trust-summary">组件信任</summary>
+              <p class="model-addon-note">这些版本未经验证，会以当前用户权限运行。仅勾选来源可信的文件，再点「应用更改」。更换文件后需重新确认。</p>
+              <div id="model-trust-files" data-onion-literal></div>
+              <button type="button" class="share-button" id="model-trust-clear">撤销此游戏的全部组件授权</button>
+            </details>
             <div id="model-plugin-inventory">
               <div class="model-row">
                 <select id="model-plugin-purpose" aria-label="按插件用途筛选">

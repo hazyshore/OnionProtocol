@@ -617,6 +617,17 @@
 #model-native-section details {border-block-start:1px solid var(--frost-divider);font-size:13px}
 #model-native-section summary {padding:10px 0;cursor:pointer;color:var(--accent-dark);font-weight:600}
 #model-plugin-feedback:empty {display:none}
+#model-plugin-trust summary {color:var(--accent-dark)}
+#model-plugin-trust[data-pending=true] summary {color:var(--danger)}
+#model-trust-files {max-height:36vh;overflow:auto;scrollbar-width:thin}
+#model-trust-files label:not([hidden]) {display:flex;gap:9px;align-items:center;cursor:pointer;padding:7px 2px;border-bottom:1px solid var(--frost-divider)}
+#model-trust-files label:hover {background:var(--frost-field)}
+#model-trust-files input {flex:none;width:16px;height:16px;min-height:0;margin:0;accent-color:var(--accent-dark)}
+#model-trust-files span {font-weight:600;overflow-wrap:anywhere;line-height:1.4;min-width:0}
+#model-trust-files small {display:block;font-size:11px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+#model-trust-files small:first-child {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#model-plugin-trust[open] summary::after {content:"收起";float:right;font-weight:400;color:var(--accent-dark)}
+#model-trust-clear {margin:6px 0;font-size:12px}
 @container (width < 790px){
  .model-page[data-panel="addons"] .model-panel {width:min(345px,calc(100% - var(--rail) - 42px))}
  #model-plugin-grid .plugin-choice {grid-template-columns:minmax(0,1fr) 43px 43px}
@@ -640,6 +651,7 @@
 #model-native-section {min-height:0;display:flex;flex-direction:column;overflow:auto;scrollbar-width:thin}
 #model-native-section > * {flex:none}
 #model-native-section #model-plugin-grid {display:flex;flex:1 1 auto;flex-direction:column;min-height:180px;overflow:hidden;margin-top:3px}
+#model-native-section:has(#model-plugin-trust[open]:not([hidden])) > :is(#model-plugin-inventory,#model-plugin-grid,#model-plugin-parameters,#model-plugin-links,#model-plugin-warning) {display:none}
 #model-inventory-items {min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-gutter:stable;overscroll-behavior:contain}
 #model-inventory-items .plugin-choice {content-visibility:auto;contain-intrinsic-block-size:auto 64px}
 #model-plugin-grid .plugin-all {flex:none;border-bottom:1px solid var(--frost-divider);padding-right:10px}

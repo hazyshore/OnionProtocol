@@ -101,7 +101,7 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
                 string dll=Arg("-plugins","off");
                 if(dll=="material"||dll=="effects"||dll=="inspect"){
                     try{
-                        plugins=new PluginLab(gameRoot,game,Arg("-shaderPack",""),Arg("-previewPlugins",""));
+                        plugins=new PluginLab(gameRoot,game,Arg("-shaderPack",""),Arg("-previewPlugins",""),Arg("-previewTrust",""),Arg("-previewBepRoot",""));
                         plugins.wardrobeShaders?.ConfigureAz(output);
                         if(Arg("-shaderProbe","")=="yes")plugins.wardrobeShaders?.Probe();
                         if(dll!="material")plugins.StartFilter(cam,dll=="inspect");

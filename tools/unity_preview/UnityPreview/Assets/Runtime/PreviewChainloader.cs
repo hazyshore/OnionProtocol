@@ -1,5 +1,5 @@
 // BepInEx 5.4.23.5 Bootstrap/Chainloader.cs (Start), adapted to a verified
-// manifest and two runtime versions. Copyright (c) 2018 Bepis, MIT.
+// manifest and compatible BepInEx 5 interfaces. Copyright (c) 2018 Bepis, MIT.
 // See Resources/BepInEx-LICENSE.txt and ../../../CHAINLOADER.md.
 using System;
 using System.Collections;
@@ -43,13 +43,24 @@ internal sealed partial class PluginLab {
         basePlugin=bep.GetType("BepInEx.BaseUnityPlugin",true);
         // Configure already set an isolated Paths root. Do not call Start:
         // its directory scan would ignore the desktop's per-file selection.
-        chain.GetMethod("Initialize",Any).Invoke(null,new object[]{null,false,null});
+        var initialize=chain.GetMethods(Any).Where(m=>m.IsStatic&&m.Name=="Initialize")
+            .OrderByDescending(m=>m.GetParameters().Length).FirstOrDefault(m=>{
+                var p=m.GetParameters();
+                return !m.ContainsGenericParameters&&p.Length>=1&&p.Length<=3&&p[0].ParameterType==typeof(string)&&
+                    (p.Length<2||p[1].ParameterType==typeof(bool))&&
+                    (p.Length<3||!p[2].ParameterType.IsValueType);
+            });
+        var loadedField=chain.GetField("_loaded",Any);
+        if(initialize==null||loadedField==null||!loadedField.IsStatic||loadedField.FieldType!=typeof(bool))
+            throw new MissingMemberException("BepInEx Chainloader.Initialize");
+        initialize.Invoke(null,new object[]{null,false,null}.Take(initialize.GetParameters().Length).ToArray());
         // Claim the single startup pass before any component can recursively
         // trigger a second, unfiltered Chainloader.Start directory scan.
-        chain.GetField("_loaded",Any).SetValue(null,true);
-        pluginInfos=(IDictionary)chain.GetProperty("PluginInfos",Any).GetValue(null);
-        instances=(IList)chain.GetField("_plugins",Any).GetValue(null);
-        dependencyErrors=(IList)chain.GetProperty("DependencyErrors",Any).GetValue(null);
+        loadedField.SetValue(null,true);
+        pluginInfos=chain.GetProperty("PluginInfos",Any)?.GetValue(null) as IDictionary
+            ??throw new MissingMemberException("Chainloader.PluginInfos");
+        instances=chain.GetField("_plugins",Any)?.GetValue(null) as IList??new ArrayList();
+        dependencyErrors=chain.GetProperty("DependencyErrors",Any)?.GetValue(null) as IList??new ArrayList();
         manager=new GameObject("BepInEx_Manager");
         manager.hideFlags=HideFlags.HideAndDontSave;
         UnityEngine.Object.DontDestroyOnLoad(manager);
@@ -68,7 +79,8 @@ internal sealed partial class PluginLab {
         Write(info,"Metadata",meta);
         Write(info,"TypeName",t.FullName);
         Write(info,"Location",t.Assembly.Location);
-        Write(info,"TargettedBepInExVersion",t.Assembly.GetReferencedAssemblies().FirstOrDefault(x=>x.Name=="BepInEx")?.Version??new Version());
+        var target=info.GetType().GetProperty("TargettedBepInExVersion",Any)??info.GetType().GetProperty("TargetedBepInExVersion",Any);
+        if(target?.CanWrite==true)target.SetValue(info,t.Assembly.GetReferencedAssemblies().FirstOrDefault(x=>x.Name=="BepInEx")?.Version??new Version());
         object[] Attributes(string name,string prop){
             var values=Attr(name);
             var a=Array.CreateInstance(bep.GetType("BepInEx."+name,true),values.Length);

@@ -161,6 +161,7 @@ public sealed partial class PreviewPlayer {
             if(Arg("-previewPlugins","")!=""){
                 File.WriteAllText(Path.Combine(output,"physics.json"),plugins?.ReadPhysics(current)??"{}");
                 plugins?.ReportLocal(output);
+                plugins?.ReportTrust(output);
                 File.WriteAllText(Path.Combine(output,"plugins.json"),plugins?.Report(current)??"{}");
             }
             if(details){

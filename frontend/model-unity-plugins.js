@@ -74,12 +74,27 @@
     });
     return missing.length?reason+" · "+missing.map(displayName).join("、"):reason;
   }
-  window.onionPluginSelection={toggle,link,graph,purpose,inCategory,loadProblem};
+  // Dedicated adapter approvals never participate in "select all", links,
+  // or dependency propagation. Only an explicit checkbox grants trust.
+  function reviewFiles(files,selection){
+    return (Array.isArray(files)?files:[]).filter(f=>/^[a-f0-9]{64}$/.test(f?.token)&&/^[a-f0-9]{64}$/.test(f.sha)&&
+      typeof f.path==="string"&&(f.group==="core"?selection.size>0:
+        f.group==="local"?[...selection].some(k=>k.startsWith("dll-")):selection.has(f.group)));
+  }
+  function waitingForTrust(key,status,groups){
+    return status?.startsWith("error:")&&(status.includes("等待确认信任")||
+      status==="error:依赖未就绪"&&needAPI.includes(key)&&groups.has("api"));
+  }
+  window.onionPluginSelection={toggle,link,graph,purpose,inCategory,loadProblem,reviewFiles,waitingForTrust};
   window.onionUnityPlugins=({api,get,restart})=>{
     const grid=get("plugin-grid"),groupList=get("plugin-links"),feedback=get("plugin-feedback");
     const apply=get("plugin-apply"),discard=get("plugin-discard"),restore=get("plugin-restore");
     const inventory=get("plugin-inventory"),search=get("inventory-search"),items=get("inventory-items");
     const category=get("plugin-purpose");
+    const trust=get("plugin-trust"),trustList=get("trust-files"),revoke=get("trust-clear");
+    let trusted=new Set(),approved=new Set(),reviews=[],retry=false;
+    const trustChanged=()=>!same(trusted,approved);
+    const needsReload=()=>retry||trustChanged()||!same(applied,draft)||paramsChanged()&&draft.has("bpc");
     let game="",epoch=0,ready=null,busy=false,active=false,report=null;
     const initialParams=[.16,.18,.5,.25];
     let savedParams=[...initialParams],params=[...initialParams],mapped={};
@@ -114,6 +129,40 @@
     const label={api:"角色事件与扩展存档",material:"材质、贴图和着色器",bones:"动态骨骼参数",color:"色彩校正与泛光参数",bpc:"全局骨骼物理参数",colliders:"四肢与地面碰撞体"};
     const note=(text="",error=false)=>{feedback.textContent=text;feedback.dataset.error=String(error);};
     const el=(name,text)=>{const e=document.createElement(name);if(text)e.textContent=text;return e;};
+    function showTrust(files){
+      reviews=files||[];
+      trustList.replaceChildren();
+      let pending=false;
+      for(const f of reviewFiles(reviews,applied)){
+        const label=el("label"),box=el("input"),name=el("span",f.path.split(/[\\/]/).pop()+" · v"+f.version);
+        box.type="checkbox";box.value=f.token;
+        box.onchange=()=>{
+          if(box.checked)approved.add(f.token);else approved.delete(f.token);
+          changed();
+        };
+        name.append(el("small",f.path),el("small","SHA-256 · "+f.sha.slice(0,16)+"…"));
+        label.title=f.path+"\nSHA-256 "+f.sha;
+        label.append(box,name);trustList.append(label);
+        if(!trusted.has(f.token))pending=true;
+      }
+      trust.open=pending;
+    }
+    function drawTrust(){
+      const visible=new Set(reviewFiles(reviews,draft).map(f=>f.token));
+      let pending=0;
+      for(const box of trustList.querySelectorAll("input")){
+        box.parentElement.hidden=!visible.has(box.value);
+        if(box.parentElement.hidden&&!trusted.has(box.value))approved.delete(box.value);
+        box.checked=approved.has(box.value);
+        if(!box.parentElement.hidden&&!box.checked)pending++;
+      }
+      trust.hidden=!visible.size&&!trusted.size&&!approved.size;
+      trust.inert=busy;
+      trust.dataset.pending=String(pending>0);
+      get("trust-summary").textContent=pending?"待确认信任 · "+pending+" 个组件":trustChanged()?"组件授权待保存":"组件信任 · 已授权 "+approved.size+" 项";
+      revoke.hidden=!approved.size;
+    }
+    revoke.onclick=()=>{approved.clear();changed();};
     function tab(id){
       for(const key of ["native","card","diagnosis"]){
         get(key+"-section").hidden=key!==id;
@@ -186,20 +235,22 @@
       }
     }
     function modified(){
-      return paramsChanged()||!same(defaults,saved)||[...new Set([...Object.keys(links),...Object.keys(savedLinks)])].some(k=>links[k]!==savedLinks[k]);
+      return trustChanged()||paramsChanged()||!same(defaults,saved)||[...new Set([...Object.keys(links),...Object.keys(savedLinks)])].some(k=>links[k]!==savedLinks[k]);
     }
     function changed(){
-      note((!same(applied,draft)||paramsChanged()&&draft.has("bpc"))?(active?"应用后重新载入 Unity，保留当前角色与镜头。":"切到 Unity 时使用本次选择。"):
+      note(trustChanged()?"应用后保存组件授权并重新载入预览。":needsReload()?(active?"应用后重新载入 Unity，保留当前角色与镜头。":"切到 Unity 时使用本次选择。"):
         modified()?"应用后保存默认选择和分组。":"");
       draw();
     }
     function resetState(){
+      approved=new Set(trusted);retry=false;
       params=[...savedParams];draft=new Set(applied);defaults=new Set(saved);links={...savedLinks};
     }
     function reset(){resetState();draw();}
     function draw(){
       if(!draft)return;
-      const pending=!same(applied,draft)||paramsChanged()&&draft.has("bpc");
+      drawTrust();
+      const pending=needsReload();
       get("plugin-parameters").hidden=!draft.has("bpc")&&!defaults.has("bpc");
       get("parameter-list").inert=busy;
       for(const [i,v] of params.entries()){
@@ -211,7 +262,8 @@
       restore.disabled=busy||same(defaults,draft);
       apply.textContent=pending?"应用更改":modified()?"保存默认":"应用更改";
       grid.inert=groupList.inert=busy;
-      let count=0,errors=0,failed=0;
+      let count=0,errors=0,failed=0,waiting=0;
+      const reviewGroups=new Set(reviewFiles(reviews,applied).filter(f=>!trusted.has(f.token)).map(f=>f.group));
       const groups=[...new Set([1,2,3,...Object.values(links)])].sort((a,b)=>a-b);
       if(groups.at(-1)<99)groups.push(groups.at(-1)+1);
       for(const [key,row] of rows){
@@ -229,12 +281,13 @@
         }
         const unsupported=r?.block||{patcher:"需游戏预加载",native:"需原生宿主",error:"文件无法解析"}[r?.kind];
         const reason=on&&active&&report?loadProblem(key,report,deps.needs,displayName):"";
-        if(reason)failed++;
+        const awaiting=!!reason&&waitingForTrust(key,status,reviewGroups);
+        if(awaiting)waiting++;else if(reason)failed++;
         const loaded=active&&on&&report&&!reason;
         if(loaded)count++;
         const partial=loaded&&status.startsWith("partial:");
         row.started=loaded&&(status==="started"||partial);
-        row.error=!!(reason||partial||unsupported||r?.missing?.length||extra(key)&&!r);
+        row.error=!!(reason&&!awaiting||partial||unsupported||r?.missing?.length||extra(key)&&!r);
         if(row.error)errors++;
         row.row.hidden=!matches(key);
         if(row.row.hidden)continue;
@@ -244,7 +297,7 @@
           key==="colliders"?(mapped.colliders?"已绑定 "+mapped.colliders+" 个碰撞体":"当前模型无匹配碰撞体"):"";
         row.title.parentElement.title=[...row.tip,...(on&&active&&entryReport[key]||r?.skipped||[])].join("\n");
         row.state.hidden=extra(key)&&!unsupported&&!on&&!draft.has(key)&&!row.error&&!r?.skipped?.length;
-        row.state.dataset.status=reason||partial?"error":loaded?"ok":"";
+        row.state.dataset.status=reason&&!awaiting||partial?"error":loaded?"ok":"";
         row.state.textContent=draft.has(key)!==on?(draft.has(key)?"待启用":"待关闭"):
           !on?(unsupported|| (r?.missing?.length?"缺少依赖 "+r.missing[0]:!r&&extra(key)?"文件已更新或移除，请重新选择":r?.skipped?.length?"可尝试 "+r.entries+" 个入口 · 跳过 "+r.skipped.length+" 个":"已关闭")):
           !active?"切换至 Unity 后加载":!report?"准备中…":reason||
@@ -268,25 +321,27 @@
         b.textContent=errors?"异常 "+errors:"异常";
         b.title="本次加载失败 "+failed+" 项，其他兼容性或文件问题 "+(errors-failed)+" 项";
       }
-      get("native-count").textContent=active&&report?"已载入 "+count+" 项"+(failed?" · 失败 "+failed+" 项":""):"本次 "+draft.size+" 项";
+      get("native-count").textContent=active&&report?"已载入 "+count+" 项"+(waiting?" · 待确认 "+waiting+" 项":"")+(failed?" · 失败 "+failed+" 项":""):"本次 "+draft.size+" 项";
     }
     restore.onclick=()=>{draft=new Set(defaults);changed();};
     discard.onclick=()=>{note();reset();};
     apply.onclick=async()=>{
       if(busy||!draft)return;
-      const at=epoch,refresh=!same(applied,draft)||paramsChanged()&&draft.has("bpc"),persist=modified();
+      const at=epoch,refresh=needsReload(),persist=modified();
       busy=true;draw();
       try{
-        if(persist)await api.ModelSaveUnityPluginDefaults(game,{enabled:selected(defaults),links,parameters:params});
+        if(persist)await api.ModelSaveUnityPluginDefaults(game,{enabled:selected(defaults),links,parameters:params,trusted:selected(approved)});
         if(epoch!==at)return;
         savedParams=[...params];saved=new Set(defaults);savedLinks={...links};applied=new Set(draft);
-        if(refresh){report=null;restart();}
+        trusted=new Set(approved);retry=false;
+        if(refresh){report=null;showTrust([]);restart();}
         note(persist?(refresh?"已应用并保存默认设置。":"已保存，下次打开角色卡时生效。"):"已应用本次选择。");
       }catch(e){if(at===epoch)note("设置未应用。"+String(e),true);}
       finally{if(at===epoch){busy=false;draw();}}
     };
     function clear(){
       ++epoch;game="";ready=null;draft=null;report=null;busy=false;records=null;
+      trusted.clear();approved.clear();retry=false;reviews=[];trust.hidden=true;trustList.replaceChildren();
       grid.replaceChildren(items);items.replaceChildren();rows.clear();catalog.clear();deps=coreGraph;
       scanning=false;scanError="";stamp="";checking=false;entryReport={};recent.clear();setScope("all");
       groupList.open=false;search.value="";category.value="all";note();
@@ -302,6 +357,7 @@
       ready=(async()=>{
         const prefs=await api.ModelUnityPluginDefaults(game);
         if(at!==epoch)return;
+        trusted=new Set(prefs.trusted||[]);
         savedParams=prefs.parameters?.length===4?[...prefs.parameters]:[...initialParams];
         applied=new Set(prefs.enabled||[]);saved=new Set(applied);savedLinks={...prefs.links};
         resetState();
@@ -332,6 +388,10 @@
           else catalog.set(r.key,r);
         }
         const added=[...catalog.keys()].filter(k=>extra(k)&&previous&&!previous.has(k));
+        if(scan&&report&&applied.size){
+          retry=true;
+          note("应用更改后会重新检查已启用的组件，更新过的文件需要重新确认。");
+        }
         recent=new Set([...recent,...added].filter(k=>catalog.has(k)));
         deps=graph(records);
         build();
@@ -357,7 +417,7 @@
     get("inventory-refresh").onclick=()=>readInventory(true);
     search.oninput=()=>{items.scrollTop=0;draw();};
     clear();
-    return {prepare,clear,sync,parameters:()=>[...savedParams],choices:()=>({enabled:selected(applied),links:savedLinks}),
-      report(value,counts,entries){report=value;mapped=counts||{};entryReport=entries||{};if(draft)draw();}};
+    return {prepare,clear,sync,parameters:()=>[...savedParams],choices:()=>({enabled:selected(applied),links:savedLinks,trusted:selected(trusted)}),
+      report(value,counts,entries,files){report=value;mapped=counts||{};entryReport=entries||{};showTrust(files);if(draft)draw();}};
   };
 })();

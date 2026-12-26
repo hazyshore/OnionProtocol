@@ -213,7 +213,7 @@ func (a *App) ModelUnityPluginStamp(game string) (string, error) {
 }
 
 func unityPluginStamp(root string) (string, error) {
-	paths, err := pluginDiscover(context.Background(), root, []string{".", "plugins", "patchers"})
+	paths, err := pluginDiscover(context.Background(), root, []string{".", "plugins", "patchers", "core"})
 	if err != nil {
 		return "", err
 	}
