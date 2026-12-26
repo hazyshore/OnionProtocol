@@ -46,13 +46,10 @@ if ($PreviewNumber) {
 }
 $date = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8)).ToString('yyyy-MM-dd')
 
-if ($Channel -ne 'dev' -and !$ManifestUrl) {
-    $ManifestUrl = "https://onionprotocol-update.oss-cn-beijing.aliyuncs.com/updates/latest-v3-$Channel.json"
-}
 foreach ($url in @($ManifestUrl, $DownloadUrl)) {
     if ($url -and $url -notmatch '^https://[^\s]+$') { throw '发布清单和安装包地址必须使用 HTTPS' }
 }
-if ($Channel -ne 'dev' -and !$DownloadUrl) { throw '请指定正式安装包的 HTTPS 下载地址（-DownloadUrl）' }
+if ($ManifestUrl -and $Channel -ne 'dev' -and !$DownloadUrl) { throw '自定义更新清单需要指定安装包的 HTTPS 下载地址（-DownloadUrl）' }
 
 if (!$InnoCompiler) {
     $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue

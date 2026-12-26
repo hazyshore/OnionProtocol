@@ -2572,6 +2572,23 @@
                 <button type="button" class="about-link" data-about-link="project" data-about-preview data-onion-literal>https://github.com/hazyshore/OnionProtocol</button>
               </dd>
             </dl>
+            <div class="about-update-options" id="about-update-options" hidden>
+              <label><span data-about-text="about.update.channel">更新渠道</span>
+                <select id="about-update-channel">
+                  <option value="stable" data-about-text="about.update.stable">正式版</option>
+                  <option value="preview" data-about-text="about.update.preview">预览版</option>
+                </select>
+              </label>
+              <label><span data-about-text="about.update.mode">更新方式</span>
+                <select id="about-update-mode">
+                  <option value="manual" data-about-text="about.update.manual">仅手动检查</option>
+                  <option value="notify" data-about-text="about.update.notify">启动时检查并提醒</option>
+                  <option value="download" data-about-text="about.update.auto_download">自动下载，确认后安装</option>
+                  <option value="exit" data-about-text="about.update.exit">自动下载，退出时安装</option>
+                </select>
+              </label>
+            </div>
+            <p class="about-muted about-update-copy" id="about-update-hint"></p>
             <details class="about-release" id="about-update-release" hidden>
               <summary data-about-text="about.update.release_notes">查看更新说明</summary>
               <p class="about-muted" id="about-update-release-detail"></p>
@@ -2581,6 +2598,8 @@
                 <i class="about-activity" aria-hidden="true"></i>
                 <span data-about-text="about.update.check">检查更新</span>
               </button>
+              <button type="button" class="primary about-button" id="about-update-install" hidden>下载更新</button>
+              <button type="button" class="secondary about-button" id="about-update-cancel" data-about-text="about.update.cancel" hidden>取消下载</button>
               <button type="button" class="secondary about-button" id="about-update-download" data-about-text="about.update.download" hidden>打开下载</button>
               <button type="button" class="secondary about-button" id="about-update-skip" data-about-text="about.update.skip" hidden>忽略此版本</button>
               <button type="button" class="secondary about-button" data-about-text="about.join_qq" data-about-link="qq" data-about-preview>加入 QQ 群</button>
@@ -2588,6 +2607,7 @@
                 <i class="about-state-icon" aria-hidden="true"></i><span></span>
               </span>
             </div>
+            <progress id="about-update-progress" aria-labelledby="about-update-status" hidden></progress>
             <p class="about-update-copy about-muted" id="about-update-detail"></p>
             <p class="about-muted about-feedback" role="status"></p>
           </div>

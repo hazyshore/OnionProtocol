@@ -96,6 +96,7 @@ func Run() {
 		OnDomReady: func(ctx context.Context) {
 			app.startPluginScans(ctx)
 			app.scheduleStorageCleanup(ctx)
+			app.cleanUpdateCache()
 			go app.checkAboutUpdate(true)
 		},
 		SingleInstanceLock: &options.SingleInstanceLock{
@@ -106,7 +107,14 @@ func Run() {
 				runtime.WindowShow(app.ctx)
 			},
 		},
-		OnBeforeClose: func(context.Context) bool {
+		OnBeforeClose: func(context.Context) (blocked bool) {
+			defer func() {
+				if blocked {
+					app.about.mu.Lock()
+					app.about.restart = false
+					app.about.mu.Unlock()
+				}
+			}()
 			if app.requestUpgradeClose() || app.requestArchiveClose() {
 				return true
 			}
@@ -133,6 +141,9 @@ func Run() {
 			if app.share.mu.TryLock() {
 				app.share.clearPlans()
 				app.share.mu.Unlock()
+			}
+			if err := app.finishAboutUpdate(); err != nil {
+				app.logs.add("关于", "启动更新安装包失败 · %v", err)
 			}
 		},
 		Windows: &windows.Options{Theme: windows.Light},

@@ -30,19 +30,30 @@ type aboutUpdateConfig struct {
 	ManifestURL    string   `json:"manifest_url,omitempty"`
 	FallbackURLs   []string `json:"fallback_urls,omitempty"`
 	SkippedVersion string   `json:"skipped_version,omitempty"`
+	Mode           string   `json:"mode,omitempty"`
+	GitHub         bool     `json:"github,omitempty"`
 }
 
 type aboutState struct {
-	mu     sync.Mutex
-	file   string
-	client *http.Client
-	update AboutUpdate
+	mu      sync.Mutex
+	file    string
+	client  *http.Client
+	update  AboutUpdate
+	cancel  context.CancelFunc
+	restart bool
 }
 
 type AboutUpdate struct {
-	Status         string   `json:"status"`
-	Current        string   `json:"current"`
-	Channel        string   `json:"channel"`
+	Status         string `json:"status"`
+	Current        string `json:"current"`
+	Channel        string `json:"channel"`
+	Mode           string `json:"mode"`
+	GitHub         bool   `json:"github"`
+	Bytes          int64  `json:"bytes,omitempty"`
+	Total          int64  `json:"total,omitempty"`
+	CanInstall     bool   `json:"canInstall"`
+	asset          string
+	installer      string
 	Version        string   `json:"version,omitempty"`
 	DisplayVersion string   `json:"displayVersion,omitempty"`
 	ReleaseDate    string   `json:"releaseDate,omitempty"`
@@ -131,7 +142,59 @@ func (s *aboutState) config() (aboutUpdateConfig, error) {
 	}
 	config.Channel = strings.ToLower(upgradeFirst(strings.TrimSpace(config.Channel), aboutBuildChannel))
 	config.ManifestURL = upgradeFirst(strings.TrimSpace(config.ManifestURL), aboutBuildManifestURL)
+	if config.GitHub || (config.ManifestURL == "" && len(config.FallbackURLs) == 0) {
+		config.GitHub = true
+		if config.Channel != "stable" && config.Channel != "preview" {
+			config.Channel = "stable"
+			if strings.Contains(aboutBuildVersion, "-") {
+				config.Channel = "preview"
+			}
+		}
+	}
+	if config.Mode == "" {
+		config.Mode = "notify"
+		if config.GitHub {
+			config.Mode = "download"
+			if !releaseVersion.MatchString(aboutBuildVersion) {
+				config.Mode = "manual"
+			}
+		}
+		if config.AutoCheck != nil && !*config.AutoCheck {
+			config.Mode = "manual"
+		}
+	}
 	return config, nil
+}
+
+func (a *App) AboutSetUpdates(channel, mode string) (AboutUpdate, error) {
+	a.about.mu.Lock()
+	defer a.about.mu.Unlock()
+	old := a.about.update
+	if old.Status == "checking" || old.Status == "downloading" || a.about.restart {
+		return old, errors.New("更新操作进行中")
+	}
+	if (channel != "stable" && channel != "preview") || (mode != "manual" && mode != "notify" && mode != "download" && mode != "exit") {
+		return old, errors.New("无效的更新设置")
+	}
+	cfg, err := a.about.config()
+	if err != nil {
+		return old, err
+	}
+	if !cfg.GitHub || cfg.Channel != channel {
+		cfg.SkippedVersion = ""
+	}
+	auto := mode != "manual"
+	cfg.GitHub, cfg.Channel, cfg.Mode, cfg.Enabled, cfg.AutoCheck = true, channel, mode, nil, &auto
+	if err := replaceJSON(a.about.file, cfg); err != nil {
+		return old, errors.New("无法保存更新设置")
+	}
+	if old.GitHub && old.Channel == channel && old.Status != "" && old.Status != "disabled" {
+		old.Mode = mode
+		a.about.update = old
+	} else {
+		a.about.update = aboutInitialUpdate(cfg, nil)
+	}
+	return a.about.update, nil
 }
 
 func aboutUpdateURL(value string) (*url.URL, error) {
@@ -143,13 +206,13 @@ func aboutUpdateURL(value string) (*url.URL, error) {
 }
 
 func aboutInitialUpdate(config aboutUpdateConfig, err error) AboutUpdate {
-	state := AboutUpdate{Status: "current", Current: aboutBuildVersion, Channel: upgradeFirst(config.Channel, aboutBuildChannel)}
+	state := AboutUpdate{Status: "current", Current: aboutBuildVersion, Channel: upgradeFirst(config.Channel, aboutBuildChannel), Mode: config.Mode, GitHub: config.GitHub}
 	switch {
 	case err != nil:
 		state.Status, state.Error = "error", err.Error()
 	case config.Enabled != nil && !*config.Enabled:
 		state.Status = "disabled"
-	case config.ManifestURL == "" && len(config.FallbackURLs) == 0:
+	case !config.GitHub && config.ManifestURL == "" && len(config.FallbackURLs) == 0:
 		state.Status = "unconfigured"
 	}
 	return state
@@ -168,14 +231,14 @@ func (a *App) AboutCheckUpdate() AboutUpdate { return a.checkAboutUpdate(false) 
 
 func (a *App) checkAboutUpdate(automatic bool) AboutUpdate {
 	a.about.mu.Lock()
-	if a.about.update.Status == "checking" {
+	if a.about.update.Status == "checking" || a.about.update.Status == "downloading" || a.about.restart {
 		state := a.about.update
 		a.about.mu.Unlock()
 		return state
 	}
 	config, err := a.about.config()
 	state := aboutInitialUpdate(config, err)
-	if state.Status != "current" || automatic && config.AutoCheck != nil && !*config.AutoCheck {
+	if state.Status != "current" || automatic && (config.Mode == "manual" || config.AutoCheck != nil && !*config.AutoCheck) {
 		a.about.update = state
 		a.about.mu.Unlock()
 		return state
@@ -188,7 +251,11 @@ func (a *App) checkAboutUpdate(automatic bool) AboutUpdate {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	state = a.fetchAboutUpdate(ctx, config, state)
+	if config.GitHub {
+		state = a.fetchGitHubUpdate(ctx, config, state)
+	} else {
+		state = a.fetchAboutUpdate(ctx, config, state)
+	}
 	a.about.mu.Lock()
 	a.about.update = state
 	a.about.mu.Unlock()
@@ -200,6 +267,11 @@ func (a *App) checkAboutUpdate(automatic bool) AboutUpdate {
 		}
 	case "error":
 		a.logs.add("关于", "V3 更新检查失败 · %s", state.Error)
+	}
+	if automatic && state.Status == "available" && state.CanInstall && (state.Mode == "download" || state.Mode == "exit") {
+		if result, err := a.AboutDownloadUpdate(state.Version); err == nil {
+			return result
+		}
 	}
 	return state
 }
@@ -385,7 +457,7 @@ func (a *App) AboutSkipUpdate(version string) (AboutUpdate, error) {
 	a.about.mu.Lock()
 	defer a.about.mu.Unlock()
 	state := a.about.update
-	if (state.Status != "available" && state.Status != "ignored") || !state.CanSkip || state.Mandatory || state.Version != version {
+	if (state.Status != "available" && state.Status != "ignored" && state.Status != "ready") || !state.CanSkip || state.Mandatory || state.Version != version || a.about.restart {
 		return state, errors.New("当前更新不能忽略")
 	}
 	if state.Status == "ignored" {
@@ -400,6 +472,12 @@ func (a *App) AboutSkipUpdate(version string) (AboutUpdate, error) {
 		return state, errors.New("无法保存忽略的版本")
 	}
 	state.Status = "ignored"
+	state.Error = ""
+	if state.installer != "" {
+		_ = os.Remove(state.installer)
+		state.installer = ""
+		state.Bytes = 0
+	}
 	a.about.update = state
 	a.logs.add("关于", "已忽略版本 %s", state.DisplayVersion)
 	return state, nil
@@ -407,7 +485,7 @@ func (a *App) AboutSkipUpdate(version string) (AboutUpdate, error) {
 
 func (a *App) AboutOpenUpdate(version string) error {
 	state := a.AboutUpdateStatus()
-	if (state.Status != "available" && state.Status != "ignored") || state.Version != version || !state.CanDownload || state.url == "" {
+	if (state.Status != "available" && state.Status != "ignored" && state.Status != "ready") || state.Version != version || !state.CanDownload || state.url == "" {
 		return errors.New("当前更新没有可打开的下载地址")
 	}
 	if a.ctx == nil {

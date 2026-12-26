@@ -42,6 +42,14 @@
 #about-build-channel { font-size: 12px; padding: 1px 7px; color: var(--accent-dark); background: var(--accent-soft); border-radius: 5px; }
 #about-date, .about-inline .about-muted { color: var(--muted); font-size: 12px; }
 .about-update .about-actions { margin-top: 14px; }
+.about-update-options {display:flex;align-items:center;gap:12px 24px;margin-top:18px;flex-wrap:wrap}
+.about-update-options label {display:flex;align-items:center;gap:10px;color:var(--muted)}
+.about-update-options select {min-height:34px;max-width:100%;width:auto;color:var(--ink)}
+#about-update-progress {display:block;width:min(100%,440px);height:8px;margin-top:14px;accent-color:var(--accent)}
+#about-update-options[hidden],#about-update-progress[hidden] {display:none}
+#module-navigation [data-module="about"][data-update-alert]::after {
+  content:"";width:8px;height:8px;border-radius:50%;background:var(--accent-dark);margin-inline-start:auto;
+}
 .about-update-copy:not(:empty), .about-feedback:not(:empty) { margin-top: 7px; white-space: pre-line; font-size: 13px; }
 .about-update .about-release { margin-top: 10px; }
 .about-support { padding-block: 12px 20px; }

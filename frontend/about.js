@@ -6,6 +6,11 @@
   const check = get("about-update-check");
   const download = get("about-update-download");
   const skip = get("about-update-skip");
+  const channelSelect = get("about-update-channel");
+  const modeSelect = get("about-update-mode");
+  const install = get("about-update-install");
+  const cancel = get("about-update-cancel");
+  const progress = get("about-update-progress");
   const versionLabel = get("product-version");
   const dialog = get("about-update-dialog");
   const release = get("about-update-release");
@@ -23,6 +28,8 @@
   }
 
   function channelName(channel) {
+    if (channel === "preview") return message("about.update.preview", "预览版");
+    if (channel === "stable") return message("about.update.stable", "正式版");
     if (channel === "dev") return message("about.app.dev_channel", "开发预览");
     return channel ? message(`release.channel.${channel}`, channel) : message("release.channel.unknown", "未知通道");
   }
@@ -56,7 +63,7 @@
   function paintInformation(value) {
     information = value;
     get("about-build-version").textContent = `V${value.version.replace(/^v/i, "")}`;
-    get("about-build-channel").textContent = channelName(value.channel);
+    get("about-build-channel").textContent = channelName(value.version.includes("-pre.")?"preview":value.channel);
     get("about-date").hidden = !value.releaseDate;
     get("about-release-date").textContent = value.releaseDate || "";
     get("about-environment").textContent = [value.environment || "—", value.distributionId].filter(Boolean).join(" · ");
@@ -145,6 +152,17 @@
     let detail = "";
     let tone = "info";
     const releaseLines = [];
+    const downloading=state.status==="downloading", ready=state.status==="ready";
+    const busy=downloading||state.status==="checking"||actionBusy;
+    const channel=state.channel==="preview"||state.channel==="stable"?state.channel:"preview";
+    get("about-update-options").hidden=!api?.AboutSetUpdates;
+    channelSelect.value=channel;
+    modeSelect.value=state.mode||"manual";
+    channelSelect.disabled=modeSelect.disabled=busy;
+    get("about-update-hint").textContent=!api?.AboutSetUpdates?"":!state.github?
+      message("about.update.custom","更改设置将切换至 GitHub Releases。"):
+      channel==="preview"?message("about.update.preview_hint","接收 V3 预览版和正式版。预览版可能存在兼容性问题。"):
+      message("about.update.stable_hint","只接收 V3 正式版。切换渠道不会降级当前版本。");
     switch (state.status) {
       case "checking":
         text = message("about.update.checking", "正在检查");
@@ -165,11 +183,16 @@
         detail = state.error || message("about.update.failed_detail", "暂时无法检查更新。");
         tone = "bad";
         break;
+      case "empty":
+        text=channel==="stable"?message("about.update.empty_stable","暂无 V3 正式版"):message("about.update.empty","暂无 V3 版本");
+        break;
       case "up_to_date":
         text = message("about.update.latest", "已是最新");
         tone = "ok";
         break;
       case "available":
+      case "downloading":
+      case "ready":
       case "ignored": {
         const ignored = state.status === "ignored";
         text = message(ignored ? "about.update.ignored" : "about.update.available", ignored ? "已忽略 {version}" : "发现新版 {version}", {version});
@@ -179,6 +202,15 @@
         if (state.mandatory) lines.push(message("about.update.mandatory", "这是必要更新。"));
         if (ignored) lines.push(message("about.update.ignore_note", "已设置为不再提醒这个版本，手动检查仍会显示。"));
         detail = lines.filter(Boolean).join("\n") || message("about.update.version_pair", "当前 {current}，最新 {latest}。", {current:state.current, latest:version});
+        if(downloading){
+          text=message("about.update.downloading","正在下载 {version}",{version});
+          detail=(state.bytes/1048576||0).toFixed(1)+" / "+(state.total/1048576).toFixed(1)+" MiB";
+        }else if(ready){
+          text=message("about.update.ready","{version} 已校验",{version});
+          tone="ok";
+          detail=state.mode==="exit"?message("about.update.on_exit","正常退出软件后将自动安装。"):message("about.update.ready_hint","保存当前工作后即可重启更新。");
+        }else if(state.error){detail=state.error;tone="bad";}
+        else if(state.github&&!state.canInstall)detail=message("about.update.manual_only","当前版本仅支持从发布页手动下载。");
         if (state.releaseDate) releaseLines.push(message("about.update.release_date", "发布日期：{date}", {date:state.releaseDate}));
         releaseLines.push(...notes.map(note => `- ${note}`));
         if (state.sha256) releaseLines.push("SHA256 · " + state.sha256);
@@ -194,15 +226,27 @@
     release.hidden = !releaseLines.length;
     if (release.hidden) release.open = false;
     const checking = state.status === "checking";
-    check.setAttribute("aria-disabled", String(checking || actionBusy));
+    check.setAttribute("aria-disabled", String(busy));
+    check.disabled=busy;
     check.setAttribute("aria-busy", String(checking));
     check.lastElementChild.textContent = checking ? message("about.update.checking_button", "检查中…") : message("about.update.check", "检查更新");
-    download.hidden = !state.canDownload;
+    progress.hidden=!downloading;
+    progress.max=state.total||1;
+    progress.value=state.bytes||0;
+    install.hidden=!state.canInstall||downloading;
+    check.classList.toggle("primary",install.hidden);
+    check.classList.toggle("secondary",!install.hidden);
+    install.disabled=busy;
+    install.textContent=ready?message("about.update.restart","重启更新"):message("about.update.get","下载更新");
+    cancel.hidden=!downloading;
+    download.hidden = !state.canDownload||downloading||ready;
+    download.textContent=state.github?message("about.update.releases","发布页"):message("about.update.download","打开下载");
     download.disabled = actionBusy;
-    skip.hidden = !state.canSkip;
+    skip.hidden = !state.canSkip||downloading||state.status==="ignored";
     skip.disabled = actionBusy;
     if (state.status !== "checking") {
-      const alert = state.status === "available";
+      const alert = state.status === "available"||ready;
+      document.querySelector('#module-navigation [data-module="about"]')?.toggleAttribute("data-update-alert",alert);
       versionLabel.toggleAttribute("data-update-alert", alert);
       versionLabel.title = alert ? message("update.alert.tooltip", "发现新版 {version}，请到关于页查看软件更新。", {version}) : "";
     }
@@ -231,11 +275,12 @@
       const notes = state.notes || [];
       if (notes.length) lines.push("", ...notes.slice(0, 6).map(note => `- ${note}`));
       if (notes.length > 6) lines.push("…");
-      lines.push("", state.canDownload
+      lines.push("",state.canInstall?message("about.update.ask_download","现在下载并校验更新包吗？"):state.canDownload
         ? message("update.message.open_download", "是否打开下载页面？")
         : message("update.message.no_download", "此版本清单没有提供下载地址。"));
       const confirmed = await showUpdateDialog(message("update.title.available", "发现新版本"), lines.join("\n"), state.canDownload);
-      if (confirmed && state.canDownload) await api.AboutOpenUpdate(state.version);
+      if(confirmed&&state.canInstall)await downloadSetup(state.version);
+      else if (confirmed && state.canDownload) await api.AboutOpenUpdate(state.version);
       return;
     }
 
@@ -243,6 +288,8 @@
     if (state.status === "up_to_date") {
       const channel = channelName(state.channel);
       await showUpdateDialog(title, message("update.message.up_to_date", "当前已是最新版本。\n当前版本：{version}\n通道：{channel}", {version:state.current, channel}));
+    } else if(state.status==="empty"){
+      await showUpdateDialog(title,get("about-update-status").lastElementChild.textContent);
     } else if (state.status === "disabled") {
       await showUpdateDialog(title, message("update.message.disabled", "配置中已关闭更新检查。"));
     } else if (state.status === "unconfigured") {
@@ -251,6 +298,19 @@
     } else if (state.status === "error") {
       await showUpdateDialog(message("update.title.failed", "检查更新失败"), state.error || message("update.message.failed", "暂时无法检查更新。"));
     }
+  }
+
+  async function downloadSetup(version){
+    const result=await api.AboutDownloadUpdate(version);
+    publishUpdate(result);
+    if(result.status==="ready"&&result.mode!=="exit")await restartUpdate(result);
+  }
+  async function restartUpdate(state){
+    const ok=await showUpdateDialog(message("about.update.restart","重启更新"),
+      message("about.update.ask_restart","{version} 已校验。请先保存工作。现在退出、安装并重新打开软件吗？",{version:state.version}),true);
+    if(!ok)return;
+    await api.AboutInstallUpdate(state.version);
+    window.runtime.Quit();
   }
 
   function feedback(control, text) {
@@ -312,6 +372,7 @@
       if (actionBusy) return;
       actionBusy = true;
       feedback(control, "");
+      if(update)paintUpdate(update);
       try { await action(); }
       catch (error) { feedback(control, error?.message || String(error)); }
       finally {
@@ -324,18 +385,33 @@
       return runUpdate(check, async () => {
         const current = update?.current || information?.version || "V3";
         const channel = update?.channel || information?.channel || "dev";
-        publishUpdate({status:"checking", current, channel});
+        publishUpdate({mode:update?.mode,github:update?.github,status:"checking", current, channel});
         const revision = updateRevision;
         let state;
         try {
           state = await api.AboutCheckUpdate();
         } catch (error) {
-          state = {status:"error", current, channel, error:error?.message || String(error)};
+          state = {mode:update?.mode,github:update?.github,status:"error", current, channel, error:error?.message || String(error)};
         }
         if (state.status !== "checking" || revision === updateRevision || update?.status === "checking") publishUpdate(state);
         if (state.status !== "checking") await showManualResult(state);
       });
     };
+    channelSelect.onchange=modeSelect.onchange=()=>{
+      const channel=channelSelect.value,mode=modeSelect.value;
+      const changed=channel!==update?.channel||!update?.github;
+      return runUpdate(check,async()=>{
+        const state=await api.AboutSetUpdates(channel,mode);
+        publishUpdate(state);
+        const result=changed&&mode!=="manual"?await api.AboutCheckUpdate():state;
+        if(result!==state)publishUpdate(result);
+        if(result.status==="available"&&result.canInstall&&["download","exit"].includes(mode)){
+          publishUpdate(await api.AboutDownloadUpdate(result.version));
+        }
+      });
+    };
+    install.onclick=()=>runUpdate(install,()=>update.status==="ready"?restartUpdate(update):downloadSetup(update.version));
+    cancel.onclick=()=>api.AboutCancelDownload().catch(e=>feedback(cancel,String(e)));
     skip.onclick = () => runUpdate(skip, async () => {
       if (update) paintUpdate(update);
       publishUpdate(await api.AboutSkipUpdate(update.version));
