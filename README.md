@@ -55,7 +55,7 @@
 2. **添加卡片文件夹。** 打开「卡片浏览器」，添加已有的角色卡、服装卡或场景卡目录。可以同时浏览多个目录。
 3. **检查后再导入。** 选中卡片，发送到「Mod 缺失补全」核对依赖，再按需导入游戏、编辑卡片或生成分享包。
 
-如果只是解包，直接打开首页的「解包 / 打包」，拖入压缩包或分卷，确认输出位置后长按「开始解包」。
+如果只是解包，选择侧栏「场景卡工具」下方的「解包 / 打包」，拖入压缩包或分卷，确认输出位置后长按「开始解包」。
 
 ## 功能详解
 
@@ -66,6 +66,12 @@
 多个浏览根目录和顺序保存在 `%LOCALAPPDATA%\OnionProtocol\CardBrowser`。首次启动可读取 V2 浏览根目录、角色名、昵称、标签和标签分组。标签存储与 V2 共用。V3 的扫描快照仍写入独立索引文件，可读取早期 V3 快照。停止扫描或目录读取失败时会保留上一次完成的索引。
 
 可预览并执行卡片导入、复制、移动、重命名与回收站删除。卡片可通过 Windows 文件剪贴板和原生拖放转交给资源管理器。目录变动会触发后台扫描，扫描沿用上次索引。右键菜单提供文件夹收藏、颜色标记、最近位置和新建同级目录。批量重命名支持模板编号、查找替换、前后缀及大小写，发现同名冲突会在预览前提示。游戏导入可选择先检查缺失 Mod。查重按文件大小和 SHA-256 分组，删除前会重新校验原件和副本。最近操作可撤销已校验的复制、移动或改名，并重试失败项。
+
+### 角色预览
+
+完整预览版包含独立 Unity 播放器和角色读取器。配置本机游戏目录后，从「卡片浏览器」打开角色卡即可预览，无需启动游戏。可切换背景、光照、动作和衣装，调整脸型和体型，或在「材质」面板编辑饰品与材质。编辑后建议另存新卡。
+
+「插件 → Unity 插件」会扫描本机的插件和依赖。仅勾选可信文件，入口启动后仍需验证具体效果。部分插件需要完整的游戏、Maker 或 Studio 环境。详见[插件兼容说明](tools/unity_preview/CHAINLOADER.md)。
 
 ### 解包 / 打包
 
@@ -144,13 +150,15 @@ KK/KKS 更新目标沿用 V2 路径，也可在 V3 软件设置中选择游戏�
 
 云端配置在编辑完成时自动保存。会员状态查询沿用 V2 的常见错误分类和重试规则。V3 保存的会员 Key 由当前 Windows 用户的 DPAPI 保护。界面语言重启后应用于主导航及功能页。安装包运行时读取已嵌入的界面字典。
 
+在「软件设置 → 存储空间」可查看应用数据占用，勾选「包含卡片、Mod 和插件」可同时统计已配置的游戏资源。清理前可核对文件数与预计释放量。失效卡片缓存自动清理默认关闭，含标签的共享数据库只统计占用。
+
 ### 关于
 
 关于页、软件设置和归档任务共用 WinRAR、7-Zip 检测结果。7-Zip 优先读取命令行版本，WinRAR 使用 Windows 文件版本资源。手动工具版本偏旧时，可暂用检测到的合适版本。赞助、领取、开发者主页和 QQ 群链接会在系统浏览器打开。
 
 V3 更新源独立配置在 `%LOCALAPPDATA%\OnionProtocol\V3\update-check.json` 中。`manifest_url` 填写 V3 发布使用的 HTTPS 清单，`fallback_urls` 可提供备用源。默认在启动时静默检查，有新版时提示窗口标题栏。手动检查会显示结果弹窗。可用 `auto_check: false` 仅保留手动检查，或用 `enabled: false` 关闭检查。忽略非必要版本后，标题栏停止提醒该版本，手动检查仍会显示详情。
 
-开发构建显示 `3.0.0-dev`。发布构建可用 Go 链接参数 `-X main.aboutBuildVersion=…`、`-X main.aboutBuildChannel=…`、`-X main.aboutBuildDate=…` 和 `-X main.aboutBuildManifestURL=…` 注入发行信息与默认更新源。
+开发构建显示 `3.0.0-dev`。发布脚本通过 Go 链接参数设置 `onionprotocol-desktop/internal/desktop` 包中的版本、通道、日期和默认更新源。
 
 <a name="build"></a>
 
@@ -164,7 +172,7 @@ go test -tags production . ./internal/... ./frontend
 go build -tags production -trimpath -ldflags '-s -w -H windowsgui' -o .\dist\onionprotocol-v3-native\OnionProtocol.V3.exe .
 ```
 
-双击 `dist/onionprotocol-v3-native/OnionProtocol.V3.exe` 启动。默认进入「解包 / 打包」。可以用 `-folder 'D:\卡片仓库'` 在启动时打开指定卡片目录。
+双击 `dist/onionprotocol-v3-native/OnionProtocol.V3.exe` 启动。默认进入「卡片浏览器」。可以用 `-folder 'D:\卡片仓库'` 在启动时打开指定卡片目录。此命令仅编译桌面程序，完整预览版还需下方的构建步骤。
 
 ### 仓库目录
 
@@ -175,7 +183,31 @@ go build -tags production -trimpath -ldflags '-s -w -H windowsgui' -o .\dist\oni
 | `internal/desktop/` | V3 桌面后端和测试 |
 | `locales/`、`resources/` | 本地化目录和共享资源 |
 | `installer/` | V3 的 Inno Setup 安装配置 |
+| `tools/unity_preview/` | Unity 工程、角色读取器、离线测试及打包脚本 |
+| `tools/monotorrent_host/`、`tools/plugin_metadata_host/` | 下载与插件元数据读取工具源码 |
 | `bot/` | 机器人及 OCR 服务 |
+
+### 构建 Windows x64 完整预览版
+
+在 Windows 上使用 PowerShell 7，准备 Go、.NET 8 SDK、Inno Setup 6、Python 3.12 x64、Node.js 和 Unity 2022.3.22f1（Windows Mono）。以下命令在仓库根目录运行。将 `-NodeLicense` 指向与所用 Node.js 二进制文件同版本的完整 LICENSE。Pre 2 验证使用 Node.js 24.16.0。
+
+```powershell
+python -m pip install -r tools/unity_preview/character_core/requirements.txt
+go install github.com/tc-hib/go-winres@v0.3.3
+$bin = go env GOBIN
+if (!$bin) { $bin = Join-Path (go env GOPATH) 'bin' }
+.\tools\unity_preview\build-core-release.ps1 -Batch pre2 -PreviewNumber 2 -Editor 'C:\Program Files\Unity\Hub\Editor\2022.3.22f1\Editor\Unity.exe' -NodeLicense 'C:\tools\node\LICENSE' -GoWinRes (Join-Path $bin 'go-winres.exe')
+```
+
+安装包、免安装 ZIP 和 SHA-256 校验文件输出到 `build/pre2-release/`。每次重建请换用新的 `-Batch` 名称。可通过 `-Aria2Archive` 指定固定版本的本地归档。脚本只在本地构建，不上传文件。游戏资源、角色卡和用户安装的插件不随包分发。
+
+以下检查无需启动游戏。
+
+```powershell
+node --test tools/model-*.test.mjs
+python -m unittest discover -s tools/unity_preview/offline -p 'test_*.py'
+python -m unittest discover -s tools/unity_preview -p 'test_motion_reader.py'
+```
 
 ### 本地发行构建
 
