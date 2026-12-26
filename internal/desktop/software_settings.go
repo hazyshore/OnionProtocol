@@ -14,10 +14,11 @@ import (
 )
 
 type softwarePreferences struct {
-	Language     string            `json:"language"`
-	BrowserCache string            `json:"resource_browser_cache_dir"`
-	ScanWorkers  int               `json:"resource_browser_scan_workers"`
-	Tools        map[string]string `json:"tool_paths"`
+	Language       string            `json:"language"`
+	BrowserCache   string            `json:"resource_browser_cache_dir"`
+	AutoCleanStale bool              `json:"auto_clean_stale_cards,omitempty"`
+	ScanWorkers    int               `json:"resource_browser_scan_workers"`
+	Tools          map[string]string `json:"tool_paths"`
 }
 
 type softwareState struct {

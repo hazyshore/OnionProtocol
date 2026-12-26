@@ -31,6 +31,7 @@ type App struct {
 	scene            sceneState
 	archive          archiveState
 	software         softwareState
+	storage          storageState
 	about            aboutState
 	cardBrowserOps   cardBrowserOperationState
 	browserFoldersMu sync.Mutex
@@ -98,6 +99,7 @@ func Run() {
 		},
 		OnDomReady: func(ctx context.Context) {
 			app.startPluginScans(ctx)
+			app.scheduleStorageCleanup(ctx)
 			go app.checkAboutUpdate(true)
 		},
 		SingleInstanceLock: &options.SingleInstanceLock{

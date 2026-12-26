@@ -10,7 +10,11 @@ import (
 
 func (a *App) AddCardFolders(paths []string) error {
 	<-a.ready
-	return a.library.addBrowserRoots(paths)
+	err := a.library.addBrowserRoots(paths)
+	if err == nil {
+		a.scheduleStorageCleanup(a.ctx)
+	}
+	return err
 }
 
 type CardBrowserGameFolder struct {

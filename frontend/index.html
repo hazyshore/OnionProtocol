@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="logs.css">
   <link rel="stylesheet" href="archive.css">
   <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="storage.css">
   <link rel="stylesheet" href="about.css">
   <link rel="stylesheet" href="card-browser.css">
   <link rel="stylesheet" href="card-focus.css">
@@ -53,6 +54,7 @@
   <script src="logs.js" defer></script>
   <script src="archive.js" defer></script>
   <script src="settings-native.js" defer></script>
+  <script src="storage.js" defer></script>
   <script src="about.js" defer></script>
 </head>
 <body>
@@ -1787,7 +1789,58 @@
       </div>
     </section>
     <section class="settings-page" id="repository-settings" aria-labelledby="page-title" hidden>
-      <div class="settings-sheet">
+      <div class="storage-tabs" role="group" aria-label="软件设置">
+        <button type="button" id="storage-general" aria-pressed="true" aria-controls="settings-general-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M8 4v4m8 2v4m-8 2v4"/></svg>常规设置
+        </button>
+        <button type="button" id="storage-tab" aria-pressed="false" aria-controls="storage-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a9 9 0 1 0 11 11H10zM14 2v8h8a9 9 0 0 0-8-8Z"/></svg>存储空间
+        </button>
+      </div>
+      <section class="settings-sheet" id="storage-panel" aria-labelledby="storage-title" hidden>
+        <div class="storage-header">
+          <div>
+            <h2 id="storage-title">应用空间占用</h2>
+            <p id="storage-scope">统计洋葱协议的本机数据、缓存和更新备份。</p>
+          </div>
+          <div class="storage-tools">
+            <label><input type="checkbox" id="storage-assets"> 包含卡片、Mod 和插件</label>
+            <button type="button" id="storage-refresh" class="storage-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-4L4 9m0-6v6h6M4 14a8 8 0 0 0 14 4l2-3m0 6v-6h-6"/></svg><span>重新分析</span></button>
+          </div>
+        </div>
+        <p id="storage-status" role="status" hidden></p>
+        <div id="storage-result" hidden>
+          <div class="storage-overview">
+            <div class="storage-donut">
+              <svg id="storage-graph" viewBox="0 0 220 220" aria-hidden="true"></svg>
+              <button id="storage-total" type="button" aria-label="显示全部明细"><span>全部</span><strong>0 B</strong></button>
+            </div>
+            <div id="storage-legend" role="group" aria-label="按占用分类筛选"></div>
+          </div>
+          <div class="storage-cleanbar">
+            <div><strong id="storage-ready"></strong><p id="storage-stale"></p></div>
+            <button class="storage-button storage-primary" id="storage-manage" type="button">管理缓存</button>
+          </div>
+          <div class="storage-detail-head"><h3 id="storage-detail-title">全部明细</h3><span id="storage-summary"></span></div>
+          <div id="storage-details"></div>
+          <p id="storage-foot"></p>
+        </div>
+      </section>
+      <dialog id="storage-dialog" aria-labelledby="storage-dialog-title">
+        <header><h2 id="storage-dialog-title">管理缓存</h2>
+          <button type="button" aria-label="关闭" id="storage-close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+        </header>
+        <section id="storage-options">
+          <div class="storage-check-top"><label><input type="checkbox" id="storage-select-all"> 全选可清理项</label><button type="button" id="storage-only-stale">只选失效缓存</button></div>
+          <div id="storage-items"></div>
+          <label class="storage-auto"><input type="checkbox" id="storage-auto"> 启动软件或添加文件夹后，自动清理失效卡片缓存</label>
+          <p>仅处理已确认原目录不存在的本地缓存。跳过网络盘、可移动盘和无法访问的位置。</p>
+        </section>
+        <section id="storage-confirm" hidden><h3></h3><p></p></section>
+        <p id="storage-message" role="status"></p>
+        <footer><span id="storage-estimate"></span><button type="button" id="storage-cancel" class="storage-button">取消</button><button type="button" id="storage-apply" class="storage-button storage-primary">清理所选</button></footer>
+      </dialog>
+      <div class="settings-sheet" id="settings-general-panel">
         <p class="settings-load-error" id="settings-load-error" role="status" hidden></p>
         <section class="settings-group" aria-labelledby="settings-group-game">
           <h2 id="settings-group-game" data-settings-text="group.game">游戏配置</h2>
@@ -1890,7 +1943,8 @@
           <section class="settings-card" aria-labelledby="settings-performance-title">
             <div class="settings-card-copy">
               <h3 id="settings-performance-title">缓存与扫描</h3>
-              <p class="share-hint">可将资源浏览器的索引和缩略图缓存放到固态盘。留空时使用所选文件夹下的 .onion_resource_cache。</p>
+              <p class="share-hint">留空时，卡片索引保存在所选文件夹下的 .onion_resource_cache 中。</p>
+              <button type="button" id="storage-shortcut">查看占用与清理缓存 →</button>
             </div>
             <div class="settings-controls">
               <div data-settings-path="settings-browser-cache" data-label="缓存目录"></div>
