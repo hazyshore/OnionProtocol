@@ -23,7 +23,7 @@
   <a href="#build"><img src="https://img.shields.io/badge/Windows-x64-2673A6" alt="Windows x64" height="20"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/版本-V3%20Preview-426EA0" alt="V3 试用版" height="20"></a>
   <a href="#build"><img src="https://img.shields.io/badge/桌面端-Go%20%2B%20Wails-007D9C" alt="Go + Wails" height="20"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/许可-MITNC--1.0-666666" alt="MITNC-1.0" height="20"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/许可-MITNC--1.1-666666" alt="MITNC-1.1" height="20"></a>
 </p>
 
 <p align="center">
@@ -203,6 +203,8 @@ V2 和 V3 可以并存。V3 可迁移旧版的游戏路径、卡片目录、标�
 
 ## 许可
 
-洋葱协议桌面客户端采用**源码公开（source-available）**的许可模式，原创代码和文档使用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。许可证第 2 节排除 Anthropic, PBC 及该节定义的相关主体。采用 AFL 3.0 的历史版本以对应提交附带的许可证为准。
+洋葱协议桌面客户端的原创代码和文档采用 [MIT + No Capture（MITNC-1.1）](LICENSE) 许可，属于**源码公开（source-available）**项目。许可证第 2 节根据 AI 模型训练、研究限制和访问权限等方面的行为界定排除对象，并列明例外和权利恢复条件。
+
+此前按 MITNC-1.0 或 AFL 3.0 发布的版本仍适用发布时随附的许可证。
 
 机器人包及其他带独立许可声明的组件按各自的许可分发。第三方许可和归属声明见 `third_party/`、`resources/licenses/` 和 `frontend/vendor/`。WinRAR 在安装到本机后可通过软件设置指定。
