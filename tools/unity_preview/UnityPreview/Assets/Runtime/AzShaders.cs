@@ -1,0 +1,58 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Security.Cryptography;
+using UnityEngine;
+
+internal sealed partial class WardrobeShaders {
+    sealed class AzPack {
+        public readonly string game,key,bundle,hash,cookie;
+        public readonly string[] targets;
+        public AzPack(string game,string family,string bundle,string hash,string cookie,params string[] targets){
+            this.game=game;key="Az."+family;this.bundle=bundle;this.hash=hash;this.cookie=cookie;this.targets=targets;
+        }
+    }
+    [Serializable] sealed class AzFiles { public string[] paths=Array.Empty<string>(); }
+    string[] azFiles=Array.Empty<string>();
+    public void ConfigureAz(string directory){
+        var f=new FileInfo(Path.Combine(directory,"az.json"));
+        if(!f.Exists||f.Length>65536)return;
+        azFiles=JsonUtility.FromJson<AzFiles>(File.ReadAllText(f.FullName)).paths??Array.Empty<string>();
+    }
+    AzPack AzSource(string target)=>Array.Find(azPackages,p=>p.game==game&&Array.IndexOf(p.targets,target)>=0);
+    void OpenAz(AzPack pack){
+        if(!attempted.Add(pack.key))return;
+        foreach(var file in azFiles){
+            try{
+                if(!File.Exists(file)||new FileInfo(file).Length>32<<20)continue;
+                using(var zip=ZipFile.OpenRead(file)){
+                    if(zip.GetEntry("abdata/"+pack.bundle)==null)continue;
+                }
+                LoadPinned(pack.key,file,pack.bundle,pack.hash);
+                if(pack.cookie!="")LoadCookie(file,pack);
+                return;
+            }catch(Exception e){Debug.LogWarning("AZ source "+pack.key+" "+e.Message);}
+        }
+        Debug.LogWarning("AZ missing compatible "+game+" "+pack.key);
+    }
+    void LoadCookie(string file,AzPack pack){
+        try{
+            using(var zip=ZipFile.OpenRead(file))
+            using(var input=zip.GetEntry("abdata/"+pack.bundle.Replace(".unity3d","_texture.unity3d")).Open())
+            using(var hash=SHA256.Create()){
+                byte[] data=Read(input,1<<20);
+                if(BitConverter.ToString(hash.ComputeHash(data)).Replace("-","").ToLowerInvariant()!=pack.cookie)return;
+                var b=AssetBundle.LoadFromMemory(data);
+                if(b)bundles.Add(pack.key+".cookie",b);
+            }
+        }catch(Exception e){Debug.LogWarning("AZ light cookie "+e.Message);}
+    }
+    public void AzDefaults(Material m){
+        var pack=AzSource(m.shader.name);
+        if(pack==null||!m.HasProperty("_SpotDefaultCookie"))return;
+        if(!bundles.TryGetValue(pack.key+".cookie",out var bundle))bundle=bundles[pack.key];
+        var cookie=bundle.LoadAsset<Texture2D>("unity_spot_default_cookie");
+        if(cookie)m.SetTexture("_SpotDefaultCookie",cookie);
+    }
+}

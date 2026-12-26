@@ -1,0 +1,7 @@
+# Direct build dependencies used by the RC42 helper, Windows x64 CPython 3.12.
+UnityPy==1.25.0
+numpy==2.5.1
+Pillow==12.2.0
+msgpack==1.1.2
+lz4==4.4.5
+PyInstaller==6.20.0

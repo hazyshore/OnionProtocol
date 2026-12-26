@@ -1,0 +1,13 @@
+// Generated local package pins and shader identifiers. See shader_audit/az_profiles.py.
+internal sealed partial class WardrobeShaders {
+    static readonly AzPack[] azPackages={
+        new AzPack("KK","Matcap","shader/az/matcap.unity3d","79e7578f932f830d2ed58110a19725404ad88e7ce11c744f909d47c84dac0e4f","4865425319a0f5ba93c03bd0e109494a92587d8c6e0f28664e02ffad7e418937","Az/MatcapAlpha","Az/MatcapCutout","Az/MatcapRawAlpha","Az/MatcapRawCutout"),
+        new AzPack("KK","Standard","shader/az/standard.unity3d","aa28c9a4c508c706d39e8e75746595fc12df408d3f190eae1242d45fc6a11e16","d799d95104e05f4fe61eea5da1ad7835e6c3d9222ba82bd30e8bec9138ee61e9","Az/StandardClothAlpha","Az/StandardClothCutout","Az/StandardExtraStyle","Az/StandardEye","Az/StandardEyeW","Az/StandardHair","Az/StandardItemAlpha","Az/StandardItemCutout","Az/StandardLiteAlpha","Az/StandardLiteCutout","Az/StandardSkin","Az/StandardSubpart"),
+        new AzPack("KK","StandardMigrationToV5","shader/az/standard_migration_to_v5.unity3d","a3e3edae5c79b1e843ca307d11979884aee1952ea50985b47daf04643396c790","","Az/StandardAlpha","Az/StandardAlphaAlt","Az/StandardCutoff"),
+        new AzPack("KK","Unlit","shader/az/unlit.unity3d","4a39e508e01a7d1c4b61b3e422a67016b47886753a86b5714edcf6c57c5432d4","","Az/EmissionAnimationAlpha","Az/EmissionAnimationCutout","Az/ShadowCaster","Az/UnlitAlpha","Az/UnlitCutout","Az/UnlitTriplanarAlpha","Az/UnlitTriplanarCutout"),
+        new AzPack("KKS","Matcap","shader/az/matcap.unity3d","de520004cc90e868c82956aec4dbaec794d17e0aadea87b6b539bf21a4dd191d","f1a4613244310e81ce3e61bb80b2ee5d6813545609d029ffd8a2871bad73ce03","Az/MatcapAlpha","Az/MatcapCutout","Az/MatcapRawAlpha","Az/MatcapRawCutout"),
+        new AzPack("KKS","Standard","shader/az/standard.unity3d","edee17d218c17fcd826cf22d7a6c0deb1d34c6159ec1882d3a78215e49d17973","cb41e031f419aa5cbfec517e65c71a4dd582b9c1121f81f5a95c821938ac3dfd","Az/StandardClothAlpha","Az/StandardClothCutout","Az/StandardExtraStyle","Az/StandardEye","Az/StandardEyeW","Az/StandardHair","Az/StandardItemAlpha","Az/StandardItemCutout","Az/StandardLiteAlpha","Az/StandardLiteCutout","Az/StandardSkin","Az/StandardSubpart"),
+        new AzPack("KKS","StandardMigrationToV5","shader/az/standard_migration_to_v5.unity3d","f3771681d6885f1a04bc9b11cb2fb09a7c2b061093155651ef69356e186eaba7","","Az/StandardAlpha","Az/StandardAlphaAlt","Az/StandardCutoff"),
+        new AzPack("KKS","Unlit","shader/az/unlit.unity3d","26f094784a59481f07c33cf3850c771bc019607d2807214cc4e74eef5bf6aba8","","Az/EmissionAnimationAlpha","Az/EmissionAnimationCutout","Az/ShadowCaster","Az/UnlitAlpha","Az/UnlitCutout","Az/UnlitTriplanarAlpha","Az/UnlitTriplanarCutout"),
+    };
+}

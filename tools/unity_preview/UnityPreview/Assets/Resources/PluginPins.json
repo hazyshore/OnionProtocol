@@ -1,0 +1,158 @@
+{
+ "files": [
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/System.Memory.dll","sha":"41b5e1a4c59abdb1ce1467f58c3d9fd06d39dff4fc61d500a2410fece8037f4b"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/System.Numerics.Vectors.dll","sha":"337375b94a6aec8ac2471a16321d898221361946bbf0f1936fba73f7284ac831"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/System.Runtime.CompilerServices.Unsafe.dll","sha":"92d535dd1653250da662c3a5b92943c8030651176c81a509cd74e2b4bec26cff"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/System.Buffers.dll","sha":"72b10a7d404778fed460f3ff0204cf7e81a8a5a79c99132821928b63f6ae99cb"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/ZString.dll","sha":"5ab29aba39e56373f4b29883903af2834a4b6950db38f49f7aa4274726375e04"},
+  {"game":"KK","file":"Koikatu_Data/Managed/DOTween.dll","sha":"b9cbf0ad817992c0c249fed0f82b1eb3c2467f2a5abe0d5ce9c1dc5437a46ec7"},
+  {"game":"KK","file":"Koikatu_Data/Managed/DOTween46.dll","sha":"c87b8f79ee5b3b9815384c78240d803cf2ac5887d4b77749b750b442c9846e05"},
+  {"game":"KK","file":"Koikatu_Data/Managed/Sirenix.Serialization.dll","sha":"bfb25404bc2148aafbfd7379aa3765754ddb1f9120d550c8b964b007684b2f70"},
+  {"game":"KK","file":"Koikatu_Data/Managed/Sirenix.OdinInspector.Attributes.dll","sha":"aeb50bffbceb28a509add3471ee31d5c1bcbc5ac313c0d0b5d4cfa3952f4c71d"},
+  {"game":"KK","file":"Koikatu_Data/Managed/Sirenix.Utilities.dll","sha":"7fa9947b2d613b594c51d1c400622d0f7cb6526c582e1ea0cc39703b2abab57d"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/DOTween.dll","sha":"48ea88b9fc7d95fc04ae333e7df4fdeed865ec39629382e5524f5cdc32e7dd4e"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/Sirenix.OdinInspector.Attributes.dll","sha":"d2679e848352d9954b8cdbd4f0c8f1be5688b9d72dc3995ca8d3f189e3a4c80e"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/Sirenix.Utilities.dll","sha":"bb87327f791fd2dd2c3e32116dc097e05872718559042cc13a75291505b2739f"},
+  {"game":"KK","file":"Koikatu_Data/Managed/Vectrosity.dll","sha":"ac2ca3c83f265f0f5976e83a3e3468ca43e747187b5fe8800ae58c3b86c6e549"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/UniTask.dll","sha":"d06876f9dfd3f80418ac31331854623713787532a4be3c28f5c6f5c640046d3c"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/Vectrosity.dll","sha":"ac2ca3c83f265f0f5976e83a3e3468ca43e747187b5fe8800ae58c3b86c6e549"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/Unity.Postprocessing.Runtime.dll","sha":"1537c7d81a4e949a1c0756960df40a610e65065035774e8f61ed35e25b9c3fd1"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/Sirenix.Serialization.dll","sha":"0e318fbd6538ff827078b1eee065975704bf5e7639219312246513e7397b6def"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/Obi.dll","sha":"33cf090074b891c0aea420891875cd49cd27bc75192cbc0c077853d4fd063d33"},
+  {"game":"KK","file":"BepInEx/core/XUnity.Common.dll","sha":"492199814295fc0af782efcff3295255b396b898b8f25070e56dc86b815575a3"},
+  {"game":"KKS","file":"BepInEx/core/XUnity.Common.dll","sha":"a9fd72f396255cc33fcd6a727c6bd682d9acbfd37e0bbd5d2b01186a274fb6e0"},
+  {"game":"KK","file":"Koikatu_Data/Managed/TextMeshPro-1.0.55.56.0b12.dll","sha":"6d71b12c2e7b08ea898a120c84c289f42a70f0a5c3c342f07c1fcb1555e5b49f"},
+  {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/Unity.TextMeshPro.dll","sha":"6ba101d42409b26abae0017cff549a02d6efa131f648bc778a5f51ca56a72b13"},
+  {"game":"KK","file":"BepInEx/plugins/BreastPhysicsController/BreastPhysicsController.dll","sha":"9484eb4acd7182b5a3f9bbd680a808065770489d980f03a21132da0aa0351f5e"},
+  {"game":"KK","file":"BepInEx/plugins/KK_Plugins/KK_Colliders.dll","sha":"6abaf1e11ed132315884d9286a28fcc078d0fe646ad910de3ee2b1fcaaa4f85a"},
+  {"game":"KKS","file":"BepInEx/plugins/KKS_BreastPhysicsController.dll","sha":"8ef1c60b1826c80bc24fd4aa18d80d6277206dd3abcc82ab7214ddfbf6c54875"},
+  {"game":"KKS","file":"BepInEx/plugins/KKS_Plugins/KKS_Colliders.dll","sha":"b36fa63ac90b64836ed7c8c2ea9828586d483186130e750d234aa0fdab8139d7"},
+  {"game":"KK","file":"BepInEx/plugins/KK_BepisPlugins/ExtensibleSaveFormat.dll","sha":"8582ac74c07e4db2401a4cdbfcc192c0105c9fafb5d2b158d47795db30d425c4"},
+  {"game":"KKS","file":"BepInEx/plugins/KKS_BepisPlugins/KKS_ExtensibleSaveFormat.dll","sha":"78ebaf7498d0f77417e017bc39f3718b3d556dde093e9417e259867a3a1b99a3"},
+  {
+   "game":"KKS",
+   "file":"KoikatsuSunshine_Data/Managed/UniRx.dll",
+   "sha":"1ee04b41cc0897926230da477eb3c31a94983cf3269d9ae6cef6ee37a24b2b7d"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/core/BepInEx.dll",
+   "sha": "8255b28902886085c578b9e427d3073c97002db85176d2090cdeda90ef14ce70"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/core/0Harmony.dll",
+   "sha": "1a21cc03424fc82c3dd1346905d16494536b9595ae4162228d99fb7c285c1031"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/core/Mono.Cecil.dll",
+   "sha": "7ae470288fff4a402899c254d0a76cefef55877f5c54f96e83c797cc5bb6e2f6"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/core/MonoMod.Utils.dll",
+   "sha": "9d1495f147ac93c4f81f84538c1a326e8f8a6aefc78d6289d798f3ce1162c5e9"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/core/MonoMod.RuntimeDetour.dll",
+   "sha": "40e49bb314391cd7bddc2644f8553eeba92c194b940836b103df16955c464e0c"
+  },
+  {
+   "game": "KK",
+   "file": "Koikatu_Data/Managed/Assembly-CSharp.dll",
+   "sha": "0038281caf8df48a7903c55dc389642eeeb3f2a9114bd9d68ac11c8ac0396bc5"
+  },
+  {
+   "game": "KK",
+   "file": "Koikatu_Data/Managed/Assembly-CSharp-firstpass.dll",
+   "sha": "ca572fff8740bbcd58d549723c80b0088d6676611eae2ab91624f460739aea10"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/plugins/KK_BepisPlugins/ColorCorrector.dll",
+   "sha": "eccb1af475c71ad663eaf2e4631e1224effa531308d2ad41f7c57b665e34e7c8"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/plugins/KK_Plugins/KK_MaterialEditor.dll",
+   "sha": "51b2189d5a6b985d69afa436f3776b6e51dccfa61f812a20cac7414653f6bad2"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/plugins/KK_Plugins/KK_DynamicBoneEditor.dll",
+   "sha": "dfdca78ff893b31b5f13f6f69cd85088fb77e3bd7eaa12c78d8570fb3cc22cac"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/plugins/KK_Plugins/KK_HairAccessoryCustomizer.dll",
+   "sha": "9b23ecc6ec2852509f38fce77d5634c514e107322b057eef29444bcf91433dd5"
+  },
+  {
+   "game": "KK",
+   "file": "BepInEx/plugins/KKAPI.dll",
+   "sha": "c0f201565f106747d821867a88d7e3a018bf3a87340a90ac3b680c30b25d6562"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/core/BepInEx.dll",
+   "sha": "2674d3aecf3097bee817abe7e8bbcc42bf583df51402069d5fcd4fbed55017ce"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/core/0Harmony.dll",
+   "sha": "1a21cc03424fc82c3dd1346905d16494536b9595ae4162228d99fb7c285c1031"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/core/Mono.Cecil.dll",
+   "sha": "7ae470288fff4a402899c254d0a76cefef55877f5c54f96e83c797cc5bb6e2f6"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/core/MonoMod.Utils.dll",
+   "sha": "9d1495f147ac93c4f81f84538c1a326e8f8a6aefc78d6289d798f3ce1162c5e9"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/core/MonoMod.RuntimeDetour.dll",
+   "sha": "40e49bb314391cd7bddc2644f8553eeba92c194b940836b103df16955c464e0c"
+  },
+  {
+   "game": "KKS",
+   "file": "KoikatsuSunshine_Data/Managed/Assembly-CSharp.dll",
+   "sha": "d6a1fc24375fdc05165dfd268f524df373a844ef43847dd5818e13b0c7dd9924"
+  },
+  {
+   "game": "KKS",
+   "file": "KoikatsuSunshine_Data/Managed/Assembly-CSharp-firstpass.dll",
+   "sha": "3710fd5df109d9f7bac8c914109edd63d75d7e252888617850bfc1c290a5b2dd"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/plugins/KKS_BepisPlugins/KKS_ColorCorrector.dll",
+   "sha": "b52e6f7edb4e19b27696d7e06ee01b8e89cc2eb3d6f398bc87b85a10caea0690"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/plugins/KKS_Plugins/KKS_MaterialEditor.dll",
+   "sha": "0ebccfd17241a750bec7a1006976924951846348015a34573f353562ed151fd3"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/plugins/KKS_Plugins/KKS_DynamicBoneEditor.dll",
+   "sha": "7a9017998d3c1a433cc8c47bf6a795a82b35804f14bbe33e8a4718fbd85b7715"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/plugins/KKS_Plugins/KKS_HairAccessoryCustomizer.dll",
+   "sha": "035b6b2dcec4fb3abcc43bcf045d5f83e6aebcc3a1ee837f8a133332e377cc10"
+  },
+  {
+   "game": "KKS",
+   "file": "BepInEx/plugins/KKSAPI.dll",
+   "sha": "9895548917f19d52ca5ace880582c6bdf24dcb99056503c3033831c1dc5bc789"
+  }
+ ]
+}
