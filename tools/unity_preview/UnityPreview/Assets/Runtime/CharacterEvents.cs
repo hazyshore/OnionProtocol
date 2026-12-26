@@ -25,6 +25,11 @@ internal sealed class CharacterEvents : IDisposable {
     readonly Assembly extended;
     readonly Type characterApi;
     Component activeIdentity;
+    FieldInfo singleton;
+    Component characterManager;
+    FieldInfo sceneSingleton;
+    Component previewScene;
+    System.Collections.IDictionary characters;
     Actor pending;
     int delivered;
     bool disposed;
@@ -203,13 +208,50 @@ internal sealed class CharacterEvents : IDisposable {
         Debug.Log($"CHARACTER slots hair={hair.Count(x=>x)} clothes={clothes.Count(x=>x)} accessories={accessories.Count(x=>x)} capacity={accessories.Length}");
         actor.identity=component;
     }
-    // Keep KKAPI's lookup scoped to the active card, including cache hits.
-    // The actual ChaControl stays inactive. Only registered plugin controllers
-    // receive Awake, followed by KKAPI's normal reload/coordinate dispatch.
+    // Scene queries during ReloadChara must see the preview, never a
+    // fabricated Maker or Studio session. Do not load a game scene.
+    public void PrepareScene(GameObject host){
+        var type=control.Assembly.GetType("Manager.Scene");
+        var field=type?.BaseType?.GetField("instance",All);
+        var stack=type?.GetField("sceneStack",All);
+        var data=type?.GetNestedType("Data",All);
+        var name=data?.GetField("levelName",All);
+        if(field==null||!field.IsStatic||field.FieldType!=type||field.GetValue(null)!=null||
+           stack==null||name?.FieldType!=typeof(string))return;
+        var ctor=stack.FieldType.GetConstructor(All,null,new[]{data},null);
+        if(ctor==null)return;
+        var current=Activator.CreateInstance(data,true);
+        name.SetValue(current,"OnionPreview");
+        var component=host.AddComponent(type);
+        stack.SetValue(component,ctor.Invoke(new[]{current}));
+        field.SetValue(null,component);
+        sceneSingleton=field;previewScene=component;
+    }
+    // Older plugins use Singleton<Manager.Character>.Instance even while
+    // decoding a card. Keep the object inactive: Awake starts game services.
+    public void PrepareManager(GameObject host){
+        var type=control.Assembly.GetType("Manager.Character");
+        var field=type?.BaseType?.GetField("instance",All);
+        var table=type?.GetProperty("dictEntryChara",All);
+        if(field==null||!field.IsStatic||field.FieldType!=type||field.GetValue(null)!=null||
+           table==null||!table.CanWrite||!table.PropertyType.IsGenericType||
+           !table.PropertyType.GetGenericArguments().SequenceEqual(new[]{typeof(int),control})||
+           !typeof(System.Collections.IDictionary).IsAssignableFrom(table.PropertyType))return;
+        var component=host.AddComponent(type);
+        var entries=(System.Collections.IDictionary)Activator.CreateInstance(table.PropertyType);
+        table.SetValue(component,entries);
+        field.SetValue(null,component);
+        singleton=field;characterManager=component;characters=entries;
+        Debug.Log("EVENT preview character registry ready");
+    }
     void SwitchIdentity(Component next){
         if(ReferenceEquals(activeIdentity,next))return;
+        if(characters!=null){
+            characters.Clear();
+            if(next)characters.Add(0,next);
+        }
         var all=characterApi.GetField("ChaControls",All)?.GetValue(null);
-        if(all==null)return;
+        if(all==null){activeIdentity=next;return;}
         if(!ReferenceEquals(activeIdentity,null))all.GetType().GetMethod("Remove").Invoke(all,new object[]{activeIdentity});
         activeIdentity=next;
         if(next)all.GetType().GetMethod("Add").Invoke(all,new object[]{next});
@@ -264,6 +306,8 @@ internal sealed class CharacterEvents : IDisposable {
         if(disposed)return;
         disposed=true;
         try{SwitchIdentity(null);}catch(Exception ex){PluginLab.Problem("KKAPI release",ex);}
+        if(singleton!=null&&ReferenceEquals(singleton.GetValue(null),characterManager))singleton.SetValue(null,null);
+        if(sceneSingleton!=null&&ReferenceEquals(sceneSingleton.GetValue(null),previewScene))sceneSingleton.SetValue(null,null);
         reloaded.RemoveEventHandler(null,listener);
         if(coordinateListener!=null)coordinateEvent.RemoveEventHandler(null,coordinateListener);
         Debug.Log("EVENT coordinate unsubscribed count="+clothes);

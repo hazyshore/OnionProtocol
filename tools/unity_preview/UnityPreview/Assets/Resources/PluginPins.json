@@ -1,5 +1,12 @@
 {
  "files": [
+  {"game":"KK","file":"Koikatu_Data/Managed/UnityEngine.Networking.dll","sha":"9865c1f818bef9c6748f097625b2adf3efc415a881c1f71722ddb008ec87591f"},
+  {"game":"KK","file":"BepInEx/core/0Harmony20.dll","sha":"c755a5ab2712915a32f9a850d580a8c1b70ff1653bc76600f2767aa8ffccc663","legacy":"f1f69690ccc7aae9156238c4115c09e9c9c7bd646d4524ff9091ae3e04667e23"},
+  {"game":"KK","file":"BepInEx/core/BepInEx.Harmony.dll","sha":"9b15e9f4bb58b48f677e5aabd5797c6b9994faacdd38c92fde2df164fd0e5109","legacy":"4e45ecb538e29764180317684671c6e4d2736f8fcd924819044a832393e9b9b9"},
+  {"game":"KK","file":"BepInEx/core/HarmonyXInterop.dll","sha":"7ce1342d3afa0334b59a3e38c0aed15e162b9abe9d46f95f34be44af47f3b493","legacy":"8c26c96003c32742b8fa3d134f56782530be3a8ee8b8c662bde210190d1aac64"},
+  {"game":"KKS","file":"BepInEx/core/0Harmony20.dll","sha":"c755a5ab2712915a32f9a850d580a8c1b70ff1653bc76600f2767aa8ffccc663","legacy":"f1f69690ccc7aae9156238c4115c09e9c9c7bd646d4524ff9091ae3e04667e23"},
+  {"game":"KKS","file":"BepInEx/core/BepInEx.Harmony.dll","sha":"9b15e9f4bb58b48f677e5aabd5797c6b9994faacdd38c92fde2df164fd0e5109","legacy":"4e45ecb538e29764180317684671c6e4d2736f8fcd924819044a832393e9b9b9"},
+  {"game":"KKS","file":"BepInEx/core/HarmonyXInterop.dll","sha":"7ce1342d3afa0334b59a3e38c0aed15e162b9abe9d46f95f34be44af47f3b493","legacy":"8c26c96003c32742b8fa3d134f56782530be3a8ee8b8c662bde210190d1aac64"},
   {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/System.Memory.dll","sha":"41b5e1a4c59abdb1ce1467f58c3d9fd06d39dff4fc61d500a2410fece8037f4b"},
   {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/System.Numerics.Vectors.dll","sha":"337375b94a6aec8ac2471a16321d898221361946bbf0f1936fba73f7284ac831"},
   {"game":"KKS","file":"KoikatsuSunshine_Data/Managed/System.Runtime.CompilerServices.Unsafe.dll","sha":"92d535dd1653250da662c3a5b92943c8030651176c81a509cd74e2b4bec26cff"},

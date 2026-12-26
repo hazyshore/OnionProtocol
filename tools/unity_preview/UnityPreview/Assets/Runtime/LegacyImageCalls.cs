@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using UnityEngine;
@@ -13,7 +14,6 @@ internal sealed partial class PluginLab {
 #pragma warning restore 0649
     byte[] PortImageCalls(byte[] original,string digest){
         var index=JsonUtility.FromJson<ImageIndex>(Resources.Load<TextAsset>("LegacyImageCalls").text);
-        if(index.sha!=digest)return original;
         var cecil=Load("Mono.Cecil");
         var definition=cecil.GetType("Mono.Cecil.ModuleDefinition",true);
         var codes=cecil.GetType("Mono.Cecil.Cil.OpCodes",true);
@@ -38,24 +38,60 @@ internal sealed partial class PluginLab {
             var load=Import("LoadImage",typeof(Texture2D),typeof(byte[]));
             var save=Import("EncodeToPNG",typeof(Texture2D));
             var methodRef=cecil.GetType("Mono.Cecil.MethodReference",true);
+            // Metadata tokens are specific to one build. On explicitly approved
+            // variants discover the call sites from this module instead.
+            bool indexed=index.sha==digest;
+            IEnumerable<object> Methods(){
+                if(indexed){
+                    foreach(int token in index.methods)yield return lookup.Invoke(module,new object[]{token});
+                    yield break;
+                }
+                foreach(var type in (IEnumerable)definition.GetMethod("GetTypes",Type.EmptyTypes).Invoke(module,null))
+                    foreach(var method in Read<IEnumerable>(type,"Methods"))
+                        if(Read<bool>(method,"HasBody"))yield return method;
+            }
+            var instruction=cecil.GetType("Mono.Cecil.Cil.Instruction",true);
+            var operandProperty=instruction.GetProperty("Operand");
+            var methodName=methodRef.GetProperty("Name");
             int changed=0;
-            foreach(int token in index.methods){
-                var method=lookup.Invoke(module,new object[]{token});
+            foreach(var method in Methods()){
                 int before=changed;
                 foreach(var ins in Read<IEnumerable>(Read<object>(method,"Body"),"Instructions")){
-                    var operand=Read<object>(ins,"Operand");
+                    var operand=operandProperty.GetValue(ins);
                     if(!methodRef.IsInstanceOfType(operand))continue;
+                    string member=(string)methodName.GetValue(operand);
+                    if(member!="LoadImage"&&member!="EncodeToPNG")continue;
                     var name=Read<string>(operand,"FullName");
                     object replacement;
                     if(name=="System.Boolean UnityEngine.Texture2D::LoadImage(System.Byte[])")replacement=load;
                     else if(name=="System.Byte[] UnityEngine.Texture2D::EncodeToPNG()")replacement=save;
                     else continue;
+                    string op=Read<object>(ins,"OpCode").ToString();
+                    if(op!="call"&&op!="callvirt")continue;
                     Write(ins,"OpCode",call);
                     Write(ins,"Operand",replacement);
                     changed++;
                 }
-                if(changed==before)throw new InvalidDataException("Image call index mismatch");
+                if(indexed&&changed==before)throw new InvalidDataException("Image call index mismatch");
             }
+            // KK's UserData.Path normally resolves beside the executable,
+            // which may be read-only. Redirect only its simple FileData getter.
+            bool redirected=false;
+            var user=definition.GetMethod("GetType",new[]{typeof(string)}).Invoke(module,new object[]{"UserData"});
+            if(user!=null&&previewData!=null){
+                foreach(var method in Read<IEnumerable>(user,"Methods")){
+                    if(Read<string>(method,"FullName")!="System.String UserData::get_Path()"||!Read<bool>(method,"IsStatic"))continue;
+                    var il=Read<IList>(Read<object>(method,"Body"),"Instructions");
+                    if(il.Count!=3||Read<object>(il[0],"OpCode").ToString()!="ldsfld"||
+                       operandProperty.GetValue(il[1])?.ToString()!="System.String FileData::get_Path()"||
+                       Read<object>(il[2],"OpCode").ToString()!="ret")continue;
+                    Write(il[0],"OpCode",codes.GetField("Ldstr").GetValue(null));
+                    Write(il[0],"Operand",previewData);
+                    il.RemoveAt(1);
+                    redirected=true;
+                }
+            }
+            if(changed==0&&!redirected)return original;
             definition.GetMethod("Write",new[]{typeof(Stream)}).Invoke(module,new object[]{output});
             Debug.Log("CHAIN Unity 5 image calls mapped="+changed);
             return output.ToArray();

@@ -6,6 +6,39 @@ import {runInNewContext} from "node:vm";
 const window={};
 runInNewContext(readFileSync(new URL("../frontend/model-unity-plugins.js",import.meta.url),"utf8"),{window});
 const {link,toggle}=window.onionPluginSelection;
+test("environment-only plugins and expected mixed entries are separate from failures",()=>{
+  const {environment,inCategory,partialProblem}=window.onionPluginSelection;
+  for(const [record,kind] of [[{block:"a · 仅限 CharaStudio.exe"},"studio"],
+    [{block:"b · 仅限 KoikatuVR"},"vr"],[{kind:"patcher"},"host"],[{kind:"native"},"host"]]){
+    const item={environment:environment(record)};
+    assert.equal(item.environment,kind);
+    assert.ok(inCategory("restricted",item)&&inCategory(kind,item));
+  }
+  assert.equal(environment({skipped:["a · 仅限 CharaStudio"],entries:1}),"");
+  assert.equal(environment({kind:"error"}),"");
+  const partial="partial:1/3 · 需要 Maker 界面";
+  assert.ok(!partialProblem(partial,["gui · 需要 Maker 界面","studio · 仅限 CharaStudio","core · 入口已启动"]));
+  assert.equal(partialProblem(partial,["gui · 需要 Maker 界面","broken · 初始化异常","core · 入口已启动"]),"初始化异常");
+});
+test("JetPack companion selection previews the closure without granting or enabling anything",()=>{
+  const {companionPlan,graph}=window.onionPluginSelection;
+  const records=["KK_JetPack","KK_LaunchPad","KK_PlusPack","WhateverTheFuck"].map((name,i)=>({
+    key:"dll-"+i,file:name+".dll",gameEnabled:true,needs:i?["dll-0","api"]:["api"]
+  }));
+  Object.assign(records[0],{guid:"madevil.JetPack",version:"2.9.1.0"});
+  const selected=new Set(["dll-0","api"]),deps=graph(records);
+  const plan=()=>companionPlan(records,selected,{},deps);
+  assert.deepEqual(Array.from(plan().added),["dll-1","dll-2","dll-3"]);
+  assert.equal(selected.size,2);
+  records[1].gameEnabled=false;
+  assert.deepEqual(Array.from(plan().missing),["KK_LaunchPad.dll"]);
+  records[1].gameEnabled=true;
+  for(const key of plan().added)selected.add(key);
+  assert.equal(plan(),null);
+  records[0].version="3.0";
+  selected.delete("dll-2");
+  assert.equal(plan(),null);
+});
 test("adapter approvals are separate from select-all, links and dependency choices",()=>{
   const {reviewFiles,waitingForTrust}=window.onionPluginSelection;
   const review=(group,id)=>({group,token:id.repeat(64),sha:"a".repeat(64),path:"plugins/Example.dll"});

@@ -35,7 +35,7 @@ internal sealed partial class PluginLab {
     Action<float> setShadowDepth,setLineDepth,setLineWidth;
     Action<int> setShaderType;
 
-    // Resolve only the built-in state setters from the version-pinned local
+    // Resolve only the built-in state setters from the verified local
     // assembly. The preview owns its light, camera and render targets.
     void BindLighting(){
         var type=Load("Assembly-CSharp").GetType("ChaShader",true);
@@ -240,6 +240,7 @@ internal sealed partial class PluginLab {
             Debug.Log("BRIDGE MaterialEditor public API resolved");
         }catch(Exception e){setTexture=setColor=setFloat=null;RecordFailure("material","MaterialEditor",e);}
     }
+    string previewData;
     void Configure(){
         var bep=Load("BepInEx");
         string home=Path.Combine(Application.persistentDataPath,"PluginLab",game);
@@ -252,6 +253,13 @@ internal sealed partial class PluginLab {
         }
         string config=Path.Combine(home,"BepInEx");
         Directory.CreateDirectory(Path.Combine(config,"config"));
+        if(selection!=null&&Wants("local")){
+            previewData=Path.Combine(home,"UserData").Replace('\\','/')+"/";
+            // Plugins probe these relative to BepInEx.Paths.GameRootPath.
+            // Never link to, or change the working directory to, the game.
+            foreach(string folder in new[]{"abdata","UserData","mods"})
+                Directory.CreateDirectory(Path.Combine(home,folder));
+        }
         var paths=bep.GetType("BepInEx.Paths",true);
         // Never fall back to a signature without an isolated config root.
         var configure=paths.GetMethods(Any).Where(m=>m.IsStatic&&m.Name=="SetExecutablePath")

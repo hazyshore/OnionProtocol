@@ -29,6 +29,10 @@ public sealed class Consumer:BaseUnityPlugin {
     public static void After(ref int __result){__result+=1;}
     void Awake(){
         if(!Chainloader.PluginInfos["test.base"].Instance)throw new Exception("No provider");
+        var api=Chainloader.PluginInfos["marco.kkapi"].Instance;
+        if(!api||api.gameObject.activeInHierarchy)throw new Exception("No isolated KKAPI instance");
+        if(!System.IO.Directory.Exists(System.IO.Path.Combine(Paths.GameRootPath,"abdata")))
+            throw new Exception("No preview data directory");
         new Harmony("test.consumer").Patch(typeof(Provider).GetMethod("Value"),
             postfix:new HarmonyMethod(typeof(Consumer).GetMethod("After")));
         if(Provider.Value()!=2)throw new Exception("No Harmony callback");
@@ -41,6 +45,12 @@ public sealed class Consumer:BaseUnityPlugin {
 }
 public sealed class ProbeController:CharaCustomFunctionController {
     protected override void OnReload(KKAPI.GameMode mode){
+#if KK_TEST
+        if(Manager.Scene.Instance.LoadSceneName!="OnionPreview" ||
+           Manager.Character.Instance.dictEntryChara[0]!=ChaControl)
+            throw new Exception("Preview registry lost active character");
+        UnityEngine.Debug.Log("PROBE preview registry");
+#endif
         if(ChaControl!=null && CharacterApi.FileControlToChaControl(ChaFileControl)==ChaControl && ChaControl.objTop!=null)
             UnityEngine.Debug.Log("PROBE controller");
     }
@@ -70,7 +80,7 @@ def compile_probe(player,root,game,folder):
     source=folder/'Probe.cs'
     source.write_text(PROBE,encoding='utf8')
     dll=folder/'Probe.dll'
-    subprocess.run(['dotnet',compiler,'-nologo','-target:library','-nostdlib','-out:'+str(dll),*['-r:'+str(x) for x in refs],source],check=True)
+    subprocess.run(['dotnet',compiler,'-nologo','-target:library','-nostdlib','-define:'+game+'_TEST','-out:'+str(dll),*['-r:'+str(x) for x in refs],source],check=True)
     return dll
 
 def launch(player,root,game,scene,out,paths,kinds=None,*,trusted=(),expect_config=True):
@@ -104,10 +114,59 @@ def launch(player,root,game,scene,out,paths,kinds=None,*,trusted=(),expect_confi
     assert proc.returncode==0,log
     return log.read_text('utf8',errors='replace'),json.loads((out/'local-status.json').read_text('utf8'))['items']
 
+def check_game_trust(a,probe):
+    """Only approve generated variations of pinned game files in a temporary root."""
+    pins=Path(__file__).resolve().parents[1]/'UnityPreview/Assets/Resources/PluginPins.json'
+    with tempfile.TemporaryDirectory(prefix='OnionTrust-') as tmp:
+        root=Path(tmp)
+        scripts={}
+        for pin in json.loads(pins.read_text('utf8'))['files']:
+            if pin['game']!=a.game:continue
+            src=a.root/pin['file']
+            if not src.is_file():continue
+            data=src.read_bytes()
+            if hashlib.sha256(data).hexdigest() not in (pin['sha'],pin.get('legacy')):continue
+            dest=root/pin['file']
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            if dest.stem in ('Assembly-CSharp','Assembly-CSharp-firstpass'):
+                scripts[dest.stem]=dest
+                data+=b'Onion test variant'
+            dest.write_bytes(data)
+
+        def run(name,tokens=()):
+            out=a.out/name
+            out.mkdir()
+            log,_=launch(a.player,root,a.game,a.scene,out,[probe],trusted=tokens)
+            files=json.loads((out/'plugin-trust.json').read_text('utf8'))['files']
+            status=json.loads((out/'plugins.json').read_text('utf8'))
+            if name!='approved':
+                assert 'BRIDGE assembly Assembly-CSharp ' not in log and 'PROBE base' not in log
+            return log,status,{Path(f['path']).stem:f['token'] for f in files if f['group']=='core'}
+
+        log,status,tokens=run('pending')
+        assert len(scripts)==2 and tokens.keys()==scripts.keys() and '等待确认信任' in status['api']
+        assert 'BRIDGE assembly Assembly-CSharp-firstpass ' not in log
+        main=scripts['Assembly-CSharp']
+        first='Assembly-CSharp-firstpass'
+        _,status,_=run('partial',[tokens[first]])
+        assert 'Assembly-CSharp 等待确认信任' in status['api']
+        log,status,_=run('approved',tokens.values())
+        assert 'PROBE reloaded' in log and 'PROBE harmony' in log,status
+        if a.game=='KK':assert 'CHAIN Unity 5 image calls mapped=' in log
+        run('revoked')
+        main.write_bytes(main.read_bytes()+b'changed')
+        _,status,new=run('replaced',tokens.values())
+        assert new['Assembly-CSharp']!=tokens['Assembly-CSharp'] and '等待确认信任' in status['api']
+        main.write_bytes(scripts[first].read_bytes())
+        _,status,new=run('wrong-identity',tokens.values())
+        assert 'Assembly-CSharp' not in new and '程序集名称不符' in status['api']
+        print(a.game,'game library trust checks OK')
+
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('game',choices=['KK','KKS'])
     p.add_argument('--legacy-kk',action='store_true',help='Check the KK 5.4.22 / KKAPI 1.39 preview adapters')
+    p.add_argument('--check-game-trust',action='store_true',help='Exercise script approvals on temporary copies of pinned files')
     p.add_argument('--trust',action='append',default=[],metavar='TOKEN',help='Explicitly reviewed adapter token from plugin-trust.json')
     for field in ['player','root','scene','out']:p.add_argument(field,type=lambda x:Path(x).resolve())
     a=p.parse_args()
@@ -118,6 +177,7 @@ if __name__=='__main__':
     checks=['PROBE '+k for k in ['base','harmony','consumer','controller','reloaded','outfit','coordinated']]
     assert all(log.count(k)==1 for k in checks) and 'UNEXPECTED' not in log,log[-2300:]
     assert sorted(checks,key=log.index)==checks
+    if a.game=='KK':assert 'PROBE preview registry' in log
     assert rows[0]['status'].startswith('partial:2/7')
     if a.legacy_kk:
         status=json.loads((a.out/'plugins.json').read_text('utf8'))
@@ -127,3 +187,4 @@ if __name__=='__main__':
         assert 'BRIDGE ColorCorrector verified' in log and 'EVENT ReloadChara returned' in log
     for value in ['CharaStudio','2.0.0','插件冲突','依赖循环']:assert value in str(rows)
     print(a.game,'registry, version, conflict, process, cycle, controller and events OK')
+    if a.check_game_trust:check_game_trust(a,dll)

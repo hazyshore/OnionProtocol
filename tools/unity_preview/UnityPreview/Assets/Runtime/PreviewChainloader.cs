@@ -30,6 +30,9 @@ internal sealed partial class PluginLab {
     GameObject manager;
     FieldInfo gameContainer;
     GameObject gameControllers;
+    GameObject adapterHost;
+    PropertyInfo apiInstance;
+    Component previewApi;
     Entry startingEntry;
     static T Read<T>(object obj,string key)=>(T)obj.GetType().GetProperty(key,Any).GetValue(obj);
     static void Write(object obj,string key,object value)=>obj.GetType().GetProperty(key,Any).SetValue(obj,value);
@@ -107,6 +110,20 @@ internal sealed partial class PluginLab {
                 var e=Describe(t,null);
                 if(e==null||!string.Equals(e.guid,guid,StringComparison.OrdinalIgnoreCase))continue;
                 if(corrector&&corrector.GetType()==t)e.instance=corrector;
+                if(guid=="marco.kkapi"||id==game+"_MaterialEditor"||id==game+"_DynamicBoneEditor"){
+                    // Supply PluginInfo.Instance for integrations that reflect
+                    // on KKAPI. Never invoke its game/Maker/Studio Awake.
+                    pluginInfos[e.guid]=e.info;
+                    try{
+                        e.instance=adapterHost.AddComponent(t);
+                        var prop=guid=="marco.kkapi"?t.GetProperty("Instance",Any|BindingFlags.DeclaredOnly):null;
+                        if(prop?.CanWrite==true&&prop.PropertyType==t&&prop.GetSetMethod(true).IsStatic&&prop.GetValue(null)==null){
+                            previewApi=e.instance;
+                            prop.SetValue(null,previewApi);
+                            apiInstance=prop;
+                        }
+                    }catch(Exception ex){Problem(id+" instance",ex);}
+                }
                 Write(e.info,"Instance",e.instance);
                 Register(e);
                 Debug.Log("CHAIN adapter "+e.guid+" "+e.version);
@@ -117,6 +134,11 @@ internal sealed partial class PluginLab {
     void ProvideBuiltins(){
         string prefix=game=="KK"?"":"KKS_";
         if(events!=null){
+            adapterHost=new GameObject("Preview adapters");
+            adapterHost.SetActive(false);
+            adapterHost.transform.SetParent(manager.transform,false);
+            try{events.PrepareManager(adapterHost);}catch(Exception ex){Problem("character registry",ex);}
+            try{events.PrepareScene(adapterHost);}catch(Exception ex){Problem("scene registry",ex);}
             Provide(game+"API","marco.kkapi");
             Provide(prefix+"ExtensibleSaveFormat","com.bepis.bepinex.extendedsave");
             // GameAPI.RegisterExtraBehaviour needs a container. Register its
@@ -161,6 +183,15 @@ internal sealed partial class PluginLab {
     void StartOne(Entry e){
         string problem=DependencyProblem(e);
         if(problem!=null){Reject(e,problem);return;}
+        // This build stops itself during Start when its type-only companion
+        // references are absent. These are NOT BepInDependency edges: some
+        // companions start after JetPack and only need to be mapped here.
+        if(e.guid=="madevil.JetPack"&&e.version.ToString()=="2.9.1.0"){
+            var missing=new[]{"LaunchPad.LaunchPad","PlusPack.MoreOutfits","WhateverTheFuck.WhateverTheFuck"}
+                .Where(type=>!local.items.Any(i=>i.assembly!=null&&i.status=="library"&&i.assembly.GetType(type)!=null))
+                .Select(type=>type.Split('.')[0]).ToArray();
+            if(missing.Length>0){Reject(e,"需同时勾选 "+string.Join("、",missing));return;}
+        }
         try{
             startingEntry=e;
             byType[e.type.FullName]=e;
@@ -212,6 +243,7 @@ internal sealed partial class PluginLab {
         }
     }
     void EndChain(){
+        if(apiInstance!=null&&ReferenceEquals(apiInstance.GetValue(null),previewApi))apiInstance.SetValue(null,null);
         if(gameContainer!=null&&ReferenceEquals(gameContainer.GetValue(null),gameControllers))gameContainer.SetValue(null,null);
         foreach(var e in registered){
             pluginInfos.Remove(e.guid);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -21,7 +22,8 @@ internal sealed partial class PluginLab {
     LocalManifest local;
     readonly List<Entry> candidates=new List<Entry>();
     readonly Dictionary<string,Entry> byType=new Dictionary<string,Entry>();
-    static readonly HashSet<string> support=new HashSet<string>{"UniTask","UniRx","Vectrosity","ZString",
+    static readonly HashSet<string> legacyHarmony=new HashSet<string>{"BepInEx.Harmony","0Harmony20","HarmonyXInterop"};
+    static readonly HashSet<string> support=new HashSet<string>(legacyHarmony){"UnityEngine.Networking","UniTask","UniRx","Vectrosity","ZString",
         "Unity.Postprocessing.Runtime","Sirenix.Serialization","Obi","XUnity.Common",
         "DOTween","DOTween46","Sirenix.OdinInspector.Attributes","Sirenix.Utilities",
         "System.Memory","System.Buffers","System.Numerics.Vectors","System.Runtime.CompilerServices.Unsafe"};
@@ -38,9 +40,18 @@ internal sealed partial class PluginLab {
         if(type!=LogType.Exception&&type!=LogType.Error)return;
         var item=startingEntry;
         if(item==null&&trace!=null){
-            foreach(var pair in byType)if(trace.Contains(pair.Key)){item=pair.Value;break;}
+            foreach(var pair in byType)if(trace.Contains(pair.Key+".")){item=pair.Value;break;}
         }
-        if(item!=null&&item.error==null)item.error=Failure(message,"初始化异常");
+        var reason=Failure(message,"初始化异常");
+        // Some Mono loader exceptions have no stack. Only attribute them
+        // when one registered entry references the missing assembly.
+        if(item==null&&reason.StartsWith("无法加载组件 ",StringComparison.Ordinal)){
+            string name=reason.Substring("无法加载组件 ".Length);
+            var owners=registered.Where(e=>e.item!=null&&e.item.assembly.GetReferencedAssemblies()
+                .Any(r=>r.Name==name)).Take(2).ToArray();
+            if(owners.Length==1)item=owners[0];
+        }
+        if(item!=null&&item.error==null)item.error=reason;
     }
     static string Failure(string message,string fallback){
         // Return an assembly name only. Paths and stack traces stay in the player log.
@@ -52,7 +63,10 @@ internal sealed partial class PluginLab {
         if(match.Success)return "游戏类型不可用 "+match.Groups[1].Value;
         match=System.Text.RegularExpressions.Regex.Match(message??"",
             @"(?:Method not found: |Field not found: )([A-Za-z0-9_.:+ ]{1,110})");
-        return match.Success?"接口不匹配 "+match.Groups[1].Value:fallback;
+        if(match.Success)return "接口不匹配 "+match.Groups[1].Value;
+        if((message??"").Contains("Cannot deserialize type"))return "XML 数据结构不兼容";
+        if((message??"").Contains("NullReferenceException"))return "初始化时缺少运行对象";
+        return fallback;
     }
     static string Explain(Exception ex){
         var cause=ex.GetBaseException();
@@ -63,6 +77,14 @@ internal sealed partial class PluginLab {
         return "初始化失败 · "+cause.GetType().Name;
     }
     static void StartLegacyEntry(Type entry,Component component){
+        // Older versions search for an English culture name equal to a
+        // Unity enum. ChineseSimplified, for example, has no such match.
+        if(entry.FullName=="KK_CoordinateLoadOption.KK_CoordinateLoadOption"){
+            var resources=entry.Assembly.GetType("KK_CoordinateLoadOption.StringResources.StringResourcesManager");
+            var ui=resources?.GetProperty("UICulture",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic);
+            if(ui?.PropertyType==typeof(System.Globalization.CultureInfo)&&ui.CanWrite&&ui.GetValue(null)==null)
+                ui.SetValue(null,System.Globalization.CultureInfo.CurrentUICulture);
+        }
         // Unity 2022 does not call the old KK Main message. Only handle this
         // known entry shape, and never call it twice if Unity already did.
         if(entry.FullName!="KK_Plugins.UncensorSelector"||entry.Assembly.GetName().Name!="KK_UncensorSelector")return;
@@ -74,6 +96,65 @@ internal sealed partial class PluginLab {
         if(logger.GetValue(null)==null)main.Invoke(component,null);
         if(logger.GetValue(null)==null)throw new InvalidOperationException("Legacy entry did not initialize");
         Debug.Log("LOCAL initialized "+entry.FullName+".Main");
+    }
+    // Unity 2022's XmlSerializer requires a public setter on XML elements.
+    // Adapt only the unsigned legacy mask DTO in the verified memory copy.
+    Assembly LoadMaskData(FileStream stream,AssemblyName identity){
+        if(identity.Name!="KK_ChaAlphaMask"||identity.GetPublicKeyToken()?.Length>0)return null;
+        var definition=Load("Mono.Cecil").GetType("Mono.Cecil.ModuleDefinition",true);
+        stream.Position=0;
+        using(var module=(IDisposable)definition.GetMethod("ReadModule",new[]{typeof(Stream)}).Invoke(null,new object[]{stream}))
+        using(var output=new MemoryStream()){
+            var type=definition.GetMethod("GetType",new[]{typeof(string)}).Invoke(module,new object[]{"KK_ChaAlphaMask.MaskProperty"});
+            if(type==null)return null;
+            int changed=0;
+            foreach(var property in Read<IEnumerable>(type,"Properties")){
+                var setter=Read<object>(property,"SetMethod");
+                if(setter==null||!Read<bool>(setter,"IsPrivate")||Read<bool>(setter,"IsStatic"))continue;
+                if(!Read<IEnumerable>(property,"CustomAttributes").Cast<object>().Any(a=>
+                    Read<string>(Read<object>(a,"AttributeType"),"FullName")=="System.Xml.Serialization.XmlElementAttribute"))continue;
+                Write(setter,"IsPublic",true);
+                changed++;
+            }
+            if(changed==0)return null;
+            definition.GetMethod("Write",new[]{typeof(Stream)}).Invoke(module,new object[]{output});
+            Debug.Log("CHAIN legacy XML elements="+changed);
+            return Assembly.Load(output.ToArray());
+        }
+    }
+    // Only follow references into explicitly supported, verified libraries.
+    // Legacy Harmony has a multi-hop shim chain outside the plugin catalog.
+    void ResolveReferences(Assembly assembly,HashSet<string> visited){
+        foreach(var reference in assembly.GetReferencedAssemblies()){
+            string id=reference.Name;
+            if(!support.Contains(id)||!pins.ContainsKey(id)||!visited.Add(id))continue;
+            try{ResolveReferences(Load(id),visited);}
+            catch(Exception ex){
+                if(legacyHarmony.Contains(id)||id=="XUnity.Common")throw;
+                Problem(id,ex);
+            }
+        }
+    }
+    // An unapproved support library must also hold back its consumers.
+    // Use only the selected dependency graph, not optional DLL references.
+    void PropagatePending(){
+        var consumers=new Dictionary<string,List<LocalItem>>();
+        var pending=new Queue<LocalItem>();
+        foreach(var item in local.items){
+            if(item.status.Contains("等待确认信任"))pending.Enqueue(item);
+            foreach(var key in item.needs??Array.Empty<string>()){
+                if(!consumers.TryGetValue(key,out var list))consumers[key]=list=new List<LocalItem>();
+                list.Add(item);
+            }
+        }
+        while(pending.Count>0){
+            var dependency=pending.Dequeue();
+            if(!consumers.TryGetValue(dependency.key,out var list))continue;
+            foreach(var item in list)if(item.status=="library"){
+                item.status=dependency.status;
+                pending.Enqueue(item);
+            }
+        }
     }
     public void LoadLocal(string output){
         if(selection==null||!Wants("local"))return;
@@ -106,7 +187,7 @@ internal sealed partial class PluginLab {
                     if(AppDomain.CurrentDomain.GetAssemblies().Any(a=>string.Equals(a.GetName().Name,identity.Name,StringComparison.OrdinalIgnoreCase))){
                         item.status="error:同名程序集已存在";continue;
                     }
-                    item.assembly=Assembly.LoadFrom(file);
+                    item.assembly=LoadMaskData(stream,identity)??Assembly.LoadFrom(file);
                     item.status="library";
                 }
             }catch(Exception ex){item.status="error:"+Explain(ex);Problem("Local assembly",ex);}
@@ -114,16 +195,20 @@ internal sealed partial class PluginLab {
         if(!configured)return;
         // Resolve only referenced game support libraries from verified pins.
         // Other plugin DLLs still require explicit selection by content hash.
-        foreach(var id in local.items.Where(i=>i.assembly!=null).SelectMany(i=>i.assembly.GetReferencedAssemblies())
-            .Select(a=>a.Name).Where(n=>support.Contains(n)&&pins.ContainsKey(n)).Distinct()){
-            try{Load(id);}catch(Exception ex){Problem(id,ex);}
+        foreach(var item in local.items.Where(i=>i.assembly!=null)){
+            try{ResolveReferences(item.assembly,new HashSet<string>());}
+            catch(Exception ex){
+                item.status="error:"+(ex is PendingTrust||ex is InvalidDataException?ex.Message:Explain(ex));
+                Problem("plugin dependency",ex);
+            }
         }
+        PropagatePending();
         try{
             BeginChain();
             ProvideBuiltins();
             Application.logMessageReceived+=StartupError;
             foreach(var item in local.items){
-                if(item.assembly==null)continue;
+                if(item.assembly==null||item.status.StartsWith("error:"))continue;
                 try{
                     var types=Types(item.assembly);
                     string typeError=null;
@@ -160,7 +245,9 @@ internal sealed partial class PluginLab {
             if(e.error!=null){
                 provided.Remove(e.guid);
                 pluginInfos.Remove(e.guid);
-                if(e.instance is Behaviour behaviour)behaviour.enabled=false;
+                if(e.instance is Behaviour behaviour&&behaviour){
+                    try{behaviour.enabled=false;}catch(Exception ex){Problem("disable "+e.guid,ex);}
+                }
             }
         }
         foreach(var item in local.items){

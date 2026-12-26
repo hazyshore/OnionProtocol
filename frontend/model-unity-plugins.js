@@ -56,11 +56,50 @@
     return null;
   }
   function inCategory(kind,item){
+    if(kind==="restricted")return !!item.environment;
+    if(["studio","vr","host"].includes(kind))return item.environment===kind;
+    if(kind==="partial")return !!item.partial;
     if(kind==="added")return !!item.added;
     if(kind==="candidate")return !!item.candidate;
     if(kind==="started")return !!item.started;
     if(kind==="library")return !!item.library;
     return kind==="all"||kind==="builtin"&&!item.local||kind==="motions"&&["source","pose","timeline","control"].includes(item.purpose?.category)||kind===item.purpose?.category;
+  }
+  // A process restriction is normal for an installed Studio or VR plugin.
+  // Mixed DLLs with usable KK/KKS entries stay in the interactive catalog.
+  function environment(record){
+    if(["native","patcher"].includes(record?.kind))return "host";
+    if(!record?.block)return "";
+    const processes=record.block.split("仅限 ").pop();
+    if(/CharaStudio|StudioNEOV2/i.test(processes))return "studio";
+    if(/VR/i.test(processes))return "vr";
+    return "other";
+  }
+  function expectedSkip(reason){
+    return /^(仅限 |需要 Maker 界面)/.test(reason);
+  }
+  function partialProblem(status,entries){
+    if(!status?.startsWith("partial:"))return "";
+    for(const line of entries?.length?entries:[status]){
+      const reason=line.split(" · ").slice(1).join(" · ");
+      if(reason!=="入口已启动"&&!expectedSkip(reason))return reason||"入口初始化失败";
+    }
+    return "";
+  }
+  // These assemblies look each other up by type at runtime. Do not turn
+  // their circular references into BepInDependency startup dependencies.
+  function companionPlan(records,values,links,deps){
+    const jet=records?.find(r=>r.guid==="madevil.JetPack"&&r.version==="2.9.1.0"&&values.has(r.key));
+    if(!jet)return null;
+    const next=new Set(values),missing=[];
+    for(const file of ["KK_LaunchPad.dll","KK_PlusPack.dll","WhateverTheFuck.dll"]){
+      const matches=records.filter(r=>r.file.toLowerCase()===file.toLowerCase()&&r.gameEnabled&&!r.block&&!r.missing?.length);
+      if(matches.some(r=>values.has(r.key)))continue;
+      if(matches.length!==1)missing.push(file);
+      else toggle(next,links,matches[0].key,true,deps);
+    }
+    const added=[...next].filter(k=>!values.has(k));
+    return missing.length||added.length?{added,missing}:null;
   }
   function loadProblem(key,report,needs,displayName){
     const status=report[key];
@@ -85,7 +124,7 @@
     return status?.startsWith("error:")&&(status.includes("等待确认信任")||
       status==="error:依赖未就绪"&&needAPI.includes(key)&&groups.has("api"));
   }
-  window.onionPluginSelection={toggle,link,graph,purpose,inCategory,loadProblem,reviewFiles,waitingForTrust};
+  window.onionPluginSelection={toggle,link,graph,purpose,inCategory,environment,partialProblem,companionPlan,loadProblem,reviewFiles,waitingForTrust};
   window.onionUnityPlugins=({api,get,restart})=>{
     const grid=get("plugin-grid"),groupList=get("plugin-links"),feedback=get("plugin-feedback");
     const apply=get("plugin-apply"),discard=get("plugin-discard"),restore=get("plugin-restore");
@@ -129,6 +168,34 @@
     const label={api:"角色事件与扩展存档",material:"材质、贴图和着色器",bones:"动态骨骼参数",color:"色彩校正与泛光参数",bpc:"全局骨骼物理参数",colliders:"四肢与地面碰撞体"};
     const note=(text="",error=false)=>{feedback.textContent=text;feedback.dataset.error=String(error);};
     const el=(name,text)=>{const e=document.createElement(name);if(text)e.textContent=text;return e;};
+    const companions=get("plugin-companions"),heading=el("summary"),explain=el("p"),buttons=el("div");
+    explain.className="model-addon-note";
+    companions.replaceChildren(heading,explain,buttons);
+    function drawCompanions(){
+      const plans=[["本次",draft],["默认",defaults]].map(([label,values])=>({label,values,plan:companionPlan(records,values,links,deps)})).filter(x=>x.plan);
+      companions.hidden=!plans.length;
+      companions.inert=busy;
+      if(!plans.length){companions.open=false;return;}
+      heading.textContent="JetPack 还需配套插件 · 查看清单";
+      buttons.replaceChildren();
+      const files=new Set();
+      for(const {label,values,plan} of plans){
+        const blocked=plan.added.filter(k=>rows.get(k)?.unavailable||catalog.get(k)?.gameEnabled===false).map(displayName);
+        if(plan.missing.length||blocked.length){
+          buttons.append(el("small",label+"无法联动，请检查文件是否缺失、重复或禁用："+[...plan.missing,...blocked].join("、")));
+          continue;
+        }
+        for(const key of plan.added)files.add(catalog.get(key)?.file||displayName(key));
+        const button=el("button","补选"+label+" "+plan.added.length+" 项");
+        button.className="share-button";button.type="button";
+        button.onclick=()=>{
+          for(const key of plan.added)values.add(key);
+          changed();
+        };
+        buttons.append(button);
+      }
+      explain.textContent=files.size?"仅补选可信的配套插件和依赖，应用前请核对。"+[...files].join("、"):"";
+    }
     function showTrust(files){
       reviews=files||[];
       trustList.replaceChildren();
@@ -201,6 +268,8 @@
           entry.added=recent.has(key);
           entry.candidate=entry.local&&r?.kind==="plugin"&&r.entries>0&&!r.block&&!r.missing?.length;
           entry.library=entry.local&&r?.kind==="managed_unknown";
+          entry.environment=environment(r);
+          entry.unavailable=!!entry.environment||r?.kind==="error"||!!r?.missing?.length||entry.local&&!r;
           entry.purpose=purpose(r);
           entry.badge=el("small",entry.purpose?.label);
           entry.badge.className="plugin-purpose";
@@ -225,7 +294,10 @@
             const values=col==="now"?draft:defaults;
             const before=new Set(values);
             const targets=key==="all"?visible():[key];
-            for(const k of targets)toggle(values,links,k,box.checked,deps);
+            for(const k of targets){
+              if(box.checked&&rows.get(k).unavailable)continue;
+              toggle(values,links,k,box.checked,deps);
+            }
             changed();
             const linked=[...rows.keys()].filter(k=>!targets.includes(k)&&values.has(k)!==before.has(k));
             if(linked.length)note("已联动 "+linked.length+" 项依赖或同组插件，包括 "+linked.slice(0,2).map(displayName).join("、")+"。");
@@ -249,6 +321,7 @@
     function reset(){resetState();draw();}
     function draw(){
       if(!draft)return;
+      drawCompanions();
       drawTrust();
       const pending=needsReload();
       get("plugin-parameters").hidden=!draft.has("bpc")&&!defaults.has("bpc");
@@ -262,7 +335,7 @@
       restore.disabled=busy||same(defaults,draft);
       apply.textContent=pending?"应用更改":modified()?"保存默认":"应用更改";
       grid.inert=groupList.inert=busy;
-      let count=0,errors=0,failed=0,waiting=0;
+      let count=0,errors=0,failed=0,waiting=0,restricted=0;
       const reviewGroups=new Set(reviewFiles(reviews,applied).filter(f=>!trusted.has(f.token)).map(f=>f.group));
       const groups=[...new Set([1,2,3,...Object.values(links)])].sort((a,b)=>a-b);
       if(groups.at(-1)<99)groups.push(groups.at(-1)+1);
@@ -270,6 +343,9 @@
         if(key==="all")continue;
         const r=catalog.get(key),status=report?.[key],on=applied.has(key);
         row.now.checked=draft.has(key);row.default.checked=defaults.has(key);
+        row.now.disabled=row.unavailable&&!row.now.checked;
+        row.default.disabled=row.unavailable&&!row.default.checked;
+        if(row.environment)restricted++;
         row.select.hidden=!groupList.open;
         if(groupList.open||links[key]||row.select.value!=="0"){
           const signature=groups.join(",");
@@ -280,14 +356,16 @@
           row.select.value=String(links[key]||0);
         }
         const unsupported=r?.block||{patcher:"需游戏预加载",native:"需原生宿主",error:"文件无法解析"}[r?.kind];
-        const reason=on&&active&&report?loadProblem(key,report,deps.needs,displayName):"";
+        const reason=on&&active&&report&&!row.environment?loadProblem(key,report,deps.needs,displayName):"";
         const awaiting=!!reason&&waitingForTrust(key,status,reviewGroups);
         if(awaiting)waiting++;else if(reason)failed++;
-        const loaded=active&&on&&report&&!reason;
+        const loaded=active&&on&&report&&!reason&&!row.environment;
         if(loaded)count++;
-        const partial=loaded&&status.startsWith("partial:");
+        const partial=row.partial=loaded&&status.startsWith("partial:");
+        const unexpected=partial&&partialProblem(status,entryReport[key]);
+        const partialText=partial&&(unexpected?status.slice(8).split(" · ")[0]+" · "+unexpected:status.slice(8));
         row.started=loaded&&(status==="started"||partial);
-        row.error=!!(reason&&!awaiting||partial||unsupported||r?.missing?.length||extra(key)&&!r);
+        row.error=!!(reason&&!awaiting||unexpected||r?.kind==="error"||r?.missing?.length||extra(key)&&!r);
         if(row.error)errors++;
         row.row.hidden=!matches(key);
         if(row.row.hidden)continue;
@@ -297,29 +375,31 @@
           key==="colliders"?(mapped.colliders?"已绑定 "+mapped.colliders+" 个碰撞体":"当前模型无匹配碰撞体"):"";
         row.title.parentElement.title=[...row.tip,...(on&&active&&entryReport[key]||r?.skipped||[])].join("\n");
         row.state.hidden=extra(key)&&!unsupported&&!on&&!draft.has(key)&&!row.error&&!r?.skipped?.length;
-        row.state.dataset.status=reason&&!awaiting||partial?"error":loaded?"ok":"";
+        row.state.dataset.status=reason&&!awaiting||unexpected?"error":loaded?"ok":"";
         row.state.textContent=draft.has(key)!==on?(draft.has(key)?"待启用":"待关闭"):
+          row.environment?unsupported:
           !on?(unsupported|| (r?.missing?.length?"缺少依赖 "+r.missing[0]:!r&&extra(key)?"文件已更新或移除，请重新选择":r?.skipped?.length?"可尝试 "+r.entries+" 个入口 · 跳过 "+r.skipped.length+" 个":"已关闭")):
           !active?"切换至 Unity 后加载":!report?"准备中…":reason||
-          (partial?"部分启动 "+status.slice(8):
+          (partial?"部分启动 "+partialText:
           status==="started"?"入口已启动":status==="library"?"程序集已载入":status==="unused"?"已加载 · 当前未分配原生发链":(effect||"已加载")+" · v"+status);
       }
       const targets=visible(),all=rows.get("all");
       all.title.textContent=(scope==="all"&&category.value==="all"&&!search.value.trim()?"全部插件":"筛选结果")+" · "+targets.length;
       for(const [col,set] of [["now",draft],["default",defaults]]){
-        const n=targets.filter(k=>set.has(k)).length;
-        all[col].checked=n>0&&n===targets.length;
-        all[col].indeterminate=n>0&&n<targets.length;all[col].disabled=!targets.length;
+        const selectable=targets.filter(k=>!rows.get(k).unavailable||set.has(k));
+        const n=selectable.filter(k=>set.has(k)).length;
+        all[col].checked=n>0&&n===selectable.length;
+        all[col].indeterminate=n>0&&n<selectable.length;all[col].disabled=!selectable.length;
       }
       let empty=items.querySelector(".plugin-empty");
       if(!empty){empty=el("div","没有匹配的插件");empty.className="plugin-empty";items.append(empty);}
       empty.textContent=category.value==="added"&&!recent.size?"本次扫描未发现新增或更新的插件":"没有匹配的插件";
       empty.hidden=!!targets.length;
-      get("inventory-title").textContent=scanning?"正在扫描本机插件…":scanError||("本机 "+(records?.length??0)+" 个文件 · 本次 "+draft.size+" 项 · 默认 "+defaults.size+" 项");
+      get("inventory-title").textContent=scanning?"正在扫描本机插件…":scanError||("本机 "+(records?.length??0)+" 个文件 · 本次 "+draft.size+" · 默认 "+defaults.size+(restricted?" · 其他环境 "+restricted:""));
       get("inventory-title").title="角色 API 与扩展存档共用一个开关";
       for(const b of filters)if(b.dataset.scope==="error"){
         b.textContent=errors?"异常 "+errors:"异常";
-        b.title="本次加载失败 "+failed+" 项，其他兼容性或文件问题 "+(errors-failed)+" 项";
+        b.title="本次加载失败 "+failed+" 项，其他兼容性或文件问题 "+(errors-failed)+" 项。可在用途菜单查看其他环境的插件。";
       }
       get("native-count").textContent=active&&report?"已载入 "+count+" 项"+(waiting?" · 待确认 "+waiting+" 项":"")+(failed?" · 失败 "+failed+" 项":""):"本次 "+draft.size+" 项";
     }
@@ -342,6 +422,7 @@
     function clear(){
       ++epoch;game="";ready=null;draft=null;report=null;busy=false;records=null;
       trusted.clear();approved.clear();retry=false;reviews=[];trust.hidden=true;trustList.replaceChildren();
+      companions.hidden=true;companions.open=false;buttons.replaceChildren();
       grid.replaceChildren(items);items.replaceChildren();rows.clear();catalog.clear();deps=coreGraph;
       scanning=false;scanError="";stamp="";checking=false;entryReport={};recent.clear();setScope("all");
       groupList.open=false;search.value="";category.value="all";note();
