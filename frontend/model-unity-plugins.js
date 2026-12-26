@@ -56,6 +56,10 @@
     return null;
   }
   function inCategory(kind,item){
+    if(kind==="added")return !!item.added;
+    if(kind==="candidate")return !!item.candidate;
+    if(kind==="started")return !!item.started;
+    if(kind==="library")return !!item.library;
     return kind==="all"||kind==="builtin"&&!item.local||kind==="motions"&&["source","pose","timeline","control"].includes(item.purpose?.category)||kind===item.purpose?.category;
   }
   function loadProblem(key,report,needs,displayName){
@@ -83,6 +87,7 @@
     let applied=new Set(),saved=new Set(),savedLinks={},draft,defaults,links,records=null;
     const rows=new Map(),filters=Array.from(inventory.querySelectorAll("[data-scope]"));
     let scope="all",catalog=new Map(),deps=coreGraph,scanning=false,scanError="";
+    let stamp="",checking=false,entryReport={},recent=new Set();
     const extra=k=>k.startsWith("dll-");
     const visible=()=>[...rows.keys()].filter(k=>k!=="all"&&!rows.get(k).row.hidden);
     const listKeys=()=>[...new Set([...keys,...catalog.keys(),...applied,...saved,...draft,...defaults,...Object.keys(links)])];
@@ -119,7 +124,6 @@
     function sync(available,wanted){
       get("plugin-tabs").hidden=false;
       get("native-tab").hidden=!available;
-      get("native-look").hidden=!available;
       if(get("diagnosis-section").hidden&&(!available||active!==wanted))tab(available&&wanted?"native":"card");
       active=available&&wanted;
       if(draft)draw();
@@ -145,13 +149,16 @@
         const entry={detail,state,row,title,text:[name,r?.file,r?.guid,r?.version,detailText(key,r),r?.aliases].join(" ").toLowerCase()};
         if(key!=="all"){
           entry.local=extra(key);
+          entry.added=recent.has(key);
+          entry.candidate=entry.local&&r?.kind==="plugin"&&r.entries>0&&!r.block&&!r.missing?.length;
+          entry.library=entry.local&&r?.kind==="managed_unknown";
           entry.purpose=purpose(r);
           entry.badge=el("small",entry.purpose?.label);
           entry.badge.className="plugin-purpose";
           entry.badge.hidden=true;
           if(entry.purpose)entry.text+=" "+entry.purpose.label;
           cell.append(detail,entry.badge,state);
-          cell.title=[name,r?.file,r?.guid,r?.needs?.length?"依赖 "+r.needs.map(displayName).join("、"):""].filter(Boolean).join("\n");
+          entry.tip=[name,r?.file,r?.guid,r?.needs?.length?"依赖 "+r.needs.map(displayName).join("、"):""].filter(Boolean);
           const select=el("select");
           for(const i of [0,1,2,3])select.add(new Option(i?"联动组 "+i:"不联动",String(i)));
           select.id="model-link-"+key;select.setAttribute("aria-label",name+" 联动分组");
@@ -220,25 +227,29 @@
           }
           row.select.value=String(links[key]||0);
         }
-        const unsupported={patcher:"需游戏预加载",native:"需原生宿主",error:"文件无法解析"}[r?.kind];
+        const unsupported=r?.block||{patcher:"需游戏预加载",native:"需原生宿主",error:"文件无法解析"}[r?.kind];
         const reason=on&&active&&report?loadProblem(key,report,deps.needs,displayName):"";
         if(reason)failed++;
         const loaded=active&&on&&report&&!reason;
         if(loaded)count++;
-        row.error=!!(reason||unsupported||r?.missing?.length||extra(key)&&!r);
+        const partial=loaded&&status.startsWith("partial:");
+        row.started=loaded&&(status==="started"||partial);
+        row.error=!!(reason||partial||unsupported||r?.missing?.length||extra(key)&&!r);
         if(row.error)errors++;
         row.row.hidden=!matches(key);
         if(row.row.hidden)continue;
         row.badge.hidden=!row.purpose||category.value==="all"&&!search.value.trim();
-        row.detail.textContent=detailText(key,r)+(links[key]?" · 组 "+links[key]:"");
+        row.detail.textContent=(row.added?"新增 · ":"")+detailText(key,r)+(links[key]?" · 组 "+links[key]:"");
         const effect=key==="bpc"?(mapped.bpc?"已应用 · "+mapped.bpc+" 组骨骼":"当前模型无适用骨链"):
           key==="colliders"?(mapped.colliders?"已绑定 "+mapped.colliders+" 个碰撞体":"当前模型无匹配碰撞体"):"";
-        row.state.hidden=extra(key)&&!unsupported&&!on&&!draft.has(key)&&!row.error;
-        row.state.dataset.status=reason?"error":loaded?"ok":"";
+        row.title.parentElement.title=[...row.tip,...(on&&active&&entryReport[key]||r?.skipped||[])].join("\n");
+        row.state.hidden=extra(key)&&!unsupported&&!on&&!draft.has(key)&&!row.error&&!r?.skipped?.length;
+        row.state.dataset.status=reason||partial?"error":loaded?"ok":"";
         row.state.textContent=draft.has(key)!==on?(draft.has(key)?"待启用":"待关闭"):
-          !on?(unsupported|| (r?.missing?.length?"缺少依赖 "+r.missing[0]:"已关闭")):
+          !on?(unsupported|| (r?.missing?.length?"缺少依赖 "+r.missing[0]:!r&&extra(key)?"文件已更新或移除，请重新选择":r?.skipped?.length?"可尝试 "+r.entries+" 个入口 · 跳过 "+r.skipped.length+" 个":"已关闭")):
           !active?"切换至 Unity 后加载":!report?"准备中…":reason||
-          (status==="started"?"入口已启动":status==="library"?"程序集已载入":status==="unused"?"已加载 · 当前未分配原生发链":(effect||"已加载")+" · v"+status);
+          (partial?"部分启动 "+status.slice(8):
+          status==="started"?"入口已启动":status==="library"?"程序集已载入":status==="unused"?"已加载 · 当前未分配原生发链":(effect||"已加载")+" · v"+status);
       }
       const targets=visible(),all=rows.get("all");
       all.title.textContent=(scope==="all"&&category.value==="all"&&!search.value.trim()?"全部插件":"筛选结果")+" · "+targets.length;
@@ -249,6 +260,7 @@
       }
       let empty=items.querySelector(".plugin-empty");
       if(!empty){empty=el("div","没有匹配的插件");empty.className="plugin-empty";items.append(empty);}
+      empty.textContent=category.value==="added"&&!recent.size?"本次扫描未发现新增或更新的插件":"没有匹配的插件";
       empty.hidden=!!targets.length;
       get("inventory-title").textContent=scanning?"正在扫描本机插件…":scanError||("本机 "+(records?.length??0)+" 个文件 · 本次 "+draft.size+" 项 · 默认 "+defaults.size+" 项");
       get("inventory-title").title="角色 API 与扩展存档共用一个开关";
@@ -276,7 +288,7 @@
     function clear(){
       ++epoch;game="";ready=null;draft=null;report=null;busy=false;records=null;
       grid.replaceChildren(items);items.replaceChildren();rows.clear();catalog.clear();deps=coreGraph;
-      scanning=false;scanError="";setScope("all");
+      scanning=false;scanError="";stamp="";checking=false;entryReport={};recent.clear();setScope("all");
       groupList.open=false;search.value="";category.value="all";note();
       get("inventory-title").textContent="本机插件";
       get("plugin-parameters").open=false;get("plugin-parameters").hidden=true;
@@ -299,32 +311,53 @@
       })().catch(e=>{if(at===epoch){ready=null;note("无法读取默认设置。"+String(e),true);}throw e;});
       return ready;
     }
-    async function readInventory(scan=false){
+    async function readInventory(scan=false,nextStamp=""){
       if(!game||scanning||!draft)return;
       const at=epoch,button=get("inventory-refresh");
       scanning=button.disabled=true;draw();
       try{
-        const data=await api.ModelUnityPluginCatalog(game,scan);
+        let snapshot=nextStamp;
+        if(!snapshot&&api.ModelUnityPluginStamp){
+          try{snapshot=await api.ModelUnityPluginStamp(game);}catch{/* A full scan can still succeed. */}
+        }
         if(at!==epoch)return;
-        records=data||[];scanError="";
+        const data=await api.ModelUnityPluginCatalog(game,scan||!records);
+        if(at!==epoch)return;
+        const previous=records?catalog:null;
+        stamp=snapshot;records=data||[];scanError="";
         catalog=new Map();
         for(const r of records){
           const existing=catalog.get(r.key);
           if(existing)existing.aliases=[existing.aliases,r.name,r.file,r.guid].join(" ");
           else catalog.set(r.key,r);
         }
+        const added=[...catalog.keys()].filter(k=>extra(k)&&previous&&!previous.has(k));
+        recent=new Set([...recent,...added].filter(k=>catalog.has(k)));
         deps=graph(records);
         build();
+        if(added.length)note("发现 "+added.length+" 个文件，可筛选「新增或更新」查看。");
       }catch(e){if(at===epoch)scanError="扫描失败 · "+String(e);}
       finally{if(at===epoch){scanning=button.disabled=false;draw();}}
     }
-    new MutationObserver(()=>{
-      if(!get("addons").hidden&&!records)void readInventory();
-    }).observe(get("addons"),{attributes:true,attributeFilter:["hidden"]});
+    async function checkInventory(){
+      if(!game||!draft||busy||scanning||checking||get("addons").hidden||get("native-section").hidden||document.hidden)return;
+      if(!records)return readInventory();
+      if(!api.ModelUnityPluginStamp)return;
+      const at=epoch;
+      checking=true;
+      try{
+        const value=await api.ModelUnityPluginStamp(game);
+        if(at===epoch&&value&&value!==stamp&&!busy)await readInventory(true,value);
+      }catch{/* Keep the last successful inventory during a transient file change. */}
+      finally{if(at===epoch)checking=false;}
+    }
+    const observer=new MutationObserver(checkInventory);
+    for(const id of ["addons","native-section"])observer.observe(get(id),{attributes:true,attributeFilter:["hidden"]});
+    setInterval(checkInventory,5000);
     get("inventory-refresh").onclick=()=>readInventory(true);
     search.oninput=()=>{items.scrollTop=0;draw();};
     clear();
     return {prepare,clear,sync,parameters:()=>[...savedParams],choices:()=>({enabled:selected(applied),links:savedLinks}),
-      report(value,counts){report=value;mapped=counts||{};if(draft)draw();}};
+      report(value,counts,entries){report=value;mapped=counts||{};entryReport=entries||{};if(draft)draw();}};
   };
 })();

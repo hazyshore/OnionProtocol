@@ -73,7 +73,7 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
         viewer.onTopEdits?.(layout.renderStatus.topEdits||[]);
       }
       viewer.attachSurface({url,layout,fps,waiting:page.hasAttribute("data-unity-pending"),onError:fail,onReady(){
-        if(valid()){loading=false;plugins.report(layout.plugins||{},layout.physicsApplied);sync();firstFrame?.();}
+        if(valid()){loading=false;plugins.report(layout.plugins||{},layout.physicsApplied,layout.pluginEntries);sync();firstFrame?.();}
       }});
     }catch(e){fail(e);}
   }

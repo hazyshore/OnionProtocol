@@ -26,6 +26,9 @@ type UnityLocalPlugin struct {
 	GameEnabled   bool     `json:"gameEnabled"`
 	Needs         []string `json:"needs"`
 	Missing       []string `json:"missing"`
+	Skipped       []string `json:"skipped,omitempty"`
+	Block         string   `json:"block,omitempty"`
+	Entries       int      `json:"entries"`
 	relative, sha string
 }
 
@@ -63,9 +66,38 @@ func previewBuiltin(game string, r PluginRecord) string {
 	return ""
 }
 
+// Match individual entry points. A single assembly can contain both runtime
+// and Studio-only plugins, with very different dependency graphs.
+func previewEntry(game string, decl PluginDeclaration) string {
+	if decl.GUID == "KSOX_GUI" || decl.GUID == "KCOX_GUI" {
+		return "需要 Maker 界面"
+	}
+	for _, p := range decl.Processes {
+		name := pluginProcess(p)
+		if game == "kks" && name == "koikatsusunshine" || game == "kk" && (name == "koikatu" || name == "koikatsu" || name == "koikatsu party") {
+			return ""
+		}
+	}
+	if len(decl.Processes) != 0 {
+		return "仅限 " + strings.Join(decl.Processes, " / ")
+	}
+	return ""
+}
+
 func unityCatalog(inv PluginInventory) []UnityLocalPlugin {
 	rows := make([]UnityLocalPlugin, len(inv.Records))
-	byGUID, byAssembly := map[string]string{}, map[string]string{}
+	type provider struct {
+		key, version string
+		enabled      bool
+	}
+	byGUID, byAssembly := map[string]provider{}, map[string]provider{}
+	prefer := func(prior provider, k, version string, enabled bool) provider {
+		cmp, _ := pluginVersionOrder(version, prior.version)
+		if prior.key == "" || enabled && !prior.enabled || enabled == prior.enabled && (cmp > 0 || cmp == 0 && k < prior.key) {
+			return provider{k, version, enabled}
+		}
+		return prior
+	}
 	for i, r := range inv.Records {
 		k := previewBuiltin(inv.Game, r)
 		if k == "" {
@@ -74,14 +106,17 @@ func unityCatalog(inv PluginInventory) []UnityLocalPlugin {
 		rows[i] = UnityLocalPlugin{Key: k, Name: r.Name, File: r.File, Version: r.Version, GUID: r.GUID, Kind: r.Kind,
 			GameEnabled: r.Enabled, relative: r.Relative, sha: r.SHA256}
 		for _, decl := range r.Declarations {
+			if why := previewEntry(inv.Game, decl); why != "" {
+				rows[i].Skipped = append(rows[i].Skipped, decl.GUID+" · "+why)
+				continue
+			}
+			rows[i].Entries++
 			guid := decl.GUID
 			id := strings.ToLower(guid)
-			if byGUID[id] == "" || r.Enabled {
-				byGUID[id] = k
-			}
+			byGUID[id] = prefer(byGUID[id], k, decl.Version, r.Enabled)
 		}
-		if id := strings.ToLower(r.Assembly); id != "" && (byAssembly[id] == "" || r.Enabled) {
-			byAssembly[id] = k
+		if id := strings.ToLower(r.Assembly); id != "" {
+			byAssembly[id] = prefer(byAssembly[id], k, r.Version, r.Enabled)
 		}
 	}
 	for i, r := range inv.Records {
@@ -89,26 +124,59 @@ func unityCatalog(inv PluginInventory) []UnityLocalPlugin {
 		if !isLocalPluginKey(row.Key) {
 			continue
 		}
+		if row.Entries == 0 && len(row.Skipped) > 0 {
+			row.Block = row.Skipped[0]
+			continue
+		}
 		require := func(dep string) {
 			if dep != "" && dep != row.Key && !slices.Contains(row.Needs, dep) {
 				row.Needs = append(row.Needs, dep)
 			}
 		}
+		valid := 0
+		optional := map[string]bool{}
 		for _, decl := range r.Declarations {
+			if previewEntry(inv.Game, decl) != "" {
+				continue
+			}
+			var missing, needs []string
 			for _, dep := range decl.Dependencies {
 				if dep.Kind == "soft" {
+					optional[byGUID[strings.ToLower(dep.GUID)].key] = true
 					continue
 				}
-				if key := byGUID[strings.ToLower(dep.GUID)]; key != "" {
-					require(key)
+				if p := byGUID[strings.ToLower(dep.GUID)]; p.key != "" {
+					if cmp, known := pluginVersionOrder(p.version, dep.Minimum); known && cmp < 0 {
+						missing = append(missing, dep.GUID+" ≥ "+dep.Minimum+"，当前 "+p.version)
+					} else {
+						needs = append(needs, p.key)
+					}
 				} else if dep.GUID != "" {
-					row.Missing = append(row.Missing, dep.GUID)
+					missing = append(missing, dep.GUID)
 				}
 			}
+			if len(missing) > 0 {
+				row.Missing = append(row.Missing, missing...)
+				row.Skipped = append(row.Skipped, decl.GUID+" · 缺少依赖 "+missing[0])
+				continue
+			}
+			valid++
+			for _, key := range needs {
+				require(key)
+			}
 		}
+		if valid > 0 {
+			row.Missing = nil
+		}
+		row.Entries = valid
 		for _, ref := range r.References {
 			name, _, _ := strings.Cut(ref, ",")
-			require(byAssembly[strings.ToLower(strings.TrimSpace(name))])
+			// An assembly reference can be confined to a soft integration
+			// (e.g. Pushup + MoreOutfits). Do not promote it to a hard one.
+			key := byAssembly[strings.ToLower(strings.TrimSpace(name))].key
+			if key != "" && !optional[key] {
+				require(key)
+			}
 		}
 		slices.Sort(row.Needs)
 	}
@@ -132,6 +200,32 @@ func (a *App) ModelUnityPluginCatalog(game string, refresh bool) ([]UnityLocalPl
 		return nil, err
 	}
 	return unityCatalog(inv), nil
+}
+
+// Poll metadata only while the plugin panel is visible. The content hash
+// and execution permission are still checked at scan and stage time.
+func (a *App) ModelUnityPluginStamp(game string) (string, error) {
+	inv, err := a.pluginLocation(game)
+	if err != nil {
+		return "", err
+	}
+	return unityPluginStamp(inv.BepInEx)
+}
+
+func unityPluginStamp(root string) (string, error) {
+	paths, err := pluginDiscover(context.Background(), root, []string{".", "plugins", "patchers"})
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for _, p := range paths {
+		st, err := os.Stat(p)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00%d\n", p, st.Size(), st.ModTime().UnixNano())
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 type unityExtra struct {
@@ -213,6 +307,8 @@ func (a *App) stageUnityPlugins(ctx context.Context, game, work string, selected
 		switch {
 		case !ok:
 			entry.Error = "已移除或文件已更新，请重新勾选"
+		case row.Block != "":
+			entry.Error = row.Block
 		case row.Kind == "native":
 			entry.Error = "需要原生宿主"
 		case row.Kind == "patcher":

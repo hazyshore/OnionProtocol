@@ -1167,6 +1167,10 @@
               <div class="model-row">
                 <select id="model-plugin-purpose" aria-label="按插件用途筛选">
                   <option value="all">全部用途</option>
+                  <option value="added">新增或更新</option>
+                  <option value="candidate">可尝试启动</option>
+                  <option value="started">已启动入口</option>
+                  <option value="library">依赖库</option>
                   <option value="motions">动作与姿势</option>
                   <option value="source">动作导入</option>
                   <option value="pose">姿势工具</option>
@@ -1199,7 +1203,7 @@
               <div id="model-parameter-list"></div>
             </details>
           <label id="model-native-look" hidden title="关闭时使用 Unity 兼容材质和光照参数。开启后优先使用游戏原生材质。">Unity 原生着色器<input id="model-native-lighting" type="checkbox"></label>
-            <p class="model-addon-note" id="model-plugin-warning">默认选择用于下次开卡。插件以当前用户权限运行，请只启用可信文件。</p>
+            <p class="model-addon-note" id="model-plugin-warning">自动发现新增插件。仅勾选可信文件，默认选择下次开卡生效。入口启动后仍需验证实际效果。</p>
             <div id="model-plugin-actions">
               <button type="button" id="model-plugin-restore" class="share-button">使用默认</button>
               <button type="button" id="model-plugin-discard" class="share-button">撤销</button>

@@ -48,11 +48,12 @@ type unitySession struct {
 	clipVersion            uint32
 }
 type unityLayout struct {
-	ClipSampling bool              `json:"clipSampling,omitempty"`
-	RenderStatus json.RawMessage   `json:"renderStatus,omitempty"`
-	Physics      json.RawMessage   `json:"physics,omitempty"`
-	Plugins      map[string]string `json:"plugins"`
-	Recovery     *struct {
+	ClipSampling  bool                `json:"clipSampling,omitempty"`
+	RenderStatus  json.RawMessage     `json:"renderStatus,omitempty"`
+	Physics       json.RawMessage     `json:"physics,omitempty"`
+	Plugins       map[string]string   `json:"plugins"`
+	PluginEntries map[string][]string `json:"pluginEntries,omitempty"`
+	Recovery      *struct {
 		Joints []struct {
 			Name  string
 			Index int
@@ -574,15 +575,20 @@ func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path
 			}
 			if extras {
 				var summary struct {
-					Items []struct{ Key, Status string }
+					Items []struct {
+						Key, Status string
+						Entries     []string
+					}
 				}
 				body, e := os.ReadFile(filepath.Join(work, "local-status.json"))
-				if e != nil || json.Unmarshal(body, &summary) != nil {
+				if e != nil || len(body) > 4<<20 || json.Unmarshal(body, &summary) != nil {
 					return errors.New("请更新 Unity 本机插件组件")
 				}
+				layout.PluginEntries = make(map[string][]string)
 				for _, item := range summary.Items {
 					if isLocalPluginKey(item.Key) {
 						layout.Plugins[item.Key] = item.Status
+						layout.PluginEntries[item.Key] = item.Entries
 					}
 				}
 			}
