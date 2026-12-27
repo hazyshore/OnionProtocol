@@ -38,6 +38,7 @@
   let focusedCard;
   let anchor;
   let request = 0;
+  let cardTabs, initialState;
   let viewport;
   let paintFrame;
   let resolveTimer;
@@ -117,7 +118,7 @@
   function resetViewport(restore) {
     stopPaging();
     clearTimeout(resolveTimer);
-    grid.replaceChildren();
+    releaseGrid();
     grid.style.height = "0px";
     results.scrollTop = 0;
     const strip = !showingDuplicates && listing.strip;
@@ -260,8 +261,7 @@
       used += (used ? gap : 0) + tileWidth;
       view.widths[i] = tileWidth;
     }
-    view.rows.clear();
-    grid.replaceChildren();
+    releaseGrid();
     grid.style.height = `${view.starts.length * view.stride + 8}px`;
     if (view.restore && view.total) {
       const pos = view.restore;
@@ -329,7 +329,9 @@
         card.tags = chunk[index % view.size].tags;
         chunk[index % view.size] = card;
         view.positions.set(card,index);
-        tile.parentElement.replaceWith(makeEntry(card, view.widths[index]));
+        const oldEntry = tile.parentElement;
+        oldEntry.replaceWith(makeEntry(card, view.widths[index]));
+        recycleEntry(oldEntry);
         if (view.clicked === card.id) {
           view.clicked = null;
           if (kinds[card.kind]) await chooseCard(card,cardTile(card.id));
@@ -426,8 +428,7 @@
     const high = Math.floor(((view.starts[end] ?? view.total) - 1) / view.size);
     for (const [row, line] of view.rows) {
       if (row >= start && row < end) continue;
-      for (const image of line.querySelectorAll("img")) image.removeAttribute("src");
-      line.remove();
+      recycleRow(line);
       view.rows.delete(row);
     }
     for (const number of view.pages.keys()) {
@@ -448,15 +449,17 @@
       const ready = view.pages.has(a) && view.pages.has(b);
       const previous = view.rows.get(row);
       if (previous && (!ready || !previous.hasAttribute("aria-busy"))) { next = previous; continue; }
-      previous?.remove();
-      const line = document.createElement("div");
+      if (previous) recycleRow(previous);
+      const line = rowPool.pop() || document.createElement("div");
       line.className = "rb-grid-row";
       line.dataset.row = row;
       if (!ready) line.setAttribute("aria-busy", "true");
+      else line.removeAttribute("aria-busy");
+      const visible = (row + 1) * view.stride > top && row * view.stride < top + height;
       line.style.top = `${12 + row * view.stride}px`;
       line.dataset.justify = String(row < view.starts.length - 1 && to - from > 1);
       for (let i = from; i < to; i++) {
-        const tile = ready ? makeEntry(view.pages.get(Math.floor(i / view.size))[i % view.size],view.widths[i]) : document.createElement("span");
+        const tile = ready ? makeEntry(view.pages.get(Math.floor(i / view.size))[i % view.size],view.widths[i],visible) : document.createElement("span");
         if (!ready) {
           tile.className = "rb-loading-tile";
           tile.textContent = String(i + 1);
@@ -854,32 +857,144 @@
     repaintSelection();
   }
 
-  function makeEntry(card, width) {
+  // Reuse the controls independently of their pictures. Keep a small window
+  // of completed images ready for reverse scrolling. WebView may reclaim
+  // decoded pixels under memory pressure. Never retain unfinished requests.
+  const entryPool = [], rowPool = [], recentImages = new Map();
+  const imageBudget = 32 * 1024 * 1024;
+  let retainedBytes = 0;
+
+  function takeImage(id) {
+    const item = recentImages.get(id);
+    if (!item) return;
+    recentImages.delete(id);
+    retainedBytes -= item.bytes;
+    return item.image;
+  }
+
+  function recycleEntry(entry) {
+    const slot = entry.rbSlot;
+    if (!slot) return;
+    const {art, card} = slot;
+    const image = art.firstElementChild;
+    if (image) {
+      image.onerror = null;
+      image.remove();
+      const bytes = image.naturalWidth * image.naturalHeight * 4;
+      if (image.complete && bytes && bytes <= imageBudget) {
+        takeImage(card.id);
+        recentImages.set(card.id, {image, bytes});
+        retainedBytes += bytes;
+        while (retainedBytes > imageBudget || recentImages.size > 128) {
+          takeImage(recentImages.keys().next().value);
+        }
+      } else image.removeAttribute("src");
+    }
+    slot.card = null;
+    if (entryPool.length < 80) entryPool.push(entry);
+  }
+
+  function recycleRow(line) {
+    line.remove();
+    for (const animation of line.getAnimations({subtree:true})) animation.cancel();
+    for (const entry of line.children) recycleEntry(entry);
+    line.replaceChildren();
+    if (rowPool.length < 12) rowPool.push(line);
+  }
+
+  function releaseGrid() {
+    for (const line of viewport?.rows.values() || []) recycleRow(line);
+    viewport?.rows.clear();
+    grid.replaceChildren();
+  }
+
+  function createEntry() {
     const entry = document.createElement("div");
     entry.className = "rb-entry";
-    entry.style.width = `${width}px`;
-    entry.toggleAttribute("data-narrow", width < 145);
-    const tile = makeCard(card);
-    if (card.tags?.includes("收藏")) tile.classList.add("rb-starred");
+    const button = document.createElement("button");
+    button.type = "button";
+    const art = document.createElement("span");
+    art.className = "rb-tile-art";
+    const name = document.createElement("span");
+    name.className = "rb-tile-name";
     const meta = document.createElement("span");
     meta.className = "rb-tile-meta";
-    if (card.game) {
-      const game = document.createElement("b");
-      game.textContent = card.game.toUpperCase();
-      meta.append(game);
-    }
-    if (kinds[card.kind]) {
-      const type = document.createElement("b");
-      type.className = "rb-type";
-      type.textContent = kinds[card.kind];
-      meta.append(type);
-    }
+    const game = document.createElement("b");
+    const type = document.createElement("b");
+    type.className = "rb-type";
     const size = document.createElement("span");
     size.className = "rb-tile-size";
-    size.textContent = formatBytes(card.bytes, 1);
     meta.append(size);
-    tile.append(meta);
-    entry.append(tile);
+    button.append(art, name, meta);
+    entry.append(button);
+    const slot = entry.rbSlot = {button, art, name, meta, game, type, size, card:null};
+    cardDrag.bind(button, () => kinds[slot.card?.kind] ? slot.card : null);
+    button.onclick = event => {
+      const card = slot.card;
+      if (!card) return;
+      if (card.kind === "pending") {
+        viewport.clicked = card.id;
+        art.textContent = "正在识别…";
+        scheduleResolution(viewport);
+      } else if (kinds[card.kind] && event.detail < 2) {
+        void run(() => chooseCard(card, button, event));
+      }
+    };
+    button.oncontextmenu = event => {
+      const card = slot.card;
+      if (!kinds[card?.kind]) return;
+      if (!selected.has(card.id)) selectCard(card);
+      showContext(event, cardPath(card), "", card);
+    };
+    return entry;
+  }
+
+  function makeEntry(card, width, visible = true) {
+    const entry = entryPool.pop() || createEntry();
+    entry.rbSlot.card = card;
+    const {button, art, name, meta, game, type, size} = entry.rbSlot;
+    entry.style.width = `${width}px`;
+    entry.toggleAttribute("data-narrow", width < 145);
+    button.className = "rb-tile";
+    button.dataset.id = card.id;
+    button.dataset.kind = card.kind;
+    button.dataset.index = viewport.positions.get(card);
+    button.title = card.file;
+    button.disabled = !kinds[card.kind] && card.kind !== "pending";
+    button.removeAttribute("data-duplicate");
+    button.classList.toggle("rb-starred", !!card.tags?.includes("收藏"));
+    name.textContent = card.name;
+    size.textContent = formatBytes(card.bytes, 1);
+    if (card.game) {
+      game.textContent = card.game.toUpperCase();
+      if (!game.parentNode) meta.prepend(game);
+    } else game.remove();
+    if (!kinds[card.kind]) {
+      type.remove();
+      button.removeAttribute("aria-pressed");
+      art.textContent = {pending:"等待识别",ordinary:"普通图片",failed:"读取失败"}[card.kind] || "无法识别";
+      return entry;
+    }
+    type.textContent = kinds[card.kind];
+    if (!type.parentNode) meta.insertBefore(type, size);
+    button.classList.toggle("active", selected.has(card.id));
+    button.setAttribute("aria-pressed", String(selected.has(card.id)));
+    const group = showingDuplicates && duplicateByID.get(card.id);
+    if (group) button.dataset.duplicate = group.keep === card.id ? "keep" : "copy";
+    let image = takeImage(card.id);
+    if (!image) {
+      image = new Image();
+      image.draggable = false;
+      image.loading = visible ? "eager" : "lazy";
+      image.fetchPriority = visible ? "high" : "low";
+      image.decoding = "async";
+      image.alt = "";
+      image.onerror = () => {
+        if (image.parentNode === art) art.textContent = "预览不可用";
+      };
+      image.src = media(api?.CardBrowserList ? "tile" : "thumb", card);
+    }
+    art.replaceChildren(image);
     return entry;
   }
 
@@ -920,62 +1035,6 @@
     await selectCard(card,event);
     if (multiple || event.ctrlKey || event.metaKey || event.shiftKey || !selected.has(card.id)) return;
     focusView.open(card,button,event);
-  }
-
-  function makeCard(card) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "rb-tile";
-    button.dataset.id = card.id;
-    button.dataset.kind = card.kind;
-    button.dataset.index = viewport.positions.get(card);
-    if (!kinds[card.kind]) {
-      const art = document.createElement("span");
-      art.className = "rb-tile-art";
-      const name = document.createElement("span");
-      name.className = "rb-tile-name";
-      name.textContent = card.name;
-      art.textContent = {pending:"等待识别",ordinary:"普通图片",failed:"读取失败"}[card.kind] || "无法识别";
-      button.append(art,name);
-      button.disabled = card.kind !== "pending";
-      button.title = card.file;
-      button.onclick = () => {
-        viewport.clicked = card.id;
-        art.textContent = "正在识别…";
-        scheduleResolution(viewport);
-      };
-      return button;
-    }
-    button.classList.toggle("active", selected.has(card.id));
-    button.setAttribute("aria-pressed", String(selected.has(card.id)));
-    if (showingDuplicates) {
-      const group = duplicateByID.get(card.id);
-      if (group) button.dataset.duplicate = group.keep === card.id ? "keep" : "copy";
-    }
-    button.title = card.file;
-    cardDrag.bind(button,()=>card);
-    button.onclick = event => {
-      if (event.detail < 2) void run(() => chooseCard(card, button, event));
-    };
-    button.oncontextmenu = event => {
-      if (!selected.has(card.id)) selectCard(card);
-      showContext(event, cardPath(card), "", card);
-    };
-    const art = document.createElement("span");
-    art.className = "rb-tile-art";
-    const image = new Image();
-    image.draggable = false;
-    image.loading = "lazy";
-    image.decoding = "async";
-    image.alt = "";
-    image.src = media(api?.CardBrowserList ? "tile" : "thumb", card);
-    image.onerror = () => { art.textContent = "预览不可用"; };
-    art.append(image);
-    const name = document.createElement("span");
-    name.className = "rb-tile-name";
-    name.textContent = card.name;
-    button.append(art, name);
-    return button;
   }
 
   function renderCounts() {
@@ -1029,13 +1088,14 @@
     location.textContent = showingDuplicates ? "重复卡片" : folder ? gameFolderLabels.get(folderPathKey(absolute(folder))) || folderName(folder) :
       kinds[filter] || ({all:"全部卡片",tags:"标签管理",kk:"恋活 · KK",kks:"恋活 Sunshine"})[filter] || filter.replace(/^tag:/,"");
     location.title = folder ? absolute(folder) : location.textContent;
+    cardTabs?.sync({title:location.textContent,folder,search:get("search").value});
     get("rb-total").textContent = filter === "tags" ? `${Object.keys(tagSettings.counts).length} 个标签` :
       scan.candidates && listing.counts.pending && filter === "all" ? `${total.toLocaleString()} 个文件` : `${total.toLocaleString()} 张卡片`;
     renderEmpty();
     get("rb-tags-panel").hidden = filter !== "tags";
     grid.hidden = filter === "tags";
     if (resetScroll) resetViewport(restore);
-    else if (grid.hidden) { stopPaging(); pager.hidden = true; viewport = null; grid.replaceChildren(); }
+    else if (grid.hidden) { stopPaging(); pager.hidden = true; releaseGrid(); viewport = null; }
     renderFolders();
     if (!resetScroll || showingDuplicates) repaintSelection();
   }
@@ -1052,10 +1112,11 @@
     return api.BrowseCardFolder ? api.BrowseCardFolder(...args, query.folder, query.recursive) : api.Browse(...args);
   }
 
-  async function reload(autoSelect = false, background = false) {
+  async function reload(autoSelect = false, background = false, state = null) {
     const revision = ++request;
     if (filter === "tags") {
       await refreshTagSettings();
+      if (revision !== request) return;
       renderListing();
       return;
     }
@@ -1063,14 +1124,14 @@
     const query = {search:get("search").value, filter, sort:sortArgument(), folder, recursive};
     const response = await fetchPage(1, query);
     if (!response || revision !== request || response.revision < scan.revision) return;
-    const restore = background ? capturePosition() : null;
+    const restore = state ? state.position : background ? capturePosition() : null;
     const oldView = viewport;
-    const retained = new Map(selected);
+    const retained = state ? new Set(state.ids || []) : new Map(selected);
     const previousPaths = new Set();
-    for (const value of retained.values()) {
+    if (!state) for (const value of retained.values()) {
       if (typeof value !== "number") previousPaths.add(cardPath(value));
     }
-    const clicked = background && viewport?.clicked;
+    const clicked = !state && background && viewport?.clicked;
     selected.clear();
     for (const card of response.cards) {
       if (kinds[card.kind] && (retained.has(card.id) || previousPaths.has(cardPath(card)))) selected.set(card.id, card);
@@ -1095,12 +1156,18 @@
         if (!retained.has(id) && clicked !== id) continue;
         const kind = response.strip.kinds[i];
         if (kinds[kind]) selected.set(id, i);
-        else if (kind === "pending" && retained.has(id)) {
+        else if (!state && kind === "pending" && retained.has(id)) {
           const old = selectedCard(retained.get(id), oldView);
           viewport.positions.set(old,i);
           selected.set(id,old);
         }
       }
+    }
+    if (state) {
+      anchor = Number.isInteger(state.anchor) && state.anchor < viewport.total ? state.anchor : null;
+      focusedCard = state.focused;
+      get("rb-folders").scrollTop = state.treeTop || 0;
+      if (state.detail) { setDetail(true); setPin(!!state.pinned); }
     }
     if (autoSelect && !multiple && !restore && !selected.size && kinds[listing.cards[0]?.kind]) {
       const first = listing.cards[0];
@@ -1144,6 +1211,7 @@
 
   async function updateScan() {
     if (!api?.Status) return;
+    if (firstWindowState) await firstWindowState;
     const response = await api.Status();
     if (response.revision < scan.revision) return;
     const changedRoot = response.root !== scan.root;
@@ -1168,13 +1236,13 @@
     get("refresh").disabled = !scan.root || scan.running;
     get("scan-notice").hidden = !scan.running;
     const progress = get("rb-scan-progress");
-    if (scan.candidates) {
+    if (scan.candidates && !scan.discovering) {
       progress.max = scan.candidates;
       progress.value = Math.min(scan.scanned,scan.candidates);
     } else progress.removeAttribute("value");
     get("rb-duplicates").disabled = Boolean(scan.candidates);
     if (scan.candidates && !changedRevision) renderCounts();
-    get("scan-text").textContent = scan.candidates
+    get("scan-text").textContent = scan.discovering ? `正在读取文件夹 · 已显示 ${scan.candidates} 张卡片` : scan.candidates
       ? `已检查 ${scan.scanned || 0} / ${scan.candidates} · 已识别 ${scan.found || 0}`
       : `已检查 ${scan.scanned || 0} · 已识别 ${scan.found || 0}`;
     if (scan.error || scan.warning) tell(scan.error || scan.warning);
@@ -1182,7 +1250,12 @@
     if (changedRevision) {
       await reloadFolderPreferences();
       if (folder && scan.roots?.length && !scan.roots.some(root => folderPathKey(root) === folderPathKey(folder.split("|")[0]))) folder = "";
-      await reload(changedRoot || !scan.running && !selected.size && filter === "all" && !folder, !(changedRoot && switchingCollection));
+      if (initialState) {
+        const state = initialState;
+        initialState = null;
+        await restoreTab(state);
+        await window.onionCardWindow.Ready();
+      } else await reload(changedRoot || !scan.running && !selected.size && filter === "all" && !folder && !multiple, !(changedRoot && switchingCollection));
       filterRefreshAt = performance.now();
     } else if (scan.candidates && filter !== "tags" && (filter !== "all" || search.value.trim()) &&
                performance.now() - filterRefreshAt > 1500 && !selected.size) {
@@ -1190,7 +1263,8 @@
       await reload(false,true);
     }
     clearTimeout(pollTimer);
-    if (!page.hidden) pollTimer = setTimeout(() => run(updateScan), scan.running ? (scan.candidates ? 280 : 90) : 1200);
+    const delay = !scan.running ? 1200 : scan.discovering ? 80 : scan.candidates ? 280 : listing.total ? 90 : 40;
+    if (!page.hidden) pollTimer = setTimeout(() => run(updateScan), delay);
   }
 
   window.addEventListener("onion:page", ({detail}) => {
@@ -1212,8 +1286,9 @@
       focusView.close();
       if (lightbox.open) lightbox.close();
       for (const menu of page.querySelectorAll(".rb-popover:popover-open")) menu.hidePopover();
-      viewport?.rows.clear();
-      grid.replaceChildren();
+      releaseGrid();
+      recentImages.clear();
+      retainedBytes = 0;
     }
   });
 
@@ -1258,6 +1333,7 @@
     menu.dataset.folder = String(isFolder);
     get("rb-context-open").textContent = isFolder ? "打开文件夹" : "打开所在文件夹";
     for (const control of menu.querySelectorAll("[data-rb-context]")) control.hidden = control.dataset.rbContext !== (isFolder ? "folder" : "card");
+    get("rb-folder-window").hidden = !isFolder || !api?.CardWindowRoute;
     get("rb-context-bulk-rename").disabled = selected.size < 2;
     get("rb-context-rename").disabled = selected.size !== 1;
     get("rb-context-star").textContent = allStarred() ? "取消收藏" : "收藏卡片";
@@ -1376,7 +1452,7 @@
   function selectResults(invert) {
     const view = viewport;
     if (!view || grid.hidden) return;
-    if (scan.candidates || (!view.strip && listing.cards.length !== view.total)) {
+    if (scan.candidates || listing.counts.pending || (!view.strip && listing.cards.length !== view.total)) {
       tell("请等待卡片识别完成再全选");
       return;
     }
@@ -1479,6 +1555,10 @@
         if (action) await fileOperation(action, {ids:nativeDrag.ids,destination:detail.destination});
       }
       return;
+    }
+    if (!detail.destination && paths.every(path => /[.]png$/i.test(path))) {
+      if (!folder) { tell("请拖到左侧文件夹或已打开的文件夹标签页。"); return; }
+      detail.destination = folder;
     }
     if (detail.destination && api?.PreviewCardBrowserDrop) {
       const action = await chooseDropAction(detail.move, detail.forced);
@@ -1668,6 +1748,12 @@
     get("preview-placeholder").textContent = "预览不可用";
   };
 
+  for (const id of ["rb-folder-tab","rb-folder-window"]) {
+    useNative(id, () => {
+      closeContext();
+      return cardTabs.folderTab(contextFolder, id==="rb-folder-window");
+    });
+  }
   useNative("rb-context-open", () => {
     const menu = get("rb-context-menu");
     menu.hidePopover();
@@ -2068,8 +2154,7 @@
   });
   get("rb-game-settings").onclick = () => {
     gameMenu.hidePopover();
-    navigate("settings");
-    get("settings-paths-title").scrollIntoView({block:"start"});
+    void run(() => moduleAction("settings", []));
   };
   useNative("rb-context-rename-folder", async () => {
     closeContext();
@@ -2177,7 +2262,7 @@
   async function editSelectedTag(name, add) {
     if (!api?.SetCardBrowserTag) { showToolEntry("卡片标签"); return; }
     await api.SetCardBrowserTag(selectedIDs(), name, add);
-    await reload(false,true);
+    await updateScan();
     await refreshTagSettings();
   }
   useNative("rb-tag-card", async () => {
@@ -2294,45 +2379,58 @@
     for (const card of selectedCards()) if (!kind || card.kind === kind) result.push(cardPath(card));
     return result;
   }
-  useNative("rb-model", () => {
-    const path = paths("character")[0];
-    if (!path || !get("model-page")) return;
-    navigate("model");
-    get("model-page").dispatchEvent(new CustomEvent("onion:model-open", {detail:path}));
-  });
-  useNative("rb-edit-card", async () => {
-    if (window.onionEditorNative && paths("character").length) {
-      await window.onionEditorNative.load(paths("character")[0]);
-      navigate("editor");
+  async function moduleAction(name, items) {
+    if (window.onionCardWindow) return api.CardWindowAction(name, JSON.stringify(items));
+    switch (name) {
+      case "settings":
+        navigate("settings");
+        get("settings-paths-title").scrollIntoView({block:"start"});
+        break;
+      case "model":
+        if (!items[0]) return;
+        navigate("model");
+        get("model-page").dispatchEvent(new CustomEvent("onion:model-open", {detail:items[0]}));
+        break;
+      case "edit":
+        if (!items[0] || !window.onionEditorNative) return;
+        await window.onionEditorNative.load(items[0]);
+        navigate("editor");
+        break;
+      case "editor":
+        if (await window.onionEditorNative?.enqueue(items)) navigate("editor");
+        break;
+      case "plugins":
+        if (!window.onionPluginUI) return;
+        for (const path of items) window.onionPluginUI.enqueueCard(path);
+        navigate("plugins");
+        break;
+      case "scene":
+        if (!items[0]) return;
+        get("scenes-page").dispatchEvent(new CustomEvent("onion:scene-select", {detail:items[0]}));
+        navigate("scenes");
+        break;
+      case "share":
+        if (!api?.ShareInspectQueue || !window.onionShareUI) return;
+        await window.onionShareUI.addCards(items);
+        navigate("share");
+        break;
+      case "completion": {
+        const completion = window.onionCompletionNative;
+        if (!completion) { tell("Mod 缺失补全暂不可用"); return; }
+        if (completion.busy) { tell("检查队列正忙，请等待当前任务完成后重试。"); return; }
+        navigate("completion");
+        return completion.addBrowserCards(items);
+      }
     }
-  });
-  useNative("send-card-to-editor", async () => {
-    if (window.onionEditorNative && await window.onionEditorNative.enqueue(paths("character"))) navigate("editor");
-  });
-  useNative("send-card-to-plugins", () => {
-    if (!window.onionPluginUI) return;
-    for (const path of paths()) window.onionPluginUI.enqueueCard(path);
-    navigate("plugins");
-  });
-  useNative("send-card-to-scene", () => {
-    const scene = paths("scene")[0];
-    if (!scene) return;
-    get("scenes-page").dispatchEvent(new CustomEvent("onion:scene-select", {detail:scene}));
-    navigate("scenes");
-  });
-  useNative("rb-send-share", async () => {
-    if (!api?.ShareInspectQueue || !window.onionShareUI) return;
-    await window.onionShareUI.addCards(paths());
-    navigate("share");
-  });
+  }
+  useNative("rb-model", () => moduleAction("model",paths("character")));
+  useNative("rb-edit-card", () => moduleAction("edit",paths("character")));
+  useNative("send-card-to-editor", () => moduleAction("editor",paths("character")));
+  useNative("send-card-to-plugins", () => moduleAction("plugins",paths()));
+  useNative("send-card-to-scene", () => moduleAction("scene",paths("scene")));
+  useNative("rb-send-share", () => moduleAction("share",paths()));
   function sendToCompletion() {
-    if (!selected.size) return;
-    const completion = window.onionCompletionNative;
-    if (!completion) { tell("Mod 缺失补全暂不可用"); return; }
-    if (completion.busy) { tell("检查队列正忙，请等待当前任务完成后重试。"); return; }
-    const ids = selectedIDs();
-    navigate("completion");
-    return completion.addBrowserCards(ids);
+    if (selected.size) return moduleAction("completion",selectedIDs());
   }
   useNative("rb-check-selected", sendToCompletion);
   useNative("rb-send-mods", sendToCompletion);
@@ -2500,6 +2598,71 @@
         inspector.classList.contains("is-open") && get("close-detail").getClientRects().length) get("close-detail").click();
   });
 
+  function captureTab() {
+    return {
+      title:get("rb-location").textContent, folder, filter, recursive, sort, descending,
+      search:search.value, density:density.value, multiple, ids:selectedIDs(), focused:focusedCard, anchor,
+      position:capturePosition(), treeTop:get("rb-folders").scrollTop, expanded:[...expanded],
+      hideTree:page.classList.contains("rb-hide-tree"), sidebarWidth,
+      pinned:page.classList.contains("rb-pinned"), detail:inspector.classList.contains("is-open"),
+      tagGroup:selectedTagGroup, tagSearch:get("rb-tag-search").value
+    };
+  }
+  async function restoreTab(state) {
+    clearTimeout(searchTimer);
+    clearTimeout(springTimer);
+    cardDrag.stop();
+    focusView.close();
+    if (lightbox.open) lightbox.close();
+    for (const menu of page.querySelectorAll(".rb-popover:popover-open")) menu.hidePopover();
+    if (showingDuplicates) leaveDuplicates();
+    clearSelection();
+    setDetail(false);
+    tell("");
+    folder = state.folder || "";
+    if (folder.includes("|") && !scan.roots?.some(root=>folderPathKey(root)===folderPathKey(folder.split("|")[0]))) folder="";
+    filter = state.filter || "all";
+    search.value = state.search || "";
+    recursive = !!state.recursive;
+    get("rb-recursive").setAttribute("aria-pressed",String(recursive));
+    sort = state.sort || "name";
+    descending = !!state.descending;
+    renderSort();
+    selectedTagGroup = state.tagGroup || "all";
+    get("rb-tag-search").value = state.tagSearch || "";
+    density.value = state.density ?? density.value;
+    resizeSidebar(state.sidebarWidth || sidebarWidth);
+    showTree(!state.hideTree);
+    expanded.clear();
+    for (const key of state.expanded || ["."]) expanded.add(key);
+    if (!state.expanded) {
+      renderedRoots.clear();
+      for (let node=treeNodes.get(folder);node?.parent;node=treeNodes.get(node.parent)) expanded.add(node.parent);
+    }
+    setMultiple(!!state.multiple);
+    releaseGrid();
+    viewport = null;
+    await reload(false, true, state);
+  }
+
+  const firstWindowState = window.onionCardWindow?.Initial().then(raw => { initialState=JSON.parse(raw); });
+  cardTabs=window.createCardTabs({get,api,capture:captureTab,restore:restoreTab,run,tell,action:moduleAction});
+  // The native drop callback supplies absolute paths after the DOM drop.
+  // Remember the destination and modifiers from the original pointer event.
+  let cardDrop;
+  const dropFolder = node => node?.closest(".rb-folder-row, .rb-tab[data-folder-id]")?.dataset.folderId;
+  document.addEventListener("drop", event => {
+    if (page.hidden || !event.dataTransfer?.types.includes("Files")) return;
+    cardDrop = {x:event.clientX, y:event.clientY, destination:dropFolder(event.target),
+      move:event.shiftKey, control:event.ctrlKey, forced:event.shiftKey || event.ctrlKey, at:performance.now()};
+  }, true);
+  window.onionCardDrop = (x,y,paths) => {
+    const same = cardDrop && cardDrop.x===x && cardDrop.y===y && performance.now()-cardDrop.at<2000;
+    const detail = same ? {...cardDrop,paths} : {paths,destination:dropFolder(document.elementFromPoint(x,y))};
+    cardDrop = null;
+    page.dispatchEvent(new CustomEvent("onion:card-browser-drop",{detail}));
+  };
+  if (window.onionCardWindow) window.runtime.OnFileDrop(window.onionCardDrop, true);
   get("pick").disabled = !api?.ChooseFolder;
   if (innerWidth < 630) showTree(false);
   renderEmpty();

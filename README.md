@@ -165,6 +165,10 @@ V3 更新源独立配置在 `%LOCALAPPDATA%\OnionProtocol\V3\update-check.json` 
 
 需要 Go 1.24.6 或更新版本，以及 Microsoft Edge WebView2 Runtime。网页文件随程序编译进 EXE。
 
+直接运行源码时，先退出已打开的 V3，再双击仓库根目录的 [Start-V3-Preview.cmd](Start-V3-Preview.cmd)。脚本会用当前源码编译并启动主窗口。若已有实例在运行，启动程序只会唤起已有窗口。
+
+卡片浏览器中按 `Ctrl+T` 新建标签页，按 `Ctrl+N` 在独立窗口打开当前页。也可用鼠标中键点击文件夹，或把标签页拖出窗口。独立窗口共享主窗口的卡片索引，主窗口退出时会一起关闭。
+
 ```powershell
 $env:CGO_ENABLED = '0'
 go test -tags production . ./internal/... ./frontend

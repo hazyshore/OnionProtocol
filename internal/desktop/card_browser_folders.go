@@ -223,6 +223,9 @@ func (a *App) SetCardBrowserFolderMark(encoded, action, value string) error {
 			break
 		}
 	}
+	a.library.mu.Lock()
+	a.library.state.Revision++
+	a.library.mu.Unlock()
 	return nil
 }
 

@@ -462,3 +462,41 @@
 .rb-drag-ghost span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rb-drag-ghost.has-target { color: var(--accent-dark); border-color: var(--accent); }
 #rb-folders .rb-drop-active > .rb-tree-row, #rb-location-tools .rb-drop-active { color: var(--accent-dark); background-color: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* Tabs share the existing title bar so the gallery keeps its full height. */
+#card-browser-titlebar { gap: 4px; padding-inline: 15px 8px; user-select: none; }
+#card-browser-title-status { flex: none; padding-right: 12px; }
+#rb-tabs { display: flex; min-width: 0; align-items: center; overflow-x: auto; scrollbar-width: none; gap: 4px; }
+.rb-tab, .rb-tab-tool { display: inline-flex; align-items: center; flex: none; color: var(--muted); border-radius: 9px; }
+.rb-tab { position: relative; width: clamp(116px, 13vw, 174px); height: 35px; border: 1px solid transparent; background: var(--paper); touch-action: none; transition: background 130ms, border-color 130ms; }
+.rb-tab > button, .rb-tab-tool { display: flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; padding: 0; }
+.rb-tab > [role=tab] { flex: 1; min-width: 0; height: 100%; padding-left: 10px; gap: 7px; justify-content: start; border-radius: inherit; font-size: 13px; }
+.rb-tab [role=tab] span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rb-tab .rb-icon { width: 15px; height: 15px; }
+.rb-tab > .rb-tab-close { margin-right: 5px; width: 21px; height: 21px; border-radius: 6px; font-size: 17px; line-height: 1; }
+.rb-tab-tool { width: 31px; height: 31px; color: var(--muted); transition: color 130ms, background 130ms, transform 130ms; }
+.rb-tab-tool:hover, .rb-tab:hover { background: var(--sunken); color: var(--accent-dark); }
+.rb-tab-close:hover { background: var(--white); color: var(--danger); }
+.rb-tab.current, .rb-tab-tool[aria-pressed=true] { color: var(--accent-dark); background: var(--accent-soft); border-color: var(--accent-line); font-weight: 650; }
+.rb-tab-tool:active { transform: scale(.9); }
+.rb-tab-spacer { align-self: stretch; min-width: 22px; flex: 1; }
+.rb-tab.dragging { opacity: .5; }
+.rb-tab.before { box-shadow: inset 3px 0 var(--accent); }
+.rb-tab.after { box-shadow: inset -3px 0 var(--accent); }
+.rb-tab[data-folder-id] { --wails-drop-target: drop; }
+.rb-tab:is(.rb-drop-active,.wails-drop-target-active) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.rb-tab-ghost { position: fixed; z-index: 9999; pointer-events: none; max-width: 215px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 7px 13px; background: var(--white); color: var(--accent-dark); border: 1px solid var(--accent-line); border-radius: 9px; box-shadow: 0 6px 20px rgb(20 58 92 / .17); }
+#rb-tab-menu { min-width: 190px; }
+#rb-tab-menu button { text-align: left; }
+.rb-independent .app-shell { --titlebar-height: 50px; --brand-width: 50px; grid-template-columns: 0 minmax(0, 1fr); }
+.rb-independent .app-sidebar, .rb-independent .product > div { display: none; }
+.rb-independent .product { padding-left: 10px; }
+.rb-independent .product-icon { width: 32px; height: 32px; }
+.rb-independent .app-content { grid-area: 2/2; }
+.rb-independent.rb-compact .card-browser { grid-template: 0 minmax(0, 1fr) / 0 0 minmax(0, 1fr); }
+.rb-compact :is(.rb-toolbar,.rb-sidebar,.rb-splitter,#rb-location-tools) { display: none; }
+@media (max-width: 930px) {
+  #card-browser-title-status { display: none; }
+  #card-browser-titlebar { padding-inline: 5px; gap: 2px; }
+  .rb-tab-tool { width: 27px; }
+}

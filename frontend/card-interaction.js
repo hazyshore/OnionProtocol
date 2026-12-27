@@ -12,8 +12,8 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
     if (!gesture?.active) return;
     const {clientX:x, clientY:y, ctrlKey} = last;
     const hit = document.elementFromPoint(x,y);
-    const row = hit?.closest(".rb-folder-row[data-folder-id]");
-    const target = row && page.contains(row) ? row : null;
+    const row = hit?.closest(".rb-folder-row[data-folder-id], .rb-tab[data-folder-id]");
+    const target = row && (page.contains(row)||row.closest("#rb-tabs")) ? row : null;
     if (target !== hover) {
       clearHover();
       hover = target;
@@ -41,7 +41,7 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
     const gameCard = external && gesture.ids.length===1 && gesture.card.kind!=="scene";
     const text = !target && gameCard ? "拖到游戏读取，拖到文件夹分类" :
       (ctrlKey ? "复制 " : "移动 ") + gesture.ids.length + " 张" +
-      (target ? "  ·  " + (target.querySelector(".rb-folder-name")?.textContent || target.firstChild.textContent) : "  ·  拖到文件夹");
+      (target ? "  ·  " + (target.querySelector(".rb-folder-name, [role=tab] span")?.textContent || target.firstChild.textContent) : "  ·  拖到文件夹");
     if (ghost.lastChild.textContent !== text) ghost.lastChild.textContent = text;
     ghost.style.transform = 'translate3d('+Math.max(0,Math.min(x+14,innerWidth-235))+'px,'+Math.max(0,Math.min(y+14,innerHeight-78))+'px,0)';
     ghost.classList.toggle("has-target",!!target);
@@ -84,8 +84,8 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
     if(g.blocked){stop();return}
     // WebView2 can coalesce the last mouse move into the release.
     if(handOff(e,g))return;
-    const row=document.elementFromPoint(e.clientX,e.clientY)?.closest(".rb-folder-row[data-folder-id]");
-    const key=row && page.contains(row) ? row.dataset.folderId : null;
+    const row=document.elementFromPoint(e.clientX,e.clientY)?.closest(".rb-folder-row[data-folder-id], .rb-tab[data-folder-id]");
+    const key=row && (page.contains(row)||row.closest("#rb-tabs")) ? row.dataset.folderId : null;
     stop();
     if(key) destination(g.ids,key,e.ctrlKey,e.shiftKey);
   }

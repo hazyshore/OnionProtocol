@@ -223,7 +223,7 @@ func (s *storageScan) cards(dir string, custom bool) {
 		thumb := filepath.Dir(rel) == "thumbnails" && storageThumb.MatchString(name)
 		manifest := rel == "scan_manifest.json" || rel == "thumbnail_prewarm_manifest.json" || rel == "onion-v3-card-index.json"
 		switch {
-		case valid && (thumb || manifest):
+		case valid && (thumb || manifest || rel == "onion-v3-card-index.bin"):
 			id := "cardIndex"
 			if thumb {
 				id = "cardThumbs"

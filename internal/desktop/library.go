@@ -40,20 +40,21 @@ type Card struct {
 }
 
 type ScanStatus struct {
-	Root       string         `json:"root"`
-	Roots      []string       `json:"roots,omitempty"`
-	Revision   int            `json:"revision"`
-	Running    bool           `json:"running"`
-	Canceled   bool           `json:"canceled"`
-	Cached     bool           `json:"cached"`
-	Scanned    int            `json:"scanned"`
-	Reused     int            `json:"reused"`
-	Found      int            `json:"found"`
-	Candidates int            `json:"candidates,omitempty"`
-	Recognized map[string]int `json:"recognized,omitempty"`
-	Skipped    int            `json:"skipped"`
-	Error      string         `json:"error,omitempty"`
-	Warning    string         `json:"warning,omitempty"`
+	Root        string         `json:"root"`
+	Roots       []string       `json:"roots,omitempty"`
+	Revision    int            `json:"revision"`
+	Running     bool           `json:"running"`
+	Canceled    bool           `json:"canceled"`
+	Cached      bool           `json:"cached"`
+	Scanned     int            `json:"scanned"`
+	Reused      int            `json:"reused"`
+	Found       int            `json:"found"`
+	Discovering bool           `json:"discovering,omitempty"`
+	Candidates  int            `json:"candidates,omitempty"`
+	Recognized  map[string]int `json:"recognized,omitempty"`
+	Skipped     int            `json:"skipped"`
+	Error       string         `json:"error,omitempty"`
+	Warning     string         `json:"warning,omitempty"`
 }
 
 type BrowsePage struct {
@@ -102,8 +103,8 @@ type catalog struct {
 	files        map[string]indexedFile
 	byID         map[string]int
 	byName       []Card
-	byDate       []int
-	bySize       []int
+	byDate       func() []int
+	bySize       func() []int
 	counts       map[string]int
 	folders      []BrowserFolder
 }
@@ -125,8 +126,7 @@ type library struct {
 	scanID        int
 	thumbJobs     chan struct{}
 	thumbCache    browserThumbnailCache
-	focusCancel   context.CancelFunc
-	focusToken    int
+	focusWindows  map[int]*browserFocusJob
 	browseCache   *browserMatches
 	store         indexStore
 	workers       int
@@ -151,6 +151,7 @@ func (l *library) status() ScanStatus {
 	state := l.state
 	if l.draft != nil {
 		state.Candidates = len(l.draft.root.byName)
+		state.Discovering = l.draft.root.queue != nil && l.draft.root.queue.previewOnly
 	}
 	if l.managed {
 		state.Roots = append([]string(nil), l.roots...)
@@ -236,7 +237,7 @@ func (l *library) openLocked(root string, remember bool) {
 		l.state.Cached = true
 		return
 	}
-	if snapshot, err := l.store.loadBrowserSnapshot(root); err == nil {
+	if snapshot, err := l.store.readBrowserSnapshot(root, true); err == nil {
 		cached := buildCatalogWithFolders(root, snapshot.Files, snapshot.Folders)
 		cached.scan = snapshot.Scan
 		l.publishCatalogLocked(root, cached)
@@ -327,12 +328,22 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 		}
 		return readV2BrowserEntries(store.legacyResourceDatabase(), path)
 	}
-	files, err := scanBrowserDirectory(ctx, path, previous, &progress, publish, func(name string) { folders = append(folders, name) }, prepare, workers)
+	var preview func(*browserScan)
+	l.mu.Lock()
+	if previous == nil && (l.collection == nil || len(l.collection.byName) == 0) {
+		preview = func(batch *browserScan) {
+			if first := batch.catalog(path, nil); len(first.byName) > 0 {
+				l.publishDraft(id, path, first)
+			}
+		}
+	}
+	l.mu.Unlock()
+	files, err := scanBrowserWithPreview(ctx, path, previous, &progress, publish, func(name string) { folders = append(folders, name) }, prepare, preview, workers)
 	if ctx.Err() != nil {
 		return
 	}
 	var result *catalog
-	var target, staged string
+	var target, staged, fast string
 	var saveErr error
 	if err == nil {
 		result = buildCatalogWithFolders(path, files, folders)
@@ -348,13 +359,16 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 		result.scan = &cardScanSummary{Completed: time.Now().UnixMilli(), ElapsedMS: time.Since(started).Milliseconds(), Added: added}
 		target = store.indexPath(path)
 		snapshot := indexSnapshot{Version: indexVersion, Root: path, Files: files, Folders: folders, Scan: result.scan}
-		staged, saveErr = stageJSON(target, snapshot)
+		staged, fast, saveErr = stageBrowserIndex(target, snapshot)
 		if saveErr != nil && store.perFolder && store.cacheDir == "" {
 			target = store.profileIndexPath(path)
-			staged, saveErr = stageJSON(target, snapshot)
+			staged, fast, saveErr = stageBrowserIndex(target, snapshot)
 		}
 		if staged != "" {
 			defer os.Remove(staged)
+			if fast != "" {
+				defer os.Remove(fast)
+			}
 		}
 	}
 	l.mu.Lock()
@@ -381,6 +395,9 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 	}
 	if saveErr == nil {
 		saveErr = os.Rename(staged, target)
+		if saveErr == nil && fast != "" {
+			_ = os.Rename(fast, browserBinaryPath(target))
+		}
 	}
 	if saveErr != nil && l.state.Warning == "" {
 		l.state.Warning = "无法保存这次的索引，下次启动可能需要重新扫描。"
@@ -471,24 +488,48 @@ func buildCatalogWithFolders(root string, files map[string]indexedFile, folders 
 	return c
 }
 
-func sortBrowserCatalog(c *catalog) {
-	sort.Slice(c.byName, func(i, j int) bool {
-		left, right := strings.ToLower(c.byName[i].Name), strings.ToLower(c.byName[j].Name)
-		if left == right {
-			return filepath.Join(c.byName[i].Root, c.byName[i].File) < filepath.Join(c.byName[j].Root, c.byName[j].File)
+// Only keep the case-folded sort keys while building the catalog.
+type browserNameOrder struct {
+	cards []Card
+	keys  []string
+}
+
+func (o browserNameOrder) Len() int { return len(o.cards) }
+func (o browserNameOrder) Swap(i, j int) {
+	o.cards[i], o.cards[j] = o.cards[j], o.cards[i]
+	o.keys[i], o.keys[j] = o.keys[j], o.keys[i]
+}
+func (o browserNameOrder) Less(i, j int) bool {
+	if o.keys[i] != o.keys[j] {
+		return o.keys[i] < o.keys[j]
+	}
+	a, b := o.cards[i], o.cards[j]
+	return filepath.Join(a.Root, a.File) < filepath.Join(b.Root, b.File)
+}
+
+func browserOrder(cards []Card, less func(a, b *Card) bool) func() []int {
+	return sync.OnceValue(func() []int {
+		order := make([]int, len(cards))
+		for i := range order {
+			order[i] = i
 		}
-		return left < right
+		sort.SliceStable(order, func(i, j int) bool { return less(&cards[order[i]], &cards[order[j]]) })
+		return order
 	})
-	// Keep one copy of each card. All other orders refer to its name index.
+}
+
+func sortBrowserCatalog(c *catalog) {
+	keys := make([]string, len(c.byName))
+	for i := range c.byName {
+		keys[i] = strings.ToLower(c.byName[i].Name)
+	}
+	sort.Sort(browserNameOrder{c.byName, keys})
 	c.byID = make(map[string]int, len(c.byName))
-	c.byDate = make([]int, len(c.byName))
 	for i := range c.byName {
 		c.byID[c.byName[i].ID] = i
-		c.byDate[i] = i
 	}
-	c.bySize = slices.Clone(c.byDate)
-	sort.SliceStable(c.byDate, func(i, j int) bool { return c.byName[c.byDate[i]].Modified.After(c.byName[c.byDate[j]].Modified) })
-	sort.SliceStable(c.bySize, func(i, j int) bool { return c.byName[c.bySize[i]].Bytes > c.byName[c.bySize[j]].Bytes })
+	c.byDate = browserOrder(c.byName, func(a, b *Card) bool { return a.Modified.After(b.Modified) })
+	c.bySize = browserOrder(c.byName, func(a, b *Card) bool { return a.Bytes > b.Bytes })
 }
 
 func (c *catalog) cardByID(id string) (Card, bool) {
@@ -589,9 +630,9 @@ func (c *catalog) filterBrowserCards(key browserQuery, tags map[string][]string)
 	result := &browserMatches{key: key, tags: tags, indices: make([]int, 0, len(c.byName))}
 	var ordered []int
 	if sortBy == "modified" || sortBy == "modified-asc" {
-		ordered = c.byDate
+		ordered = c.byDate()
 	} else if sortBy == "size" || sortBy == "size-asc" {
-		ordered = c.bySize
+		ordered = c.bySize()
 	}
 	reverse := sortBy == "modified-asc" || sortBy == "size-asc" || sortBy == "name-desc"
 	root, rel, hasRoot := strings.Cut(key.folder, "|")

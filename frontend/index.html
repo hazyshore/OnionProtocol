@@ -31,6 +31,7 @@
   <script src="card-interaction.js" defer></script>
   <script src="card-depth.js" defer></script>
   <script src="card-focus.js" defer></script>
+  <script src="card-tabs.js" defer></script>
   <script src="app.js" defer></script>
   <script src="model-controls.js" defer></script>
   <script src="model-unity-plugins.js" defer></script>
@@ -70,8 +71,23 @@
         <h1 id="page-title">卡片浏览器</h1>
         <p id="page-subtitle">浏览 KK / KKS 的角色卡、服装卡和场景卡</p>
       </div>
-      <div class="card-browser-titlebar drag-region" id="card-browser-titlebar">
-        <strong id="card-browser-title-status" role="status">卡片浏览器</strong>
+      <div class="card-browser-titlebar" id="card-browser-titlebar">
+        <strong class="drag-region" id="card-browser-title-status" role="status">卡片浏览器</strong>
+        <div id="rb-tabs" role="tablist" aria-label="卡片标签页"></div>
+        <button id="rb-new-tab" class="rb-tab-tool" title="新建标签页 (Ctrl+T)" aria-label="新建标签页"><svg class="rb-icon" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+        <div class="rb-tab-spacer drag-region"></div>
+        <button id="rb-window-pin" class="rb-tab-tool" title="窗口置顶" aria-label="窗口置顶" aria-pressed="false" hidden><svg class="rb-icon" viewBox="0 0 24 24"><path d="M14 3l7 7m-6-6-6 6-4 1 8 8 1-4 6-6M9 15l-6 6"/></svg></button>
+        <button id="rb-window-compact" class="rb-tab-tool" title="精简模式" aria-label="精简模式" aria-pressed="false" hidden><svg class="rb-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/></svg></button>
+        <button id="rb-new-window" class="rb-tab-tool" title="在独立窗口打开 (Ctrl+N)" aria-label="在独立窗口打开"><svg class="rb-icon" viewBox="0 0 24 24"><path d="M10 6H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5M14 3h7v7M21 3 10 14"/></svg></button>
+        <button id="rb-tab-menu-open" class="rb-tab-tool" title="标签页操作" aria-label="标签页操作"><svg class="rb-icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+        <div id="rb-tab-menu" class="rb-popover" popover>
+          <button data-tab-command="copy">复制标签页</button>
+          <button data-tab-command="detach">移到独立窗口</button>
+          <button data-tab-command="attach" hidden>移回主窗口</button>
+          <button data-tab-command="others">关闭其他标签页</button>
+          <button data-tab-command="restore">重新打开关闭的标签页</button>
+          <button data-tab-command="close">关闭标签页</button>
+        </div>
       </div>
       <div class="window-controls" aria-label="窗口控制">
         <button type="button" id="window-minimize" class="window-control" aria-label="最小化" title="最小化"><span aria-hidden="true"></span></button>
@@ -313,6 +329,8 @@
       <button type="button" id="rb-context-detail" data-rb-context="card">卡片详情</button>
       <button type="button" id="rb-context-star" data-rb-context="card">收藏卡片</button>
       <button type="button" id="rb-context-open">打开文件夹</button>
+      <button type="button" id="rb-folder-tab" data-rb-context="folder">在新标签页打开</button>
+      <button type="button" id="rb-folder-window" data-rb-context="folder">在独立窗口打开</button>
       <button type="button" id="copy-path">复制路径</button>
       <button type="button" id="rb-context-refresh" data-rb-context="folder">刷新此文件夹</button>
       <button type="button" id="rb-context-deps" data-rb-context="card">查看依赖</button>

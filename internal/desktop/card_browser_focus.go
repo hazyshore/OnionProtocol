@@ -35,18 +35,30 @@ type CardFocusInfo struct {
 	ShaderCount int                   `json:"shaderCount"`
 }
 
+type browserFocusJob struct {
+	token  int
+	cancel context.CancelFunc
+}
+
 func (a *App) CancelCardBrowserFocus(token int) {
-	l := a.library
+	a.library.cancelBrowserFocus(0, token)
+}
+
+func (l *library) cancelBrowserFocus(window, token int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.focusToken == token && l.focusCancel != nil {
-		l.focusCancel()
-		l.focusCancel = nil
+	if job := l.focusWindows[window]; job != nil && (job.token == token || token < 0) {
+		job.cancel()
+		delete(l.focusWindows, window)
 	}
 }
 
 // No global completion job, cloud requests, or updates to the user's queue.
 func (a *App) CardBrowserFocus(id string, token int) (CardFocusInfo, error) {
+	return a.browserFocus(0, id, token)
+}
+
+func (a *App) browserFocus(window int, id string, token int) (CardFocusInfo, error) {
 	var out CardFocusInfo
 	l := a.library
 	l.mu.Lock()
@@ -56,11 +68,15 @@ func (a *App) CardBrowserFocus(id string, token int) (CardFocusInfo, error) {
 		l.mu.Unlock()
 		return out, errors.New("卡片已变化，请重新选择")
 	}
-	if l.focusCancel != nil {
-		l.focusCancel()
+	if prev := l.focusWindows[window]; prev != nil {
+		prev.cancel()
+	}
+	if l.focusWindows == nil {
+		l.focusWindows = make(map[int]*browserFocusJob)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	l.focusToken, l.focusCancel = token, cancel
+	job := &browserFocusJob{token, cancel}
+	l.focusWindows[window] = job
 	source := l.current
 	if l.managed {
 		source = l.rootCatalogs[card.Root]
@@ -78,7 +94,14 @@ func (a *App) CardBrowserFocus(id string, token int) (CardFocusInfo, error) {
 		meta = job.result.Load()
 	}
 	l.mu.Unlock()
-	defer cancel()
+	defer func() {
+		cancel()
+		l.mu.Lock()
+		if l.focusWindows[window] == job {
+			delete(l.focusWindows, window)
+		}
+		l.mu.Unlock()
+	}()
 	file, err := browserCardSource(card)
 	if err != nil {
 		return out, err

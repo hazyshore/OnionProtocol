@@ -94,33 +94,56 @@ func (s indexStore) load(root string) (map[string]indexedFile, error) {
 }
 
 func (s indexStore) loadBrowserSnapshot(root string) (indexSnapshot, error) {
-	var snapshot indexSnapshot
-	if err := readJSON(s.indexPath(root), &snapshot); err != nil {
-		if !s.perFolder || !errors.Is(err, os.ErrNotExist) {
-			return indexSnapshot{}, err
-		}
-		if err := readJSON(s.profileIndexPath(root), &snapshot); err != nil {
-			return indexSnapshot{}, err
-		}
+	return s.readBrowserSnapshot(root, false)
+}
+
+func (s indexStore) readBrowserSnapshot(root string, warm bool) (indexSnapshot, error) {
+	path := s.indexPath(root)
+	data, err := os.ReadFile(path)
+	if s.perFolder && errors.Is(err, fs.ErrNotExist) {
+		path = s.profileIndexPath(root)
+		data, err = os.ReadFile(path)
 	}
+	if err != nil {
+		return indexSnapshot{}, err
+	}
+	if snapshot, ok := readBrowserBinary(path, data); ok && snapshot.validate(root) == nil {
+		return snapshot, nil
+	}
+	var snapshot indexSnapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return indexSnapshot{}, err
+	}
+	if err := snapshot.validate(root); err != nil {
+		return indexSnapshot{}, err
+	}
+	if warm && len(snapshot.Files) >= browserBinaryMin {
+		// Existing V3 users get the fast path on the next open without
+		// having to rescan. Published snapshots are immutable.
+		go warmBrowserBinary(path, snapshot, data)
+	}
+	return snapshot, nil
+}
+
+func (snapshot indexSnapshot) validate(root string) error {
 	if snapshot.Version != indexVersion || snapshot.Root != root || snapshot.Files == nil {
-		return indexSnapshot{}, errors.New("incompatible card index")
+		return errors.New("incompatible card index")
 	}
 	for name, file := range snapshot.Files {
 		if !fs.ValidPath(name) || strings.ContainsAny(name, `\:`) ||
 			!strings.EqualFold(filepath.Ext(name), ".png") || file.Bytes < 0 || file.Modified.IsZero() {
-			return indexSnapshot{}, errors.New("invalid card index entry")
+			return errors.New("invalid card index entry")
 		}
 		if card := file.Card; card != nil && (card.Width <= 0 || card.Height <= 0 || card.PNGBytes <= 0 || card.PNGBytes >= file.Bytes) {
-			return indexSnapshot{}, errors.New("invalid indexed card preview")
+			return errors.New("invalid indexed card preview")
 		}
 	}
 	for _, folder := range snapshot.Folders {
 		if !fs.ValidPath(folder) || strings.ContainsAny(folder, `\:`) {
-			return indexSnapshot{}, errors.New("invalid indexed folder")
+			return errors.New("invalid indexed folder")
 		}
 	}
-	return snapshot, nil
+	return nil
 }
 
 func readJSON(path string, target any) error {
@@ -133,16 +156,23 @@ func readJSON(path string, target any) error {
 
 // The caller owns the staged file and commits it only if the scan is still current.
 func stageJSON(path string, value any) (string, error) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	return stageIndexFile(path, func(temp *os.File) error { return json.NewEncoder(temp).Encode(value) })
+}
+
+func stageIndexFile(path string, write func(*os.File) error) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return "", err
 	}
-	temp, err := os.CreateTemp(dir, ".pending-*.json")
+	return stageInExistingDir(path, ".pending-*.json", write)
+}
+
+func stageInExistingDir(path, pattern string, write func(*os.File) error) (string, error) {
+	temp, err := os.CreateTemp(filepath.Dir(path), pattern)
 	if err != nil {
 		return "", err
 	}
 	name := temp.Name()
-	if err = json.NewEncoder(temp).Encode(value); err == nil {
+	if err = write(temp); err == nil {
 		err = temp.Sync()
 	}
 	if closeErr := temp.Close(); err == nil {

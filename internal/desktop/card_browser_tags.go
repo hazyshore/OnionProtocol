@@ -138,7 +138,13 @@ func (a *App) SetCardBrowserTag(ids []string, raw string, add bool) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.library.mu.Lock()
+	a.library.state.Revision++
+	a.library.mu.Unlock()
+	return nil
 }
 
 func browserTagSettingsPath(store indexStore) string {
@@ -220,7 +226,11 @@ func (a *App) SetCardBrowserTagGroup(previous string, group BrowserTagGroup) err
 	if err != nil {
 		return err
 	}
-	return replaceJSON(file, raw)
+	if err := replaceJSON(file, raw); err != nil {
+		return err
+	}
+	l.state.Revision++
+	return nil
 }
 
 func (a *App) SetCardBrowserFavoriteTag(rawName string, favorite bool) error {
@@ -246,7 +256,11 @@ func (a *App) SetCardBrowserFavoriteTag(rawName string, favorite bool) error {
 	if err != nil {
 		return err
 	}
-	return replaceJSON(file, raw)
+	if err := replaceJSON(file, raw); err != nil {
+		return err
+	}
+	l.state.Revision++
+	return nil
 }
 
 func (a *App) EditCardBrowserTag(previous, raw string) error {
@@ -326,7 +340,11 @@ func (a *App) EditCardBrowserTag(previous, raw string) error {
 		settings.Groups[i].Tags = replaceTag(settings.Groups[i].Tags)
 	}
 	if !changed {
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		l.state.Revision++
+		return nil
 	}
 	previousSettings := make(map[string]json.RawMessage, len(rawSettings))
 	for key, value := range rawSettings {
@@ -340,6 +358,7 @@ func (a *App) EditCardBrowserTag(previous, raw string) error {
 	if err := tx.Commit(); err != nil {
 		return errors.Join(err, replaceJSON(file, previousSettings))
 	}
+	l.state.Revision++
 	return nil
 }
 

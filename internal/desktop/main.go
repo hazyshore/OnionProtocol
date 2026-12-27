@@ -33,6 +33,7 @@ type App struct {
 	software         softwareState
 	storage          storageState
 	about            aboutState
+	cardWindows      browserWindowHub
 	cardBrowserOps   cardBrowserOperationState
 	browserFoldersMu sync.Mutex
 	logs             runtimeLog
@@ -48,7 +49,12 @@ type App struct {
 
 func Run() {
 	folder := flag.String("folder", "", "打开指定的卡片文件夹")
+	cardWindow := flag.Bool("card-window", false, "内部卡片浏览器窗口")
 	flag.Parse()
+	if *cardWindow {
+		runCardWindow()
+		return
+	}
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		log.Fatal(err)
@@ -129,6 +135,7 @@ func Run() {
 			return !app.CanLeaveModRepository()
 		},
 		OnShutdown: func(context.Context) {
+			app.cardWindows.close()
 			app.ModelUnityStop("")
 			app.ModelStop()
 			app.ArchiveCancel()

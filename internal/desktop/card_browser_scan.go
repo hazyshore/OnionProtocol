@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,8 +12,8 @@ import (
 	"time"
 )
 
-// The file list is immutable once published. A worker publishes the result
-// for each slot exactly once, without rebuilding the sorted list under it.
+// The file list is immutable once published. The first batch may already
+// have a verified result when the full priority queue becomes visible.
 type browserJob struct {
 	name   string
 	info   fs.FileInfo
@@ -21,6 +22,7 @@ type browserJob struct {
 }
 
 type browserScan struct {
+	previewOnly      bool
 	mu               sync.Mutex
 	jobs             []*browserJob
 	cursor           int
@@ -42,12 +44,22 @@ func (q *browserScan) catalog(root string, folders []string) *catalog {
 	files := make(map[string]indexedFile, len(q.jobs))
 	byName := make(map[string]*browserJob, len(q.jobs))
 	for _, job := range q.jobs {
-		files[job.name] = indexedFile{Bytes: job.info.Size(), Modified: job.info.ModTime(), Card: waitingPNG}
+		meta := waitingPNG
+		if q.previewOnly {
+			meta = job.result.Load()
+			if meta == nil {
+				continue
+			}
+		}
+		files[job.name] = indexedFile{Bytes: job.info.Size(), Modified: job.info.ModTime(), Card: meta}
 		byName[job.name] = job
 	}
 	c := buildCatalogWithFolders(root, files, folders)
 	c.files = nil
 	c.queue = q
+	if q.previewOnly {
+		return c
+	}
 	for i := range c.byName {
 		c.byName[i].job = byName[c.byName[i].File]
 	}
@@ -121,55 +133,131 @@ func (q *browserScan) next(worker int) (*browserJob, bool) {
 	return nil, false
 }
 
+const browserFirstBatch = 24
+
+// Read directories in bounded chunks. WalkDir sorts all entries before its
+// first callback, which delays even a 24-card preview in a large flat folder.
+func discoverBrowserFiles(ctx context.Context, root *os.Root, progress *ScanStatus, folder func(string), add func(*browserJob)) error {
+	dirs := []string{"."}
+	for len(dirs) > 0 {
+		dir := dirs[0]
+		dirs = dirs[1:]
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		f, err := root.Open(dir)
+		if err != nil {
+			if dir != "." && os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		for {
+			entries, readErr := f.ReadDir(256)
+			if err := ctx.Err(); err != nil {
+				f.Close()
+				return err
+			}
+			for _, entry := range entries {
+				if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+					continue
+				}
+				name := entry.Name()
+				if dir != "." {
+					name = dir + "/" + name
+				}
+				if entry.IsDir() {
+					if strings.EqualFold(entry.Name(), ".onion_resource_cache") {
+						continue
+					}
+					dirs = append(dirs, name)
+					if folder != nil {
+						folder(name)
+					}
+					continue
+				}
+				if !strings.EqualFold(filepath.Ext(name), ".png") {
+					continue
+				}
+				info, err := entry.Info()
+				if err != nil || !info.Mode().IsRegular() {
+					progress.Scanned++
+					progress.Skipped++
+					continue
+				}
+				add(&browserJob{name: name, info: info})
+			}
+			if readErr != nil {
+				f.Close()
+				if readErr != io.EOF {
+					return readErr
+				}
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// Probe a fixed prefix concurrently with discovery. These jobs are shared
+// with the final queue; only regular, verified cards can be opened.
+func previewBrowserBatch(ctx context.Context, root *os.Root, jobs []*browserJob, workers int, show func(*browserScan)) {
+	var wg sync.WaitGroup
+	n := min(workers, 3)
+	for worker := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := worker; i < len(jobs) && ctx.Err() == nil; i += n {
+				job := jobs[i]
+				meta, err := readBrowserMetadata(root, job.name, job.info, nil, false, v2BrowserEntry{})
+				if err == nil && meta != nil {
+					job.result.Store(meta)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if ctx.Err() == nil {
+		show(&browserScan{jobs: jobs, previewOnly: true})
+	}
+}
+
 func scanBrowserDirectory(ctx context.Context, path string, previous map[string]indexedFile, progress *ScanStatus,
 	publish func(), folder func(string), prepare func(*browserScan) map[string]v2BrowserEntry, workerCount ...int) (map[string]indexedFile, error) {
+	return scanBrowserWithPreview(ctx, path, previous, progress, publish, folder, prepare, nil, workerCount...)
+}
+
+func scanBrowserWithPreview(ctx context.Context, path string, previous map[string]indexedFile, progress *ScanStatus,
+	publish func(), folder func(string), prepare func(*browserScan) map[string]v2BrowserEntry, preview func(*browserScan), workerCount ...int) (map[string]indexedFile, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 	q := &browserScan{}
-	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
+	workers := 1
+	if len(workerCount) > 0 {
+		workers = max(1, min(8, workerCount[0]))
+	}
+	var previewWG sync.WaitGroup
+	err = discoverBrowserFiles(ctx, root, progress, folder, func(job *browserJob) {
+		q.jobs = append(q.jobs, job)
+		if preview != nil && previous == nil && len(q.jobs) == browserFirstBatch {
+			previewWG.Add(1)
+			go func(batch []*browserJob) {
+				defer previewWG.Done()
+				previewBrowserBatch(ctx, root, batch, workers, preview)
+			}(q.jobs[:browserFirstBatch:browserFirstBatch])
 		}
-		if walkErr != nil {
-			if name != "." && os.IsNotExist(walkErr) {
-				return nil
-			}
-			return walkErr
-		}
-		if entry.IsDir() {
-			if name != "." && strings.EqualFold(entry.Name(), ".onion_resource_cache") {
-				return fs.SkipDir
-			}
-			if name != "." && folder != nil {
-				folder(name)
-			}
-			return nil
-		}
-		if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 || !strings.EqualFold(filepath.Ext(name), ".png") {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() {
-			progress.Scanned++
-			progress.Skipped++
-			return nil
-		}
-		q.jobs = append(q.jobs, &browserJob{name: name, info: info})
-		return nil
 	})
+	previewWG.Wait()
 	if err != nil {
 		return nil, err
 	}
 	var legacy map[string]v2BrowserEntry
 	if prepare != nil {
 		legacy = prepare(q)
-	}
-	workers := 1
-	if len(workerCount) > 0 {
-		workers = max(1, min(8, workerCount[0]))
 	}
 	files := make(map[string]indexedFile, len(q.jobs))
 	var results sync.Mutex
@@ -195,7 +283,18 @@ func scanBrowserDirectory(ctx context.Context, path string, previous map[string]
 				info, name := job.info, job.name
 				old, reused := previous[name]
 				reused = reused && old.Bytes == info.Size() && old.Modified.Equal(info.ModTime())
-				meta, err := readBrowserMetadata(root, name, info, old.Card, reused, legacy[name])
+				meta := job.result.Load()
+				var err error
+				if meta != nil && !legacy[name].matches(info) {
+					// The directory walk may have taken minutes on slow drives.
+					// Recheck the preview before committing it to the index.
+					current, statErr := root.Stat(name)
+					if statErr != nil || !current.Mode().IsRegular() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+						err = fs.ErrInvalid
+					}
+				} else {
+					meta, err = readBrowserMetadata(root, name, info, old.Card, reused, legacy[name])
+				}
 				results.Lock()
 				progress.Scanned++
 				if err != nil {
