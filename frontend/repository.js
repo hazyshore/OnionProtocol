@@ -693,7 +693,7 @@
     }
   }));
   document.addEventListener("keydown", (event) => {
-    if (page.hidden || document.querySelector("dialog[open]") || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
+    if (page.hidden || document.querySelector("dialog[open]") || window.onionKeys.action(event,"repository") !== "modFind") return;
     event.preventDefault();
     actions.search();
   });

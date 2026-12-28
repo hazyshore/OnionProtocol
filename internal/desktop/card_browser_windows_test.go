@@ -77,6 +77,14 @@ func TestCardWindowSharedCatalog(t *testing.T) {
 	}
 	var plan CardBrowserOperationView
 	source := filepath.Join(root, "test.png")
+	var targets []string
+	call("CardBrowserTagTargets", &targets, []string{source, source})
+	if len(targets) != 1 || targets[0] != id {
+		t.Fatal("cross-window tag targets did not resolve")
+	}
+	if ids, err := app.CardBrowserTagTargets([]string{source, filepath.Join(target, "unindexed.png")}); err == nil || len(ids) != 0 {
+		t.Fatal("unindexed drop resolved partially")
+	}
 	call("PreviewCardBrowserDrop", &plan, []string{source}, key, false)
 	if len(plan.Items) != 1 || plan.Items[0].Skip != "" || plan.Action != "copy" {
 		t.Fatalf("bad transfer: %+v", plan)
@@ -106,7 +114,7 @@ func TestCardWindowFocusIsolation(t *testing.T) {
 
 func TestCardWindowMinimalScripts(t *testing.T) {
 	html := browserWindowHTML()
-	for _, name := range []string{"app.js", "bridge.js", "card-tabs.js", "card-interaction.js", "card-focus.js"} {
+	for _, name := range []string{"app.js", "bridge.js", "shortcuts.js", "card-tabs.js", "card-tags.js", "card-interaction.js", "card-focus.js"} {
 		if !strings.Contains(html, "src=\""+name+"\"") {
 			t.Fatal("missing", name)
 		}

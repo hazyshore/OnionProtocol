@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -110,6 +109,7 @@ type catalog struct {
 }
 
 type library struct {
+	tagHistory    browserTagHistory
 	mu            sync.Mutex
 	state         ScanStatus
 	current       *catalog      // Immutable once published.
@@ -640,7 +640,8 @@ func (c *catalog) filterBrowserCards(key browserQuery, tags map[string][]string)
 		root, rel = "", key.folder
 	}
 	terms := strings.Fields(strings.ToLower(key.query))
-	tag, isTag := strings.CutPrefix(filter, "tag:")
+	tagFilter := parseBrowserTagFilter(filter)
+	isTag := tagFilter.active()
 	seen := map[string]bool{}
 	for index := range c.byName {
 		if reverse {
@@ -653,7 +654,7 @@ func (c *catalog) filterBrowserCards(key browserQuery, tags map[string][]string)
 		if card.job != nil && (len(terms) > 0 || filter != "all") {
 			card = card.resolved()
 		}
-		if !isTag && filter != "all" && filter != card.Kind && filter != card.Game {
+		if !tagFilter.acceptsCard(card) {
 			continue
 		}
 		if hasRoot && !sameModPath(root, card.Root) {
@@ -669,12 +670,12 @@ func (c *catalog) filterBrowserCards(key browserQuery, tags map[string][]string)
 		if len(tags) != 0 && (isTag || len(terms) > 0) {
 			cardTags = tags[cardBrowserPathKey(cardBrowserFullPath(card))]
 		}
-		if isTag && !slices.Contains(cardTags, tag) {
+		if isTag && !tagFilter.matches(cardTags) {
 			continue
 		}
 		found := true
 		search := card.search
-		if len(cardTags) > 0 {
+		if len(terms) > 0 && len(cardTags) > 0 {
 			search += " " + strings.ToLower(strings.Join(cardTags, " "))
 		}
 		for _, term := range terms {

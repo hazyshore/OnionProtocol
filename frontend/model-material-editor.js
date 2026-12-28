@@ -572,10 +572,11 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     if(disposed||locked()||e.defaultPrevented||e.isComposing||e.repeat||
        document.getElementById("model-material").hidden||document.getElementById("model-page").hidden||
        document.querySelector("dialog[open]")||e.target.closest?.("input,textarea,select,[contenteditable]"))return;
-    if(e.key==="Delete"&&object&&!e.ctrlKey&&!e.altKey)get("hide").click();
-    else if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.code==="KeyZ"||e.code==="KeyY")){
-      get(e.shiftKey||e.code==="KeyY"?"redo":"undo").click();
-    }else return;
+    const action=window.onionKeys.action(e,"model");
+    if(action==="hideObject"&&object)get("hide").click();
+    else if(action==="undoMaterial")get("undo").click();
+    else if(action==="redoMaterial"||action==="redoAlt")get("redo").click();
+    else return;
     e.preventDefault();
   }
   window.addEventListener("keydown",shortcut);

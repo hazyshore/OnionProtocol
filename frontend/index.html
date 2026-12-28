@@ -20,9 +20,12 @@
   <link rel="stylesheet" href="about.css">
   <link rel="stylesheet" href="card-browser.css">
   <link rel="stylesheet" href="card-focus.css">
+  <link rel="stylesheet" href="card-tags.css">
   <link rel="stylesheet" href="model.css">
   <link rel="stylesheet" href="model-sculpt.css">
+  <link rel="stylesheet" href="shortcuts.css">
   <script src="bridge.js" defer></script>
+  <script src="shortcuts.js" defer></script>
   <script src="shell.js" defer></script>
   <script src="motion.js" defer></script>
   <script src="settings.js" defer></script>
@@ -32,6 +35,7 @@
   <script src="card-depth.js" defer></script>
   <script src="card-focus.js" defer></script>
   <script src="card-tabs.js" defer></script>
+  <script src="card-tags.js" defer></script>
   <script src="app.js" defer></script>
   <script src="model-controls.js" defer></script>
   <script src="model-unity-plugins.js" defer></script>
@@ -74,11 +78,11 @@
       <div class="card-browser-titlebar" id="card-browser-titlebar">
         <strong class="drag-region" id="card-browser-title-status" role="status">卡片浏览器</strong>
         <div id="rb-tabs" role="tablist" aria-label="卡片标签页"></div>
-        <button id="rb-new-tab" class="rb-tab-tool" title="新建标签页 (Ctrl+T)" aria-label="新建标签页"><svg class="rb-icon" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+        <button id="rb-new-tab" class="rb-tab-tool" title="新建标签页" aria-label="新建标签页"><svg class="rb-icon" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
         <div class="rb-tab-spacer drag-region"></div>
         <button id="rb-window-pin" class="rb-tab-tool" title="窗口置顶" aria-label="窗口置顶" aria-pressed="false" hidden><svg class="rb-icon" viewBox="0 0 24 24"><path d="M14 3l7 7m-6-6-6 6-4 1 8 8 1-4 6-6M9 15l-6 6"/></svg></button>
         <button id="rb-window-compact" class="rb-tab-tool" title="精简模式" aria-label="精简模式" aria-pressed="false" hidden><svg class="rb-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/></svg></button>
-        <button id="rb-new-window" class="rb-tab-tool" title="在独立窗口打开 (Ctrl+N)" aria-label="在独立窗口打开"><svg class="rb-icon" viewBox="0 0 24 24"><path d="M10 6H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5M14 3h7v7M21 3 10 14"/></svg></button>
+        <button id="rb-new-window" class="rb-tab-tool" title="在独立窗口打开" aria-label="在独立窗口打开"><svg class="rb-icon" viewBox="0 0 24 24"><path d="M10 6H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5M14 3h7v7M21 3 10 14"/></svg></button>
         <button id="rb-tab-menu-open" class="rb-tab-tool" title="标签页操作" aria-label="标签页操作"><svg class="rb-icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
         <div id="rb-tab-menu" class="rb-popover" popover>
           <button data-tab-command="copy">复制标签页</button>
@@ -89,6 +93,9 @@
           <button data-tab-command="close">关闭标签页</button>
         </div>
       </div>
+      <button type="button" id="sk-open" aria-label="快捷键指南" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.2m3.7 0h.2m3.7 0h.2m3.7 0h.2M6 12h.2m3.7 0h.2m3.7 0h.2m3.7 0h.2M8 15.4h8"/></svg>
+      </button>
       <div class="window-controls" aria-label="窗口控制">
         <button type="button" id="window-minimize" class="window-control" aria-label="最小化" title="最小化"><span aria-hidden="true"></span></button>
         <button type="button" id="window-maximize" class="window-control" aria-label="最大化" title="最大化"><span aria-hidden="true"></span></button>
@@ -108,7 +115,7 @@
       <div class="rb-search-box" role="search">
         <svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5 21 21"/></svg>
         <input id="search" class="rb-search" type="search" placeholder="搜索角色名、昵称、文件名或标签" aria-label="搜索角色名、昵称、文件名或标签" autocomplete="off">
-        <button id="rb-spot-open" type="button" title="全库搜索 (Ctrl K)" aria-label="全库搜索">Ctrl K</button>
+        <button id="rb-spot-open" type="button" title="全库搜索" aria-label="全库搜索">Ctrl K</button>
       </div>
       <nav class="rb-kinds" id="rb-kinds" aria-label="卡片类型">
         <button type="button" aria-pressed="true" data-rb-type="all">全部</button>
@@ -148,6 +155,20 @@
         <button type="button" data-filter="tag:收藏" class="rb-tree-row" aria-pressed="false"><span><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"/></svg>收藏卡片</span></button>
         <button type="button" data-filter="tags" class="rb-tree-row rb-tag-row" aria-pressed="false"><span><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"/></svg>标签管理</span><span id="rb-tag-count"></span></button>
       </nav>
+      <section id="rt-sidebar" aria-label="按标签筛选" hidden>
+        <div class="rt-heading">
+          <button type="button" id="rt-expand" aria-expanded="true" aria-controls="rt-tree">标签</button>
+          <button type="button" id="rt-quick" title="给选中卡片打标签">打标签 <kbd>T</kbd></button>
+        </div>
+        <div id="rt-tree">
+          <div class="rt-modes" role="group" aria-label="标签匹配方式">
+            <button type="button" data-rt-mode="all" title="同时包含所选标签">同时满足</button>
+            <button type="button" data-rt-mode="any" title="包含任意所选标签">任意满足</button>
+          </div>
+          <input id="rt-find" placeholder="查找标签" type="search" aria-label="查找筛选标签">
+          <div id="rt-choices"></div>
+        </div>
+      </section>
       <div class="rb-folders-heading">
         <h2 id="rb-folder-count">文件夹</h2>
         <button type="button" class="rb-icon-btn" id="rb-game-cards" popovertarget="rb-game-folders" title="快捷添加游戏内角色卡" aria-label="快捷添加游戏内角色卡">
@@ -175,6 +196,11 @@
       </div>
       <div id="rb-cleanup-menu" class="rb-popover" popover>
         <button type="button" id="rb-duplicates">查找重复卡片…</button>
+      </div>
+      <div id="rt-filterbar" hidden>
+        <strong id="rt-rule"></strong><div id="rt-conditions"></div>
+        <button type="button" id="rt-save">保存筛选</button>
+        <button type="button" id="rt-clear">清除</button>
       </div>
       <div id="rb-selection-tools" hidden>
         <button type="button" id="rb-select-all">全选</button>
@@ -219,9 +245,9 @@
       <footer class="rb-statusbar">
         <div class="rb-location"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11H3ZM3 10h18"/></svg><span id="rb-location" data-onion-literal>全部卡片</span></div>
         <nav id="rb-pager" aria-label="卡片翻页" hidden>
-          <button type="button" class="rb-icon-btn" id="rb-page-up" aria-label="上一页" title="上一页 (Page Up)" aria-controls="results"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+          <button type="button" class="rb-icon-btn" id="rb-page-up" aria-label="上一页" title="上一页" aria-controls="results"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
           <span id="rb-page-position"></span>
-          <button type="button" class="rb-icon-btn" id="rb-page-down" aria-label="下一页" title="下一页 (Page Down)" aria-controls="results"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <button type="button" class="rb-icon-btn" id="rb-page-down" aria-label="下一页" title="下一页" aria-controls="results"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </nav>
         <span id="rb-total"></span>
         <span id="rb-selected-count" hidden></span>
@@ -270,6 +296,18 @@
       <div id="rb-hits"></div>
       <footer><span>↑ ↓ 选择　Enter 打开　Esc 关闭</span></footer>
     </dialog>
+    <section id="rt-panel" hidden aria-label="快捷标签" class="rt-panel">
+      <header><strong>快捷标签</strong><span id="rt-target"></span>
+        <button type="button" id="rt-keys" aria-pressed="false" title="设置 1–9 快捷键">键位</button>
+        <button type="button" id="rt-close" title="关闭标签面板 (Esc)" aria-label="关闭标签面板">×</button>
+      </header>
+      <form id="rt-form">
+        <input id="rt-input" type="search" placeholder="搜索或新建，逗号分隔" autocomplete="off" aria-label="搜索或新建标签">
+        <button type="submit" id="rt-add">添加</button>
+      </form>
+      <div id="rt-list"></div>
+      <footer><span id="rt-message" role="status"></span><button type="button" id="rt-undo" title="撤销上一次标签操作">撤销</button></footer>
+    </section>
     <dialog id="rb-focus" aria-labelledby="cf-name">
       <button type="button" id="cf-close" title="关闭卡片预览" aria-label="关闭卡片预览" autofocus><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <div class="cf-board">
@@ -327,6 +365,7 @@
     <div id="rb-context-menu" class="rb-popover rb-context-menu" popover aria-label="卡片操作">
       <button type="button" id="rb-context-preview" data-rb-context="card">大图预览</button>
       <button type="button" id="rb-context-detail" data-rb-context="card">卡片详情</button>
+      <button type="button" id="rt-context" data-rb-context="card">打标签…</button>
       <button type="button" id="rb-context-star" data-rb-context="card">收藏卡片</button>
       <button type="button" id="rb-context-open">打开文件夹</button>
       <button type="button" id="rb-folder-tab" data-rb-context="folder">在新标签页打开</button>
@@ -1128,7 +1167,7 @@
             </div>
           </details>
         </div>
-        <button id="model-focus" type="button" aria-label="隐藏控件" title="隐藏控件 (H)" aria-pressed="false" hidden>
+        <button id="model-focus" type="button" aria-label="隐藏控件" title="隐藏控件" aria-pressed="false" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></svg>
         </button>
@@ -2119,6 +2158,18 @@
         </section>
         <section class="settings-group" aria-labelledby="settings-group-preferences">
           <h2 id="settings-group-preferences" data-settings-text="group.preferences">应用偏好</h2>
+          <section class="settings-card" aria-labelledby="sk-settings-title">
+            <div class="settings-card-copy">
+              <h3 id="sk-settings-title">软件快捷键</h3>
+              <p class="share-hint">按 F1 查看当前页面的操作。游戏和插件的按键仍在游戏启动台管理。</p>
+            </div>
+            <div class="settings-controls">
+              <div class="settings-actions"><button id="sk-manage" type="button" class="share-button">管理快捷键</button></div>
+              <label class="settings-check"><input id="sk-hints" type="checkbox" checked>底部显示常用快捷键</label>
+              <label class="settings-check"><input id="sk-hover" type="checkbox" checked>悬停时显示快捷键提示</label>
+              <span class="share-hint" id="sk-pref-status" role="status"></span>
+            </div>
+          </section>
           <section class="settings-card" id="completion-cloud-settings" aria-labelledby="settings-cloud-title">
             <div class="settings-card-copy">
               <h3 id="settings-cloud-title">云端补全</h3>
@@ -2255,10 +2306,10 @@
             <div class="logs-filters">
               <div class="logs-searchbox" role="search">
                 <svg aria-hidden="true"><use href="#logs-i-search"/></svg>
-                <input id="logs-search" type="search" aria-label="搜索日志" placeholder="搜索日志" title="Ctrl+F 搜索，回车查找下一处" autocomplete="off" spellcheck="false">
+                <input id="logs-search" type="search" aria-label="搜索日志" placeholder="搜索日志" title="搜索日志，回车查找下一处" autocomplete="off" spellcheck="false">
                 <span class="logs-matches" id="logs-matches" role="status" hidden></span>
-                <button class="logs-button logs-quiet logs-icon-button" type="button" id="logs-previous-match" aria-label="上一处" title="上一处（Shift+Enter）" hidden><svg aria-hidden="true"><use href="#logs-i-up"/></svg></button>
-                <button class="logs-button logs-quiet logs-icon-button" type="button" id="logs-next-match" aria-label="下一处" title="下一处（Enter）" hidden><svg aria-hidden="true"><use href="#logs-i-down"/></svg></button>
+                <button class="logs-button logs-quiet logs-icon-button" type="button" id="logs-previous-match" aria-label="上一处" title="上一处" hidden><svg aria-hidden="true"><use href="#logs-i-up"/></svg></button>
+                <button class="logs-button logs-quiet logs-icon-button" type="button" id="logs-next-match" aria-label="下一处" title="下一处" hidden><svg aria-hidden="true"><use href="#logs-i-down"/></svg></button>
                 <button class="logs-button logs-quiet logs-icon-button" type="button" id="logs-clear-query" aria-label="清除搜索" title="清除搜索" hidden><svg aria-hidden="true"><use href="#logs-i-close"/></svg></button>
               </div>
               <label class="logs-filter">
@@ -3213,5 +3264,28 @@
     <div class="mod-dialog-body"><p id="mod-progress-label" role="status"></p><progress id="mod-progress-bar" aria-labelledby="mod-progress-title"></progress><p class="mod-hint" id="mod-progress-file"></p></div>
     <footer><button type="button" class="mod-button" data-task-logs>查看运行日志</button><button type="button" class="mod-button" id="mod-cancel">取消</button></footer>
   </dialog>
+  <dialog id="sk-guide" aria-labelledby="sk-title">
+    <header class="sk-head">
+      <div><h2 id="sk-title">快捷键指南</h2><span id="sk-page"></span></div>
+      <button type="button" id="sk-close" aria-label="关闭快捷键指南">×</button>
+    </header>
+    <div class="sk-tools">
+      <nav aria-label="快捷键分类">
+        <button type="button" data-sk-view="current">当前页面</button>
+        <button type="button" data-sk-view="all">全部快捷键</button>
+        <button type="button" data-sk-view="mouse">鼠标操作</button>
+        <button type="button" data-sk-view="manage">管理键位</button>
+      </nav>
+      <input type="search" id="sk-search" placeholder="搜索功能或组合键" aria-label="搜索功能或组合键" autocomplete="off" autofocus>
+    </div>
+    <div id="sk-board" hidden aria-label="键盘示意图"></div>
+    <div id="sk-items"></div>
+    <footer>
+      <span id="sk-status" role="status"></span>
+      <button type="button" id="sk-reset" hidden>恢复默认键位</button>
+      <button type="button" id="sk-cancel" hidden>取消</button>
+    </footer>
+  </dialog>
+  <div id="sk-tip" role="tooltip" popover="manual"></div>
 </body>
 </html>

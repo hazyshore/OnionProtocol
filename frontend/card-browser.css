@@ -473,7 +473,7 @@
 .rb-tab > [role=tab] { flex: 1; min-width: 0; height: 100%; padding-left: 10px; gap: 7px; justify-content: start; border-radius: inherit; font-size: 13px; }
 .rb-tab [role=tab] span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rb-tab .rb-icon { width: 15px; height: 15px; }
-.rb-tab > .rb-tab-close { margin-right: 5px; width: 21px; height: 21px; border-radius: 6px; font-size: 17px; line-height: 1; }
+.rb-tab > .rb-tab-close { margin-right: 5px; width: 21px; height: 21px; border-radius: 6px; }
 .rb-tab-tool { width: 31px; height: 31px; color: var(--muted); transition: color 130ms, background 130ms, transform 130ms; }
 .rb-tab-tool:hover, .rb-tab:hover { background: var(--sunken); color: var(--accent-dark); }
 .rb-tab-close:hover { background: var(--white); color: var(--danger); }

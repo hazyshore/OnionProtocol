@@ -217,6 +217,9 @@ func (p *browserPeer) Call(req BrowserWindowCall, reply *string) (err error) {
 		"CardBrowserOperationProgress": a.CardBrowserOperationProgress, "CancelCardBrowserOperation": a.CancelCardBrowserOperation,
 		"UndoCardBrowserOperation": a.UndoCardBrowserOperation, "PreviewCardBrowserRetry": a.PreviewCardBrowserRetry,
 		"DragCardBrowserFiles": a.DragCardBrowserFiles, "RevealCardBrowserFile": a.RevealCardBrowserFile,
+		"CardBrowserTagTargets":     a.CardBrowserTagTargets,
+		"SetCardBrowserTagShortcut": a.SetCardBrowserTagShortcut,
+		"ChangeCardBrowserTags":     a.ChangeCardBrowserTags, "UndoCardBrowserTags": a.UndoCardBrowserTags, "SaveCardBrowserTagFilter": a.SaveCardBrowserTagFilter,
 		"CardBrowserTags": a.CardBrowserTags, "SetCardBrowserTag": a.SetCardBrowserTag, "EditCardBrowserTag": a.EditCardBrowserTag,
 		"SetCardBrowserFavoriteTag": a.SetCardBrowserFavoriteTag, "SetCardBrowserTagGroup": a.SetCardBrowserTagGroup,
 		"FindCardBrowserDuplicates": a.FindCardBrowserDuplicates, "SetCardBrowserDuplicateKeep": a.SetCardBrowserDuplicateKeep,
@@ -366,7 +369,7 @@ func browserWindowHTML() string {
 			continue
 		}
 		switch strings.Split(line, "\"")[1] {
-		case "bridge.js", "shell.js", "motion.js", "module-locale.js", "card-interaction.js", "card-depth.js", "card-focus.js", "card-tabs.js", "app.js":
+		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "module-locale.js", "card-interaction.js", "card-depth.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
 		default:
 			lines[i] = ""
 		}

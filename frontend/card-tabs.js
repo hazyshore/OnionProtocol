@@ -46,8 +46,9 @@ window.createCardTabs = function({get, api, capture, restore, run, tell, action}
   function create(state={}, initial=false) {
     const node=document.createElement("div");
     node.className="rb-tab";
-    node.innerHTML='<button type="button" role="tab" aria-controls="cards-page"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span data-onion-literal></span></button><button type="button" class="rb-tab-close" title="关闭标签页 (Ctrl+W)">×</button>';
+    node.innerHTML='<button type="button" role="tab" aria-controls="cards-page"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span data-onion-literal></span></button><button type="button" class="rb-tab-close" title="关闭标签页"><svg class="rb-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7m0-7-7 7"/></svg></button>';
     const button=node.firstElementChild, close=node.lastElementChild;
+    window.onionKeys.decorate(close,"closeTab");
     const tab={node,button,close,label:button.lastElementChild,state};
     tabs.push(tab);
     strip.append(node);
@@ -205,23 +206,24 @@ window.createCardTabs = function({get, api, capture, restore, run, tell, action}
   window.addEventListener("blur",end);
   document.addEventListener("keydown",e=>{
     if(e.key==="Escape"&&drag){e.preventDefault();e.stopImmediatePropagation();end();return}
-    if(page.hidden||e.isComposing||e.altKey||document.querySelector("dialog[open]"))return;
+    if(page.hidden||e.isComposing||document.querySelector("dialog[open]"))return;
     const index=tabs.indexOf(active), key=e.key.toLowerCase();
     let fn;
     const cycle=delta=>async()=>{
       await activate(tabs[(index+delta+tabs.length)%tabs.length]);
       active.button.focus();
     };
-    if(e.ctrlKey||e.metaKey){
-      if(key==="t")fn=e.shiftKey?reopen:()=>create();
-      if(key==="w"&&!e.shiftKey)fn=()=>remove(active);
-      if(key==="n"&&!e.shiftKey)fn=()=>route(active,"new");
-      if(key==="tab")fn=cycle(e.shiftKey?-1:1);
-      if(/^[1-9]$/.test(key))fn=()=>activate(tabs[key==="9"?tabs.length-1:Number(key)-1]);
-    }else if(strip.contains(e.target)&&["arrowleft","arrowright"].includes(key))fn=cycle(key==="arrowleft"?-1:1);
+    const action=window.onionKeys.action(e,"cards");
+    if(action==="newTab")fn=()=>create();
+    else if(action==="restoreTab")fn=reopen;
+    else if(action==="closeTab")fn=()=>remove(active);
+    else if(action==="newWindow")fn=()=>route(active,"new");
+    else if(action==="prevTab"||action==="nextTab")fn=cycle(action==="prevTab"?-1:1);
+    else if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&/^[1-9]$/.test(key))fn=()=>activate(tabs[key==="9"?tabs.length-1:Number(key)-1]);
+    else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&strip.contains(e.target)&&["arrowleft","arrowright"].includes(key))fn=cycle(key==="arrowleft"?-1:1);
     if(fn){
       e.preventDefault();e.stopImmediatePropagation();
-      if(!e.repeat||key==="tab")void run(fn);
+      if(!e.repeat||action==="prevTab"||action==="nextTab")void run(fn);
     }
   },true);
 

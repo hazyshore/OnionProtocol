@@ -498,16 +498,16 @@
   });
 
   window.addEventListener("keydown", event => {
-    if (!visible() || !(event.ctrlKey || event.metaKey) || clearDialog.open || notice.open) return;
+    if (!visible() || clearDialog.open || notice.open) return;
     const focusedDialog = document.activeElement?.closest("dialog");
     if (focusedDialog && focusedDialog !== taskDialog) return;
-    const key = event.key.toLowerCase();
-    if (key === "f") {
+    const action = window.onionKeys.action(event,"logs");
+    if (action === "logFind") {
       event.preventDefault();
       search.focus();
       search.select();
     }
-    if (key === "a" && rawView && viewport.contains(document.activeElement)) {
+    if (action === "logAll" && rawView && viewport.contains(document.activeElement)) {
       event.preventDefault();
       window.getSelection().selectAllChildren(raw);
     }

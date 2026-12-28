@@ -87,12 +87,8 @@ func browserDuplicateWinner(cards []Card) Card {
 	})
 }
 
-func browserCardMatch(card Card, tags []string, query CardBrowserQuery, root, folder string, terms []string) bool {
-	if tag, ok := strings.CutPrefix(query.Filter, "tag:"); ok {
-		if !slices.Contains(tags, tag) {
-			return false
-		}
-	} else if query.Filter != "all" && query.Filter != card.Kind && query.Filter != card.Game {
+func browserCardMatch(card Card, tags []string, query CardBrowserQuery, root, folder string, terms []string, filter BrowserTagFilter) bool {
+	if !filter.acceptsCard(card) || !filter.matches(tags) {
 		return false
 	}
 	if root != "" && !sameModPath(root, card.Root) {
@@ -134,9 +130,10 @@ func (a *App) FindCardBrowserDuplicates(query CardBrowserQuery) (_ []CardBrowser
 		root, folder = "", query.Folder
 	}
 	terms := strings.Fields(strings.ToLower(query.Query))
+	filter := parseBrowserTagFilter(query.Filter)
 	for _, card := range catalog.byName {
 		key := cardBrowserPathKey(cardBrowserFullPath(card))
-		if seen[key] || card.Bytes <= 0 || !browserCardMatch(card, tags[key], query, root, folder, terms) {
+		if seen[key] || card.Bytes <= 0 || !browserCardMatch(card, tags[key], query, root, folder, terms, filter) {
 			continue
 		}
 		seen[key] = true

@@ -1,6 +1,6 @@
 // Internal dragging stays inside the WebView. Sending a Windows file drag
 // before the pointer leaves it cancels the DOM drop in the desktop build.
-window.createCardDrag = function({page, tree, select, selected, destination, external, start, expand, transferLimit, tell}) {
+window.createCardDrag = function({page, tree, select, selected, destination, tag, external, start, expand, transferLimit, tell}) {
   let gesture, timer, frame, hover, ghost, last, suppressClick = false;
   const clearHover = () => {
     clearTimeout(timer);
@@ -12,7 +12,7 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
     if (!gesture?.active) return;
     const {clientX:x, clientY:y, ctrlKey} = last;
     const hit = document.elementFromPoint(x,y);
-    const row = hit?.closest(".rb-folder-row[data-folder-id], .rb-tab[data-folder-id]");
+    const row = hit?.closest(".rb-folder-row[data-folder-id], .rb-tab[data-folder-id], [data-tag-drop]");
     const target = row && (page.contains(row)||row.closest("#rb-tabs")) ? row : null;
     if (target !== hover) {
       clearHover();
@@ -29,17 +29,20 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
         }
       }
     }
-    if (tree.contains(hit)) {
-      const rect = tree.getBoundingClientRect();
+    const scroller = hit?.closest("#rt-choices") || tree;
+    if (scroller.contains(hit)) {
+      const rect = scroller.getBoundingClientRect();
       const speed = y < rect.top+32 ? -10 : y > rect.bottom-32 ? 10 : 0;
       if (speed) {
-        const before = tree.scrollTop;
-        tree.scrollTop += speed;
-        if (tree.scrollTop !== before) frame=requestAnimationFrame(paint);
+        const before = scroller.scrollTop;
+        scroller.scrollTop += speed;
+        if (scroller.scrollTop !== before) frame=requestAnimationFrame(paint);
       }
     }
     const gameCard = external && gesture.ids.length===1 && gesture.card.kind!=="scene";
-    const text = !target && gameCard ? "拖到游戏读取，拖到文件夹分类" :
+    const text = target?.dataset.tagDrop ? "为 "+gesture.ids.length+" 张添加「"+target.dataset.tagDrop+"」" :
+      gesture.ids.length>transferLimit ? "仅可拖到标签 · "+gesture.ids.length+" 张" :
+      !target && gameCard ? "拖到游戏读取，拖到文件夹分类" :
       (ctrlKey ? "复制 " : "移动 ") + gesture.ids.length + " 张" +
       (target ? "  ·  " + (target.querySelector(".rb-folder-name, [role=tab] span")?.textContent || target.firstChild.textContent) : "  ·  拖到文件夹");
     if (ghost.lastChild.textContent !== text) ghost.lastChild.textContent = text;
@@ -73,7 +76,8 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
   function handOff(e,g) {
     if(!external || (e.clientX>=0 && e.clientX<innerWidth && e.clientY>=0 && e.clientY<innerHeight))return false;
     stop();
-    external(g.ids);
+    if(g.ids.length>transferLimit)tell("超过 4,096 张仅支持拖到标签。");
+    else external(g.ids);
     return true;
   }
   function finish(e) {
@@ -81,31 +85,23 @@ window.createCardDrag = function({page, tree, select, selected, destination, ext
     if(!g || g.id!==e.pointerId) return;
     if(!g.active){stop();return}
     e.preventDefault();
-    if(g.blocked){stop();return}
     // WebView2 can coalesce the last mouse move into the release.
     if(handOff(e,g))return;
-    const row=document.elementFromPoint(e.clientX,e.clientY)?.closest(".rb-folder-row[data-folder-id], .rb-tab[data-folder-id]");
+    const row=document.elementFromPoint(e.clientX,e.clientY)?.closest(".rb-folder-row[data-folder-id], .rb-tab[data-folder-id], [data-tag-drop]");
     const key=row && (page.contains(row)||row.closest("#rb-tabs")) ? row.dataset.folderId : null;
     stop();
-    if(key) destination(g.ids,key,e.ctrlKey,e.shiftKey);
+    if(row?.dataset.tagDrop) tag(g.ids,row.dataset.tagDrop);
+    else if(g.ids.length>transferLimit) tell("超过 4,096 张仅支持拖到标签。");
+    else if(key) destination(g.ids,key,e.ctrlKey,e.shiftKey);
   }
   function move(e) {
     const g=gesture;
     if (!g || g.id!==e.pointerId) return;
     if (!(e.buttons&1)) {stop();return}
-    if(g.blocked)return;
     if (!g.active) {
       if (Math.hypot(e.clientX-g.x,e.clientY-g.y)<6) return;
       g.active=true;
       if(!selected.has(g.card.id)) select(g.card);
-      if(selected.size>transferLimit){
-        // Consume the matching pointerup/click so a refused drag cannot
-        // accidentally deselect the card under the pointer.
-        g.blocked=true;
-        page.setPointerCapture(g.id);
-        tell("一次最多可拖动 4,096 张卡片，发送至检查队列不受此限制。");
-        return;
-      }
       g.ids=Array.from(selected.keys());
       if(!g.ids.length){stop();return}
       start();

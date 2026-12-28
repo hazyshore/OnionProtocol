@@ -143,7 +143,7 @@
     revealDocks();
     focus.setAttribute("aria-pressed",String(on));
     const label=on?"显示控件":"隐藏控件";
-    focus.title=label+(on?" (Esc)":" (H)，按 Esc 恢复");
+    focus.title=label;
     focus.setAttribute("aria-label",label);
     if (on) effects.open=false;
     view(300);
@@ -151,9 +151,10 @@
   focus.onclick=()=>cleanView(!page.hasAttribute("data-clean"));
   window.addEventListener("keydown",e=>{
     if (!viewer||page.hidden||e.defaultPrevented||e.repeat||document.querySelector("dialog[open]")) return;
+    const action=window.onionKeys.action(e,"model");
     if(!e.target.closest?.("input,textarea,select,button,[contenteditable]")){
-      if(e.code==="Space"){e.preventDefault();get("pause").click();return;}
-      if(e.key==="ArrowLeft"||e.key==="ArrowRight"){stepCard(e.key==="ArrowLeft"?-1:1);return;}
+      if(action==="pause"){e.preventDefault();get("pause").click();return;}
+      if(action==="modelPrev"||action==="modelNext"){e.preventDefault();stepCard(action==="modelPrev"?-1:1);return;}
     }
     if (e.key==="Escape") {
       if (page.hasAttribute("data-clean")) cleanView(false);
@@ -162,8 +163,9 @@
       else if (!get("reference").hidden) compare(false);
       else return;
       e.preventDefault();
-    } else if (e.code==="KeyH"&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.isComposing&&
+    } else if (action==="clean"&&
                !e.target.closest?.("input,textarea,select,[contenteditable]")) {
+      e.preventDefault();
       cleanView(!page.hasAttribute("data-clean"));
     }
   });

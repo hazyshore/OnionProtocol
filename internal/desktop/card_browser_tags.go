@@ -24,10 +24,13 @@ type BrowserTagGroup struct {
 }
 
 type BrowserTagSettings struct {
-	Groups    []BrowserTagGroup `json:"groups"`
-	Favorites []string          `json:"favorites"`
-	Counts    map[string]int    `json:"counts"`
-	Tagged    int               `json:"tagged"`
+	Shortcuts [9]string                   `json:"shortcuts"`
+	Filters   map[string]BrowserTagFilter `json:"filters"`
+	Recent    []string                    `json:"recent"`
+	Groups    []BrowserTagGroup           `json:"groups"`
+	Favorites []string                    `json:"favorites"`
+	Counts    map[string]int              `json:"counts"`
+	Tagged    int                         `json:"tagged"`
 }
 
 func openBrowserTagDatabase(path string, readOnly bool) (*sql.DB, error) {
@@ -108,43 +111,8 @@ func browserTagName(raw string) (string, error) {
 }
 
 func (a *App) SetCardBrowserTag(ids []string, raw string, add bool) error {
-	tag, err := browserTagName(raw)
-	if err != nil {
-		return err
-	}
-	cards, store, err := a.library.selectedBrowserCards(ids)
-	if err != nil {
-		return err
-	}
-	db, err := openBrowserTagDatabase(store.legacyResourceDatabase(), false)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, card := range cards {
-		path := cardBrowserFullPath(card)
-		key := cardBrowserPathKey(path)
-		if add {
-			_, err = tx.Exec(`INSERT OR IGNORE INTO resource_user_tags(path_key,path,tag,updated_at) VALUES(?,?,?,?)`, key, path, tag, modTimestamp())
-		} else {
-			_, err = tx.Exec(`DELETE FROM resource_user_tags WHERE path_key=? AND tag=?`, key, tag)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	a.library.mu.Lock()
-	a.library.state.Revision++
-	a.library.mu.Unlock()
-	return nil
+	_, err := a.ChangeCardBrowserTags(ids, []string{raw}, add)
+	return err
 }
 
 func browserTagSettingsPath(store indexStore) string {
@@ -162,6 +130,8 @@ func browserTagMetadata(file string) (map[string]json.RawMessage, BrowserTagSett
 	var settings BrowserTagSettings
 	_ = json.Unmarshal(raw["tag_groups"], &settings.Groups)
 	_ = json.Unmarshal(raw["favorite_tags"], &settings.Favorites)
+	_ = json.Unmarshal(raw["card_tag_filters"], &settings.Filters)
+	_ = json.Unmarshal(raw["card_tag_shortcuts"], &settings.Shortcuts)
 	settings.Counts = map[string]int{}
 	return raw, settings, nil
 }
@@ -173,7 +143,11 @@ func (a *App) CardBrowserTags() (BrowserTagSettings, error) {
 		return BrowserTagSettings{}, err
 	}
 	if catalog != nil {
-		tags := readBrowserManualTags(store.legacyResourceDatabase())
+		database := store.legacyResourceDatabase()
+		tags := readBrowserManualTags(database)
+		if len(tags) == 0 {
+			return settings, nil
+		}
 		seen := map[string]bool{}
 		for _, card := range catalog.byName {
 			key := cardBrowserPathKey(cardBrowserFullPath(card))
@@ -184,6 +158,18 @@ func (a *App) CardBrowserTags() (BrowserTagSettings, error) {
 			settings.Tagged++
 			for _, name := range tags[key] {
 				settings.Counts[name]++
+			}
+		}
+		if db, err := openBrowserTagDatabase(database, true); err == nil {
+			defer db.Close()
+			if rows, err := db.Query("SELECT tag FROM resource_user_tags GROUP BY tag ORDER BY max(updated_at) DESC, tag"); err == nil {
+				defer rows.Close()
+				for rows.Next() && len(settings.Recent) < 12 {
+					var tag string
+					if rows.Scan(&tag) == nil && settings.Counts[tag] > 0 {
+						settings.Recent = append(settings.Recent, tag)
+					}
+				}
 			}
 		}
 	}
@@ -336,8 +322,27 @@ func (a *App) EditCardBrowserTag(previous, raw string) error {
 		return out
 	}
 	settings.Favorites = replaceTag(settings.Favorites)
+	occupied := slices.Contains(settings.Shortcuts[:], name)
+	for i, tag := range settings.Shortcuts {
+		if tag == old {
+			changed = true
+			settings.Shortcuts[i] = ""
+			if !occupied {
+				settings.Shortcuts[i] = name
+			}
+		}
+	}
 	for i := range settings.Groups {
 		settings.Groups[i].Tags = replaceTag(settings.Groups[i].Tags)
+	}
+	for label, filter := range settings.Filters {
+		// Deleting a referenced tag must not silently broaden saved searches.
+		if name == "" {
+			continue
+		}
+		filter.Include = replaceTag(filter.Include)
+		filter.Exclude = replaceTag(filter.Exclude)
+		settings.Filters[label] = filter
 	}
 	if !changed {
 		if err := tx.Commit(); err != nil {
@@ -350,6 +355,8 @@ func (a *App) EditCardBrowserTag(previous, raw string) error {
 	for key, value := range rawSettings {
 		previousSettings[key] = value
 	}
+	rawSettings["card_tag_shortcuts"], _ = json.Marshal(settings.Shortcuts)
+	rawSettings["card_tag_filters"], _ = json.Marshal(settings.Filters)
 	rawSettings["tag_groups"], _ = json.Marshal(settings.Groups)
 	rawSettings["favorite_tags"], _ = json.Marshal(settings.Favorites)
 	if err := replaceJSON(file, rawSettings); err != nil {
@@ -423,4 +430,43 @@ func (a *App) updateCardBrowserFolderTags(source, target string, keepSource bool
 		}
 	}
 	return tx.Commit()
+}
+
+// A fixed slot survives filter and recent-tag changes. Empty slots are
+// filled by the UI from favorites and recent tags for this session.
+func (a *App) SetCardBrowserTagShortcut(key int, rawName string) error {
+	if key < 1 || key > 9 {
+		return errors.New("请选择 1 到 9 的快捷键")
+	}
+	name := ""
+	if rawName != "" {
+		var err error
+		name, err = browserTagName(rawName)
+		if err != nil {
+			return err
+		}
+	}
+	l := a.library
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	path := browserTagSettingsPath(l.store)
+	raw, settings, err := browserTagMetadata(path)
+	if err != nil {
+		return err
+	}
+	for i, tag := range settings.Shortcuts {
+		if tag == name {
+			settings.Shortcuts[i] = ""
+		}
+	}
+	settings.Shortcuts[key-1] = name
+	raw["card_tag_shortcuts"], err = json.Marshal(settings.Shortcuts)
+	if err != nil {
+		return err
+	}
+	if err := replaceJSON(path, raw); err != nil {
+		return err
+	}
+	l.state.Revision++
+	return nil
 }
