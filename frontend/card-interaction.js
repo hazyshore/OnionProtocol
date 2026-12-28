@@ -65,10 +65,7 @@ window.createCardDrag = function({page, tree, select, selected, destination, tag
     window.removeEventListener("pointercancel",stop,true);
     window.removeEventListener("blur",stop);
     document.removeEventListener("keydown",escape,true);
-    if(g.active){
-      suppressClick=true;
-      setTimeout(()=>{suppressClick=false},0);
-    }
+    if(g.active) suppressClick=true;
   }
   function escape(e) {
     if(e.key==="Escape") {e.preventDefault();e.stopPropagation();stop();}
@@ -120,8 +117,11 @@ window.createCardDrag = function({page, tree, select, selected, destination, tag
     last=e;
     if(!frame) frame=requestAnimationFrame(paint);
   }
+  // A native handoff can end the DOM drag long before mouseup. Returning
+  // to the original tile must not open its preview on release.
+  document.addEventListener("pointerdown",()=>{suppressClick=false},true);
   document.addEventListener("click",e=>{
-    if(suppressClick){e.preventDefault();e.stopPropagation()}
+    if(suppressClick && e.detail){e.preventDefault();e.stopPropagation()}
   }, true);
   return {
     bind(node,cardForNode) {

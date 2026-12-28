@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -25,6 +26,7 @@ var (
 	browserOpenAndSelect = browserShell.NewProc("SHOpenFolderAndSelectItems")
 	browserShellData     = browserShell.NewProc("SHCreateDataObject")
 	browserKeyState      = browserClipboardUser.NewProc("GetAsyncKeyState")
+	browserForeground    = browserClipboardUser.NewProc("GetForegroundWindow")
 
 	browserIIDUnknown    = windows.GUID{Data4: [8]byte{0xc0, 0, 0, 0, 0, 0, 0, 0x46}}
 	browserIIDData       = windows.GUID{Data1: 0x10e, Data4: browserIIDUnknown.Data4}
@@ -46,9 +48,10 @@ type browserDropVTable struct {
 }
 
 type browserDropSource struct {
-	vtable *browserDropVTable
-	refs   atomic.Uint32
-	target browserGameTarget
+	vtable  *browserDropVTable
+	refs    atomic.Uint32
+	target  browserGameTarget
+	started bool
 }
 
 var browserDropSourceMethods = browserDropVTable{
@@ -67,6 +70,7 @@ var browserDropSourceMethods = browserDropVTable{
 	AddRef:  windows.NewCallback(func(obj *browserDropSource) uintptr { return uintptr(obj.refs.Add(1)) }),
 	Release: windows.NewCallback(func(obj *browserDropSource) uintptr { return uintptr(obj.refs.Add(^uint32(0))) }),
 	QueryContinueDrag: windows.NewCallback(func(source *browserDropSource, escape, keys uint32) uintptr {
+		source.started = true
 		if escape != 0 {
 			return 0x00040101 // DRAGDROP_S_CANCEL
 		}
@@ -151,6 +155,31 @@ func browserFileDataObject(paths []string) (*browserShellObject, error) {
 	return obj, nil
 }
 
+// WebView2 may still have mouse capture when DoDragDrop returns E_FAIL.
+// Never retry an OLE drag that has started, completed or been cancelled.
+func (source *browserDropSource) needsGameRelease(result uintptr, effect uint32) bool {
+	return uint32(result) == 0x80004005 && !source.started && effect == 0
+}
+
+// Follow only the original press. Resolve the game at release, since the
+// cursor may cross the desktop or several windows on the way there.
+func browserWaitGameRelease(owner uintptr) (browserGameTarget, bool) {
+	deadline := time.Now().Add(30 * time.Second)
+	for owner != 0 && time.Now().Before(deadline) {
+		active, _, _ := browserForeground.Call()
+		escape, _, _ := browserKeyState.Call(0x1b)
+		right, _, _ := browserKeyState.Call(2)
+		if active != owner || (escape|right)&0x8000 != 0 {
+			break
+		}
+		if left, _, _ := browserKeyState.Call(1); left&0x8000 == 0 {
+			return browserGameUnderCursor(), true
+		}
+		time.Sleep(8 * time.Millisecond)
+	}
+	return browserGameTarget{}, false
+}
+
 func (a *App) DragCardBrowserFiles(ids []string) (string, error) {
 	if len(ids) == 0 || len(ids) > browserTransferLimit {
 		return "", errors.New("请选择要拖放的卡片")
@@ -161,6 +190,7 @@ func (a *App) DragCardBrowserFiles(ids []string) (string, error) {
 	defer browserDragActive.Store(false)
 	// Capture the target before filesystem work in case the mouse button
 	// is already up by the time the WebView bridge starts the OLE loop.
+	owner, _, _ := browserForeground.Call()
 	initial := browserGameUnderCursor()
 	paths, err := a.browserPathsForCards(ids)
 	if err != nil {
@@ -195,6 +225,18 @@ func (a *App) DragCardBrowserFiles(ids []string) (string, error) {
 	var effect uint32
 	result, _, _ := browserDoDragDrop.Call(uintptr(unsafe.Pointer(obj)), uintptr(unsafe.Pointer(source)),
 		browserDropEffectCopy|browserDropEffectMove, uintptr(unsafe.Pointer(&effect)))
+	if source.needsGameRelease(result, effect) {
+		target, released := browserWaitGameRelease(owner)
+		if !released {
+			return "", nil
+		}
+		if target.window != 0 {
+			return target.drop(paths)
+		}
+		if initial.window != 0 {
+			return "", nil
+		}
+	}
 	if int32(result) < 0 {
 		return "", fmt.Errorf("Windows 文件拖放失败（%08x）", uint32(result))
 	}

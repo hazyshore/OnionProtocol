@@ -29,6 +29,29 @@ func TestBrowserGameDropTargets(t *testing.T) {
 	}
 }
 
+func TestBrowserGameDropBeforeOLEStart(t *testing.T) {
+	const failed = 0x80004005
+	var source browserDropSource
+	if !source.needsGameRelease(failed, 0) {
+		t.Fatal("lost WebView drag before OLE startup")
+	}
+	for _, result := range []uintptr{0, 0x40100, 0x40101, 0x80070005} {
+		if source.needsGameRelease(result, 0) {
+			t.Fatalf("unexpected fallback for %x", result)
+		}
+	}
+	if source.needsGameRelease(failed, browserDropEffectCopy) {
+		t.Fatal("retry after transfer")
+	}
+	for _, escape := range []uintptr{0, 1} {
+		s := new(browserDropSource)
+		syscall.SyscallN(browserDropSourceMethods.QueryContinueDrag, uintptr(unsafe.Pointer(s)), escape, 1)
+		if s.needsGameRelease(failed, 0) {
+			t.Fatal("retry after OLE took control")
+		}
+	}
+}
+
 func TestBrowserGameDropMessage(t *testing.T) {
 	// A hidden file receiver exercises the same Win32 protocol as the plugin
 	// without loading anything into a running game.
