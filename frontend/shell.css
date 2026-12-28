@@ -188,6 +188,9 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 #window-close span::after { transform: rotate(-45deg); }
 
 .app-sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; padding: 11px 9px; background: var(--sidebar-bg); border-right: 1px solid var(--line); }
+/* Keep the scrollbar in the collapsed rail's right margin on short windows. */
+.navigation-collapsed .app-sidebar { padding-inline-end: 0; scrollbar-width: thin; }
+.navigation-collapsed .module-link { max-width: 40px; }
 #module-navigation { position: relative; display: flex; flex: 1; flex-direction: column; gap: 2px; }
 #module-navigation:has([aria-current="page"])::after {
   content: "";
