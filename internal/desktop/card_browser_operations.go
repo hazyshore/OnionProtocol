@@ -264,7 +264,8 @@ func (a *App) PreviewCardBrowserOperation(request CardBrowserOperationRequest) (
 	finish()
 	finish = nil
 	if len(checks) > 0 {
-		result, checkErr := a.CompletionCheck(checks)
+		// Import needs every row and must not replace the active completion report.
+		result, checkErr := a.checkCompletion(checks, false)
 		if checkErr != nil {
 			return CardBrowserOperationView{}, checkErr
 		}

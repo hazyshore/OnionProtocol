@@ -554,7 +554,7 @@ func (a *App) CompletionCheckCloud(id string, ids []string, selected bool) (_ Co
 		}
 	}
 	report.CloudWarnings = warnings
-	return completionPublicReport(*report), nil
+	return report.publish(), nil
 }
 
 func (c completionCloudClient) downloadLink(ctx context.Context, guid string, entry completionCloudEntry, renew bool) (string, error) {
@@ -899,7 +899,7 @@ func (a *App) CompletionDownloadSelection(id string, ids []string, selected bool
 	if len(jobs) > 0 {
 		a.completionDownloadJobs(ctx, client, report, jobs, &result)
 	}
-	result.Report = completionPublicReport(*report)
+	result.Report = report.publish()
 	return result, nil
 }
 
@@ -960,7 +960,7 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 			row.Local, row.Cloud, row.ModPath = "downloaded", "downloaded", file.path
 			if job.dest.Game == "repository" {
 				row.Local = "downloaded_to_repository"
-				row.candidate = shareCatalogMod{Source: job.dest.Key, ModRow: ModRow{Path: file.path, Root: job.dest.Root, Name: requirement.entry.Name}}
+				row.candidate = &shareCatalogMod{Source: job.dest.Key, ModRow: ModRow{Path: file.path, Root: job.dest.Root, Name: requirement.entry.Name}}
 				if dest, err := completionTarget(a.repository, row.Game, false); err == nil {
 					row.CopyDirectory = filepath.Join(dest.Root, completionCopyRelative(row.TargetFolder, file.manifest.Author))
 				}

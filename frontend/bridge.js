@@ -14,3 +14,17 @@ if (cardWindow) {
 } else Object.defineProperty(window, "onionDesktopApp", {
   get: () => window.go?.desktop?.App ?? window.go?.main?.App,
 });
+
+// Shared by the main window and the independent card browser. Read one
+// WebView callback at a time and only return complete dependency reports.
+window.onionReadCompletionReport = async (result, onProgress) => {
+  const {id, revision, total, rows} = result;
+  if (rows.length < total) onProgress?.(rows.length, total);
+  while (rows.length < total) {
+    const batch = await window.onionDesktopApp.CompletionReportPage(id, revision, rows.length);
+    if (!batch?.length || rows.length + batch.length > total) throw new Error("依赖记录不完整，请重新检查卡片。");
+    for (const row of batch) rows.push(row);
+    onProgress?.(rows.length, total);
+  }
+  return result;
+};

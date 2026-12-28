@@ -58,12 +58,14 @@ type CompletionRow struct {
 	Local             string                `json:"local"`
 	Cloud             string                `json:"cloud"`
 	Candidates        []CompletionCandidate `json:"candidates,omitempty"`
-	candidate         shareCatalogMod
+	candidate         *shareCatalogMod
 	cloudCandidates   []completionCloudEntry
 	kind              string
 }
 type CompletionReport struct {
 	ID            string          `json:"id"`
+	Revision      int             `json:"revision"`
+	Total         int             `json:"total"`
 	Rows          []CompletionRow `json:"rows"`
 	Warnings      []string        `json:"warnings"`
 	CloudWarnings []string        `json:"cloudWarnings,omitempty"`
@@ -321,7 +323,11 @@ func completionStat(path string) (int64, error) {
 	return stat.Size(), nil
 }
 
-func (a *App) CompletionCheck(cards []CompletionCard) (_ CompletionReport, logErr error) {
+func (a *App) CompletionCheck(cards []CompletionCard) (CompletionReport, error) {
+	return a.checkCompletion(cards, true)
+}
+
+func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ CompletionReport, logErr error) {
 	if len(cards) == 0 {
 		return CompletionReport{}, errors.New("请先添加卡片")
 	}
@@ -389,6 +395,7 @@ func (a *App) CompletionCheck(cards []CompletionCard) (_ CompletionReport, logEr
 			newCache = append(newCache, record)
 		}
 		parsed = append(parsed, parsedCompletionCard{file.path(), game, meta.Kind, record.requirements, record.shaders})
+		out.Total += len(record.requirements) + len(record.shaders)
 		hasShaders = hasShaders || len(record.shaders) > 0
 	}
 	if len(parsed) == 0 && len(out.Warnings) > 0 {
@@ -410,13 +417,14 @@ func (a *App) CompletionCheck(cards []CompletionCard) (_ CompletionReport, logEr
 		repoShaders = catalog.shaderProviders(repos...)
 	}
 	type resolution struct {
-		mod               completionIndexedMod
+		mod               *shareCatalogMod
 		state, diagnostic string
 	}
-	resolutions := map[struct {
-		game string
-		req  completionRequirement
-	}]resolution{}
+	// Local matching only depends on these fields. Cards can have different
+	// local slots and properties for the same repository file.
+	type lookup struct{ game, guid, category, slot string }
+	resolutions := map[lookup]resolution{}
+	out.Rows = make([]CompletionRow, 0, out.Total)
 	for i, card := range parsed {
 		if err := ctx.Err(); err != nil {
 			return CompletionReport{}, modErr("检查卡片", err)
@@ -431,17 +439,14 @@ func (a *App) CompletionCheck(cards []CompletionCard) (_ CompletionReport, logEr
 		}
 		for _, guid := range slices.Sorted(maps.Keys(card.requirements)) {
 			req := card.requirements[guid]
-			key := struct {
-				game string
-				req  completionRequirement
-			}{game, req}
+			key := lookup{game, guid, req.Category, req.Slot}
 			resolved, cached := resolutions[key]
 			if !cached {
 				if candidates := catalog.candidates(guid, gameSource); len(candidates) > 0 {
-					resolved = resolution{candidates[0], "installed", "游戏目录 GUID 命中"}
+					resolved = resolution{&candidates[0].shareCatalogMod, "installed", "游戏目录 GUID 命中"}
 				} else {
 					mod, state, diagnostic := completionResolveRepository(req, catalog.candidates(guid, repos...), lists)
-					resolved = resolution{mod, state, diagnostic}
+					resolved = resolution{&mod.shareCatalogMod, state, diagnostic}
 				}
 				resolutions[key] = resolved
 			}
@@ -451,7 +456,7 @@ func (a *App) CompletionCheck(cards []CompletionCard) (_ CompletionReport, logEr
 			if req.Source == "scene_modid" {
 				row.TargetFolder = completionSceneFolder
 			}
-			row.Local, row.Name, row.Diagnostic, row.ModPath, row.candidate = resolved.state, resolved.mod.Name, resolved.diagnostic, resolved.mod.Path, resolved.mod.shareCatalogMod
+			row.Local, row.Name, row.Diagnostic, row.ModPath, row.candidate = resolved.state, resolved.mod.Name, resolved.diagnostic, resolved.mod.Path, resolved.mod
 			if row.copyable() && copyDest.Root != "" {
 				row.CopyDirectory = filepath.Join(copyDest.Root, completionCopyRelative(row.TargetFolder, row.candidate.Author))
 			}
@@ -471,24 +476,54 @@ func (a *App) CompletionCheck(cards []CompletionCard) (_ CompletionReport, logEr
 			} else if mods := gameShaders[gameSource][key]; len(mods) > 0 {
 				row.Local, row.Name, row.ModPath, row.Diagnostic = "shader_installed", mods[0].Name, mods[0].Path, "在游戏 Mods 中找到 Shader 提供者"
 			} else if mods := repoShaders[key]; len(mods) > 0 {
-				row.Local, row.Name, row.ModPath, row.Diagnostic, row.candidate = "shader_repository_available", mods[0].Name, mods[0].Path, "在外部仓库找到 Shader 提供者", mods[0].shareCatalogMod
+				row.Local, row.Name, row.ModPath, row.Diagnostic, row.candidate = "shader_repository_available", mods[0].Name, mods[0].Path, "在外部仓库找到 Shader 提供者", &mods[0].shareCatalogMod
 			}
 			if row.copyable() && copyDest.Root != "" {
 				row.CopyDirectory = filepath.Join(copyDest.Root, completionCopyRelative(row.TargetFolder, row.candidate.Author))
 			}
 			out.Rows = append(out.Rows, row)
 		}
+		parsed[i] = parsedCompletionCard{}
+	}
+	if !publish {
+		return out, nil
 	}
 	a.completion.mu.Lock()
+	defer a.completion.mu.Unlock()
 	a.completion.report = out
-	a.completion.mu.Unlock()
-	return completionPublicReport(out), nil
+	return a.completion.report.publish(), nil
 }
-func completionPublicReport(report CompletionReport) CompletionReport {
-	report.Rows = slices.Clone(report.Rows)
-	report.Warnings = slices.Clone(report.Warnings)
-	report.CloudWarnings = slices.Clone(report.CloudWarnings)
-	return report
+
+// Wails serializes the callback and then quotes it again for WebView2.
+// Keep the full report in Go and only clone one batch per call.
+const completionBatchSize = 1024
+
+func (report *CompletionReport) batch(offset int) []CompletionRow {
+	return slices.Clone(report.Rows[offset:min(offset+completionBatchSize, len(report.Rows))])
+}
+
+// Called under completion.mu after each operation that changes the results.
+func (report *CompletionReport) publish() CompletionReport {
+	report.Revision++
+	report.Total = len(report.Rows)
+	first := *report
+	first.Rows = report.batch(0)
+	first.Warnings = slices.Clone(report.Warnings)
+	first.CloudWarnings = slices.Clone(report.CloudWarnings)
+	return first
+}
+
+func (a *App) CompletionReportPage(id string, revision, offset int) ([]CompletionRow, error) {
+	a.completion.mu.Lock()
+	defer a.completion.mu.Unlock()
+	report, err := a.completionCurrentReport(id)
+	if err != nil {
+		return nil, err
+	}
+	if report.Revision != revision || offset < 0 || offset >= len(report.Rows) {
+		return nil, errors.New("检查结果已变化，请重新检查卡片")
+	}
+	return report.batch(offset), nil
 }
 func (a *App) completionCurrentReport(id string) (*CompletionReport, error) {
 	if id == "" || id != a.completion.report.ID {
@@ -605,7 +640,7 @@ func completionManifestHasShader(manifest modManifest, shader string) bool {
 func (row CompletionRow) copyable() bool {
 	switch row.Local {
 	case "available", "guid_only", "shader_repository_available", "downloaded_to_repository":
-		return row.candidate.Path != ""
+		return row.candidate != nil && row.candidate.Path != ""
 	}
 	return false
 }
@@ -833,6 +868,6 @@ func (a *App) CompletionCopy(id string, ids []string, selected bool) (_ Completi
 			}
 		}
 	}
-	out.Report = completionPublicReport(*report)
+	out.Report = report.publish()
 	return out, nil
 }

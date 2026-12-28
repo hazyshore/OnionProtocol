@@ -204,6 +204,66 @@ func TestCompletionStructuredLookupShadersAndSceneFolders(t *testing.T) {
 	}
 }
 
+func TestCompletionReportBatches(t *testing.T) {
+	repo, _, store, cards := modFixture(t)
+	app := &App{repository: repo}
+	const local = "org.test.zzz"
+	completionFixtureMod(t, filepath.Join(store, "last.zipmod"), local)
+	if _, err := repo.build(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reqs := make([]completionRequirement, 2*completionBatchSize+1)
+	for i := range reqs {
+		reqs[i].GUID = fmt.Sprintf("org.test.mod%05d", i)
+	}
+	reqs[len(reqs)-1].GUID = local
+	path := filepath.Join(cards, "large.png")
+	completionTestCard(t, path, reqs, nil)
+	queue := []CompletionCard{{Path: path, Game: "kk"}}
+	first, err := app.CompletionCheck(queue)
+	if err != nil || first.Total != len(reqs) || len(first.Rows) != completionBatchSize {
+		t.Fatalf("first batch = %d/%d, err = %v", len(first.Rows), first.Total, err)
+	}
+	full, err := app.checkCompletion(queue, false)
+	if err != nil || len(full.Rows) != len(reqs) {
+		t.Fatalf("import check returned %d rows, err = %v", len(full.Rows), err)
+	}
+	rows := first.Rows
+	for len(rows) < first.Total {
+		batch, err := app.CompletionReportPage(first.ID, first.Revision, len(rows))
+		if err != nil || len(batch) == 0 || len(batch) > completionBatchSize {
+			t.Fatalf("batch at %d = %d, err = %v", len(rows), len(batch), err)
+		}
+		rows = append(rows, batch...)
+	}
+	for i, row := range rows {
+		if row.GUID != reqs[i].GUID || row.ID != fmt.Sprint(i+1) {
+			t.Fatalf("unexpected row %d: %s, %s", i, row.ID, row.GUID)
+		}
+	}
+	last := &rows[len(rows)-1]
+	copied, err := app.CompletionCopy(first.ID, []string{last.ID}, true)
+	if err != nil || copied.Count != 1 || len(copied.Report.Rows) != completionBatchSize || last.Local != "available" {
+		t.Fatalf("copy last row = %d, %v, %v", copied.Count, copied.Warnings, err)
+	}
+	next := copied.Report
+	tail, err := app.CompletionReportPage(next.ID, next.Revision, len(rows)-1)
+	if err != nil || len(tail) != 1 || tail[0].Local != "installed" {
+		t.Fatalf("updated last batch = %v, %v", tail, err)
+	}
+	for _, offset := range []int{-1, first.Total, first.Total + 1} {
+		if _, err := app.CompletionReportPage(next.ID, next.Revision, offset); err == nil {
+			t.Fatalf("accepted invalid offset %d", offset)
+		}
+	}
+	if _, err := app.CompletionReportPage(first.ID, first.Revision, 1); err == nil {
+		t.Fatal("mixed report revisions")
+	}
+	if _, err := app.CompletionReportPage("expired", next.Revision, 1); err == nil {
+		t.Fatal("accepted expired report")
+	}
+}
+
 func TestCompletionCoordinateFormalRequirements(t *testing.T) {
 	cardDir := t.TempDir()
 	root := mpEditorMap()

@@ -2200,7 +2200,8 @@
     closeContext();
     const card = contextCard;
     if (!card || !api?.CompletionCheck) return;
-    const report = await api.CompletionCheck([{path:cardPath(card), name:card.name, kind:card.kind, game:card.game}]);
+    const first = await api.CompletionCheck([{path:cardPath(card), name:card.name, kind:card.kind, game:card.game}]);
+    const report = await window.onionReadCompletionReport(first);
     const rows = report.rows.map(row => `${row.name || row.guid} · ${row.local}`);
     showDialog("查看依赖", [...rows, ...(report.warnings || [])].join("\n") || "未发现需要检查的依赖。");
   });

@@ -195,11 +195,11 @@
     let active=true;
     let polling=false;
     const timer=cancel ? null : setInterval(async()=>{
-      if (polling || cancelButton.disabled) return;
+      if (polling || cancelButton.disabled || cancelLocal) return;
       polling=true;
       try {
         const state=await api.ModRepositoryProgress();
-        if (!active || cancelButton.disabled || !state.phase) return;
+        if (!active || cancelButton.disabled || cancelLocal || !state.phase) return;
         const hasTotal=state.total>0;
         if (hasTotal) {
           progress.max=state.total;
@@ -219,6 +219,30 @@
       busy=false;
       controls();
     }
+  }
+
+  function workingReport(title,callback) {
+    return working(title,async()=>{
+      const result=await callback();
+      const first=result.report || result;
+      const revision=reportRevision;
+      let canceled=false;
+      cancelLocal=()=>{canceled=true;};
+      try {
+        await window.onionReadCompletionReport(first,(loaded,total)=>{
+          if (canceled || revision!==reportRevision) throw new Error("已停止加载结果，请重新检查卡片。已完成的文件操作会保留。");
+          progress.max=total;
+          progress.value=loaded;
+          progressStatus.textContent="正在加载依赖记录 · "+number.format(loaded)+" / "+number.format(total);
+        });
+        return result;
+      } catch (error) {
+        // The backend has already committed this operation. Never act on a
+        // previous report or on a partially received selection.
+        resetReport();
+        throw error;
+      }
+    });
   }
 
   function setReport(value) {
@@ -516,7 +540,7 @@
   on("completion-check",async()=>{
     const queue=cards();
     const revision=reportRevision;
-    const result=await working("正在检查卡片依赖…",()=>api.CompletionCheck(queue));
+    const result=await workingReport("正在检查卡片依赖…",()=>api.CompletionCheck(queue));
     if (!result || revision!==reportRevision) return;
     selected.clear();
     anchor=inspected=undefined;
@@ -614,7 +638,7 @@
     ];
     if (review.size) summary.push("以下 Mod 仅匹配到 GUID，请核对版本 · "+[...review].slice(0,8).join("、")+(review.size>8?" 等 "+review.size+" 项":""));
     if (!await confirm("从外部仓库复制到游戏 Mods","确认复制",()=>summary.join("\n")) || !confirmReport(snapshot)) return;
-    const result=await working("正在复制 Mod…",()=>api.CompletionCopy(snapshot.id,ids,restricted));
+    const result=await workingReport("正在复制 Mod…",()=>api.CompletionCopy(snapshot.id,ids,restricted));
     if (result && report===snapshot) summarize(result,"本地复制完成");
     await refreshIndex();
   });
@@ -626,7 +650,7 @@
     }
     const snapshot=report;
     const {ids,restricted}=operationScope();
-    const result=await working("正在检查云端…",()=>api.CompletionCheckCloud(snapshot.id,ids,restricted));
+    const result=await workingReport("正在检查云端…",()=>api.CompletionCheckCloud(snapshot.id,ids,restricted));
     if (!result || report!==snapshot) return;
     setReport(result);
     note(["云端检查完成。",...(result.cloudWarnings || []).slice(0,5)].join("\n"),Boolean(result.cloudWarnings?.length));
@@ -680,7 +704,7 @@
     const chosen=await confirm("下载云端 Mod","确认下载",preview,[...groups.values()]);
     if (!chosen || !confirmReport(snapshot)) return;
     const choices=Object.fromEntries(Array.from(keys,([id,key])=>[id,chosen.get(key)]));
-    const result=await working("正在下载云端 Mod…",()=>api.CompletionDownloadSelection(snapshot.id,ids,restricted,choices));
+    const result=await workingReport("正在下载云端 Mod…",()=>api.CompletionDownloadSelection(snapshot.id,ids,restricted,choices));
     if (result && report===snapshot) summarize(result,"云端下载完成");
     await refreshIndex();
   }

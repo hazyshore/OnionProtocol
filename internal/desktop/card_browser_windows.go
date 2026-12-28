@@ -221,7 +221,7 @@ func (p *browserPeer) Call(req BrowserWindowCall, reply *string) (err error) {
 		"SetCardBrowserFavoriteTag": a.SetCardBrowserFavoriteTag, "SetCardBrowserTagGroup": a.SetCardBrowserTagGroup,
 		"FindCardBrowserDuplicates": a.FindCardBrowserDuplicates, "SetCardBrowserDuplicateKeep": a.SetCardBrowserDuplicateKeep,
 		"PreviewCardBrowserDuplicateRemoval": a.PreviewCardBrowserDuplicateRemoval,
-		"ShareOpenFolder":                    a.ShareOpenFolder, "CompletionCheck": a.CompletionCheck, "SettingsActiveLanguage": a.SettingsActiveLanguage,
+		"ShareOpenFolder":                    a.ShareOpenFolder, "CompletionCheck": a.CompletionCheck, "CompletionReportPage": a.CompletionReportPage, "SettingsActiveLanguage": a.SettingsActiveLanguage,
 		"CardBrowserFocus":       func(id string, token int) (CardFocusInfo, error) { return a.browserFocus(p.pid, id, token) },
 		"CancelCardBrowserFocus": func(token int) { a.library.cancelBrowserFocus(p.pid, token) },
 		"CardWindowRoute":        func(mode, state string) error { return a.routeBrowserTab(p.pid, mode, state) },
