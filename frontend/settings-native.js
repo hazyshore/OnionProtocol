@@ -115,7 +115,7 @@
     for (const [key, label] of [["mod_repository","外部 Mod 仓库"], ["mod_repository_2","外部 Mod 仓库 2"],
       ["zipmod_index_dir","Mod 索引目录"], ["resource_browser_cache_dir","资源浏览器缓存目录"]]) {
       if (key === "resource_browser_cache_dir" && !current.paths[key]) {
-        shared.append(textLine(settingText("settings.paths.cache_default", "资源浏览器缓存目录：默认 | 所选文件夹下 .onion_resource_cache")));
+        shared.append(textLine(settingText("settings.paths.cache_default", "资源浏览器缓存目录：默认 | %LOCALAPPDATA%\\OnionProtocol\\CardBrowser\\cache")));
       } else {
         const id = Object.keys(paths).find(field => paths[field] === key);
         shared.append(pathLine(key, get(id)?.labels[0]?.textContent || label));

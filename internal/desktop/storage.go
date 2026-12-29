@@ -26,10 +26,11 @@ type StorageRow struct {
 	Cleanable bool   `json:"cleanable"`
 }
 type StorageReport struct {
-	Token   string       `json:"token"`
-	Rows    []StorageRow `json:"rows"`
-	Skipped int          `json:"skipped"`
-	Auto    bool         `json:"auto"`
+	LegacyDirs []string     `json:"legacyDirs,omitempty"`
+	Token      string       `json:"token"`
+	Rows       []StorageRow `json:"rows"`
+	Skipped    int          `json:"skipped"`
+	Auto       bool         `json:"auto"`
 }
 type StorageResult struct {
 	Count   int   `json:"count"`
@@ -47,11 +48,13 @@ type storageItem struct {
 	info                   fs.FileInfo
 }
 type storageScan struct {
-	ctx    context.Context
-	report StorageReport
-	rows   map[string]*StorageRow
-	files  map[string]storageItem
-	seen   map[string]bool
+	snapshotFile    string
+	snapshotsByRoot map[string]storedSnapshot
+	ctx             context.Context
+	report          StorageReport
+	rows            map[string]*StorageRow
+	files           map[string]storageItem
+	seen            map[string]bool
 }
 
 func newStorageScan(ctx context.Context) *storageScan {
@@ -201,7 +204,16 @@ func storageOrigin(dir string, custom bool) (string, bool) {
 		}
 		sum := sha1.Sum([]byte(path))
 		if custom && !strings.HasSuffix(filepath.Base(dir), fmt.Sprintf("_%x", sum[:8])) {
-			return "", false
+			// Windows short paths can expand when the cache key is computed.
+			// Only resolve existing local directories, never a remote manifest path.
+			if len(filepath.VolumeName(path)) != 2 || !storageDir(path) {
+				return "", false
+			}
+			canonical, err := filepath.EvalSymlinks(path)
+			sum = sha1.Sum([]byte(canonical))
+			if err != nil || !strings.HasSuffix(filepath.Base(dir), fmt.Sprintf("_%x", sum[:8])) {
+				return "", false
+			}
 		}
 		source = path
 	}
@@ -216,7 +228,13 @@ func (s *storageScan) cards(dir string, custom bool) {
 		return
 	}
 	source, valid := storageOrigin(dir, custom)
+	if !custom {
+		valid = valid && sameModPath(source, filepath.Dir(dir))
+	}
 	stale := custom && valid && storageMissing(source)
+	if !custom && valid {
+		s.report.LegacyDirs = append(s.report.LegacyDirs, dir)
+	}
 	s.walk(dir, func(path string, st fs.FileInfo) {
 		rel, _ := filepath.Rel(dir, path)
 		name := st.Name()
@@ -228,11 +246,13 @@ func (s *storageScan) cards(dir string, custom bool) {
 			if thumb {
 				id = "cardThumbs"
 			}
-			if stale {
+			if !custom {
+				id = "legacyCards"
+			} else if stale {
 				id = "stale"
 			}
 			// Retain a live manifest if it is needed to identify legacy thumbnail folders.
-			if !stale && manifest && name != "onion-v3-card-index.json" {
+			if custom && !stale && manifest && name != "onion-v3-card-index.json" {
 				s.add(path, st, "cardMeta", "index", "", "")
 				return
 			}
@@ -255,8 +275,9 @@ func (s *storageScan) browser(a *App, onlyStale bool) []string {
 	}
 	store := l.store
 	l.mu.Unlock()
-	if store.cacheDir != "" {
-		parent := filepath.Join(store.cacheDir, "resource_browser_folders")
+	if store.perFolder {
+		s.snapshots(store.mergedPath())
+		parent := filepath.Join(store.browserCacheDir(), "resource_browser_folders")
 		if storageDir(parent) {
 			entries, err := os.ReadDir(parent)
 			if err != nil {
@@ -275,8 +296,26 @@ func (s *storageScan) browser(a *App, onlyStale bool) []string {
 		}
 	}
 	if !onlyStale {
-		for _, p := range roots {
-			s.cards(filepath.Join(p, ".onion_resource_cache"), false)
+		// Only inspect known card roots, never search entire drives for old caches.
+		known := slices.Clone(roots)
+		for _, game := range []string{"kk", "kks"} {
+			for _, sub := range settingsGameSubdirs {
+				if sub.key == "mods" || sub.key == "bepinex" {
+					continue
+				}
+				p := a.repository.configuredPath(game + "_" + sub.key)
+				if base := a.repository.configuredPath(game + "_root"); p == "" && base != "" {
+					p = filepath.Join(base, sub.path)
+				}
+				known = append(known, p)
+			}
+		}
+		checked := map[string]bool{}
+		for _, p := range known {
+			if filepath.IsAbs(p) && !checked[storageKey(p)] {
+				checked[storageKey(p)] = true
+				s.cards(filepath.Join(p, ".onion_resource_cache"), false)
+			}
 		}
 		if store.cacheDir != "" {
 			s.walk(filepath.Join(store.cacheDir, "OnionProtocol.V3", "indexes"), func(path string, st fs.FileInfo) { s.add(path, st, "cardMeta", "index", "", "") })
@@ -421,6 +460,7 @@ func (a *App) StorageAuto(enabled bool) error {
 // configured roots and use a rooted file handle for each final removal.
 func (s *storageScan) remove(previous *storageScan, ids []string) StorageResult {
 	var result StorageResult
+	s.removeSnapshots(previous, ids, &result)
 	groups := map[string][]storageItem{}
 	for k, old := range previous.files {
 		if !slices.Contains(ids, old.id) {
@@ -439,9 +479,10 @@ func (s *storageScan) remove(previous *storageScan, ids []string) StorageResult 
 			continue
 		}
 		stale := files[0].id == "stale"
-		if stale {
-			source, ok := storageOrigin(base, true)
-			if !ok || source != files[0].source || !storageMissing(source) {
+		legacy := files[0].id == "legacyCards"
+		if stale || legacy {
+			source, ok := storageOrigin(base, stale)
+			if !ok || source != files[0].source || (stale && !storageMissing(source)) || (legacy && !sameModPath(source, filepath.Dir(base))) {
 				result.Skipped += len(files)
 				continue
 			}
@@ -455,7 +496,7 @@ func (s *storageScan) remove(previous *storageScan, ids []string) StorageResult 
 		}
 		failed := false
 		for _, f := range files {
-			if s.ctx.Err() != nil || stale && failed && filepath.Dir(f.name) == "." {
+			if s.ctx.Err() != nil || (stale || legacy) && failed && filepath.Dir(f.name) == "." {
 				result.Skipped++
 				continue
 			}
@@ -469,7 +510,7 @@ func (s *storageScan) remove(previous *storageScan, ids []string) StorageResult 
 			result.Bytes += st.Size()
 		}
 		root.Close()
-		if stale && !failed {
+		if (stale || legacy) && !failed {
 			// Removing a directory is allowed only when empty. Never recurse.
 			for _, dir := range []string{filepath.Join(base, "thumbnails"), base} {
 				if st, err := os.Lstat(dir); err == nil && st.IsDir() && !storageLinked(st) {
@@ -519,7 +560,7 @@ func (a *App) scheduleStorageCleanup(ctx context.Context) {
 		return
 	}
 	prefs, err := a.software.preferences()
-	if err != nil || !prefs.AutoCleanStale || prefs.BrowserCache == "" {
+	if err != nil || !prefs.AutoCleanStale {
 		return
 	}
 	a.storage.mu.Lock()
@@ -536,7 +577,7 @@ func (a *App) cleanStaleCards(ctx context.Context) {
 	}
 	defer a.storage.mu.Unlock()
 	prefs, err := a.software.preferences()
-	if err != nil || !prefs.AutoCleanStale || prefs.BrowserCache == "" {
+	if err != nil || !prefs.AutoCleanStale {
 		return
 	}
 	cacheDir := prefs.BrowserCache
@@ -546,7 +587,7 @@ func (a *App) cleanStaleCards(ctx context.Context) {
 		return
 	}
 	prefs, err = a.software.preferences()
-	if err != nil || !prefs.AutoCleanStale || !sameModPath(cacheDir, prefs.BrowserCache) {
+	if err != nil || !prefs.AutoCleanStale || cacheDir != prefs.BrowserCache {
 		return
 	}
 	result := s.remove(s, []string{"stale"})

@@ -60,11 +60,15 @@ func (s indexStore) remember(root string) error {
 	return os.Rename(temp, path)
 }
 
+func (s indexStore) browserCacheDir() string {
+	if s.cacheDir != "" {
+		return s.cacheDir
+	}
+	return filepath.Join(s.dir, "cache")
+}
+
 func (s indexStore) indexPath(root string) string {
 	if s.perFolder {
-		if s.cacheDir == "" {
-			return filepath.Join(root, ".onion_resource_cache", "onion-v3-card-index.json")
-		}
 		canonical, err := filepath.EvalSymlinks(root)
 		if err != nil {
 			canonical = root
@@ -72,7 +76,7 @@ func (s indexStore) indexPath(root string) string {
 		sum := sha1.Sum([]byte(canonical))
 		name := strings.Trim(indexFolderSafe.ReplaceAllString(filepath.Base(canonical), "_"), "._-")
 		name = upgradeFirst(name, "folder")
-		return filepath.Join(s.cacheDir, "resource_browser_folders", name+"_"+hex.EncodeToString(sum[:8]), "onion-v3-card-index.json")
+		return filepath.Join(s.browserCacheDir(), "resource_browser_folders", name+"_"+hex.EncodeToString(sum[:8]), "onion-v3-card-index.json")
 	}
 	return s.profileIndexPath(root)
 }
@@ -98,6 +102,11 @@ func (s indexStore) loadBrowserSnapshot(root string) (indexSnapshot, error) {
 }
 
 func (s indexStore) readBrowserSnapshot(root string, warm bool) (indexSnapshot, error) {
+	if s.perFolder {
+		if snapshot, err := s.mergedSnapshot(root); err == nil {
+			return snapshot, nil
+		}
+	}
 	path := s.indexPath(root)
 	data, err := os.ReadFile(path)
 	if s.perFolder && errors.Is(err, fs.ErrNotExist) {
@@ -117,7 +126,7 @@ func (s indexStore) readBrowserSnapshot(root string, warm bool) (indexSnapshot, 
 	if err := snapshot.validate(root); err != nil {
 		return indexSnapshot{}, err
 	}
-	if warm && len(snapshot.Files) >= browserBinaryMin {
+	if warm && !s.perFolder && len(snapshot.Files) >= browserBinaryMin {
 		// Existing V3 users get the fast path on the next open without
 		// having to rescan. Published snapshots are immutable.
 		go warmBrowserBinary(path, snapshot, data)

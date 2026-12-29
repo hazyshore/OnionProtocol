@@ -1,4 +1,4 @@
-.storage-tabs, #storage-panel, #storage-dialog {
+.storage-tabs, #storage-panel, #storage-dialog, #storage-optimize-dialog {
   --storage-blue:#438be4;
   --storage-green:#44aa99;
   --storage-gold:#ecab4e;
@@ -56,7 +56,12 @@
 .storage-track i {display:block;height:100%;border-radius:8px}
 #storage-panel #storage-foot {margin-top:15px}
 #storage-dialog {width:min(560px,94vw);max-height:90vh;overflow:auto;background:var(--white);color:var(--ink);border:1px solid var(--line);border-radius:16px;box-shadow:0 16px 58px #15354b2b;padding:0}
-#storage-dialog::backdrop {background:#12263955;backdrop-filter:blur(3px)}
+.storage-actions {display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;flex:none}
+#storage-optimize-dialog {width:min(460px,94vw);border:1px solid var(--line);border-radius:16px;background:var(--white);color:var(--ink);padding:22px}
+#storage-optimize-dialog h2 {margin:0;font:650 18px/1.4 var(--title)}
+#storage-optimize-dialog p {font-size:14px;line-height:1.65;color:var(--muted)}
+#storage-optimize-dialog .storage-actions {margin-top:22px}
+#storage-optimize-dialog::backdrop,#storage-dialog::backdrop {background:#12263955;backdrop-filter:blur(3px)}
 #storage-dialog header,#storage-dialog footer {padding:16px 22px}
 #storage-dialog header {border-bottom:1px solid var(--line)}
 #storage-close {padding:6px}
@@ -64,6 +69,8 @@
 #storage-dialog footer {border-top:1px solid var(--line);gap:9px}
 #storage-estimate {margin-right:auto;font-size:14px;color:var(--accent-dark);font-weight:600}
 #storage-items {margin:10px 0 15px;border-block:1px solid var(--line);padding-block:6px}
+.storage-legacy-paths {margin:0 0 8px 28px;color:var(--muted);font-size:12px;overflow-wrap:anywhere;line-height:1.7}
+.storage-legacy-paths summary {color:var(--accent);cursor:pointer}
 #storage-items label {padding:9px 0;gap:12px}
 #storage-items span {display:grid;flex:1}
 #storage-items small {color:var(--muted);font-size:12px}

@@ -58,7 +58,8 @@ func TestCardBrowserRestoresAndMovesV2FolderMarks(t *testing.T) {
 	_, store := app.library.browserCardSnapshot()
 	file := browserFolderMarksPath(store, root)
 	pathKey := cardBrowserPathKey(target)
-	if err := replaceJSON(file, map[string]any{
+	legacy := filepath.Join(root, ".onion_resource_cache", "resource_tags.json")
+	if err := replaceJSON(legacy, map[string]any{
 		"folder_marks": map[string]CardBrowserFolderMark{
 			pathKey: {Path: target, Favorite: true, TextColor: "#ff0999"},
 		},
@@ -74,6 +75,9 @@ func TestCardBrowserRestoresAndMovesV2FolderMarks(t *testing.T) {
 	}
 	if err := app.SetCardBrowserFolderMark(key, "background", "#007700"); err != nil {
 		t.Fatal(err)
+	}
+	if sameModPath(legacy, file) {
+		t.Fatal("editing favorites wrote back to the old cache")
 	}
 	newPath, err := app.EditCardBrowserFolder(key, "已移动", false)
 	if err != nil {

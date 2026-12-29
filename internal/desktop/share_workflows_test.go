@@ -217,8 +217,8 @@ func TestShareOrganizationAndCleanupManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFixtureMod(t, filepath.Join(source, "legacy.zip"), "<manifest><guid>com.test.cleanup</guid><name>Cleanup</name></manifest>", map[string][]byte{"abdata/example.unity3d": []byte("data")})
-	app := &App{}
-	plan, err := app.SharePreviewOrganization(ShareOrganizeOptions{Mode: "cleanup", Source: source, Normalize: true, SkipArchives: true, Strict: true})
+	app := storageTestApp(t.TempDir())
+	plan, err := app.SharePreviewOrganization(ShareOrganizeOptions{Mode: "cleanup", Source: source, Output: filepath.Join(root, "Sorted"), Normalize: true, SkipArchives: true, Strict: true})
 	if err != nil || plan.Ready != 2 || plan.Cards != 1 || plan.Mods != 1 {
 		t.Fatalf("plan = %+v, %v", plan, err)
 	}

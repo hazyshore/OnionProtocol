@@ -58,23 +58,16 @@ func (a *App) SharePreviewOrganization(options ShareOrganizeOptions) (_ SharePla
 	if kind != "repository" && kind != "cleanup" {
 		return SharePlanView{}, errors.New("无效的整理类型")
 	}
+	requested := strings.Trim(strings.TrimSpace(options.Output), "\"")
+	if requested != "" {
+		requested = filepath.Clean(requested)
+	}
+	if kind == "cleanup" && (!filepath.IsAbs(requested) || filepath.Dir(requested) == requested) {
+		return SharePlanView{}, errors.New("请选择固定的整理输出文件夹，不能使用磁盘根目录")
+	}
 	var output string
-	if kind == "repository" {
-		if strings.TrimSpace(options.Output) != "" {
-			output, err = sharePath(options.Output)
-			if err != nil {
-				return SharePlanView{}, err
-			}
-		}
-	} else {
-		parent := filepath.Dir(source)
-		if strings.TrimSpace(options.Output) != "" {
-			parent, err = sharePath(options.Output)
-			if err != nil {
-				return SharePlanView{}, err
-			}
-		}
-		output, err = uniqueModTarget(filepath.Join(parent, shareSafeName(filepath.Base(source))+"_整理_"+time.Now().Format("20060102_150405")))
+	if requested != "" {
+		output, err = sharePath(requested)
 		if err != nil {
 			return SharePlanView{}, err
 		}

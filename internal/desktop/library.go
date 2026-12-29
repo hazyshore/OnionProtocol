@@ -349,6 +349,7 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 	}
 	var result *catalog
 	var target, staged, fast string
+	var packed []byte
 	var saveErr error
 	if err == nil {
 		result = buildCatalogWithFolders(path, files, folders)
@@ -362,11 +363,11 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 			}
 		}
 		result.scan = &cardScanSummary{Completed: time.Now().UnixMilli(), ElapsedMS: time.Since(started).Milliseconds(), Added: added}
-		target = store.indexPath(path)
 		snapshot := indexSnapshot{Version: indexVersion, Root: path, Files: files, Folders: folders, Scan: result.scan}
-		staged, fast, saveErr = stageBrowserIndex(target, snapshot)
-		if saveErr != nil && store.perFolder && store.cacheDir == "" {
-			target = store.profileIndexPath(path)
+		if store.perFolder {
+			packed, saveErr = packCardSnapshot(snapshot)
+		} else {
+			target = store.indexPath(path)
 			staged, fast, saveErr = stageBrowserIndex(target, snapshot)
 		}
 		if staged != "" {
@@ -398,7 +399,9 @@ func (l *library) scan(ctx context.Context, id int, path string, previous map[st
 		l.advanceBrowserRootsLocked()
 		return
 	}
-	if saveErr == nil {
+	if saveErr == nil && store.perFolder {
+		saveErr = store.publishSnapshot(path, packed)
+	} else if saveErr == nil {
 		saveErr = os.Rename(staged, target)
 		if saveErr == nil && fast != "" {
 			_ = os.Rename(fast, browserBinaryPath(target))

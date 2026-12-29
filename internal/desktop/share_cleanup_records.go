@@ -5,25 +5,29 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 const shareCleanupManifestName = "onion_cleanup_manifest.json"
 const shareCleanupJournalName = "onion_cleanup_move_journal.jsonl"
 
-func (a *App) shareCleanupRecordsRoot(output string) string {
-	if a.repository != nil && a.repository.profile != "" {
-		return filepath.Join(filepath.Dir(a.repository.profile), "cleanup_tasks")
+func (a *App) shareCleanupRecordsRoot() string {
+	if a.repository == nil || !filepath.IsAbs(a.repository.profile) {
+		return ""
 	}
-	return filepath.Join(filepath.Dir(output), "cleanup_tasks")
+	return filepath.Join(filepath.Dir(a.repository.profile), "cleanup_tasks")
 }
 
 func (a *App) shareCleanupRecordsPath(output string) string {
+	root := a.shareCleanupRecordsRoot()
+	if root == "" {
+		return ""
+	}
 	resolved, err := filepath.EvalSymlinks(output)
 	if err != nil {
 		resolved = filepath.Clean(output)
@@ -33,12 +37,29 @@ func (a *App) shareCleanupRecordsPath(output string) string {
 	if len(name) > 80 {
 		name = name[:80]
 	}
-	return filepath.Join(a.shareCleanupRecordsRoot(output), fmt.Sprintf("%s_%x", string(name), key[:12]))
+	return filepath.Join(root, fmt.Sprintf("%s_%x", string(name), key[:12]))
 }
 
 func (a *App) shareCleanupManifestPath(path string) string {
 	if stat, err := os.Stat(path); err == nil && stat.IsDir() {
-		records := filepath.Join(a.shareCleanupRecordsPath(path), shareCleanupManifestName)
+		base := a.shareCleanupRecordsPath(path)
+		if base == "" {
+			return filepath.Join(path, shareCleanupManifestName)
+		}
+		// New runs have independent journals. Folder restore opens the latest
+		// manifest, while a specific manifest can resume any earlier run.
+		runs, _ := os.ReadDir(base)
+		for i := len(runs) - 1; i >= 0; i-- {
+			run := runs[i]
+			if !run.IsDir() || !strings.HasPrefix(run.Name(), "run-") {
+				continue
+			}
+			manifest := filepath.Join(base, run.Name(), shareCleanupManifestName)
+			if st, err := os.Lstat(manifest); err == nil && st.Mode().IsRegular() {
+				return manifest
+			}
+		}
+		records := filepath.Join(base, shareCleanupManifestName)
 		if _, err = os.Stat(records); err == nil {
 			return records
 		}
@@ -49,6 +70,9 @@ func (a *App) shareCleanupManifestPath(path string) string {
 
 func (a *App) initShareCleanupRecords(p *sharePlan) error {
 	p.records = a.shareCleanupRecordsPath(p.Output)
+	if p.records == "" {
+		return errors.New("无法定位应用数据目录，不能保存整理记录")
+	}
 	if err := shareSeparated(p.Source, p.records); err != nil {
 		return errors.New("程序的整理记录目录位于源目录内")
 	}
@@ -58,29 +82,13 @@ func (a *App) initShareCleanupRecords(p *sharePlan) error {
 	if err := os.MkdirAll(p.records, 0o700); err != nil {
 		return err
 	}
-	legacy := filepath.Join(p.Output, shareCleanupJournalName)
-	if _, err := os.Stat(legacy); err == nil {
-		target := filepath.Join(p.records, shareCleanupJournalName)
-		if _, err = os.Stat(target); errors.Is(err, fs.ErrNotExist) {
-			if err = shareWriteNew(target, func(out *os.File) error {
-				input, err := os.Open(legacy)
-				if err != nil {
-					return err
-				}
-				defer input.Close()
-				_, err = io.Copy(out, input)
-				return err
-			}); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	p.records = filepath.Join(p.records, "run-"+time.Now().UTC().Format("20060102-150405.000000000")+"-"+p.ID)
+	return os.Mkdir(p.records, 0o700)
 }
 
 func saveShareCleanupReport(p *sharePlan, r ShareResult) (string, error) {
-	path := filepath.Join(p.Output, "cleanup_report.txt")
-	f, err := os.CreateTemp(p.Output, ".onion-cleanup-report-*")
+	path := filepath.Join(p.records, "cleanup_report.txt")
+	f, err := os.CreateTemp(p.records, ".onion-cleanup-report-*")
 	if err != nil {
 		return "", err
 	}

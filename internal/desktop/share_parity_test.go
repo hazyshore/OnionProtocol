@@ -46,6 +46,7 @@ func TestShareCleanupClassificationsAgainstV2(t *testing.T) {
 	app := &App{}
 	for _, sample := range tests {
 		sample.Options.Mode = "cleanup"
+		sample.Options.Output = t.TempDir()
 		view, err := app.SharePreviewOrganization(sample.Options)
 		if err != nil {
 			t.Fatal(err)
@@ -118,8 +119,8 @@ func TestShareMovesOnlyVerifiedNormalizedMods(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app := &App{}
-	plan, err := app.SharePreviewOrganization(ShareOrganizeOptions{Mode: "cleanup", Source: source, Recursive: true, Normalize: true, Move: true, Strict: true})
+	app := storageTestApp(t.TempDir())
+	plan, err := app.SharePreviewOrganization(ShareOrganizeOptions{Mode: "cleanup", Source: source, Output: t.TempDir(), Recursive: true, Normalize: true, Move: true, Strict: true})
 	if err != nil || plan.Ready != 3 {
 		t.Fatalf("plan = %+v, %v", plan, err)
 	}

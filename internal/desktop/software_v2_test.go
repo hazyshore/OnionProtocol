@@ -87,8 +87,8 @@ func TestSoftwareSettingsAgainstV2(t *testing.T) {
 		t.Fatalf("V3 cache directory %q differs from V2 %q", path, fixture.FolderCache)
 	}
 	store.cacheDir = ""
-	if !sameModPath(filepath.Dir(store.indexPath(fixture.Game)), filepath.Join(fixture.Game, ".onion_resource_cache")) {
-		t.Fatal("default card cache is outside the V2 cache directory")
+	if !sameModPath(filepath.Dir(store.indexPath(fixture.Game)), filepath.Join(base, "cache", "resource_browser_folders", filepath.Base(fixture.FolderCache))) {
+		t.Fatal("default card cache is outside the application profile")
 	}
 	for _, fixture := range fixture.Scenarios {
 		if got := modSceneWorkers(12, 12, 10, fixture.Count, 24<<30, fixture.Available, fixture.Extra); got != fixture.Actual {

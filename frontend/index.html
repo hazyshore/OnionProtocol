@@ -2357,7 +2357,7 @@
             <div id="share-organize-cleanup" hidden>
               <fieldset><legend>目录</legend>
                 <div class="share-field"><label for="share-cleanup-source">下载目录</label><input id="share-cleanup-source" class="share-path" type="text" placeholder="选择目录，或粘贴文件夹路径"><div class="share-actions"><button type="button" class="share-button" data-share-folder="share-cleanup-source" aria-label="选择下载目录">选择下载目录</button><button type="button" class="share-button share-text-button" data-share-open="share-cleanup-source" disabled>打开文件夹</button></div></div>
-                <div class="share-field"><label for="share-cleanup-output">整理输出</label><input id="share-cleanup-output" class="share-path" type="text" placeholder="留空使用同级目录"><div class="share-actions"><button type="button" class="share-button" data-share-folder="share-cleanup-output" aria-label="选择整理输出">选择输出</button><button type="button" class="share-button share-text-button" data-share-open="share-cleanup-output" disabled>打开文件夹</button></div><p class="share-hint">留空则在源目录同级创建“源目录名_整理_时间”文件夹</p></div>
+                <div class="share-field"><label for="share-cleanup-output">整理输出</label><input id="share-cleanup-output" class="share-path" type="text" placeholder="首次整理时选择固定目录"><div class="share-actions"><button type="button" class="share-button" data-share-folder="share-cleanup-output" aria-label="选择整理输出">选择输出</button><button type="button" class="share-button share-text-button" data-share-open="share-cleanup-output" disabled>打开文件夹</button></div><p class="share-hint">记住此位置，直接按分类输出。清单和报告单独保存在应用数据中。</p></div>
               </fieldset>
               <fieldset><legend>分类与过滤</legend>
                 <div class="share-field"><label for="share-author-grouping">作者分组</label><select id="share-author-grouping"><option value="none">不分组</option><option value="preserve">保留一级作者目录</option><option value="rules">按作者规则分组</option></select><button type="button" class="share-button" id="share-edit-author-rules" hidden>作者规则…</button></div>
@@ -2437,13 +2437,27 @@
           </div>
           <div class="storage-cleanbar">
             <div><strong id="storage-ready"></strong><p id="storage-stale"></p></div>
-            <button class="storage-button storage-primary" id="storage-manage" type="button">管理缓存</button>
+            <div class="storage-actions">
+              <button class="storage-button" id="storage-optimize" type="button">优化索引</button>
+              <button class="storage-button storage-primary" id="storage-manage" type="button">管理缓存</button>
+            </div>
           </div>
           <div class="storage-detail-head"><h3 id="storage-detail-title">全部明细</h3><span id="storage-summary"></span></div>
           <div id="storage-details"></div>
           <p id="storage-foot"></p>
         </div>
       </section>
+      <dialog id="storage-optimize-dialog" aria-labelledby="storage-optimize-title">
+        <form method="dialog">
+          <h2 id="storage-optimize-title">合并索引并压缩数据库？</h2>
+          <p>将旧扫描清单和卡片索引合并到统一索引库。验证数据一致后移除对应的旧索引文件，保留标签、收藏、评分和缩略图。</p>
+          <p>压缩卡片库和 Mod 库需要临时磁盘空间。请等待操作完成后再退出软件。</p>
+          <div class="storage-actions">
+            <button class="storage-button" value="cancel" autofocus>取消</button>
+            <button class="storage-button storage-primary" value="apply">开始优化</button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="storage-dialog" aria-labelledby="storage-dialog-title">
         <header><h2 id="storage-dialog-title">管理缓存</h2>
           <button type="button" aria-label="关闭" id="storage-close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
@@ -2563,7 +2577,7 @@
           <section class="settings-card" aria-labelledby="settings-performance-title">
             <div class="settings-card-copy">
               <h3 id="settings-performance-title">缓存与扫描</h3>
-              <p class="share-hint">留空时，卡片索引保存在所选文件夹下的 .onion_resource_cache 中。</p>
+              <p class="share-hint">留空时，卡片索引统一保存在 %LOCALAPPDATA%\OnionProtocol\CardBrowser\cache。</p>
               <button type="button" id="storage-shortcut">查看占用与清理缓存 →</button>
             </div>
             <div class="settings-controls">

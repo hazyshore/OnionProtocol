@@ -30,9 +30,18 @@ func browserFolderMarksPath(store indexStore, root string) string {
 	return filepath.Join(filepath.Dir(store.legacyResourceDatabase()), "resource_tags.json")
 }
 
-func browserReadFolderMarks(path string) (map[string]json.RawMessage, map[string]CardBrowserFolderMark, error) {
+// Read a legacy file only until the first edit saves a central copy.
+// In particular, clearing the final mark must not bring old favorites back.
+func browserReadFolderMarks(path string, root string) (map[string]json.RawMessage, map[string]CardBrowserFolderMark, error) {
 	payload := map[string]json.RawMessage{}
-	if err := readJSON(path, &payload); err != nil && !errors.Is(err, os.ErrNotExist) {
+	err := readJSON(path, &payload)
+	if errors.Is(err, os.ErrNotExist) && root != "" {
+		legacy := filepath.Join(root, ".onion_resource_cache", "resource_tags.json")
+		if st, e := os.Lstat(legacy); e == nil && st.Mode().IsRegular() && !storageLinked(st) && storageDir(filepath.Dir(legacy)) {
+			err = readJSON(legacy, &payload)
+		}
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
 	marks := map[string]CardBrowserFolderMark{}
@@ -118,6 +127,7 @@ func (a *App) CardBrowserFolders() CardBrowserFolderPreferences {
 	_, store := a.library.browserCardSnapshot()
 	result := CardBrowserFolderPreferences{Marks: map[string]CardBrowserFolderMark{}, Recent: []string{}}
 	files := []string{browserFolderMarksPath(store, "")}
+	legacy := map[string]string{}
 	roots := state.Roots
 	if len(roots) == 0 && state.Root != "" {
 		roots = []string{state.Root}
@@ -126,10 +136,11 @@ func (a *App) CardBrowserFolders() CardBrowserFolderPreferences {
 		path := browserFolderMarksPath(store, root)
 		if !slices.Contains(files, path) {
 			files = append(files, path)
+			legacy[path] = root
 		}
 	}
 	for _, file := range files {
-		_, marks, _ := browserReadFolderMarks(file)
+		_, marks, _ := browserReadFolderMarks(file, legacy[file])
 		for key, mark := range marks {
 			if mark.Path == "" {
 				mark.Path = filepath.FromSlash(key)
@@ -189,7 +200,10 @@ func (a *App) SetCardBrowserFolderMark(encoded, action, value string) error {
 	global := browserFolderMarksPath(store, "")
 	// V2 stores marks either in the opened root's cache or in its global metadata.
 	for _, path := range []string{file, global} {
-		payload, marks, err := browserReadFolderMarks(path)
+		if path == global {
+			root = ""
+		}
+		payload, marks, err := browserReadFolderMarks(path, root)
 		if err != nil {
 			return err
 		}
@@ -234,8 +248,9 @@ func (a *App) updateBrowserFolderPreferences(source, target string) error {
 	defer a.browserFoldersMu.Unlock()
 	state := a.library.status()
 	_, store := a.library.browserCardSnapshot()
-	original := browserFolderMarksPath(store, browserFolderRoot(state, source))
-	destination := browserFolderMarksPath(store, browserFolderRoot(state, target))
+	sourceRoot, targetRoot := browserFolderRoot(state, source), browserFolderRoot(state, target)
+	original := browserFolderMarksPath(store, sourceRoot)
+	destination := browserFolderMarksPath(store, targetRoot)
 	global := browserFolderMarksPath(store, "")
 	rebase := func(path string) (string, bool) {
 		if sameModPath(source, path) {
@@ -255,7 +270,10 @@ func (a *App) updateBrowserFolderPreferences(source, target string) error {
 		files = append(files, global)
 	}
 	for _, file := range files {
-		payload, marks, err := browserReadFolderMarks(file)
+		if file == global {
+			sourceRoot = ""
+		}
+		payload, marks, err := browserReadFolderMarks(file, sourceRoot)
 		if err != nil {
 			return err
 		}
@@ -277,7 +295,7 @@ func (a *App) updateBrowserFolderPreferences(source, target string) error {
 			continue
 		}
 		if file == original && destination != original && len(moved) != 0 {
-			next, dest, err := browserReadFolderMarks(destination)
+			next, dest, err := browserReadFolderMarks(destination, targetRoot)
 			if err != nil {
 				return err
 			}

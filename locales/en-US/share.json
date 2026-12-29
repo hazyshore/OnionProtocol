@@ -526,7 +526,7 @@
     "share.cleanup.output": "Organizer output",
     "share.cleanup.backup": "Backup directory",
     "share.cleanup.source_placeholder": "Select a directory or paste its path",
-    "share.cleanup.output_placeholder": "Paste a folder path, or leave blank to always create a sibling SourceName_Organizer_Time folder",
+    "share.cleanup.output_placeholder": "Choose a folder the first time you organize files",
     "share.cleanup.backup_placeholder": "Blank creates a sibling backup automatically",
     "share.cleanup.choose": "Select",
     "share.cleanup.choose_source": "Select download directory",

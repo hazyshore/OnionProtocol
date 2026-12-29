@@ -131,8 +131,8 @@ func TestSoftwareSettingsReachExistingConsumers(t *testing.T) {
 	if scan := waitForScan(t, app.library); scan.Found != 1 || scan.Error != "" || scan.Warning != "" {
 		t.Fatalf("parallel scan using configured cache: %+v", scan)
 	}
-	if matches, err := filepath.Glob(filepath.Join(cache, "resource_browser_folders", "cards_*", "onion-v3-card-index.json")); err != nil || len(matches) != 1 {
-		t.Fatalf("index was not stored in configured directory: %v, %v", matches, err)
+	if _, err := os.Stat(filepath.Join(cache, "card-index-v3.sqlite3")); err != nil {
+		t.Fatalf("index was not stored in configured directory: %v", err)
 	}
 	if err := app.SettingsSetLanguage("en-US"); err != nil {
 		t.Fatal(err)

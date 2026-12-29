@@ -45,6 +45,11 @@ func (a *App) ShareChooseFiles(purpose string) ([]string, error) {
 		return nil, errors.New("无法识别的文件选择方式")
 	}
 	options := runtime.OpenDialogOptions{Title: title, Filters: filters}
+	if purpose == "cleanup" && a.repository != nil {
+		if dir := a.shareCleanupRecordsRoot(); storageDir(dir) {
+			options.DefaultDirectory = dir
+		}
+	}
 	if purpose == "cards" || purpose == "ledger" {
 		return a.openMultipleFilesDialog(options)
 	}

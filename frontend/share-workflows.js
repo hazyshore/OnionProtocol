@@ -282,6 +282,11 @@
   updateOrganization();
 
   async function scanOrganization() {
+    if (mode()==="cleanup" && !value("share-cleanup-output")) {
+      const path=await api.ShareChooseFolder("选择固定整理输出目录，以后可在整理页面更改");
+      if (!path) return;
+      updateFolderField(get("share-cleanup-output"),path);
+    }
     const options = organizationOptions();
     updateOrganization();
     const plan = await working("正在扫描整理来源…", () => api.SharePreviewOrganization(options), true);
@@ -297,7 +302,7 @@
     if (plan.restored_options) {
       const opts=plan.restored_options;
       updateFolderField(get("share-cleanup-source"), plan.source);
-      updateFolderField(get("share-cleanup-output"), opts.output_parent || parentPath(plan.output));
+      // Restoring an old run must not replace the preferred output directory.
       for (const [key, id] of Object.entries(cleanupPrefs)) {
         if (key in opts) get("share-cleanup-" + id).checked = Boolean(opts[key]);
       }
@@ -365,7 +370,7 @@
     clearTimeout(saveTimer);
     saveTimer=setTimeout(()=>{
       const queue={layout:packageOptions("organize").layout,...exclusionPreferences("organize")};
-      const cleanup={source:value("share-cleanup-source"),author_grouping:value("share-author-grouping"),author_rules:rules()};
+      const cleanup={source:value("share-cleanup-source"),fixed_output:value("share-cleanup-output"),author_grouping:value("share-author-grouping"),author_rules:rules()};
       for (const [key,id] of Object.entries(repoPrefs)) queue[key]=checked("share-repository-"+id);
       for (const [key,id] of Object.entries(cleanupPrefs)) cleanup[key]=checked("share-cleanup-"+id);
       api.ShareSavePreferences({baseline:value("share-package-baseline"),package:exclusionPreferences("package"),organize:{mode:mode()==="cleanup" ? "cleanup" : "queue",queue,cleanup},
@@ -383,6 +388,7 @@
     restoreExclusions("package",data.package,data.baseline);
     if (queue.layout==="centralized") document.querySelector('[name="share-organize-layout"][value="centralized"]').checked=true;
     if (cleanup.source) get("share-cleanup-source").value=cleanup.source;
+    if (cleanup.fixed_output) updateFolderField(get("share-cleanup-output"),cleanup.fixed_output);
     get("share-author-grouping").value=cleanup.author_grouping || (cleanup.preserve_top_level_folders?"preserve":"none");
     get("share-edit-author-rules").hidden=get("share-author-grouping").value!=="rules";
     if (typeof cleanup.author_rules==="string") setRules(cleanup.author_rules);

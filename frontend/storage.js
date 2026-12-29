@@ -7,18 +7,18 @@
     ["history","备份与记录","gold"],["app","其他应用数据","violet"]
   ];
   const labels={
-    stale:"失效卡片缓存",cardIndex:"卡片扫描索引",cardThumbs:"卡片缩略图",modThumbs:"Mod 预览图",
+    legacyCards:"卡片目录中的旧缓存",stale:"失效卡片缓存",cardIndex:"卡片扫描索引",cardThumbs:"卡片缩略图",modThumbs:"Mod 预览图",
     manifests:"更新检查缓存",packages:"插件下载包",packets:"预览读取缓存",
     browserDB:"卡片索引与标签库",modDB:"Mod 索引与依赖库",legacyMods:"共享 Mod 缩略图",cardMeta:"历史扫描记录",
     archives:"归档文件",logs:"运行日志",records:"清理记录",backups:"Mod 更新备份",downloads:"未完成的下载",
     runtime:"预览运行组件",preferences:"配置与记录",other:"其他文件",cards:"卡片目录中的 PNG",plugins:"已安装插件与资源",mods:"Mod 文件"
   };
   const hints={
-    stale:"原文件夹已不存在，保留标签、收藏与数据库",cardIndex:"下次打开卡片文件夹时重新扫描",cardThumbs:"旧版预览图需要重新生成",
+    legacyCards:"仅移除已核实的旧索引和缩略图，保留含标签或其他文件的目录",stale:"原文件夹已不存在，保留标签、收藏与数据库",cardIndex:"下次打开卡片文件夹时重新扫描",cardThumbs:"旧版预览图需要重新生成",
     modThumbs:"下次浏览 Mod 时重新生成",manifests:"检查更新时重新获取",packages:"重装插件时需要重新下载",packets:"下次读取模型时重新生成"
   };
   const sum=(rows,field="bytes")=>rows.reduce((a,b)=>a+b[field],0);
-  const count=n=>n.toLocaleString("zh-CN")+" 个文件";
+  const count=n=>n.toLocaleString("zh-CN")+" 项";
   function size(n){
     const units=["B","KiB","MiB","GiB","TiB","PiB"];
     let i=0;
@@ -89,6 +89,7 @@
     const stale=clean.find(r=>r.id==="stale");
     ui("ready").textContent="可清理 "+size(sum(clean))+" · "+count(sum(clean,"count"));
     ui("stale").textContent=stale?"其中 "+size(stale.bytes)+" 来自已失效的卡片目录。":"未发现可确认失效的卡片缓存。";
+    if(report.legacyDirs?.length) ui("stale").textContent+=" 在 "+report.legacyDirs.length+" 个卡片目录发现旧缓存，可在「管理缓存」查看。";
     ui("detail-title").textContent=(current?.label||"全部")+"明细";
     ui("summary").textContent=count(sum(rows,"count"))+" · "+size(sum(rows));
     const box=ui("details");box.replaceChildren();
@@ -102,7 +103,7 @@
       line.append(elem("span",labels[r.id]||r.id),elem("small",count(r.count)),track,elem("b",size(r.bytes)));
       box.append(line);
     }
-    ui("foot").textContent="按文件大小统计，同一路径只计一次。共享数据库含标签与索引，仅展示占用。"+(report.skipped?" 跳过 "+report.skipped+" 个链接或不可访问的位置。":"");
+    ui("foot").textContent="合并索引按卡片目录计数，清理仅移除所选缓存。优化索引会压缩数据库并保留标签、收藏和评分。"+(report.skipped?" 跳过 "+report.skipped+" 个链接或不可访问的位置。":"");
     ui("result").hidden=false;
   }
   async function analyze(success=""){
@@ -111,7 +112,7 @@
     const assets=ui("assets").checked;
     ui("scope").textContent=assets?"包含已配置的卡片目录 PNG、Mod 文件、插件目录及应用数据。":"统计洋葱协议的本机数据、缓存和更新备份。";
     ui("title").textContent=assets?"应用与游戏资源占用":"应用空间占用";
-    ui("assets").disabled=ui("refresh").disabled=ui("manage").disabled=true;
+    ui("assets").disabled=ui("refresh").disabled=ui("manage").disabled=ui("optimize").disabled=true;
     ui("refresh").lastElementChild.textContent="分析中…";
     ui("panel").setAttribute("aria-busy","true");
     message("正在统计文件大小…");
@@ -121,11 +122,35 @@
       draw();message(success);
     }catch(e){message((success?success+" ":"")+error(e),true);ui("result").hidden=true;}
     finally{
-      pending=false;ui("assets").disabled=ui("refresh").disabled=ui("manage").disabled=false;
+      pending=false;ui("assets").disabled=ui("refresh").disabled=ui("manage").disabled=ui("optimize").disabled=false;
       ui("refresh").lastElementChild.textContent="重新分析";
       ui("panel").removeAttribute("aria-busy");
     }
   }
+  const optimizeDialog=ui("optimize-dialog");
+  ui("optimize").hidden=!api?.StorageOptimize;
+  ui("optimize").onclick=()=>{
+    if(pending||cleaning)return;
+    optimizeDialog.returnValue="cancel";
+    optimizeDialog.showModal();
+  };
+  optimizeDialog.onclose=async()=>{
+    if(optimizeDialog.returnValue!=="apply"||pending||cleaning)return;
+    pending=true;
+    ui("assets").disabled=ui("refresh").disabled=ui("manage").disabled=ui("optimize").disabled=true;
+    ui("panel").setAttribute("aria-busy","true");
+    message("正在检查数据库并合并索引，请勿退出软件…");
+    let summary="",failure="";
+    try {
+      const r=await api.StorageOptimize();
+      summary="已优化 "+r.databases+" 个数据库，合并 "+r.merged+" 份索引，移除 "+r.folders+" 个空目录。";
+      if(r.reclaimed>0)summary+=" 数据库释放 "+size(r.reclaimed)+"。";
+      if(r.skipped)summary+=" 跳过 "+r.skipped+" 个有变化的文件。";
+    }catch(e){failure=error(e);}
+    finally{pending=false;}
+    await analyze(summary);
+    if(failure)message(failure,true);
+  };
   function switchTab(storage){
     get("settings-general-panel").hidden=storage;
     ui("panel").hidden=!storage;
@@ -171,6 +196,12 @@
       info.append(elem("small",hints[r.id]));
       label.append(box,info,elem("b",size(r.bytes)));
       options.append(label);
+      if(r.id==="legacyCards" && report.legacyDirs?.length){
+        const list=elem("details",null,"storage-legacy-paths");
+        list.append(elem("summary","查看 "+report.legacyDirs.length+" 个旧缓存位置"));
+        for(const path of report.legacyDirs)list.append(elem("div",path));
+        options.append(list);
+      }
     }
     if(!clean.length)options.append(elem("p","当前没有可清理的缓存。"));
     ui("only-stale").disabled=!clean.some(r=>r.id==="stale");
