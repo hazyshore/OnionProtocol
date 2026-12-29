@@ -57,24 +57,27 @@ type CompletionRow struct {
 	Name              string                `json:"name"`
 	Local             string                `json:"local"`
 	Cloud             string                `json:"cloud"`
+	CloudPending      bool                  `json:"cloudPending,omitempty"`
 	Candidates        []CompletionCandidate `json:"candidates,omitempty"`
 	candidate         *shareCatalogMod
 	cloudCandidates   []completionCloudEntry
 	kind              string
 }
 type CompletionReport struct {
-	ID            string          `json:"id"`
-	Revision      int             `json:"revision"`
-	Total         int             `json:"total"`
-	Rows          []CompletionRow `json:"rows"`
-	Warnings      []string        `json:"warnings"`
-	CloudWarnings []string        `json:"cloudWarnings,omitempty"`
+	ID         string                `json:"id"`
+	Revision   int                   `json:"revision"`
+	Total      int                   `json:"total"`
+	Rows       []CompletionRow       `json:"rows"`
+	Warnings   []string              `json:"warnings"`
+	CloudCheck *CompletionCloudCheck `json:"cloudCheck,omitempty"`
 }
 type CompletionResult struct {
-	Report   CompletionReport `json:"report"`
-	Count    int              `json:"count"`
-	Skipped  int              `json:"skipped"`
-	Warnings []string         `json:"warnings"`
+	Report      CompletionReport       `json:"report"`
+	Count       int                    `json:"count"`
+	Skipped     int                    `json:"skipped"`
+	Warnings    []string               `json:"warnings"`
+	CloudIssues []CompletionCloudIssue `json:"cloudIssues,omitempty"`
+	Canceled    bool                   `json:"canceled,omitempty"`
 }
 type completionState struct {
 	mu        sync.Mutex
@@ -509,7 +512,6 @@ func (report *CompletionReport) publish() CompletionReport {
 	first := *report
 	first.Rows = report.batch(0)
 	first.Warnings = slices.Clone(report.Warnings)
-	first.CloudWarnings = slices.Clone(report.CloudWarnings)
 	return first
 }
 
@@ -660,6 +662,7 @@ func (row CompletionRow) matches(manifest modManifest) bool {
 }
 
 func (row *CompletionRow) copiedToGame(path string) {
+	row.CloudPending = false
 	if row.Shader != "" {
 		row.Local = "shader_installed"
 	} else {
@@ -818,7 +821,7 @@ func (a *App) CompletionCopy(id string, ids []string, selected bool) (_ Completi
 			continue
 		}
 		if ctx.Err() != nil {
-			out.Warnings = append(out.Warnings, "复制已取消，已完成的文件会保留。")
+			out.Canceled = true
 			break
 		}
 		if !sameModPath(roots[row.candidate.Source], row.candidate.Root) {

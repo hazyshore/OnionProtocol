@@ -71,13 +71,86 @@ def check(browser, url):
     page.close()
 
 
+def check_cloud_feedback(browser, url):
+    page = browser.new_page(viewport={"width": 1280, "height": 820})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""
+    const card={name:"角色.png",path:"D:/game/角色.png",kind:"character",game:"kk"};
+    const rows=Array.from({length:592},(_,i)=>({id:String(i),card:card.name,cardPath:card.path,
+      guid:"example."+i,name:"测试 Mod "+i,local:"not_found",cloud:"unchecked",game:"kk"}));
+    window.outcome={total:592,checked:0,available:0,issues:[{kind:"invalid_key",status:401,code:"unauthorized",count:1}]};
+    window.go={desktop:{App:{
+      CompletionIndex:async()=>({ready:true,count:100,configured:true,cloudReady:true}),
+      CompletionChooseCards:async()=>[card.path],
+      CompletionQueuePaths:async()=>({cards:[card]}),
+      CompletionCheck:async()=>({id:"example",rows}),
+      CompletionCheckCloud:async(id,ids,restricted)=>{
+        window.lastQuery={ids,restricted};
+        const scope=restricted?rows.filter(row=>ids.includes(row.id)):rows;
+        scope.forEach((row,i)=>{
+          row.cloudPending=i>=outcome.checked;
+          if (!row.cloudPending) row.cloud=i<outcome.available?"available":"not_listed";
+        });
+        return {id,rows,cloudCheck:outcome};
+      },
+      CompletionCardSources:async()=>[],
+      CompletionCloudSettings:async()=>({enabled:true,hasToken:true}),
+      ModRepositoryProgress:async()=>({})
+    }}};
+    """)
+    page.goto(url, wait_until="networkidle")
+    loc = page.locator
+    loc('[data-module="completion"]').click()
+    loc("#completion-add-files").click()
+    loc("#completion-check").click()
+    run = loc("#completion-next")
+    feedback = loc("#completion-result-feedback")
+    run.click()
+    expect(feedback).to_contain_text("云端检查失败")
+    expect(feedback).to_contain_text("592 条未完成")
+    expect(feedback).to_contain_text("会员 Key 验证失败")
+    expect(run).to_have_text("仅重试未完成项")
+    expect(loc("#completion-result-rows tr").first).to_contain_text("检查未完成")
+    expect(feedback).not_to_contain_text("401")
+    feedback.locator("summary").click()
+    expect(feedback.locator("pre")).to_contain_text("HTTP 401 · unauthorized")
+    feedback.get_by_role("button", name="打开云端设置").click()
+    expect(loc("#completion-cloud-token")).to_be_focused()
+    expect(loc("#completion-cloud-token")).to_be_in_viewport()
+    loc('[data-module="completion"]').click()
+    page.evaluate("outcome={total:592,checked:80,available:37,issues:[{kind:'server',status:503,count:3}]}")
+    run.click()
+    expect(feedback).to_contain_text("云端检查部分完成")
+    expect(feedback).to_contain_text("云端可补 37 条")
+    expect(feedback).to_contain_text("512 条未完成")
+    feedback.locator("summary").click()
+    expect(feedback.locator("pre")).to_contain_text("HTTP 503 · 共 3 次")
+    page.evaluate("outcome={total:512,checked:0,available:0,canceled:true}")
+    run.click()
+    expect(feedback).to_contain_text("云端检查已取消")
+    query = page.evaluate("lastQuery")
+    assert query["restricted"] and query["ids"] == [str(i) for i in range(80, 592)]
+    page.evaluate("outcome={total:512,checked:512,available:0}")
+    run.click()
+    expect(feedback).to_contain_text("云端检查完成")
+    expect(feedback).to_contain_text("云端可补 0 条")
+    expect(feedback.locator("details")).to_have_count(0)
+    expect(loc("#completion-cloud-retry")).to_be_hidden()
+    expect(loc("#completion-result-rows tr").first).not_to_contain_text("检查未完成")
+    assert not errors, errors
+    page.close()
+
+
 if __name__ == "__main__":
     assets = partial(SimpleHTTPRequestHandler, directory=str(Path(__file__).resolve().parents[1]))
     with ThreadingHTTPServer(("127.0.0.1", 0), assets) as server, sync_playwright() as pw:
         Thread(target=server.serve_forever, daemon=True).start()
         browser = pw.chromium.launch(headless=True)
         try:
-            check(browser, f"http://127.0.0.1:{server.server_port}/")
+            url = f"http://127.0.0.1:{server.server_port}/"
+            check_cloud_feedback(browser, url)
+            check(browser, url)
             print("Completion checks passed")
         finally:
             browser.close()

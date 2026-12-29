@@ -24,14 +24,16 @@
   const isMissing=row=>!installedStates.has(row.local);
   const canCopy=row=>copyStates.has(row.local);
   const canQuery=row=>missingGUIDStates.has(row.local) || row.local==="shader_unmatched";
+  const canRetry=row=>row.cloudPending && canQuery(row);
   const canDownload=row=>canQuery(row) && Boolean(row.candidates?.length);
   const canExport=row=>row.guid && missingGUIDStates.has(row.local);
   const localReview=row=>row.local==="guid_only" || row.local==="version_mismatch";
   const needsReview=row=>row.cloud==="multiple" || localReview(row);
   const filters={all:()=>true,missing:isMissing,available:canCopy,not_found:row=>row.local==="not_found",
-    cloud_available:row=>cloudStates.has(row.cloud),cloud_checked:row=>row.cloud!=="unchecked",installed:row=>!isMissing(row),review:needsReview};
+    cloud_available:row=>cloudStates.has(row.cloud),cloud_checked:row=>!row.cloudPending && row.cloud!=="unchecked",
+    cloud_pending:canRetry,installed:row=>!isMissing(row),review:needsReview};
   const operationNames={"completion-copy":"从本地仓库补齐","completion-cloud-check":"检查云端",
-    "completion-download":"下载云端 Mod","completion-export":"导出仍缺失清单"};
+    "completion-cloud-retry":"仅重试未完成项","completion-download":"下载云端 Mod","completion-export":"导出仍缺失清单"};
   const idOf=row=>row.shader || row.guid;
   const nameOf=row=>row.name || idOf(row) || "未知 Mod";
   const rowsOf=item=>item.members || [item];
@@ -66,6 +68,75 @@
     panel.hidden=!text;
     panel.classList.toggle("completion-error",error);
   }
+  const cloudAdvice={
+    disabled:"请在云端设置中启用云端补全，再试一次。",
+    missing_key:"尚未填写会员 Key。请在云端设置中粘贴完整的 Key，点击「检查会员状态」确认后再试。",
+    invalid_key:"会员 Key 验证失败。请在云端设置中重新粘贴完整的 Key，点击「检查会员状态」确认后再试。",
+    inactive_key:"会员 Key 已停用或被撤销，请联系服务管理员。",
+    device_limit:"会员 Key 绑定的设备已达上限。如更换过设备或系统，请联系管理员重置绑定。",
+    device_identity:"云端未收到设备标识。请重启软件后再试。",
+    access_denied:"云端拒绝访问。请检查会员状态和设备绑定，确认当前账号有访问权限。",
+    quota:"下载额度已用完。请查看会员状态，等额度恢复后再试。",
+    rate_limited:"请求过于频繁，请稍后再试。",
+    ticket_expired:"下载凭证已过期。请重新检查云端后再下载。",
+    endpoint:"找不到云端接口。请核对云端设置中「高级设置」下的服务地址。",
+    request:"云端无法处理这批依赖。请检查软件版本，重试后仍有问题可将详情发给管理员。",
+    server:"云端服务暂时不可用，请稍后再试。",
+    dns:"无法解析云端服务地址。请检查网络、DNS 和代理设置。",
+    tls:"无法建立安全连接。请核对系统时间和网络代理设置。",
+    timeout:"云端响应超时。请检查网络连接，稍后再试。",
+    connection_refused:"云端连接被拒绝。请检查服务地址、代理或防火墙设置。",
+    network:"无法连接云端。请检查网络和代理设置后重试。",
+    response:"云端返回的数据无法识别。请核对服务地址，稍后再试。",
+    unknown:"云端请求失败。请稍后重试，若仍然失败可将详情发给管理员。"
+  };
+  const settingsIssues=new Set(["disabled","missing_key","invalid_key","inactive_key","device_limit","access_denied","quota","endpoint","response"]);
+  function showOutcome(title,stats,{issues=[],warnings=[],canceled=false}={}) {
+    const panel=get("completion-result-feedback");
+    note("");
+    const heading=element("div",null,"completion-outcome");
+    const failed=issues.length || warnings.length;
+    heading.append(element("strong",title,failed && !canceled?"completion-error":""),element("span",stats,"completion-note"));
+    if (issues.some(issue=>settingsIssues.has(issue.kind))) {
+      const button=element("button","打开云端设置","completion-button");
+      button.type="button";
+      button.addEventListener("click",()=>{
+        get("completion-settings").click();
+        requestAnimationFrame(()=>{
+          settings.scrollIntoView({block:"center"});
+          (enabled.checked?token:enabled).focus({preventScroll:true});
+        });
+      });
+      heading.append(button);
+    }
+    panel.append(heading);
+    const advice=issue=>cloudAdvice[issue.kind] || cloudAdvice.unknown;
+    const primary=issues.find(issue=>settingsIssues.has(issue.kind)) || issues[0];
+    if (primary) panel.append(element("p",advice(primary),"completion-advice"));
+    else if (warnings.length) panel.append(element("p",warnings[0],"completion-advice"));
+    if (failed) {
+      const details=element("details");
+      details.append(element("summary","查看详情"));
+      details.addEventListener("toggle",()=>{
+        if (!details.open || details.querySelector("pre")) return;
+        const lines=issues.map(issue=>[
+          advice(issue),issue.status?"HTTP "+issue.status:"",issue.code,
+          issue.count>1?"共 "+number.format(issue.count)+" 次":"",issue.dependencies?.join("、")
+        ].filter(Boolean).join(" · "));
+        details.append(element("pre",lines.concat(warnings).join("\n")));
+      });
+      panel.append(details);
+    }
+    panel.hidden=false;
+    panel.scrollTop=0;
+  }
+  function showCloudCheck({total,checked,available,canceled,issues=[]}) {
+    const title=canceled?"云端检查已取消":!checked?"云端检查失败":checked<total?"云端检查部分完成":"云端检查完成";
+    const stats=[checked?"已检查 "+number.format(checked)+" 条":"",
+      checked?"云端可补 "+number.format(available)+" 条":"",
+      checked<total?number.format(total-checked)+" 条未完成，已保留原检查结果":""];
+    showOutcome(title,stats.filter(Boolean).join(" · "),{issues,canceled});
+  }
   async function run(callback) {
     try {return await callback();}
     catch (error) {note(String(error?.message || error),true);}
@@ -90,6 +161,7 @@
     const status=number.format(missing)+" 条缺失记录。";
     const local=rows.filter(canCopy).length;
     if (local) return ["completion-copy",status+"其中 "+number.format(local)+" 条可以从本地仓库补齐。"];
+    if (rows.some(canRetry)) return ["completion-cloud-retry",status+"重试时会跳过已检查成功的记录。"];
     if (rows.some(row=>canQuery(row) && row.cloud==="unchecked")) return ["completion-cloud-check",status+"检查云端，看看剩余 Mod 能否下载。"];
     const cloud=rows.filter(canDownload).length;
     if (cloud) return ["completion-download",status+"其中 "+number.format(cloud)+" 条可以从云端补齐。"];
@@ -139,12 +211,12 @@
     setQueueBusy(busy);
 
     const {rows}=operationScope();
-    const available={"completion-copy":rows.some(canCopy),"completion-cloud-check":rows.some(canQuery),
+    const available={"completion-copy":rows.some(canCopy),"completion-cloud-check":rows.some(canQuery),"completion-cloud-retry":rows.some(canRetry),
       "completion-download":rows.some(canDownload),"completion-export":allRows().some(canExport)};
     const [next,summary]=recommendation(rows);
     for (const [id,enabled] of Object.entries(available)) {
       get(id).disabled=busy || !enabled;
-      get(id).hidden=id===next;
+      get(id).hidden=id===next || (id==="completion-cloud-retry" && !enabled);
     }
     get("completion-result-actions").hidden=!report;
     const primary=get("completion-next");
@@ -257,6 +329,7 @@
     paint();
   }
   function resetReport() {
+    if (get("completion-result-feedback").querySelector(".completion-outcome")) note("");
     reportRevision++;
     selected.clear();
     anchor=inspected=undefined;
@@ -267,7 +340,7 @@
   function groupRows(rows) {
     const grouped=new Map();
     for (const row of rows) {
-      const key=JSON.stringify([row.game,idOf(row),row.category,row.slot,row.localSlot,row.property,row.source,row.local,row.cloud,
+      const key=JSON.stringify([row.game,idOf(row),row.category,row.slot,row.localSlot,row.property,row.source,row.local,row.cloud,row.cloudPending,
         row.modPath,row.copyDirectory,row.downloadDirectory,row.diagnostic,row.candidates?.map(file=>file.id)]);
       const existing=grouped.get(key);
       if (existing) existing.members.push(row);
@@ -282,7 +355,7 @@
     if (key==="card") return item.members ? String(item.members.length) : item.card;
     if (key==="identifier") return idOf(item);
     if (key==="local") return localNames[item.local] || item.local;
-    if (key==="cloud") return cloudNames[item.cloud] || item.cloud;
+    if (key==="cloud") return cloudLabel(item);
     return nameOf(item);
   }
   function localTone(item) {
@@ -290,7 +363,13 @@
     if (canCopy(item)) return "available";
     return isMissing(item)?"missing":"installed";
   }
+  function cloudLabel(item) {
+    const name=cloudNames[item.cloud] || item.cloud;
+    if (!item.cloudPending) return name;
+    return item.cloud==="unchecked"?"检查未完成":"未完成 · 上次"+name;
+  }
   function cloudTone(item) {
+    if (item.cloudPending) return "manual";
     if (item.cloud==="multiple") return "manual";
     if (item.cloud==="downloaded") return "installed";
     return cloudStates.has(item.cloud)?"available":"";
@@ -321,7 +400,7 @@
     card.title=item.members?cardLabel(item):item.cardPath;
     card.append(element("span",cardLabel(item)),element("span",item.game.toUpperCase(),"completion-meta"));
     row.insertCell().append(badge(localNames[item.local] || item.local,localTone(item)));
-    row.insertCell().append(badge(cloudNames[item.cloud] || item.cloud,cloudTone(item)));
+    row.insertCell().append(badge(cloudLabel(item),cloudTone(item)));
     return row;
   }
   function paint() {
@@ -388,7 +467,7 @@
     if (item.copyDirectory) local.append(element("p","目标目录 · "+item.copyDirectory,"completion-note"));
 
     const cloud=element("section");
-    cloud.append(element("h3","云端候选"),badge(cloudNames[item.cloud] || item.cloud,cloudTone(item)));
+    cloud.append(element("h3","云端候选"),badge(cloudLabel(item),cloudTone(item)));
     if (item.candidates?.length) {
       const files=element("ul");
       for (const file of item.candidates) {
@@ -548,8 +627,9 @@
     filter=result.rows?.some(isMissing)?"missing":"all";
     scope.value="all";
     setReport(result);
-    note(["检查完成 · "+number.format(queue.length)+" 张卡片 · "+number.format(allRows().length)+" 条依赖记录",
-      ...(result.warnings || []).slice(0,4)].join("\n"),Boolean(result.warnings?.length));
+    const stats=number.format(queue.length)+" 张卡片 · "+number.format(allRows().length)+" 条依赖记录";
+    if (result.warnings?.length) showOutcome("卡片检查有提示",stats+" · "+number.format(result.warnings.length)+" 条提示",result);
+    else note("检查完成 · "+stats);
     if (!get("completion-next").hidden) get("completion-next").focus({preventScroll:true});
   });
 
@@ -607,8 +687,13 @@
   }
   function summarize(result,label) {
     setReport(result.report);
-    note([label+" · "+number.format(result.count)+" 个 Mod"+(result.skipped?" · 跳过 "+number.format(result.skipped)+" 个":""),
-      ...(result.warnings || []).slice(0,5)].join("\n"),Boolean(result.warnings?.length));
+    const {count,skipped,warnings=[],cloudIssues:issues=[],canceled}=result;
+    const stats=number.format(count)+" 个 Mod"+(skipped?" · 跳过 "+number.format(skipped)+" 个":"");
+    const failures=issues.reduce((sum,item)=>sum+item.count,0);
+    if (!failures && !warnings.length && !canceled) return note(label+"完成 · "+stats);
+    const state=canceled?"已取消":failures?(count?"部分完成":"失败"):"有提示";
+    showOutcome(label+state,stats+(failures?" · "+number.format(failures)+" 个文件下载失败":"")+
+      (warnings.length?" · "+number.format(warnings.length)+" 条提示":""),{issues,warnings,canceled});
   }
   function confirmReport(snapshot) {
     if (report===snapshot) return true;
@@ -639,28 +724,32 @@
     if (review.size) summary.push("以下 Mod 仅匹配到 GUID，请核对版本 · "+[...review].slice(0,8).join("、")+(review.size>8?" 等 "+review.size+" 项":""));
     if (!await confirm("从外部仓库复制到游戏 Mods","确认复制",()=>summary.join("\n")) || !confirmReport(snapshot)) return;
     const result=await workingReport("正在复制 Mod…",()=>api.CompletionCopy(snapshot.id,ids,restricted));
-    if (result && report===snapshot) summarize(result,"本地复制完成");
+    if (result && report===snapshot) summarize(result,"本地复制");
     await refreshIndex();
   });
-  on("completion-cloud-check",async()=>{
+  async function checkCloud(retry) {
     if (busy || !report) return;
     if (!index?.cloudReady) {
-      note("请在软件设置中启用并配置云端补全，再检查云端。",true);
+      showOutcome("云端补全未启用","",{issues:[{kind:"disabled"}]});
       return;
     }
     const snapshot=report;
-    const {ids,restricted}=operationScope();
-    const result=await workingReport("正在检查云端…",()=>api.CompletionCheckCloud(snapshot.id,ids,restricted));
+    const scope=operationScope();
+    const ids=retry?scope.rows.filter(canRetry).map(row=>row.id):scope.ids;
+    if (retry && !ids.length) return;
+    const result=await workingReport("正在检查云端…",()=>api.CompletionCheckCloud(snapshot.id,ids,retry || scope.restricted));
     if (!result || report!==snapshot) return;
     setReport(result);
-    note(["云端检查完成。",...(result.cloudWarnings || []).slice(0,5)].join("\n"),Boolean(result.cloudWarnings?.length));
-  });
+    showCloudCheck(result.cloudCheck);
+  }
+  on("completion-cloud-check",()=>checkCloud(false));
+  on("completion-cloud-retry",()=>checkCloud(true));
 
   function downloadDirectory(item) {return item.downloadDirectory || item.game.toUpperCase()+" Mods";}
   async function downloadRows(specific) {
     if (busy || !report) return;
     if (!index?.cloudReady) {
-      note("请在软件设置中启用并配置云端补全，再下载 Mod。",true);
+      showOutcome("云端补全未启用","",{issues:[{kind:"disabled"}]});
       return;
     }
     const snapshot=report;
@@ -705,7 +794,7 @@
     if (!chosen || !confirmReport(snapshot)) return;
     const choices=Object.fromEntries(Array.from(keys,([id,key])=>[id,chosen.get(key)]));
     const result=await workingReport("正在下载云端 Mod…",()=>api.CompletionDownloadSelection(snapshot.id,ids,restricted,choices));
-    if (result && report===snapshot) summarize(result,"云端下载完成");
+    if (result && report===snapshot) summarize(result,"云端下载");
     await refreshIndex();
   }
   on("completion-download",()=>downloadRows());

@@ -632,7 +632,7 @@
           <button type="button" class="completion-button completion-quiet" data-task-logs>查看运行日志</button>
           <button type="button" class="completion-button" id="completion-cloud-cancel">取消</button>
         </div>
-        <p class="completion-feedback" id="completion-result-feedback" role="status" hidden></p>
+        <div class="completion-feedback" id="completion-result-feedback" role="status" hidden></div>
         <div class="completion-workspace">
           <div class="completion-result-list">
             <div class="completion-row completion-result-toolbar" id="completion-result-toolbar" hidden>
@@ -686,6 +686,7 @@
         <div id="completion-action-menu" class="completion-source-menu" popover="auto">
           <button type="button" id="completion-copy" disabled>从本地仓库补齐</button>
           <button type="button" id="completion-cloud-check" disabled>检查云端</button>
+          <button type="button" id="completion-cloud-retry" hidden>仅重试未完成项</button>
           <button type="button" id="completion-download" disabled>下载云端 Mod</button>
           <button type="button" id="completion-export" disabled>导出仍缺失清单</button>
         </div>
@@ -693,6 +694,7 @@
           <button type="button" data-completion-filter="not_found">仓库未找到</button>
           <button type="button" data-completion-filter="review">版本或候选待确认</button>
           <button type="button" data-completion-filter="cloud_checked">云端已检查</button>
+          <button type="button" data-completion-filter="cloud_pending">云端检查未完成</button>
           <button type="button" data-completion-filter="installed">已安装</button>
         </div>
       </section>

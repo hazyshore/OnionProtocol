@@ -274,6 +274,77 @@ func (c completionCloudClient) authenticate(req *http.Request) {
 }
 
 var completionErrorCode = regexp.MustCompile("^[a-z0-9_]{1,64}$")
+var errCompletionResponse = errors.New("云端响应格式无效")
+
+// Count rows in the selected scope, not batches or deduplicated GUIDs.
+type CompletionCloudCheck struct {
+	Total     int                    `json:"total"`
+	Checked   int                    `json:"checked"`
+	Available int                    `json:"available"`
+	Canceled  bool                   `json:"canceled"`
+	Issues    []CompletionCloudIssue `json:"issues,omitempty"`
+}
+
+type CompletionCloudIssue struct {
+	Kind         string   `json:"kind"`
+	Status       int      `json:"status,omitempty"`
+	Code         string   `json:"code,omitempty"`
+	Count        int      `json:"count"`
+	Dependencies []string `json:"dependencies,omitempty"`
+}
+
+func completionIssue(err error, hasKey bool) CompletionCloudIssue {
+	kind, _ := classifySoftwareMemberError(err)
+	issue := CompletionCloudIssue{Kind: kind, Count: 1}
+	var service completionServiceError
+	if errors.As(err, &service) {
+		issue.Status = service.status
+		// Never pass arbitrary server text, credentials or signed URLs to the UI.
+		switch service.code {
+		case "unauthorized", "key_revoked", "key_inactive", "device_limit_exceeded",
+			"missing_device_hash", "service_not_configured", "ticket_expired",
+			"rate_limited", "quota_exceeded", "daily_quota_exceeded":
+			issue.Code = service.code
+		}
+		switch {
+		case service.code == "ticket_expired":
+			issue.Kind = "ticket_expired"
+		case service.code == "quota_exceeded" || service.code == "daily_quota_exceeded":
+			issue.Kind = "quota"
+		case kind == "invalid_key" && !hasKey:
+			issue.Kind = "missing_key"
+		case service.status == 404 || service.status == 405:
+			issue.Kind = "endpoint"
+		case service.status == 408 || service.status == 504:
+			issue.Kind = "timeout"
+		case service.status == 400 || service.status == 422:
+			issue.Kind = "request"
+		}
+	} else if errors.Is(err, errCompletionResponse) {
+		issue.Kind = "response"
+	}
+	return issue
+}
+
+func (issue CompletionCloudIssue) stopsCheck() bool {
+	switch issue.Kind {
+	case "missing_key", "invalid_key", "inactive_key", "access_denied", "device_limit",
+		"device_identity", "rate_limited", "quota", "endpoint", "tls", "dns", "connection_refused":
+		return true
+	}
+	return issue.Code == "service_not_configured"
+}
+
+func addCompletionIssue(issues *[]CompletionCloudIssue, issue CompletionCloudIssue) {
+	for i, existing := range *issues {
+		if existing.Kind == issue.Kind && existing.Status == issue.Status && existing.Code == issue.Code {
+			(*issues)[i].Count++
+			(*issues)[i].Dependencies = append(existing.Dependencies, issue.Dependencies...)
+			return
+		}
+	}
+	*issues = append(*issues, issue)
+}
 
 type completionServiceError struct {
 	status int
@@ -329,7 +400,10 @@ func (c completionCloudClient) post(ctx context.Context, route string, in, out a
 		return completionCloudHTTPError(resp)
 	}
 	if err = json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out); err != nil {
-		return errors.New("云端响应格式无效")
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errCompletionResponse
 	}
 	return nil
 }
@@ -431,6 +505,7 @@ func (a *App) CompletionCheckCloud(id string, ids []string, selected bool) (_ Co
 		return CompletionReport{}, err
 	}
 	seen := map[completionCloudKey]bool{}
+	summary := &CompletionCloudCheck{}
 	var guids, shaders []completionCloudKey
 	shaderLabels := map[string]string{}
 	propertyLabels := map[completionCloudKey]string{}
@@ -439,6 +514,7 @@ func (a *App) CompletionCheckCloud(id string, ids []string, selected bool) (_ Co
 		if !row.cloudCheckable() || !inScope(row.ID) {
 			continue
 		}
+		summary.Total++
 		key := row.cloudKey()
 		if seen[key] {
 			continue
@@ -458,10 +534,9 @@ func (a *App) CompletionCheckCloud(id string, ids []string, selected bool) (_ Co
 	}
 	found := map[completionCloudKey]completionCloudEntry{}
 	checked := map[completionCloudKey]bool{}
-	var warnings []string
 	for offset := 0; offset < total; offset += client.config.BatchSize {
 		if ctx.Err() != nil {
-			warnings = append(warnings, "云端检查已取消。")
+			summary.Canceled = true
 			break
 		}
 		limit := offset + client.config.BatchSize
@@ -482,8 +557,20 @@ func (a *App) CompletionCheckCloud(id string, ids []string, selected bool) (_ Co
 			Results []completionCloudEntry `json:"results"`
 			Entries []completionCloudEntry `json:"entries"`
 		}
-		if err = client.post(ctx, "resolve", payload, &result); err != nil {
-			warnings = append(warnings, modErr("检查云端", err).Error())
+		err = client.post(ctx, "resolve", payload, &result)
+		if ctx.Err() != nil {
+			summary.Canceled = true
+			break
+		}
+		if err == nil && result.Results == nil && result.Entries == nil {
+			err = errCompletionResponse
+		}
+		if err != nil {
+			issue := completionIssue(err, client.config.Token != "")
+			addCompletionIssue(&summary.Issues, issue)
+			if issue.stopsCheck() {
+				break
+			}
 			continue
 		}
 		for _, key := range requested {
@@ -522,11 +609,16 @@ func (a *App) CompletionCheckCloud(id string, ids []string, selected bool) (_ Co
 			continue
 		}
 		key := row.cloudKey()
-		if !checked[key] {
+		row.CloudPending = !checked[key]
+		if row.CloudPending {
 			continue
 		}
+		summary.Checked++
 		entry := found[key]
 		row.cloudCandidates = completionCandidateEntries(entry)
+		if len(row.cloudCandidates) > 0 {
+			summary.Available++
+		}
 		row.Candidates = nil
 		for _, item := range row.cloudCandidates {
 			name := item.Name
@@ -553,8 +645,17 @@ func (a *App) CompletionCheckCloud(id string, ids []string, selected bool) (_ Co
 			row.Diagnostic = entry.Confidence
 		}
 	}
-	report.CloudWarnings = warnings
-	return report.publish(), nil
+	for _, issue := range summary.Issues {
+		detail := issue.Kind
+		if issue.Status != 0 {
+			detail += fmt.Sprintf(" · HTTP %d", issue.Status)
+		}
+		a.logs.add("Mod 缺失补全", "云端检查异常 · %s · %d 次", detail, issue.Count)
+	}
+	a.logs.add("Mod 缺失补全", "本次云端已检查 %d/%d 条，云端可补 %d 条", summary.Checked, summary.Total, summary.Available)
+	out := report.publish()
+	out.CloudCheck = summary
+	return out, nil
 }
 
 func (c completionCloudClient) downloadLink(ctx context.Context, guid string, entry completionCloudEntry, renew bool) (string, error) {
@@ -646,7 +747,7 @@ func (c completionCloudClient) download(ctx context.Context, item completionClou
 			if ctx.Err() != nil {
 				return "", modManifest{}, ctx.Err()
 			}
-			return "", modManifest{}, errors.New("云端文件下载失败")
+			return "", modManifest{}, completionTransportError{err}
 		}
 		if resp.StatusCode != 200 {
 			failure := completionCloudHTTPError(resp)
@@ -855,7 +956,7 @@ func (a *App) CompletionDownloadSelection(id string, ids []string, selected bool
 			continue
 		}
 		if ctx.Err() != nil {
-			result.Warnings = append(result.Warnings, "下载已取消。")
+			result.Canceled = true
 			break
 		}
 		shas := choices[row.ID]
@@ -938,7 +1039,13 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 		job := jobs[file.job]
 		if file.err != nil {
 			if ctx.Err() == nil {
-				result.Warnings = append(result.Warnings, label[file.job]+" · "+file.err.Error())
+				issue := completionIssue(file.err, client.config.Token != "")
+				if issue.Kind != "unknown" || issue.Status != 0 {
+					issue.Dependencies = []string{label[file.job]}
+					addCompletionIssue(&result.CloudIssues, issue)
+				} else {
+					result.Warnings = append(result.Warnings, label[file.job]+" · "+file.err.Error())
+				}
 			}
 			continue
 		}
@@ -958,6 +1065,7 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 				result.Skipped++
 			}
 			row.Local, row.Cloud, row.ModPath = "downloaded", "downloaded", file.path
+			row.CloudPending = false
 			if job.dest.Game == "repository" {
 				row.Local = "downloaded_to_repository"
 				row.candidate = &shareCatalogMod{Source: job.dest.Key, ModRow: ModRow{Path: file.path, Root: job.dest.Root, Name: requirement.entry.Name}}
@@ -968,6 +1076,6 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 		}
 	}
 	if ctx.Err() != nil {
-		result.Warnings = append(result.Warnings, "下载已取消。")
+		result.Canceled = true
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -381,6 +382,127 @@ func TestCompletionSkipsLargeKKExTexture(t *testing.T) {
 	}
 }
 
+func TestCompletionCloudCheckOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name, token, kind                   string
+		status, requests, checked, failures int
+	}{
+		{"missing", "", "missing_key", 401, 1, 0, 1},
+		{"invalid", "secret", "invalid_key", 401, 1, 0, 1},
+		{"denied", "secret", "access_denied", 403, 1, 0, 1},
+		{"throttle", "secret", "rate_limited", 429, 1, 0, 1},
+		{"repeated", "secret", "server", 503, 3, 0, 3},
+		{"partial", "secret", "invalid_key", 401, 2, 2, 1},
+		{"cancel", "secret", "", 200, 2, 2, 0},
+		{"malformed", "secret", "response", 200, 3, 0, 3},
+		{"success", "secret", "", 200, 3, 4, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _, _, _ := modFixture(t)
+			app := &App{repository: r}
+			var calls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				n := calls.Add(1)
+				if tc.name == "cancel" && n == 2 {
+					app.ModRepositoryCancel()
+					return
+				}
+				if tc.name == "success" || tc.name == "cancel" || tc.name == "partial" && n == 1 {
+					fmt.Fprint(w, `{"results":[]}`)
+					return
+				}
+				w.WriteHeader(tc.status)
+				if tc.status == 401 {
+					fmt.Fprint(w, `{"error":"unauthorized","message":"secret"}`)
+				} else {
+					fmt.Fprint(w, `{"error":"private_secret"}`)
+				}
+			}))
+			defer server.Close()
+			r.legacy["cloud_mirror"] = json.RawMessage(rawModJSON(completionCloudConfig{Endpoint: server.URL, Enabled: true, Token: tc.token, Device: "fixture", BatchSize: 1}))
+			app.completion.cloudHTTP = server.Client()
+			app.completion.report = CompletionReport{ID: "fixture", Rows: []CompletionRow{
+				{ID: "1", GUID: "one", Local: "not_found", Cloud: "unchecked"},
+				{ID: "2", GUID: "one", Local: "not_found", Cloud: "unchecked"},
+				{ID: "3", GUID: "two", Local: "guid_only", Cloud: "available", Candidates: []CompletionCandidate{{ID: "existing"}}},
+				{ID: "4", GUID: "three", Local: "not_found", Cloud: "unchecked"},
+				{ID: "5", GUID: "outside", Local: "not_found", Cloud: "unchecked"},
+			}}
+			report, err := app.CompletionCheckCloud("fixture", []string{"1", "2", "3", "4"}, true)
+			s := report.CloudCheck
+			if err != nil || s == nil || calls.Load() != int32(tc.requests) || s.Total != 4 || s.Checked != tc.checked || s.Available != 0 || s.Canceled != (tc.name == "cancel") {
+				t.Fatalf("check = %+v calls = %d error = %v", s, calls.Load(), err)
+			}
+			if tc.failures > 0 {
+				if len(s.Issues) != 1 || s.Issues[0].Kind != tc.kind || s.Issues[0].Count != tc.failures || strings.Contains(rawModJSON(s), "secret") {
+					t.Fatalf("issues = %+v", s.Issues)
+				}
+				if report.Rows[2].Cloud != "available" || len(report.Rows[2].Candidates) != 1 || report.Rows[3].Cloud != "unchecked" {
+					t.Fatal("failed request overwrote previous results")
+				}
+			} else if len(s.Issues) != 0 || report.Rows[0].Cloud != "not_listed" {
+				t.Fatal("successful empty result was treated as a failure")
+			}
+			for i, row := range report.Rows[:4] {
+				if row.CloudPending != (i >= tc.checked) {
+					t.Fatalf("unexpected retry state for row %s", row.ID)
+				}
+			}
+			if report.Rows[4].Cloud != "unchecked" || report.Rows[4].CloudPending {
+				t.Fatal("out-of-scope row was modified")
+			}
+		})
+	}
+}
+
+func TestCompletionDownloadGroupsCloudErrors(t *testing.T) {
+	r, _, _, _ := modFixture(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"error":"device_limit_exceeded"}`)
+	}))
+	defer server.Close()
+	r.legacy["cloud_mirror"] = json.RawMessage(rawModJSON(completionCloudConfig{Endpoint: server.URL, Enabled: true, Token: "secret", Device: "fixture"}))
+	app := &App{repository: r}
+	app.completion.cloudHTTP = server.Client()
+	app.completion.report.ID = "test"
+	for _, id := range []string{"one", "two"} {
+		app.completion.report.Rows = append(app.completion.report.Rows, CompletionRow{
+			ID: id, Game: "kk", GUID: id, Local: "not_found", Cloud: "available",
+			cloudCandidates: []completionCloudEntry{{SHA: id}},
+		})
+	}
+	result, err := app.CompletionDownloadSelection("test", nil, false, nil)
+	if err != nil || result.Count != 0 || len(result.Warnings) != 0 || len(result.CloudIssues) != 1 {
+		t.Fatalf("download failures = %+v %v, %v", result.CloudIssues, result.Warnings, err)
+	}
+	issue := result.CloudIssues[0]
+	slices.Sort(issue.Dependencies)
+	if issue.Kind != "device_limit" || issue.Count != 2 || !slices.Equal(issue.Dependencies, []string{"one", "two"}) {
+		t.Fatalf("grouped errors = %+v", issue)
+	}
+}
+
+func TestCompletionCloudErrorKinds(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		kind string
+	}{
+		{completionServiceError{403, "device_limit_exceeded"}, "device_limit"},
+		{completionServiceError{403, "key_inactive"}, "inactive_key"},
+		{completionServiceError{429, "quota_exceeded"}, "quota"},
+		{completionServiceError{401, "ticket_expired"}, "ticket_expired"},
+		{completionServiceError{404, ""}, "endpoint"},
+		{completionServiceError{504, ""}, "timeout"},
+		{context.DeadlineExceeded, "timeout"},
+		{completionTransportError{io.EOF}, "network"},
+	} {
+		if got := completionIssue(tc.err, true); got.Kind != tc.kind {
+			t.Errorf("got %+v, want %s", got, tc.kind)
+		}
+	}
+}
+
 func TestCompletionCloudPreservesSlotsAndDownloadsMultipleShaders(t *testing.T) {
 	r, game, _, _ := modFixture(t)
 	const provider, primary, shaderName = "com.test.cloud.shader", "com.test.same.guid", "Shader Forge/Fixture Custom"
@@ -453,6 +575,9 @@ func TestCompletionCloudPreservesSlotsAndDownloadsMultipleShaders(t *testing.T) 
 	report, err := app.CompletionCheckCloud("fixture", nil, false)
 	if err != nil || len(report.Rows) != 3 {
 		t.Fatalf("cloud rows = %+v %v", report, err)
+	}
+	if report.CloudCheck == nil || report.CloudCheck.Available != 3 || report.CloudCheck.Checked != 3 {
+		t.Fatalf("cloud summary = %+v", report.CloudCheck)
 	}
 	if report.Rows[0].Name != "Slot 26" || report.Rows[1].Name != "Slot 30" || report.Rows[2].Cloud != "multiple" {
 		t.Fatalf("cloud matching = %+v", report.Rows)

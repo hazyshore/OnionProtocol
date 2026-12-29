@@ -118,6 +118,19 @@
 .completion-progress-row, .completion-feedback { background: var(--paper); }
 .completion-progress-row progress { min-width: min(150px,100%); }
 .completion-feedback { white-space: pre-wrap; overflow: auto; max-height: 105px; }
+.completion-feedback:has(.completion-outcome) {
+  max-height: min(190px, 45%);
+  flex: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.completion-outcome { display: flex; gap: 4px 14px; align-items: center; flex-wrap: wrap; }
+.completion-outcome strong { font-size: 13px; }
+.completion-outcome .completion-button { margin-inline-start: auto; min-height: 27px; padding-block: 2px; }
+.completion-advice { margin-top: 3px; }
+.completion-feedback details { margin-top: 4px; color: var(--muted); }
+.completion-feedback summary { width: fit-content; cursor: pointer; color: var(--accent-dark); }
+.completion-feedback pre { margin: 5px 0 0; font: inherit; white-space: pre-wrap; user-select: text; }
 .completion-workspace { display: grid; grid-template-columns: minmax(0,1fr); flex: 1; min-height: 0; min-width: 0; }
 .completion-workspace:has(.completion-inspector:not([hidden])) { grid-template-columns: minmax(0,1fr) minmax(225px,285px); }
 .completion-result-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
