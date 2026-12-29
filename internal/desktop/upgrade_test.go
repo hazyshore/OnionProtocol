@@ -2,12 +2,12 @@ package desktop
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -69,13 +69,14 @@ func TestUpgradeArchiveCheckApplyRestoreAndCleanup(t *testing.T) {
 	upgradeText(t, extra, "preserve me")
 	upgradeText(t, ignored, "untouched")
 	upgradeText(t, filepath.Join(mods, "ignorelist.txt"), "ignored.dat\n")
+	revision := upgradeFixtureZip(t)
 	source := filepath.Join(t.TempDir(), "update-source.zip")
 	manifest := `<Updates><Version>5</Version><UpdateInfo Recursive="true" RemoveExtraClientFiles="true">
 		<GUID>demo.pack</GUID><Name>Demo</Name><ClientPath>mods\Demo</ClientPath><ServerPath>Updates</ServerPath>
 		<InstallByDefault>always</InstallByDefault><SupportedGames><GameType>Koikatsu</GameType></SupportedGames>
 		</UpdateInfo></Updates>`
 	writeFixtureMod(t, source, "<manifest><guid>test.source</guid></manifest>", map[string][]byte{
-		"Updates.xml": []byte(manifest), "Updates/update.zipmod": []byte("new revision"), "Updates/new.dat": []byte("new file"), "Updates/ignored.dat": []byte("other revision"),
+		"Updates.xml": []byte(manifest), "Updates/update.zipmod": revision, "Updates/new.dat": []byte("new file"), "Updates/ignored.dat": []byte("other revision"),
 	})
 	settings := app.UpgradeSettings()
 	if len(settings.Games) != 2 || !settings.Games[0].Ready || !sameModPath(settings.Games[0].Root, upgradeLongPath(root)) {
@@ -113,7 +114,7 @@ func TestUpgradeArchiveCheckApplyRestoreAndCleanup(t *testing.T) {
 	if err != nil || batch.Status != "completed" || len(batch.Items) != 3 {
 		t.Fatalf("batch = %+v %v", batch, err)
 	}
-	upgradeAssertFile(t, update, "new revision")
+	upgradeAssertFile(t, update, string(revision))
 	upgradeAssertFile(t, fresh, "new file")
 	upgradeAssertFile(t, ignored, "untouched")
 	if _, err := os.Stat(extra); !errors.Is(err, os.ErrNotExist) {
@@ -152,51 +153,47 @@ func TestUpgradeArchiveCheckApplyRestoreAndCleanup(t *testing.T) {
 	upgradeAssertFile(t, extra, "preserve me")
 }
 
-func TestUpgradeChecksMirrorAndRefusesUnverifiedPack(t *testing.T) {
+func TestUpgradeChecksOfficialXMLAndRefusesUnverifiedPack(t *testing.T) {
 	app, _, mods := upgradeFixture(t)
 	old := filepath.Join(mods, "old.dat")
 	upgradeText(t, old, "current")
 	const verified = "validated payload"
 	const malformed = "different payload"
 	sha := fmt.Sprintf("%x", sha256.Sum256([]byte(verified)))
-	var pointers atomic.Int64
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pack := upgradeManifest{GUID: "mirror.pack", Name: "Mirror", Client: "mods", Status: "complete", Version: 5, Default: "always",
-			Files: []upgradeRemote{
-				{Path: "old.dat", URL: "https://" + r.Host + "/good", Size: int64(len(verified)), SHA: sha},
-				{Path: "new.dat", URL: "https://" + r.Host + "/bad", Size: int64(len(malformed)), SHA: sha},
-			}}
-		var compressed bytes.Buffer
-		writer := gzip.NewWriter(&compressed)
-		_ = json.NewEncoder(writer).Encode(upgradeCatalog{Schema: 2, Kind: "kkmanager_mod_update_index", Game: "kk", Complete: true, Packs: []upgradeManifest{pack}})
-		_ = writer.Close()
-		switch r.URL.Path {
-		case "/latest.json":
-			pointers.Add(1)
-			_ = json.NewEncoder(w).Encode(upgradePointer{Schema: 2, Kind: "onionprotocol_mod_update_index_pointer", Artifacts: map[string]upgradeArtifact{
-				"kk_json_gz": {Key: "mod-index/kk.json.gz", SHA: fmt.Sprintf("%x", sha256.Sum256(compressed.Bytes())), Bytes: int64(compressed.Len())},
-			}})
-		case "/mod-index/kk.json.gz":
-			_, _ = w.Write(compressed.Bytes())
-		case "/good":
-			_, _ = w.Write([]byte(verified))
-		case "/bad":
-			_, _ = w.Write([]byte(malformed))
+	var reads atomic.Int64
+	app.repository.legacy["mod_update_mirror_index_url"] = json.RawMessage(`"https://obsolete.invalid/latest.json"`)
+	app.upgrade.http = &http.Client{Transport: upgradeSourceTransport(func(r *http.Request) (*http.Response, error) {
+		var body string
+		switch r.URL.String() {
+		case upgradeOfficialSources:
+			body = "https://rknzcyr.vainyvq/Hcqngrf.xml"
+		case "https://example.invalid/Updates.xml":
+			reads.Add(1)
+			body = `<Updates><UpdateInfo><GUID>pack</GUID><Name>Example</Name><ClientPath>mods</ClientPath><ServerPath>files</ServerPath></UpdateInfo></Updates>`
+		case "https://example.invalid/files/":
+			body = fmt.Sprintf(`<table><tr><td><a href="old.dat">old.dat</a></td><td class="indexcolsize">%d</td></tr><tr><td><a href="new.dat">new.dat</a></td><td class="indexcolsize">%d</td></tr></table>`, len(verified), len(malformed))
+		case "https://example.invalid/files/old.dat":
+			body = verified
+		case "https://example.invalid/files/new.dat":
+			body = malformed
 		default:
-			http.NotFound(w, r)
+			t.Errorf("unexpected request to %s", r.URL.Host)
+			return nil, errors.New("unexpected URL")
 		}
-	}))
-	defer server.Close()
-	app.upgrade.http = server.Client()
-	app.repository.legacy["mod_update_mirror_index_url"] = json.RawMessage(rawModJSON(server.URL + "/latest.json"))
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	app.repository.legacy["mod_upgrade"] = json.RawMessage(`{"use_aria2":false}`)
 	for _, force := range []bool{false, false, true} {
 		plan, err := app.UpgradeCheck("kk", force)
-		if err != nil || len(plan.Tasks) != 1 || len(plan.Tasks[0].Items) != 2 || plan.Source != "镜像清单" {
-			t.Fatalf("mirror plan = %+v %v", plan, err)
+		if err != nil || len(plan.Tasks) != 1 || len(plan.Tasks[0].Items) != 2 || plan.Source != "官方清单" || plan.catalogSHA == "" {
+			t.Fatalf("official plan = %+v %v", plan, err)
 		}
 	}
-	if pointers.Load() != 2 {
-		t.Fatalf("cache or force refresh failed: %d requests", pointers.Load())
+	if reads.Load() != 2 {
+		t.Fatal("cache or force refresh failed", reads.Load())
+	}
+	for i := range app.upgrade.plan.Tasks[0].Items {
+		app.upgrade.plan.Tasks[0].Items[i].remote.SHA = sha
 	}
 	plan := app.upgrade.plan
 	batch, err := app.UpgradeApply(plan.ID, []string{plan.Tasks[0].Items[0].ID, plan.Tasks[0].Items[1].ID}, false)
@@ -336,30 +333,19 @@ func TestUpgradePauseAndCancel(t *testing.T) {
 	}
 }
 
-func TestUpgradePublishedCatalog(t *testing.T) {
+func TestUpgradeLiveOfficialCatalog(t *testing.T) {
 	if os.Getenv("ONION_TEST_PUBLISHED_UPGRADE_CATALOG") == "" {
-		t.Skip("set ONION_TEST_PUBLISHED_UPGRADE_CATALOG to verify the published manifest without installing files")
+		t.Skip("set ONION_TEST_PUBLISHED_UPGRADE_CATALOG to check live KKManager manifests without installing files")
 	}
 	app, _, _ := upgradeFixture(t)
-	client := app.upgradeClient()
-	defer client.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	for _, game := range []string{"kk", "kks"} {
-		packs, err := app.upgradeMirror(ctx, client, game, upgradeDefaultMirror, true)
-		if err != nil || len(packs) == 0 {
-			t.Fatalf("%s published catalog: %d packs, %v", game, len(packs), err)
-		}
-		count := 0
-		for _, pack := range packs {
-			count += len(pack.Files)
-		}
-		t.Logf("%s published catalog verified: %d Modpacks, %d files", game, len(packs), count)
 		root := t.TempDir()
 		target := UpgradeGame{Game: game, Root: root, Mods: filepath.Join(root, "mods"), Ready: true}
 		plan, err := app.upgradeCheck(ctx, target, upgradePreferences{Node: "official"}, false)
 		if err != nil {
-			t.Fatalf("%s published plan: %v", game, err)
+			t.Fatalf("%s official plan: %v", game, err)
 		}
 		ready := 0
 		for _, task := range plan.Tasks {
@@ -367,9 +353,9 @@ func TestUpgradePublishedCatalog(t *testing.T) {
 				ready++
 			}
 		}
-		if ready == 0 {
-			t.Fatalf("%s published plan contains no downloadable Modpacks", game)
+		if ready == 0 || plan.Source != "官方清单" {
+			t.Fatalf("%s official plan contains no downloadable Modpacks", game)
 		}
-		t.Logf("%s published plan: %d usable Modpacks out of %d applicable", game, ready, len(plan.Tasks))
+		t.Logf("%s official plan: %d usable Modpacks out of %d applicable", game, ready, len(plan.Tasks))
 	}
 }

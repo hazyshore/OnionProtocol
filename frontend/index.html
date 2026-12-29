@@ -726,7 +726,12 @@
         </div>
         <dl class="upgrade-paths">
           <div><i class="upgrade-icon" data-icon="folder" aria-hidden="true"></i><dt>游戏目录</dt><dd id="upgrade-game-root">未配置</dd></div>
-          <div><i class="upgrade-icon" data-icon="folder" aria-hidden="true"></i><dt>Mods 目录</dt><dd id="upgrade-mods-root">未配置</dd></div>
+          <div class="upgrade-download-path"><dt><label for="upgrade-destination">下载到</label></dt>
+            <dd><select id="upgrade-destination" disabled>
+              <option value="game">游戏 Mods</option>
+              <option value="repository">Mod 仓库</option>
+            </select><span id="upgrade-mods-root">未配置</span></dd>
+          </div>
         </dl>
       </section>
 
@@ -744,6 +749,7 @@
           <button type="button" class="upgrade-button" id="upgrade-pause" aria-pressed="false" hidden>暂停</button>
           <button type="button" class="upgrade-button" id="upgrade-cancel" hidden>取消任务</button>
           <button type="button" class="upgrade-button" id="upgrade-retry" hidden>重试失败项</button>
+            <button type="button" class="upgrade-button" id="upgrade-recent-files" hidden>查看本次下载</button>
         </div>
       </div>
 
@@ -3285,7 +3291,41 @@
     <header><h2 id="upgrade-history-title">更新记录</h2><p class="upgrade-note" id="upgrade-history-caption"></p></header>
     <div class="upgrade-dialog-body upgrade-history-body">
       <div class="upgrade-dialog-list" id="upgrade-history-list" aria-label="升级批次"></div>
-      <section class="upgrade-batch-detail" id="upgrade-history-detail" aria-label="批次详情"></section>
+      <section class="upgrade-history-files" aria-label="批次文件">
+        <div id="upgrade-history-detail"></div>
+        <div class="upgrade-history-tools">
+          <input type="search" id="upgrade-history-query" placeholder="搜索文件名、作者、GUID 或路径" aria-label="搜索本批次的文件名、作者、GUID 或路径">
+          <select id="upgrade-history-filter" aria-label="筛选批次文件">
+            <option value="all">全部文件</option>
+            <option value="downloads">已安装</option>
+            <option value="new">新增</option>
+            <option value="update">覆盖更新</option>
+            <option value="extra">清单外备份</option>
+          </select>
+        </div>
+        <div class="upgrade-history-grid">
+          <div class="upgrade-history-head">
+            <input type="checkbox" id="upgrade-history-select" aria-label="选择本页可移入回收站的 Mod">
+            <span>文件 / 作者 / GUID</span><span>变更</span><span>操作</span>
+          </div>
+          <div id="upgrade-history-rows" tabindex="0" aria-label="本批次文件列表"></div>
+          <div class="upgrade-history-pages">
+            <span id="upgrade-history-matches"></span>
+            <button type="button" class="upgrade-button upgrade-small" id="upgrade-history-prev">上一页</button>
+            <span id="upgrade-history-page"></span>
+            <button type="button" class="upgrade-button upgrade-small" id="upgrade-history-next">下一页</button>
+          </div>
+        </div>
+        <div class="upgrade-history-selection">
+          <span id="upgrade-history-selected"></span>
+          <button type="button" class="upgrade-button upgrade-quiet upgrade-small" id="upgrade-history-clear">清空选择</button>
+          <button type="button" class="upgrade-button upgrade-small" id="upgrade-history-recycle" disabled>移入回收站</button>
+        </div>
+        <div id="upgrade-history-feedback" class="upgrade-note" role="status" hidden></div>
+      </section>
+    </div>
+    <div class="upgrade-history-menu" id="upgrade-history-menu" hidden>
+      <button type="button" class="upgrade-button upgrade-small" id="upgrade-history-locate">打开文件所在位置</button>
     </div>
     <form class="upgrade-dialog-actions" method="dialog">
       <button type="button" class="upgrade-button" id="upgrade-history-restore" disabled>恢复此批次</button>
@@ -3334,16 +3374,17 @@
   <dialog class="upgrade-dialog upgrade-tutorial" id="upgrade-tutorial" aria-labelledby="upgrade-tutorial-title">
     <header><h2 id="upgrade-tutorial-title">Mod 升级教程</h2></header>
     <div class="upgrade-dialog-body">
-      <p class="upgrade-note">Mod 升级会先读取清单并预览差异，确认后才下载和修改游戏目录。</p>
+      <p class="upgrade-note">选择下载目录后，程序会先比对所选目录的文件，确认后才写入。下载到 Mod 仓库不会自动安装到游戏。</p>
       <div class="upgrade-tutorial-content">
         <h3>使用步骤</h3>
         <ol>
-          <li>在软件设置中配置 KK 或 KKS 的游戏目录和 Mods 目录。</li>
+          <li>在软件设置中配置目录。选择 KK 或 KKS，再选择下载到「游戏 Mods」或「Mod 仓库」。切换目录后需要重新检查。</li>
           <li>点击「检查 Mod 更新」，等待更新清单和文件差异加载。</li>
           <li>在 Modpack 列表中勾选需要更新的项目。点选 Modpack 可查看并逐项勾选文件。</li>
-          <li>点击「开始更新」，核对下载数量和大小。文件会在校验通过后提交到游戏目录。</li>
+          <li>点击「开始更新」，核对保存目录、下载数量和大小。文件会在校验通过后写入所选目录。</li>
         </ol>
         <h3>备份与恢复</h3>
+        <p>在「更新记录」中选中批次，可按文件名、作者或 GUID 搜索。右键文件可打开所在位置。勾选已安装的 Mod 可移入回收站，覆盖更新的文件可单独恢复旧版。</p>
         <p>需要保留清单外文件的备份时，勾选「备份未列入清单的文件」。可从「更新记录」恢复备份或继续未完成的提交。</p>
         <p>P2P（MonoTorrent）默认关闭。开启后，有可用 Torrent 时才会参与下载。</p>
       </div>
@@ -3425,6 +3466,11 @@
     <form method="dialog">
       <header><h2 id="completion-action-title">确认补齐</h2></header>
       <div class="completion-dialog-body">
+        <fieldset id="completion-destinations" hidden>
+          <legend>下载到</legend>
+          <div id="completion-destination-options"></div>
+          <p id="completion-destination-note" class="completion-note"></p>
+        </fieldset>
         <p id="completion-action-message" class="completion-note"></p>
         <div id="completion-candidate-list"></div>
       </div>
@@ -3443,7 +3489,7 @@
         <li><strong>加入卡片</strong><p>可以选择 PNG、添加文件夹，或从菜单选择 KK / KKS 的角色卡、服装卡和场景卡目录。</p></li>
         <li><strong>开始检查</strong><p>依赖结果会显示在表格中。「仓库可补」代表外部仓库已有对应 Mod。</p></li>
         <li><strong>补齐缺失 Mod</strong><p>可选择全部可补项或仅处理选中行。从外部仓库复制到游戏 Mods，也可先检查云端再下载可补项。</p></li>
-        <li><strong>查找下载文件</strong><p>云端下载优先保存到对应游戏的 Mods 根目录，其次是外部仓库。点击「下载记录」可按文件名、GUID 或 Shader 查找文件并在资源管理器中选中。</p></li>
+        <li><strong>选择下载位置</strong><p>确认下载时可选择「游戏 Mods」「Mod 仓库」或「卡片所在位置」。选择卡片位置时，文件会分别保存到各张卡所在的文件夹。可从「下载记录」定位文件。</p></li>
         <li><strong>复查或导出</strong><p>补齐后重新检查卡片，并可导出仍缺失的清单。</p></li>
       </ol>
     </div>

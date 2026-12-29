@@ -35,7 +35,10 @@ def check(browser, url):
       CompletionReportPage:async(id,revision,offset)=>{
         if(id!=="fixture" || revision!==1) throw new Error("Unexpected report");
         if(mode==="empty") return [];
-        if(mode==="wait") await new Promise(resolve=>window.resume=resolve);
+        if(mode==="wait") await new Promise(resolve=>{
+          window.resume=resolve;
+          document.body.dataset.waitingForCompletion="true";
+        });
         return batch(offset);
       },
       ModRepositoryProgress:async()=>({})
@@ -61,7 +64,7 @@ def check(browser, url):
     expect(loc("#completion-result-actions")).to_be_hidden()
     page.evaluate("window.mode='wait'")
     run.click()
-    page.wait_for_function("!!window.resume")
+    expect(loc("body")).to_have_attribute("data-waiting-for-completion","true")
     loc("#completion-cloud-cancel").click()
     page.evaluate("window.resume()")
     expect(feedback).to_contain_text("已停止加载结果")
@@ -160,8 +163,11 @@ def check_downloads(browser, url):
       CompletionChooseCards:async()=>[card.path],
       CompletionQueuePaths:async()=>({cards:[card]}),
       CompletionCheck:async()=>({id:"example",rows:[row]}),
-      CompletionPrepareDownloads:async()=>({"1":folders[0]}),
-      CompletionDownloadSelection:async()=>{
+      CompletionPrepareDownloads:async()=>[
+        {mode:"game",targets:{"1":folders[0]}},{mode:"repository",targets:{"1":folders[1]}},
+        {mode:"card",targets:{"1":"D:/game"}}],
+      CompletionDownloadTo:async(id,ids,choices,mode,targets)=>{
+        window.chosenDestination=[mode,targets["1"]];
         window.downloaded=true;
         return {count:3,report:{id:"example",rows:[{...row,local:"downloaded",cloud:"downloaded"}]},savedFolders:folders};
       },
@@ -186,9 +192,16 @@ def check_downloads(browser, url):
     loc("#completion-add-files").click()
     loc("#completion-check").click()
     loc("#completion-next").click()
+    expect(loc("#completion-destination-options input")).to_have_count(3)
+    expect(loc("#completion-action-message")).to_contain_text("D:/Example/Game/mods")
+    loc('#completion-destination-options [value="repository"]').check()
+    expect(loc("#completion-action-message")).to_contain_text("E:/外部仓库")
+    loc('#completion-destination-options [value="card"]').check()
+    expect(loc("#completion-action-message")).to_contain_text("D:/game")
     loc('#completion-action [value="apply"]').click()
     feedback = loc("#completion-result-feedback")
     expect(feedback).to_contain_text("D:/Example/Game/mods")
+    assert page.evaluate("chosenDestination")==["card","D:/game"]
     expect(feedback).to_contain_text("E:/外部仓库")
     feedback.get_by_text("打开文件夹").last.click()
     assert page.evaluate("openedFolder") == "E:/外部仓库"

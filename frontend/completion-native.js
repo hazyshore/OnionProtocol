@@ -15,7 +15,7 @@
   const pageSize=50;
   const localNames={installed:"已安装",available:"仓库可补",guid_only:"GUID 命中需确认",version_mismatch:"版本不匹配",not_found:"仓库未找到",
     shader_installed:"Shader 已安装",shader_builtin:"游戏内置 Shader",shader_repository_available:"Shader 仓库有",shader_unmatched:"Shader 来源未匹配",
-    downloaded:"已下载",downloaded_to_repository:"已下载到仓库"};
+    downloaded:"已下载",downloaded_to_repository:"已下载到仓库",downloaded_to_card:"已保存到卡片目录"};
   const cloudNames={unchecked:"未检查",not_listed:"未收录",available:"云端可补",shader_available:"云端 Shader 可补",multiple:"多候选待确认",downloaded:"已下载"};
   const installedStates=new Set(["installed","shader_installed","shader_builtin","downloaded"]);
   const copyStates=new Set(["available","guid_only","shader_repository_available","downloaded_to_repository"]);
@@ -482,7 +482,8 @@
         files.append(element("li",[file.name,file.version,file.author,formatSize(file.size)].filter(Boolean).join(" · ")));
       }
       cloud.append(files);
-      if (item.downloadDirectory) cloud.append(element("p","保存至 "+item.downloadDirectory,"completion-note"));
+      if (item.downloadDirectory) cloud.append(element("p",(canDownload(item)?"默认下载到 ":"保存至 ")+item.downloadDirectory,"completion-note"));
+      else if (canDownload(item)) cloud.append(element("p","下载前选择保存位置","completion-note"));
       if (canDownload(item)) {
         const download=element("button",item.candidates.length>1?"选择候选":"下载此依赖","completion-button");
         download.type="button";
@@ -647,7 +648,7 @@
     const unit=Math.min(3,Math.floor(Math.log(bytes)/Math.log(1024)));
     return sizeFormatter.format(bytes/1024**unit)+" "+["B","KiB","MiB","GiB"][unit];
   }
-  function confirm(title,buttonText,preview,groups=[]) {
+  function confirm(title,buttonText,preview,download=null) {
     get("completion-action-title").textContent=title;
     const list=get("completion-candidate-list");
     const message=get("completion-action-message");
@@ -661,35 +662,70 @@
       submit.disabled=[...chosen.values()].some(files=>files.length===0);
       message.textContent=preview(chosen);
     };
-    for (const {key,item,uses} of groups) {
-      const fieldset=element("fieldset");
-      fieldset.append(element("legend",nameOf(item)));
-      fieldset.append(element("p",[uses>1?number.format(uses)+" 条卡片引用":item.card,item.game.toUpperCase(),idOf(item)].join(" · "),"completion-note"));
-      const options=[];
-      for (const entry of item.candidates) {
+    const settings=get("completion-destinations");
+    const modes=get("completion-destination-options");
+    settings.hidden=!download;
+    modes.replaceChildren();
+    const drawGroups=groups=>{
+      list.replaceChildren();
+      selectors.clear();
+      for (const {key,item,uses} of groups) {
+        const fieldset=element("fieldset");
+        fieldset.append(element("legend",nameOf(item)));
+        fieldset.append(element("p",[uses>1?number.format(uses)+" 条卡片引用":item.card,item.game.toUpperCase(),idOf(item)].join(" · "),"completion-note"));
+        const options=[];
+        for (const entry of item.candidates) {
+          const label=element("label");
+          const input=element("input");
+          input.type="checkbox";
+          input.value=entry.id;
+          input.addEventListener("change",update);
+          label.append(input,[entry.name || idOf(item),entry.version,entry.author,formatSize(entry.size),entry.id.slice(0,10)].filter(Boolean).join(" · "));
+          options.push(input);
+          fieldset.append(label);
+        }
+        const all=element("button","全选","completion-button completion-quiet");
+        all.type="button";
+        all.addEventListener("click",()=>{
+          for (const input of options) input.checked=true;
+          update();
+        });
+        fieldset.append(all);
+        list.append(fieldset);
+        selectors.set(key,options);
+      }
+      update();
+    };
+    if (download) {
+      const names={game:"游戏 Mods",repository:"Mod 仓库",card:"卡片所在位置"};
+      const notes={game:"按卡片所属游戏保存到 KK 或 KKS 的 Mods 目录。",
+        repository:"保存到已配置的 Mod 仓库，不会安装到游戏。",
+        card:"分别保存到每张卡片所在的文件夹。同一文件夹内相同的 Mod 只下载一次，不会自动安装到游戏。"};
+      const initial=download.options.find(o=>!o.reason);
+      if (!initial) {
+        note([...new Set(download.options.map(o=>o.reason))].join(" · "),true);
+        return Promise.resolve(null);
+      }
+      for (const option of download.options) {
         const label=element("label");
         const input=element("input");
-        input.type="checkbox";
-        input.value=entry.id;
-        input.addEventListener("change",update);
-        label.append(input,[entry.name || idOf(item),entry.version,entry.author,formatSize(entry.size),entry.id.slice(0,10)].filter(Boolean).join(" · "));
-        options.push(input);
-        fieldset.append(label);
+        input.type="radio";
+        input.name="completion-destination";
+        input.value=option.mode;
+        input.disabled=Boolean(option.reason);
+        label.title=option.reason || notes[option.mode];
+        label.append(input, names[option.mode]);
+        modes.append(label);
+        input.onchange=()=>{
+          get("completion-destination-note").textContent=notes[option.mode];
+          drawGroups(download.select(option));
+        };
+        if (option===initial){input.checked=true;input.onchange();}
       }
-      const all=element("button","全选","completion-button completion-quiet");
-      all.type="button";
-      all.addEventListener("click",()=>{
-        for (const input of options) input.checked=true;
-        update();
-      });
-      fieldset.append(all);
-      list.append(fieldset);
-      selectors.set(key,options);
-    }
-    update();
+    } else update();
     action.returnValue="cancel";
     return new Promise(resolve=>{
-      action.addEventListener("close",()=>resolve(action.returnValue==="apply"?choices():null),{once:true});
+      action.addEventListener("close",()=>{modes.replaceChildren();resolve(action.returnValue==="apply"?choices():null);},{once:true});
       action.showModal();
     });
   }
@@ -701,7 +737,7 @@
   const historyFolders=get("completion-history-folders");
   const historyPrev=get("completion-history-prev");
   const historyNext=get("completion-history-next");
-  const historySources={kk_mods:"KK Mods",kks_mods:"KKS Mods",mod_repository:"Mod 仓库",mod_repository_2:"Mod 仓库 2"};
+  const historySources={card:"卡片所在位置",kk_mods:"KK Mods",kks_mods:"KKS Mods",mod_repository:"Mod 仓库",mod_repository_2:"Mod 仓库 2"};
   let historyRequest=0;
   const historyOffsets=[0];
   let nextOffset=0;
@@ -856,7 +892,6 @@
   on("completion-cloud-check",()=>checkCloud(false));
   on("completion-cloud-retry",()=>checkCloud(true));
 
-  function downloadDirectory(item) {return item.downloadDirectory || item.game.toUpperCase()+" Mods";}
   async function downloadRows(specific) {
     if (busy || !report) return;
     if (!index?.cloudReady) {
@@ -867,18 +902,26 @@
     const current=operationScope();
     const rows=(specific || current.rows).filter(canDownload);
     if (!rows.length) return;
-    const ids=specific?rows.map(row=>row.id):current.ids;
-    const restricted=Boolean(specific) || current.restricted;
-    const groups=new Map();
+    const ids=rows.map(row=>row.id);
+    const options=await working("正在确认下载位置…",()=>api.CompletionPrepareDownloads(snapshot.id,ids));
+    if (!options || !confirmReport(snapshot)) return;
+    let destination;
+    const downloadDirectory=row=>destination.targets[row.id];
     const keys=new Map();
-    for (const item of rows) {
-      if (item.candidates.length<2) continue;
-      const key=JSON.stringify([item.game,idOf(item),item.category,item.slot,item.property,pathKey(downloadDirectory(item)),
-        item.candidates.map(entry=>entry.id).sort()]);
-      keys.set(item.id,key);
-      if (!groups.has(key)) groups.set(key,{key,item,uses:0});
-      groups.get(key).uses++;
-    }
+    const select=option=>{
+      destination=option;
+      keys.clear();
+      const groups=new Map();
+      for (const item of rows) {
+        if (item.candidates.length<2) continue;
+        const key=JSON.stringify([item.game,idOf(item),item.category,item.slot,item.property,pathKey(downloadDirectory(item)),
+          item.candidates.map(entry=>entry.id).sort()]);
+        keys.set(item.id,key);
+        if (!groups.has(key)) groups.set(key,{key,item,uses:0});
+        groups.get(key).uses++;
+      }
+      return [...groups.values()];
+    };
     const preview=chosen=>{
       const targets=new Map();
       const affected=new Set();
@@ -887,10 +930,10 @@
       for (const row of rows) {
         const directory=downloadDirectory(row);
         const target=pathKey(directory);
+        if (!targets.has(target)) targets.set(target,{directory,files:new Set()});
         for (const file of row.candidates) {
           if (row.candidates.length>1 && !chosen.get(keys.get(row.id))?.includes(file.id)) continue;
           affected.add(pathKey(row.cardPath));
-          if (!targets.has(target)) targets.set(target,{directory,files:new Set()});
           const files=targets.get(target).files;
           if (files.has(file.id)) continue;
           files.add(file.id);
@@ -901,10 +944,10 @@
       return [number.format(count)+" 个文件 · 涉及 "+number.format(affected.size)+" 张卡片"+(totalSize?" · 预计 "+formatSize(totalSize):""),
         ...Array.from(targets.values(),target=>target.directory+" · "+number.format(target.files.size)+" 个文件")].join("\n");
     };
-    const chosen=await confirm("下载云端 Mod","确认下载",preview,[...groups.values()]);
+    const chosen=await confirm("下载云端 Mod","确认下载",preview,{options,select});
     if (!chosen || !confirmReport(snapshot)) return;
     const choices=Object.fromEntries(Array.from(keys,([id,key])=>[id,chosen.get(key)]));
-    const result=await workingReport("正在下载云端 Mod…",()=>api.CompletionDownloadSelection(snapshot.id,ids,restricted,choices));
+    const result=await workingReport("正在下载云端 Mod…",()=>api.CompletionDownloadTo(snapshot.id,ids,choices,destination.mode,destination.targets));
     if (result && report===snapshot) summarize(result,"云端下载");
     await refreshIndex();
   }

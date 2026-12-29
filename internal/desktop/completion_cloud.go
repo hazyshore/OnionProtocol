@@ -914,19 +914,11 @@ type completionDownloaded struct {
 	err      error
 }
 
-func completionDownloadDestination(r *modRepository, row CompletionRow) (ModSource, error) {
-	dest, err := completionTarget(r, row.Game, true)
-	if err == nil {
-		return dest, nil
-	}
-	folder := filepath.Dir(row.CardPath)
-	if filepath.IsAbs(folder) && completionFileExists(row.CardPath) {
-		return ModSource{Root: folder}, nil
-	}
-	return ModSource{}, err
+func (a *App) CompletionDownloadSelection(id string, ids []string, selected bool, choices map[string][]string) (CompletionResult, error) {
+	return a.completionDownloadSelection(id, ids, selected, choices, "", nil)
 }
 
-func (a *App) CompletionDownloadSelection(id string, ids []string, selected bool, choices map[string][]string) (_ CompletionResult, logErr error) {
+func (a *App) completionDownloadSelection(id string, ids []string, selected bool, choices map[string][]string, mode string, preview map[string]string) (_ CompletionResult, logErr error) {
 	ctx, finish, err := a.repository.beginJob("Mod 缺失补全", "下载缺失 Mod", &logErr)
 	if err != nil {
 		return CompletionResult{}, err
@@ -967,7 +959,15 @@ func (a *App) CompletionDownloadSelection(id string, ids []string, selected bool
 			result.Warnings = append(result.Warnings, row.dependency()+" · 请先选择云端文件")
 			continue
 		}
-		dest, err := completionDownloadDestination(a.repository, *row)
+		var dest ModSource
+		if mode != "" {
+			dest, err = completionDestination(a.repository, *row, mode)
+			if err != nil || !sameModPath(dest.Root, preview[row.ID]) {
+				return CompletionResult{}, errors.New("下载位置已改变，请重新确认")
+			}
+		} else {
+			dest, err = completionDownloadDestination(a.repository, *row)
+		}
 		if err != nil {
 			result.Warnings = append(result.Warnings, row.dependency()+" · "+err.Error())
 			continue
@@ -1074,6 +1074,10 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 				result.Skipped++
 			}
 			row.Local, row.Cloud, row.ModPath = "downloaded", "downloaded", file.path
+			row.DownloadDirectory = job.dest.Root
+			if job.dest.Game == "card" {
+				row.Local = "downloaded_to_card"
+			}
 			row.CloudPending = false
 			if job.dest.Game == "repository" {
 				row.Local = "downloaded_to_repository"

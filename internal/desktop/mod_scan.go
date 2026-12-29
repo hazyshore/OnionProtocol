@@ -417,7 +417,7 @@ func (r *modRepository) scanModFiles(ctx context.Context, db *sql.DB, source Mod
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() && strings.EqualFold(entry.Name(), "_DuplicateArchive") {
+		if entry.IsDir() && (strings.EqualFold(entry.Name(), "_DuplicateArchive") || strings.EqualFold(entry.Name(), "OnionProtocol_Backups")) {
 			return fs.SkipDir
 		}
 		if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) == 0 && !entry.IsDir() && isModArchive(entry.Name()) {

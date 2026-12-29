@@ -39,8 +39,8 @@ func loadUpgradeBatch(target UpgradeGame, id string) (UpgradeBatch, error) {
 	if err = readJSON(manifest, &batch); err != nil {
 		return UpgradeBatch{}, err
 	}
-	if batch.ID != id || !strings.EqualFold(batch.Game, target.Game) || !sameModPath(upgradeLongPath(batch.Root), target.Root) {
-		return UpgradeBatch{}, errors.New("批次与当前游戏目录不符")
+	if batch.SourceKey != "" && target.SourceKey != "" && batch.SourceKey != target.SourceKey || batch.ID != id || !strings.EqualFold(batch.Game, target.Game) || !sameModPath(upgradeLongPath(batch.Root), target.Root) {
+		return UpgradeBatch{}, errors.New("批次与当前下载目录不符")
 	}
 	batch.Root, batch.Manifest = target.Root, manifest
 	batch.Recoverable = batch.Schema >= 2 && slices.ContainsFunc(batch.Items, upgradeCanResume)
@@ -56,7 +56,7 @@ func upgradeCanResume(item UpgradeBatchItem) bool {
 }
 
 func (a *App) UpgradeHistory(game string) ([]UpgradeBatch, error) {
-	target := a.upgradeGame(game)
+	target := a.upgradeSelectedGame(game)
 	result := []UpgradeBatch{}
 	if (game != "kk" && game != "kks") || !target.Ready {
 		return result, nil
@@ -96,9 +96,9 @@ func (a *App) UpgradeManageBatch(game, id, action string) (_ UpgradeBatch, logEr
 		return UpgradeBatch{}, err
 	}
 	defer finish()
-	target := a.upgradeGame(game)
+	target := a.upgradeSelectedGame(game)
 	if !target.Ready {
-		return UpgradeBatch{}, errors.New("请先配置游戏目录")
+		return UpgradeBatch{}, errors.New("请先配置下载目录")
 	}
 	batch, err := loadUpgradeBatch(target, id)
 	if err != nil {
@@ -108,8 +108,10 @@ func (a *App) UpgradeManageBatch(game, id, action string) (_ UpgradeBatch, logEr
 		a.stopUpgradeSeedsUnder(filepath.Dir(batch.Manifest))
 		return batch, upgradeRemoveBatch(ctx, target.Root, id)
 	}
-	if err := a.repository.gamesClosed(); err != nil {
-		return batch, err
+	if !target.repositoryDestination() {
+		if err := a.repository.gamesClosed(); err != nil {
+			return batch, err
+		}
 	}
 	if action == "resume" && !batch.Recoverable {
 		return batch, errors.New("批次没有可继续提交的文件")
@@ -132,7 +134,7 @@ func (a *App) upgradeRestore(ctx context.Context, target UpgradeGame, batch Upgr
 			break
 		}
 		if item.Journal == "rolled_back" || item.Journal == "staging" || item.Journal == "verified" ||
-			item.Status == "restored" {
+			item.Status == "restored" || (item.Status == "recycled" && item.Action == "new") {
 			continue
 		}
 		a.repository.report("正在恢复升级备份", len(batch.Items)-i, len(batch.Items), item.Path)
@@ -366,7 +368,7 @@ func (a *App) upgradeRefreshIndex(target UpgradeGame, batch *UpgradeBatch) error
 		return err
 	}
 	a.repository.report("正在刷新共用 Mod 索引", 0, 0, "")
-	source := ModSource{Key: target.Game + "_mods", Label: strings.ToUpper(target.Game) + " Mods", Game: target.Game, Root: target.Mods}
+	source := target.indexSource()
 	scan, cache, err := a.repository.scanSource(ctx, db, source, a.repository.report)
 	if err != nil {
 		return fmt.Errorf("无法扫描游戏 Mods：%w", err)

@@ -35,6 +35,9 @@ func completionDownloadRecord(batch string, file completionDownloaded, job compl
 		ID: shareID(), Batch: batch, SavedAt: time.Now().UnixMilli(), Path: file.path,
 		Source: job.dest.Key, GUID: file.manifest.GUID, Version: file.manifest.Version,
 	}
+	if job.dest.Game == "card" {
+		record.Source = "card"
+	}
 	seen := map[string]bool{record.GUID: true}
 	for _, req := range job.requirements {
 		name := report.Rows[req.row].dependency()

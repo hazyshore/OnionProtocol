@@ -3,10 +3,8 @@ package desktop
 import (
 	"archive/zip"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -15,122 +13,18 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/net/html/charset"
 )
 
+// Also used by the plugin catalog pointer.
 type upgradeArtifact struct {
 	Key   string `json:"key"`
 	SHA   string `json:"sha256"`
 	Bytes int64  `json:"bytes"`
-}
-type upgradePointer struct {
-	Schema    int                        `json:"schema"`
-	Kind      string                     `json:"kind"`
-	Artifacts map[string]upgradeArtifact `json:"artifacts"`
-}
-type upgradeCatalog struct {
-	Schema    int               `json:"schema"`
-	Kind      string            `json:"kind"`
-	Game      string            `json:"game"`
-	Complete  bool              `json:"complete"`
-	Cancelled bool              `json:"cancelled"`
-	Packs     []upgradeManifest `json:"packs"`
-}
-type upgradeCachedCatalog struct {
-	Artifact upgradeArtifact `json:"artifact"`
-	Body     []byte          `json:"body"`
-	Origin   string          `json:"origin"`
-}
-
-func upgradeDecodeCatalog(game string, artifact upgradeArtifact, raw []byte) ([]upgradeManifest, error) {
-	digest := sha256.Sum256(raw)
-	if !strings.EqualFold(hex.EncodeToString(digest[:]), artifact.SHA) ||
-		(artifact.Bytes > 0 && int64(len(raw)) != artifact.Bytes) {
-		return nil, errors.New("镜像清单大小或 SHA-256 校验失败")
-	}
-	in, err := gzip.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		return nil, errors.New("无法解压更新清单")
-	}
-	payload, err := upgradeReadLimited(in, 64<<20)
-	in.Close()
-	if err != nil {
-		return nil, err
-	}
-	var data upgradeCatalog
-	err = json.Unmarshal(bytes.TrimPrefix(payload, []byte{0xef, 0xbb, 0xbf}), &data)
-	if err != nil || (data.Schema != 1 && data.Schema != 2) || data.Kind != "kkmanager_mod_update_index" ||
-		!strings.EqualFold(data.Game, game) || !data.Complete || data.Cancelled || data.Packs == nil {
-		return nil, errors.New("镜像更新清单不完整或游戏类型不符")
-	}
-	for i, pack := range data.Packs {
-		if pack.Status != "complete" || pack.Error != "" || pack.Files == nil || pack.Version < 0 || pack.Version > 5 {
-			return nil, errors.New("镜像清单包含不完整的 Modpack")
-		}
-		data.Packs[i].catalogSHA = strings.ToLower(artifact.SHA)
-	}
-	return data.Packs, nil
-}
-
-func (a *App) upgradeMirror(ctx context.Context, client *http.Client, game, raw string, force bool) (packs []upgradeManifest, err error) {
-	u, err := upgradeSourceURL(raw)
-	if err != nil || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, errors.New("镜像清单地址无效")
-	}
-	cache := filepath.Join(a.repository.profile, "upgrade-catalog-"+game+".json")
-	var validated []upgradeManifest
-	origin := fmt.Sprintf("%x", sha256.Sum256([]byte(u.String())))
-	if stat, cacheErr := os.Stat(cache); cacheErr == nil && stat.Size() < 150<<20 {
-		var saved upgradeCachedCatalog
-		if cacheErr = readJSON(cache, &saved); cacheErr == nil && saved.Origin == origin {
-			validated, _ = upgradeDecodeCatalog(game, saved.Artifact, saved.Body)
-			if validated != nil && !force && time.Since(stat.ModTime()) < 30*time.Minute {
-				return validated, nil
-			}
-		}
-	}
-	defer func() {
-		if err != nil && validated != nil && ctx.Err() == nil {
-			a.repository.report("正在使用已校验的缓存清单", 1, 1, "")
-			packs, err = validated, nil
-		}
-	}()
-	a.repository.report("正在读取镜像更新清单", 0, 0, "")
-	data, err := upgradeRead(ctx, client, u.String(), 2<<20)
-	if err != nil {
-		return nil, err
-	}
-	var pointer upgradePointer
-	if err = json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &pointer); err != nil ||
-		(pointer.Schema != 1 && pointer.Schema != 2) || pointer.Kind != "onionprotocol_mod_update_index_pointer" {
-		return nil, errors.New("镜像清单索引格式无效")
-	}
-	artifact := pointer.Artifacts[game+"_json_gz"]
-	key, err := upgradeRelative(artifact.Key, false)
-	if _, shaErr := hex.DecodeString(artifact.SHA); err != nil || shaErr != nil || len(artifact.SHA) != 64 ||
-		strings.ContainsAny(key, "?#%") || artifact.Bytes < 0 || artifact.Bytes > upgradeMaxData {
-		return nil, errors.New("镜像清单文件地址无效")
-	}
-	u.Path, u.RawPath, u.RawQuery = "/"+key, "", ""
-	data, err = upgradeRead(ctx, client, u.String(), upgradeMaxData)
-	if err != nil {
-		return nil, err
-	}
-	packs, err = upgradeDecodeCatalog(game, artifact, data)
-	if err != nil {
-		return nil, err
-	}
-	if temp, err := stageJSON(cache, upgradeCachedCatalog{artifact, data, origin}); err == nil {
-		defer os.Remove(temp)
-		_ = os.Rename(temp, cache)
-	}
-	return packs, nil
 }
 
 func upgradeOfficialList(ctx context.Context, client *http.Client) ([]string, error) {
@@ -347,6 +241,9 @@ func (a *App) upgradeDiscoverOfficial(ctx context.Context, client *http.Client, 
 			manifests = append(manifests, packs...)
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				warnings = append(warnings, u.Hostname()+" "+name+" · "+err.Error())
+				if errors.Is(err, errUpgradeFTPLogin) {
+					break
+				}
 			}
 		}
 	}
@@ -357,43 +254,6 @@ func (a *App) upgradeDiscoverOfficial(ctx context.Context, client *http.Client, 
 		return nil, warnings, errors.New("更新源没有提供 KKManager 清单")
 	}
 	return manifests, warnings, nil
-}
-
-func upgradeMirrorRemote(file upgradeRemote, source upgradeManifest, refs map[string]string) (upgradeRemote, error) {
-	u, err := url.Parse(file.URL)
-	if err != nil {
-		return file, errors.New("镜像清单包含无效文件地址")
-	}
-	auth := refs[upgradeFirst(source.Reference, upgradeSourceRef(source.From))]
-	switch u.Scheme {
-	case "mega-object":
-		query := u.Query()
-		auth = upgradeFirst(refs[query.Get("source_ref")], auth)
-		parsed, err := upgradeSourceURL(auth)
-		if err != nil || (parsed.Scheme != "mega" && !upgradeMegaPublic(parsed)) || query.Get("path") == "" {
-			return file, errors.New("MEGA 文件缺少对应更新来源")
-		}
-		file.URL = upgradeMegaObject(parsed, query.Get("path"))
-	case "csb-object":
-		query := u.Query()
-		auth = upgradeFirst(refs[query.Get("source_ref")], auth)
-		parsed, err := upgradeSourceURL(auth)
-		if err != nil || parsed.Scheme != "csb" || parsed.User == nil || query.Get("key") == "" {
-			return file, errors.New("对象存储文件缺少对应 KKManager 来源配置")
-		}
-		file.URL = upgradeS3Object(parsed, query.Get("key"))
-	case "http", "https", "ftp":
-		if u.Hostname() == "" || u.User != nil {
-			return file, errors.New("镜像清单包含无效文件地址")
-		}
-		if parsed, err := upgradeSourceURL(auth); err == nil && parsed.Scheme == u.Scheme && strings.EqualFold(parsed.Host, u.Host) {
-			u.User = parsed.User
-			file.URL = u.String()
-		}
-	default:
-		return file, errors.New("镜像清单文件传输方式不可用")
-	}
-	return file, nil
 }
 
 func (a *App) upgradeDirectArchive(ctx context.Context, source *url.URL, server string, recursive bool) ([]upgradeRemote, error) {
@@ -432,65 +292,38 @@ func (a *App) upgradeDirectArchive(ctx context.Context, source *url.URL, server 
 }
 
 func (a *App) upgradeCheck(ctx context.Context, target UpgradeGame, prefs upgradePreferences, force bool) (UpgradePlan, error) {
-	plan := UpgradePlan{ID: shareID(), Game: target.Game, Root: target.Root, Source: "官方清单", Tasks: []UpgradeTask{}, Warnings: []string{}, prefs: prefs}
+	plan := UpgradePlan{ID: shareID(), Game: target.Game, Root: target.Root, SourceKey: target.SourceKey, Mods: target.Mods, Source: "官方清单", Tasks: []UpgradeTask{}, Warnings: []string{}, prefs: prefs}
 	client := a.upgradeClient()
 	defer client.CloseIdleConnections()
-	explicit := len(prefs.Sources) > 0
 	var manifests []upgradeManifest
 	var err error
-	mirrorURL := ""
-	if !explicit {
-		mirrorURL = upgradeFirst(modConfigString(a.repository.legacy, "mod_update_mirror_index_url"), upgradeDefaultMirror)
-		manifests, err = a.upgradeMirror(ctx, client, target.Game, mirrorURL, force)
-		if err == nil {
-			plan.Source = "镜像清单"
-			if len(manifests) > 0 {
-				plan.catalogSHA = manifests[0].catalogSHA
-			}
-		} else if ctx.Err() == nil {
-			mirrorURL = ""
-			plan.Warnings = append(plan.Warnings, "镜像清单不可用 · "+err.Error())
+	var warnings []string
+	if len(prefs.Sources) > 0 {
+		plan.Source = "自定义清单"
+		manifests, warnings, err = a.upgradeDiscoverOfficial(ctx, client, prefs.Sources, force)
+	} else {
+		sources, warning, sourceErr := a.upgradeOfficialSources(ctx, client)
+		if sourceErr != nil {
+			return plan, sourceErr
 		}
+		if warning != "" {
+			plan.Warnings = append(plan.Warnings, warning)
+		}
+		plan.publicFTP = upgradeKKManagerFTP(sources)
+		ctx = plan.publicFTP.bind(ctx)
+		manifests, warnings, err = a.upgradeOfficialPacks(ctx, client, target, sources, force)
 	}
-	sources := prefs.Sources
-	loadOfficial := func() error {
-		if len(sources) != 0 {
-			return nil
-		}
-		var err error
-		sources, err = upgradeOfficialList(ctx, client)
-		return err
-	}
-	if plan.Source != "镜像清单" {
-		if err := loadOfficial(); err != nil {
-			return plan, err
-		}
-		var warnings []string
-		manifests, warnings, err = a.upgradeDiscoverOfficial(ctx, client, sources, force)
-		plan.Warnings = append(plan.Warnings, warnings...)
-		if err != nil {
-			return plan, err
-		}
-		if explicit {
-			plan.Source = "自定义清单"
-		}
-	}
-	if err := ctx.Err(); err != nil {
+	plan.Warnings = append(plan.Warnings, warnings...)
+	if err != nil {
 		return plan, err
 	}
-	refs := map[string]string{}
-	if plan.Source == "镜像清单" && slices.ContainsFunc(manifests, func(m upgradeManifest) bool {
-		return slices.ContainsFunc(m.Files, func(f upgradeRemote) bool {
-			return strings.HasPrefix(f.URL, "csb-object:") || strings.HasPrefix(f.URL, "ftp:") || strings.HasPrefix(f.URL, "mega-object:")
-		})
-	}) {
-		if err := loadOfficial(); err != nil {
-			plan.Warnings = append(plan.Warnings, "部分镜像文件的官方来源不可用")
-		}
+	if err = ctx.Err(); err != nil {
+		return plan, err
 	}
-	for _, source := range sources {
-		refs[upgradeSourceRef(source)] = source
+	if len(prefs.Sources) == 0 {
+		upgradeResolveOfficialGUIDs(manifests)
 	}
+	fingerprint := sha256.New()
 	groups := map[string][]upgradeManifest{}
 	var order []string
 	for _, pack := range manifests {
@@ -510,6 +343,8 @@ func (a *App) upgradeCheck(ctx context.Context, target UpgradeGame, prefs upgrad
 		}
 		packs := groups[key]
 		var task UpgradeTask
+		var candidates []upgradeManifest
+		incomplete := false
 		for _, pack := range packs {
 			applies, err := upgradeApplies(pack, target)
 			if err != nil {
@@ -519,39 +354,36 @@ func (a *App) upgradeCheck(ctx context.Context, target UpgradeGame, prefs upgrad
 				continue
 			}
 			a.repository.report("正在比较 Modpack", i, len(order), pack.Name)
-			task = UpgradeTask{ID: key, Name: pack.Name, Path: pack.Client, Source: plan.Source, Status: "error", Items: []UpgradeItem{}}
+			if task.ID == "" {
+				task = UpgradeTask{ID: key, Name: pack.Name, Path: pack.Client, Source: plan.Source, Status: "error", Items: []UpgradeItem{}}
+			}
 			if torrentEnabled {
-				original := pack
-				if auth := refs[upgradeFirst(pack.Reference, upgradeSourceRef(pack.From))]; auth != "" {
-					original.From = auth
-				}
-				pack.torrent = upgradeTorrentFromManifest(original, mirrorURL)
+				pack.torrent = upgradeTorrentFromManifest(pack, len(prefs.Sources) == 0)
 			}
 			usesFTP := strings.HasPrefix(pack.From, "ftp:") || slices.ContainsFunc(pack.Files, func(f upgradeRemote) bool { return strings.HasPrefix(f.URL, "ftp:") })
 			if !tryBetterRepack && (prefs.Node == "betterrepack" || (prefs.Node == "auto" && usesFTP)) {
 				tryBetterRepack = true
 				mirrorFiles, err = a.upgradeBetterRepack(ctx, client, force)
 				if err != nil {
-					plan.Warnings = append(plan.Warnings, "BetterRepack 下载节点不可用 · "+err.Error())
+					plan.Warnings = append(plan.Warnings, "BetterRepack 备用下载索引不可用 · "+err.Error())
 				}
 			}
-			if plan.Source != "镜像清单" {
+			err = pack.listErr
+			if pack.Files == nil && err == nil {
 				pack.Files, err = a.upgradeCachedListing(ctx, client, pack, force)
-				if err != nil && len(mirrorFiles) > 0 {
-					if matches := upgradeBetterMatches(pack, mirrorFiles); len(matches) > 0 {
-						for _, file := range matches {
-							pack.Files = append(pack.Files, file)
-						}
-						err = nil
+			}
+			if err != nil {
+				incomplete = true
+			}
+			if err != nil && len(mirrorFiles) > 0 {
+				if matches := upgradeBetterMatches(pack, mirrorFiles); len(matches) > 0 {
+					pack.Files = nil
+					for _, file := range matches {
+						pack.Files = append(pack.Files, file)
 					}
-				}
-			} else {
-				err = nil
-				for j, file := range pack.Files {
-					pack.Files[j], err = upgradeMirrorRemote(file, pack, refs)
-					if err != nil {
-						break
-					}
+					slices.SortFunc(pack.Files, func(x, y upgradeRemote) int { return strings.Compare(x.Path, y.Path) })
+					pack.Extra = false // A partial fallback listing cannot identify obsolete files.
+					err = nil
 				}
 			}
 			if pack.torrent != nil && (err != nil || len(pack.Files) == 0) {
@@ -580,6 +412,7 @@ func (a *App) upgradeCheck(ctx context.Context, target UpgradeGame, prefs upgrad
 					if !ok || (file.Size >= 0 && file.Size != mirror.Size) || mirror.URL == file.URL {
 						continue
 					}
+					file.original = file.URL
 					if prefs.Node == "betterrepack" {
 						file.URL, file.fallback = mirror.URL, file.URL
 					} else {
@@ -587,16 +420,35 @@ func (a *App) upgradeCheck(ctx context.Context, target UpgradeGame, prefs upgrad
 					}
 				}
 			}
-			built, err := upgradeBuildTask(ctx, target, pack, plan.Source, ignored, a.upgradeContentHash)
-			if err == nil {
-				task = built
-				break
+			candidates = append(candidates, pack)
+		}
+		if len(candidates) > 0 {
+			pack, notes, e := upgradeReconcile(candidates, incomplete)
+			plan.Warnings = append(plan.Warnings, notes...)
+			if e == nil {
+				var built UpgradeTask
+				built, e = upgradeBuildTask(ctx, target, pack, plan.Source, ignored, a.upgradeContentHash)
+				if e == nil {
+					task = built
+					if len(prefs.Sources) == 0 {
+						pack.From = upgradeSourceRef(pack.From)
+						for j := range pack.Files {
+							pack.Files[j].URL = ""
+						}
+						_ = json.NewEncoder(fingerprint).Encode(pack)
+					}
+				}
 			}
-			task.Error = err.Error()
+			if e != nil {
+				task.Error = e.Error()
+			}
 		}
 		if task.ID != "" {
 			plan.Tasks = append(plan.Tasks, task)
 		}
+	}
+	if len(prefs.Sources) == 0 {
+		plan.catalogSHA = fmt.Sprintf("%x", fingerprint.Sum(nil))
 	}
 	plan.Warnings = append(plan.Warnings, upgradeExpand(plan.Tasks)...)
 	return plan, nil

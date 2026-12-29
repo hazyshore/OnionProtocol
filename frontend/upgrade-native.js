@@ -6,6 +6,7 @@
   const page = get("upgrade-page");
   const game = get("upgrade-game");
   const node = get("upgrade-node");
+  const destination = get("upgrade-destination");
   const p2p = get("upgrade-p2p");
   const status = get("upgrade-status");
   const diagnostics = get("upgrade-diagnostics");
@@ -46,6 +47,7 @@
   get("upgrade-game-settings").hidden = false;
   const gameValue = () => game.querySelector("input:checked").value;
   const currentGame = () => options?.games?.find(config => config.game === gameValue());
+  const destinationName = () => options?.destination==="repository" ? "Mod 仓库" : "游戏 Mods";
   const tasks = () => plan?.tasks || [];
   const filesOf = task => task.items || [];
   const items = () => tasks().flatMap(filesOf);
@@ -129,9 +131,12 @@
 
   function renderPaths() {
     const config = currentGame();
+    const gameOption=destination.querySelector('[value="game"]');
+    gameOption.disabled=config?.gameReady===false;
+    gameOption.textContent=gameOption.disabled ? "游戏 Mods（未配置）" : "游戏 Mods";
     for (const [field, id] of [["root", "upgrade-game-root"], ["mods", "upgrade-mods-root"]]) {
       const control = get(id);
-      const value = config?.[field];
+      const value = field==="root" ? (config?.installRoot ?? config?.root) : config?.mods;
       control.toggleAttribute("data-onion-literal", Boolean(value));
       control.textContent = value || "未配置";
       control.title = value || "";
@@ -139,12 +144,12 @@
     if (!api.SettingsRead) {
       for (const root of options?.games || []) {
         const input = get("upgrade-" + root.game + "-root");
-        if (input) input.value = root.root || "";
+        if (input) input.value = root.installRoot ?? root.root ?? "";
       }
     }
   }
   function readyNote() {
-    note(currentGame()?.ready ? "点击「检查 Mod 更新」查看可更新内容。" : "请先在软件设置中配置 " + gameValue().toUpperCase() + " 游戏目录。");
+    note(currentGame()?.ready ? "点击「检查 Mod 更新」查看可更新内容。" : "请先在软件设置中配置可用的" + destinationName() + "目录。");
   }
   async function readSettings(showReady) {
     const request = ++settingsRequest;
@@ -152,11 +157,16 @@
     if (request !== settingsRequest) return;
     const previous = currentGame();
     options = next;
+    destination.value = options.destination || "game";
+    const repositoryOption = destination.querySelector('[value="repository"]');
+    repositoryOption.disabled = !options.repository;
+    repositoryOption.textContent = options.repository ? "Mod 仓库" : "Mod 仓库（未配置）";
+    repositoryOption.title = options.repository || "请先在软件设置中配置 Mod 仓库";
     node.value = options.downloadNode;
     p2p.setAttribute("aria-checked", String(Boolean(options.p2p)));
     p2p.title = options.torrentReady ? "通过 MonoTorrent 下载可用的 Torrent。失败时尝试直连。" : "找不到 MonoTorrent 运行组件。";
     renderPaths();
-    if (previous && (previous.root !== currentGame()?.root || previous.mods !== currentGame()?.mods || previous.ready !== currentGame()?.ready)) {
+    if (previous && (previous.root !== currentGame()?.root || previous.mods !== currentGame()?.mods || previous.sourceKey !== currentGame()?.sourceKey || previous.ready !== currentGame()?.ready)) {
       resetPreview();
     }
     controls();
@@ -179,7 +189,11 @@
     const disabled = Boolean(job) || lockedOptions;
     for (const id of ["upgrade-game", "upgrade-check", "upgrade-refresh", "upgrade-history-open", "upgrade-sources-open"]) get(id).disabled = disabled;
     retry.disabled = disabled;
+    const recent = get("upgrade-recent-files");
+    recent.disabled = disabled;
+    recent.hidden = !recentBatch || recentBatch.game !== gameValue() || recentBatch.root !== currentGame()?.root;
     node.disabled = disabled || !options;
+    destination.disabled = disabled || !options || !api.UpgradeSetDestination;
     p2p.disabled = disabled || !options?.torrentReady;
     search.disabled = get("upgrade-all-packs").disabled = get("upgrade-only-changed").disabled = !plan;
     for (const control of fileFilters) control.disabled = !activeTask;
@@ -328,7 +342,7 @@
     nameText.title = task.name;
     name.append(icon("package"), nameText);
     const caption = files.length ? badge("有变化", "update") : badge("无需更新");
-    const path = element("span", "upgrade-pack-path upgrade-mono upgrade-ellipsis", task.path || "游戏目录");
+    const path = element("span", "upgrade-pack-path upgrade-mono upgrade-ellipsis", task.path || destinationName());
     if (task.path) literal(path).title = task.path;
     const download = element("span", "upgrade-pack-size");
     const stats = element("span", "upgrade-pack-stats");
@@ -375,7 +389,7 @@
     get("upgrade-active-name").textContent = activeTask?.name || "";
     const path = get("upgrade-active-path");
     path.toggleAttribute("data-onion-literal", Boolean(activeTask?.path));
-    path.textContent = activeTask?.path || "游戏目录";
+    path.textContent = activeTask?.path || destinationName();
     for (const control of fileFilters) control.setAttribute("aria-pressed", String(control.dataset.upgradeFilter === fileFilter));
     if (!hasFiles) {
       if (job?.mode === "check") {
@@ -516,7 +530,7 @@
   async function check(force, after = []) {
     if (job || lockedOptions) return;
     if (!currentGame()?.ready) {
-      note("请先在软件设置中配置游戏安装目录。", true);
+      note("请先在软件设置中配置可用的" + destinationName() + "目录。", true);
       return;
     }
     resetPreview();
@@ -578,7 +592,7 @@
       if (failed) heading.push("失败 " + failed + " 个");
     }
     const lines = [heading.join(" · ")];
-    if (cached && !retry.hidden) lines.push("未完成的包暂未写入游戏。点击「重试失败项」会复核已暂存文件，只下载缺失或损坏的文件。");
+    if (cached && !retry.hidden) lines.push("未完成的包暂未写入目标目录。点击「重试失败项」会复核已暂存文件，只下载缺失或损坏的文件。");
     lines.push(...details.slice(0, 2));
     const problem = details.length > 0 || batch.status === "failed";
     note(lines, problem, problem ? "warning" : "check");
@@ -600,13 +614,14 @@
     const bytes = size(totalBytes(downloads));
     const download = downloads.some(item => item.remoteSize < 0) ? bytes + "（部分文件大小未知）" : bytes;
     const summary = facts([
-      ["游戏目录", current.root || currentGame()?.root, true],
+      ["下载到 · "+destinationName(), current.mods || currentGame()?.mods, true],
       ...(cached ? [["复核已暂存文件", String(cached)]] : []),
       ["下载文件", String(downloads.length)], ["预计下载量", download],
       ["备份未列入清单的文件", String(extras)]
     ]);
     const prompt = (cached ? "暂存文件缺失或校验失败时会重新下载。" : "") +
-      "每个 Modpack 所选文件全部校验通过后才写入游戏，替换前会备份原文件。";
+      "每个 Modpack 所选文件全部校验通过后才写入" + destinationName() + "，替换前会备份原文件。"+
+      (options.destination==="repository" ? "本次不会安装到游戏。" : "");
     if (!(await confirm("确认升级", prompt, summary, "确认并开始更新"))) return;
     if (current !== plan) {
       note("更新计划已失效，请重新检查", true);
@@ -614,6 +629,7 @@
     }
     const result = await working("正在准备升级…", "apply", () => api.UpgradeApply(current.id, chosen.map(item => item.id), Boolean(extras)));
     if (!result) return;
+    if (result.batch_id && result.items?.some(f=>f.status==="applied")) recentBatch={id:result.batch_id,game:current.game,root:current.root};
     const sameTarget = current.game === gameValue() && currentGame()?.root === current.root;
     resetPreview();
     retry.hidden = result.status === "completed" || !sameTarget;
@@ -624,56 +640,247 @@
     }
   }
 
-  function historySelection() {
+  const queryHistory = get("upgrade-history-query");
+  const filterHistory = get("upgrade-history-filter");
+  const rowsHistory = get("upgrade-history-rows");
+  const selectPage = get("upgrade-history-select");
+  const fileMenu = get("upgrade-history-menu");
+  const fileSelection = new Set();
+  const pageSize = 50;
+  const fileLabels = {applied:"已安装", backed_up:"已备份", restored:"已恢复", recycled:"已移入回收站",
+    cached:"已暂存", failed:"失败", staged:"待提交", pending:"待处理", rolled_back:"已回滚",
+    restore_conflict:"恢复冲突", rollback_conflict:"回滚冲突"};
+  let historyFiles = [], filePage = 0, historyTicket = 0, currentRows = [], recentBatch;
+  const installed = f => f.status === "applied" && f.action !== "extra";
+  function historyFeedback(text = "", error = false) {
+    const field = get("upgrade-history-feedback");
+    field.textContent = text;
+    field.hidden = !text;
+    field.classList.toggle("is-error", error);
+  }
+  function syncHistorySelection() {
+    const available = currentRows.filter(f => f.recycle);
+    const marked = available.filter(f => fileSelection.has(f.id)).length;
+    selectPage.disabled = !available.length;
+    selectPage.checked = marked > 0 && marked === available.length;
+    selectPage.indeterminate = marked > 0 && marked < available.length;
+    for (const box of rowsHistory.querySelectorAll("input[type=checkbox]")) {
+      box.checked = fileSelection.has(box.value);
+      box.parentElement.classList.toggle("is-checked", box.checked);
+    }
+    get("upgrade-history-selected").textContent = "已选 " + fileSelection.size + " 个 Mod";
+    get("upgrade-history-clear").hidden = !fileSelection.size;
+    get("upgrade-history-recycle").disabled = !fileSelection.size;
+  }
+  async function locateHistoryFile(f) {
+    fileMenu.hidden = true;
+    const batch = selectedBatch;
+    try {
+      await api.UpgradeRevealHistoryFile(gameValue(),batch.batch_id,f.id);
+      if (selectedBatch === batch) historyFeedback();
+    } catch (err) {
+      if (selectedBatch === batch) historyFeedback(String(err?.message || err),true);
+    }
+  }
+  function fileContext(event, f, row) {
+    event.preventDefault();
+    if (!f.reveal) return;
+    const locate = get("upgrade-history-locate");
+    locate.onclick = () => locateHistoryFile(f);
+    fileMenu.hidden = false;
+    const box = row.getBoundingClientRect();
+    const x = event.clientX || box.left + 40, y = event.clientY || box.top;
+    fileMenu.style.left = Math.max(4,Math.min(x,innerWidth-fileMenu.offsetWidth-6))+"px";
+    fileMenu.style.top = Math.max(4,Math.min(y,innerHeight-fileMenu.offsetHeight-6))+"px";
+    locate.focus();
+  }
+  function renderHistoryRow(f) {
+    const row = element("div","upgrade-history-file");
+    const path = (f.path || f.relative).replaceAll("\\","/");
+    const name = path.slice(path.lastIndexOf("/")+1);
+    const box = checkbox("选择 " + name,checked => {
+      if (checked) fileSelection.add(f.id); else fileSelection.delete(f.id);
+      syncHistorySelection();
+    });
+    box.value = f.id;
+    box.disabled = !f.recycle;
+    if (!f.recycle) box.title = "仅可选择本批次已安装且仍在原位置的 Mod";
+    const info = literal(element("div","upgrade-history-info"));
+    const title = element("strong","upgrade-ellipsis",name);
+    const meta = [f.author,f.guid].filter(Boolean).join(" · ");
+    info.title = [path,meta].filter(Boolean).join("\n");
+    info.append(title);
+    if (meta) info.append(element("small","upgrade-ellipsis",meta));
+    const relative = (f.relative || "").replaceAll("\\","/");
+    const folder = relative.includes("/") ? relative : path;
+    if (folder.includes("/")) info.append(element("small","upgrade-ellipsis",folder.slice(0,folder.lastIndexOf("/"))));
+    if (f.message) info.append(element("small","upgrade-history-problem",f.message));
+    const kind = f.action === "update" ? "覆盖更新" : actionLabels[f.action] || f.action;
+    const change = element("div","upgrade-history-change");
+    change.append(badge(kind,f.action),element("small","",f.status==="applied" ? size(f.size) : fileLabels[f.status] || f.status));
+    const actions = element("div","upgrade-history-actions");
+    const locate = button("upgrade-button upgrade-small","定位",()=>locateHistoryFile(f));
+    locate.title = "在资源管理器中选中文件";
+    locate.disabled = !f.reveal;
+    if (f.reveal) actions.append(locate);
+    if (f.restore) actions.append(button("upgrade-button upgrade-small",f.action==="extra" ? "恢复" : "恢复旧版",()=>changeHistoryFiles("restore",[f])));
+    if (!actions.childElementCount) actions.append(element("span","upgrade-note","—"));
+    row.oncontextmenu = e => fileContext(e,f,row);
+    row.append(box,info,change,actions);
+    return row;
+  }
+  function renderHistoryFiles(reset = false) {
+    if (reset) { filePage = 0; fileSelection.clear(); }
+    fileMenu.hidden = true;
+    const term = queryHistory.value.trim().toLowerCase();
+    const filter = filterHistory.value;
+    const found = historyFiles.filter(f => {
+      if (filter === "downloads" ? !installed(f) : filter !== "all" && f.action !== filter) return false;
+      return !term || [f.path,f.relative,f.author,f.guid].some(v=>v?.toLowerCase().includes(term));
+    });
+    const pages = Math.max(1,Math.ceil(found.length/pageSize));
+    filePage = Math.min(Math.max(0,filePage),pages-1);
+    currentRows = found.slice(filePage*pageSize,(filePage+1)*pageSize);
+    rowsHistory.replaceChildren(...currentRows.map(renderHistoryRow));
+    if (!found.length) rowsHistory.append(element("p","upgrade-history-empty upgrade-note",
+      !selectedBatch ? "暂无更新记录。" : !historyFiles.length ? "此批次没有文件记录。" : "没有匹配的文件，请更换关键词或筛选条件。"));
+    rowsHistory.scrollTop = 0;
+    get("upgrade-history-matches").textContent = "共 " + found.length + " 个文件";
+    get("upgrade-history-page").textContent = (filePage+1)+" / "+pages;
+    get("upgrade-history-prev").disabled = filePage===0;
+    get("upgrade-history-next").disabled = filePage+1===pages;
+    syncHistorySelection();
+  }
+  queryHistory.oninput = filterHistory.onchange = () => renderHistoryFiles(true);
+  selectPage.onchange = () => {
+    for (const f of currentRows) if (f.recycle) {
+      if (selectPage.checked) fileSelection.add(f.id); else fileSelection.delete(f.id);
+    }
+    syncHistorySelection();
+  };
+  get("upgrade-history-clear").onclick = () => {fileSelection.clear();syncHistorySelection();};
+  get("upgrade-history-prev").onclick = () => {filePage--;renderHistoryFiles();};
+  get("upgrade-history-next").onclick = () => {filePage++;renderHistoryFiles();};
+  get("upgrade-history-recycle").onclick = () => changeHistoryFiles("recycle",historyFiles.filter(f=>fileSelection.has(f.id)));
+  history.addEventListener("pointerdown",e=>{if(!fileMenu.contains(e.target)) fileMenu.hidden=true;});
+  history.addEventListener("keydown",e=>{
+    if(e.key==="Escape" && !fileMenu.hidden){e.preventDefault();fileMenu.hidden=true;rowsHistory.focus();}
+  });
+  rowsHistory.onscroll = () => {fileMenu.hidden=true;};
+  history.addEventListener("close",()=>{fileMenu.hidden=true;});
+  async function changeHistoryFiles(action,files) {
+    const batch = selectedBatch;
+    if (!batch || !files.length || job) return;
+    const restore = action==="restore";
+    const title = restore ? (files[0].action==="extra" ? "恢复备份文件" : "恢复旧版") : "将 " + files.length + " 个 Mod 移入回收站";
+    const details = element("div","upgrade-file-confirm");
+    for (const f of files) details.append(literal(element("p","",f.path || f.relative)));
+    const message = restore ? "将从本批次备份恢复这一个文件。内容已变更时会保留当前文件。" :
+      "仅移走所选的已安装 Mod。覆盖更新的旧版仍保存在批次备份中，新增文件可从 Windows 回收站还原。";
+    if (!(await confirm(title,message,details,restore ? "确认恢复" : "移入回收站"))) return;
+    if (batch!==selectedBatch || !history.open) return;
+    const gameID=gameValue();
+    history.close();
+    let feedback,issue=false;
+    try {
+      const result = await working(title+"…",action,()=>api.UpgradeManageFiles(gameID,batch.batch_id,action,files.map(f=>f.id)));
+      if(!result)return;
+      resetPreview();
+      feedback = [(result.cancelled ? "操作已停止 · " : "")+(restore?"已恢复 ":"已移入回收站 ")+result.count+" 个文件",...(result.issues||[])].join("\n");
+      issue=Boolean(result.issues?.length || result.cancelled);
+    } catch(err){feedback=String(err?.message||err);issue=true;}
+    note(feedback,issue);
+    if(gameValue()!==gameID || page.hidden)return;
+    try {await openHistory(batch.batch_id,true);historyFeedback(feedback,issue);}
+    catch(err){note([feedback,String(err?.message||err)],true);}
+  }
+  async function historySelection(keep = false) {
+    const ticket=++historyTicket, batch=selectedBatch;
+    historyFeedback();
+    fileSelection.clear();
+    const previousPage = keep ? filePage : 0;
+    if(!keep){queryHistory.value="";filterHistory.value="all";}
     for (const row of historyList.querySelectorAll("button")) {
-      row.setAttribute("aria-pressed", String(row.value === selectedBatch?.batch_id));
+      row.setAttribute("aria-pressed", String(row.value === batch?.batch_id));
     }
     const detail = get("upgrade-history-detail");
-    get("upgrade-history-restore").disabled = !selectedBatch?.items?.length;
-    get("upgrade-history-resume").disabled = !selectedBatch?.recoverable;
-    get("upgrade-history-cleanup").disabled = !selectedBatch;
-    if (!selectedBatch) {
-      detail.replaceChildren(element("p", "upgrade-note", "选择批次后查看详情。"));
-      return;
+    const entries=batch?.items || [];
+    get("upgrade-history-restore").disabled = !entries.some(f=>!["restored","rolled_back","cached","failed"].includes(f.status) && !(f.status==="recycled" && f.action==="new"));
+    get("upgrade-history-resume").disabled = !batch?.recoverable;
+    get("upgrade-history-cleanup").disabled = !batch;
+    queryHistory.disabled=filterHistory.disabled=true;
+    historyFiles=[];
+    renderHistoryFiles();
+    if (!batch) {detail.replaceChildren();return;}
+    const messages = [...(batch.errors || []), ...(batch.warnings || [])];
+    const bytes = entries.reduce((sum,f)=>sum+(f.backup_path?f.old_size:0),0);
+    const info=element("details","upgrade-batch-summary");
+    info.append(element("summary","", "批次详情" + (messages.length ? " · "+messages.length+" 条提醒" : "")),
+      facts([["批次",batch.batch_id,true],["开始时间",stamp(batch.started_at)],["结束时间",stamp(batch.finished_at)],["备份大小",size(bytes)],["文件数",String(entries.length)]]),
+      ...messages.map(text=>element("p","upgrade-note",text)));
+    const counts=element("strong","", "新增 "+entries.filter(f=>f.action==="new").length+"  ·  覆盖更新 "+entries.filter(f=>f.action==="update").length+"  ·  清单外 "+entries.filter(isExtra).length);
+    detail.replaceChildren(counts,info);
+    rowsHistory.replaceChildren(element("p","upgrade-history-empty upgrade-note","正在读取文件记录…"));
+    try {
+      const rows=await api.UpgradeHistoryFiles(gameValue(),batch.batch_id);
+      if(ticket!==historyTicket)return;
+      historyFiles=rows||[];
+      queryHistory.disabled=filterHistory.disabled=false;
+      filePage=previousPage;
+      renderHistoryFiles();
+    } catch(err) {
+      if(ticket!==historyTicket)return;
+      rowsHistory.replaceChildren();
+      historyFeedback(String(err?.message||err),true);
     }
-    const {items = [], status, batch_id, started_at, finished_at} = selectedBatch;
-    const entries = items || [];
-    const bytes = entries.reduce((sum, item) => sum + (item.backup_path ? item.old_size : 0), 0);
-    const body = facts([
-      ["批次", batch_id, true], ["状态", labels[status] || status], ["文件数", String(entries.length)],
-      ["开始时间", stamp(started_at)], ["结束时间", stamp(finished_at)], ["备份大小", size(bytes)]
-    ]);
-    const messages = [...(selectedBatch.errors || []), ...(selectedBatch.warnings || [])];
-    detail.replaceChildren(body, ...messages.map(text => element("p", "upgrade-note", text)));
   }
-  function renderHistory() {
-    get("upgrade-history-caption").textContent = gameValue().toUpperCase() + " · " + batches.length + " 个批次";
-    selectedBatch = batches[0];
-    historyList.replaceChildren(...batches.map(batch => {
-      const row = button("upgrade-batch", "", () => {
-        selectedBatch = batch;
-        historySelection();
-      });
-      row.value = batch.batch_id;
-      row.append(literal(element("strong", "upgrade-mono", batch.batch_id)),
-        badge(labels[batch.status] || batch.status, batch.status === "completed" || batch.status === "restored" ? "success" : batch.status === "failed" ? "error" : "warning"),
-        element("small", "", stamp(batch.started_at) + " · " + (batch.items || []).length + " 个文件"));
+  async function openHistory(id,keep=false) {
+    const target=gameValue();
+    const entries=await api.UpgradeHistory(target);
+    if(page.hidden || job || target!==gameValue() || history.open)return;
+    batches=entries||[];
+    const caption = get("upgrade-history-caption");
+    caption.textContent = target.toUpperCase() + " · " + destinationName() + " · " + batches.length + " 个批次";
+    const root = currentGame()?.root;
+    if (root) {
+      const folder = literal(element("span","upgrade-ellipsis",root));
+      folder.title = root;
+      caption.append(folder);
+    }
+    selectedBatch=batches.find(b=>b.batch_id===id)||batches[0];
+    historyList.replaceChildren(...batches.map(batch=>{
+      const row=button("upgrade-batch","",()=>{selectedBatch=batch;void historySelection();});
+      row.value=batch.batch_id;
+      row.title=batch.batch_id;
+      const entries=batch.items||[];
+      const adjusted=entries.some(f=>["restored","recycled"].includes(f.status)) && batch.status==="completed";
+      row.append(literal(element("strong","",stamp(batch.started_at))),
+        badge(adjusted?"已调整":labels[batch.status]||batch.status,batch.status==="completed" || batch.status==="restored" ? "success" : batch.status==="failed" ? "error" : "warning"),
+        element("small","",entries.length+" 个文件 · 已安装 "+entries.filter(installed).length+" 个"));
       return row;
     }));
-    if (!batches.length) historyList.append(element("p", "upgrade-note", "暂无更新记录。"));
-    historySelection();
+    if(!batches.length)historyList.append(element("p","upgrade-note","暂无更新记录。"));
+    history.showModal();
+    const reading=historySelection(keep);
+    historyList.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest"});
+    await reading;
   }
   async function manage(action) {
     const batch = selectedBatch;
     if (!batch) return;
     const titles = {restore:"恢复此批次", resume:"继续提交", cleanup:"清理备份"};
-    const message = action === "cleanup" ? "将永久删除批次 " + batch.batch_id + " 的升级备份和记录。"
-      : "批次 " + batch.batch_id + " 将在游戏关闭时" + (action === "restore" ? "恢复备份。" : "继续提交已校验的文件。");
+    const message = action === "cleanup" ? "将永久删除批次 " + batch.batch_id + " 的升级备份和记录。已安装的文件会保留，之后无法再从此批次恢复旧版。"
+      : action === "restore" ? "将撤销整个批次 " + batch.batch_id + " 的更新，移除本批次新增文件并恢复旧版。此操作不受搜索结果或勾选范围限制。"
+      : "批次 " + batch.batch_id + " 将在游戏关闭时继续提交已校验的文件。";
     history.close();
     if (!(await confirm(titles[action], message, null, titles[action]))) { history.showModal(); return; }
     const result = await working(titles[action] + "…", action, () => api.UpgradeManageBatch(gameValue(), batch.batch_id, action));
     if (!result) return;
-    if (action === "cleanup") note("已清理批次 " + batch.batch_id + " 的备份。", false, "check");
+    if (action === "cleanup") {
+      if (recentBatch?.id===batch.batch_id) recentBatch=undefined;
+      controls();
+      note("已清理批次 " + batch.batch_id + " 的备份。", false, "check");
+    }
     else { resetPreview(); batchMessage(result, titles[action]); }
   }
 
@@ -761,6 +968,15 @@
     renderPaths();
     readyNote();
   });
+  destination.onchange = run(() => {
+    const mode=destination.value;
+    return updateOptions(async()=>{
+      await api.UpgradeSetDestination(mode);
+      recentBatch=undefined;
+      await readSettings(false);
+    }, mode==="repository" ? "已切换到 Mod 仓库，请重新检查更新。文件仅保存到仓库。" : "已切换到游戏 Mods，请重新检查更新。",
+    ()=>{ destination.value=options?.destination || "game"; });
+  });
   node.addEventListener("change", run(() => {
     const value = node.value;
     return updateOptions(async () => {
@@ -776,14 +992,8 @@
       p2p.setAttribute("aria-checked", String(enabled));
     }, enabled ? "已启用 P2P（MonoTorrent）。" : "已关闭 P2P 与后台做种。");
   });
-  get("upgrade-history-open").onclick = run(async () => {
-    const target = gameValue();
-    const entries = await api.UpgradeHistory(target);
-    if (page.hidden || job || target !== gameValue() || history.open) return;
-    batches = entries || [];
-    renderHistory();
-    history.showModal();
-  });
+  get("upgrade-history-open").onclick = run(() => openHistory());
+  get("upgrade-recent-files").onclick = run(() => openHistory(recentBatch?.id));
   for (const action of ["restore", "resume", "cleanup"]) get("upgrade-history-" + action).onclick = run(() => manage(action));
   for (const button of document.querySelectorAll("[data-upgrade-root]")) {
     button.onclick = async () => {

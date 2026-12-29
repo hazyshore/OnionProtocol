@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,10 +37,14 @@ func upgradeFTPError(code int) error {
 		return transientDownload("FTP 文件传输不完整")
 	case 28:
 		return transientDownload("FTP 连接或传输超时")
+	case 35, 64:
+		return errors.New("FTPS 加密连接失败")
+	case 60:
+		return errors.New("FTPS 服务器证书验证失败")
 	case 55, 56, 52:
 		return transientDownload("FTP 连接中断")
 	case 67:
-		return errors.New("FTP 登录被拒绝")
+		return errUpgradeFTPLogin
 	case 78:
 		return os.ErrNotExist
 	default:
@@ -85,18 +90,60 @@ func downloadNode(raw string) string {
 	return ""
 }
 
-func (t *upgradeTransfer) cooling(node string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return time.Now().Before(t.cooldown[node])
+func (r upgradeRemote) addresses() []string {
+	var sources []string
+	for _, raw := range append([]string{r.URL, r.fallback}, r.alternatives...) {
+		if raw != "" && !slices.Contains(sources, raw) {
+			sources = append(sources, raw)
+		}
+	}
+	return sources
 }
 
-func (t *upgradeTransfer) recordNode(node string, err error) {
+// Reserve before dialing so parallel workers do not all queue for the first
+// server. Only reorder peers of the same protocol unless a node is cooling.
+func (t *upgradeTransfer) reserveNode(sources []string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.busy == nil {
+		t.busy = map[string]int{}
+	}
+	best := -1
+	var selected string
+	now := time.Now()
+	for i, raw := range sources {
+		node := downloadNode(raw)
+		if best < 0 {
+			best, selected = i, node
+			continue
+		}
+		if selected == "" || node == "" {
+			continue
+		}
+		cool, currentCool := now.Before(t.cooldown[node]), now.Before(t.cooldown[selected])
+		protocol, _, _ := strings.Cut(node, " ")
+		if currentCool && !cool || currentCool == cool && strings.HasPrefix(selected, protocol+" ") && t.busy[node] < t.busy[selected] {
+			best, selected = i, node
+		}
+	}
+	sources[0], sources[best] = sources[best], sources[0]
+	t.busy[selected]++
+	return selected
+}
+
+func (t *upgradeTransfer) recordNode(id, node string, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.busy[node]--
+	if err == nil && node != "" {
+		if t.served == nil {
+			t.served = map[string]string{}
+		}
+		t.served[id] = node
+	}
 	if node == "" || node == "对象存储" {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	var temporary transientDownload
 	if err == nil {
 		delete(t.cooldown, node)
@@ -111,33 +158,36 @@ func (t *upgradeTransfer) recordNode(node string, err error) {
 // Try each available node before retrying transient errors. Cooldown only
 // changes preference within this batch; it never removes the sole source.
 func (a *App) upgradeDownload(ctx context.Context, client *http.Client, batch *UpgradeBatch, staged string, item UpgradeItem, transfer *upgradeTransfer, aria string, limit int) (string, int64, error) {
-	sources := []string{}
-	for _, raw := range []string{item.remote.URL, item.remote.fallback} {
-		if raw != "" && (len(sources) == 0 || raw != sources[0]) {
-			sources = append(sources, raw)
-		}
-	}
+	sources := item.remote.addresses()
 	if len(sources) == 0 {
 		return "", 0, errors.New("文件缺少下载地址")
 	}
-	if len(sources) == 2 && transfer.cooling(downloadNode(sources[0])) && !transfer.cooling(downloadNode(sources[1])) {
-		sources[0], sources[1] = sources[1], sources[0]
-	}
 	var failures []string
-	for round := 0; round < 2 && len(sources) > 0; round++ {
+	preferred := -1
+	if len(sources) > 1 && strings.HasPrefix(sources[0], "ftp:") {
+		preferred = upgradeResumeCandidate(batch.Root, item, sources)
+	}
+	const rounds = 3
+	for round := 0; round < rounds && len(sources) > 0; round++ {
 		if round > 0 {
 			select {
 			case <-ctx.Done():
 				return "", 0, ctx.Err()
-			case <-time.After(500 * time.Millisecond):
+			case <-time.After(time.Duration(round*round) * 500 * time.Millisecond):
 			}
 		}
 		var retry []string
-		for i, raw := range sources {
+		for i := range sources {
 			if err := transfer.wait(ctx); err != nil {
 				return "", 0, err
 			}
-			node := downloadNode(raw)
+			candidates := sources[i:]
+			if round == 0 && i == 0 && preferred >= 0 {
+				sources[0], sources[preferred] = sources[preferred], sources[0]
+				candidates = sources[:1]
+			}
+			node := transfer.reserveNode(candidates)
+			raw := sources[i]
 			if round > 0 || i > 0 {
 				step := "正在切换下载节点"
 				if round > 0 {
@@ -145,11 +195,15 @@ func (a *App) upgradeDownload(ctx context.Context, client *http.Client, batch *U
 				}
 				a.repository.report(step, 0, 0, node+" · "+item.Path)
 			}
-			// Try the resumable aria2 cache once per node, before direct transfer.
-			if round == 0 && aria != "" {
+			// Keep credentialed FTP on the pooled client so it can enforce
+			// the transport policy for the exact source and account.
+			u, parseErr := url.Parse(raw)
+			pooledFTP := parseErr == nil && u.Scheme == "ftp" && u.User != nil
+			if round == 0 && aria != "" && !pooledFTP {
 				if cache, err := a.upgradeAriaCache(ctx, batch.Root, aria, raw, item, transfer, limit); err == nil {
 					sha, n, e := a.upgradeCopyVerified(ctx, staged, item, transfer, func() (io.ReadCloser, error) { return os.Open(cache) })
 					if e == nil {
+						transfer.recordNode(item.ID, node, nil)
 						return sha, n, nil
 					}
 					if ctx.Err() == nil {
@@ -159,21 +213,29 @@ func (a *App) upgradeDownload(ctx context.Context, client *http.Client, batch *U
 				}
 			}
 			if err := transfer.wait(ctx); err != nil {
+				transfer.recordNode(item.ID, node, err)
 				return "", 0, err
 			}
-			attempt, cancel := context.WithCancel(ctx)
-			sha, size, err := a.upgradeCopyVerified(attempt, staged, item, transfer, func() (io.ReadCloser, error) {
-				in, e := a.upgradeOpen(attempt, client, raw)
-				if e == nil && node != "" && !strings.HasPrefix(node, "FTP ") {
-					return upgradeNetworkStream{in, cancel, 45 * time.Second}, nil
-				}
-				return in, e
-			})
-			cancel()
+			var sha string
+			var size int64
+			var err error
+			if pooledFTP {
+				sha, size, err = a.upgradeFTPFile(ctx, u, staged, item, transfer, limit, batch.Root)
+			} else {
+				attempt, cancel := context.WithCancel(ctx)
+				sha, size, err = a.upgradeCopyVerified(attempt, staged, item, transfer, func() (io.ReadCloser, error) {
+					in, e := a.upgradeOpen(attempt, client, raw)
+					if e == nil && node != "" && !strings.HasPrefix(node, "FTP ") {
+						return upgradeNetworkStream{in, cancel, 45 * time.Second}, nil
+					}
+					return in, e
+				})
+				cancel()
+			}
+			transfer.recordNode(item.ID, node, err)
 			if ctx.Err() != nil {
 				return "", 0, ctx.Err()
 			}
-			transfer.recordNode(node, err)
 			if err == nil {
 				return sha, size, nil
 			}
@@ -181,7 +243,7 @@ func (a *App) upgradeDownload(ctx context.Context, client *http.Client, batch *U
 				return "", 0, err
 			}
 			var temporary transientDownload
-			if round == 0 && errors.As(err, &temporary) {
+			if round+1 < rounds && errors.As(err, &temporary) {
 				retry = append(retry, raw)
 				continue
 			}

@@ -19,13 +19,19 @@ import (
 )
 
 type UpgradeGame struct {
-	Game  string `json:"game"`
-	Root  string `json:"root"`
-	Mods  string `json:"mods"`
-	Ready bool   `json:"ready"`
+	InstallRoot string `json:"installRoot"`
+	SourceKey   string `json:"sourceKey"`
+	Separate    bool   `json:"separate"`
+	Game        string `json:"game"`
+	Root        string `json:"root"`
+	Mods        string `json:"mods"`
+	Ready       bool   `json:"ready"`
+	GameReady   bool   `json:"gameReady"`
 }
 
 type UpgradeOptions struct {
+	Destination  string        `json:"destination"`
+	Repository   string        `json:"repository"`
 	Games        []UpgradeGame `json:"games"`
 	DownloadNode string        `json:"downloadNode"`
 	Sources      []string      `json:"sources"`
@@ -36,6 +42,7 @@ type UpgradeOptions struct {
 }
 
 type upgradePreferences struct {
+	Destination   string   `json:"download_destination"`
 	Node          string   `json:"download_source"`
 	Sources       []string `json:"sources"`
 	P2P           bool     `json:"p2p_enabled"`
@@ -67,6 +74,10 @@ type upgradeTransfer struct {
 	mu       sync.Mutex
 	resume   chan struct{}
 	cooldown map[string]time.Time
+	ftp      map[string]*upgradeFTPSession
+	busy     map[string]int
+	served   map[string]string
+	resumed  map[string]int64
 }
 
 func (t *upgradeTransfer) pause(paused bool) {
@@ -157,6 +168,9 @@ func (a *App) upgradePrefs() upgradePreferences {
 	if !slices.Contains([]string{"auto", "official", "betterrepack"}, out.Node) {
 		out.Node = "auto"
 	}
+	if out.Destination != "repository" {
+		out.Destination = "game"
+	}
 	out.DirectWorkers = min(8, max(1, out.DirectWorkers))
 	out.RetentionDays = max(1, out.RetentionDays)
 	out.DownloadLimit, out.UploadLimit = max(0, out.DownloadLimit), max(0, out.UploadLimit)
@@ -245,8 +259,15 @@ func (a *App) UpgradeSettings() UpgradeOptions {
 	a.upgrade.mu.Lock()
 	defer a.upgrade.mu.Unlock()
 	prefs := a.upgradePrefs()
-	out := UpgradeOptions{Games: []UpgradeGame{a.upgradeGame("kk"), a.upgradeGame("kks")}, DownloadNode: prefs.Node, Sources: []string{},
+	repo, _ := modDownloadRepository(a.repository)
+	out := UpgradeOptions{Destination: prefs.Destination, Repository: repo.Root, Games: []UpgradeGame{a.upgradeDestination("kk", prefs.Destination), a.upgradeDestination("kks", prefs.Destination)}, DownloadNode: prefs.Node, Sources: []string{},
 		P2P: prefs.P2P, TorrentReady: a.upgradeHelper("monotorrent") != "", MegaReady: a.upgradeHelper("megacmd") != "", AriaReady: a.upgradeHelper("aria2") != ""}
+	for i, g := range out.Games {
+		out.Games[i].GameReady = g.Ready
+		if prefs.Destination == "repository" {
+			out.Games[i].GameReady = a.upgradeDestination(g.Game, "game").Ready
+		}
+	}
 	for _, source := range prefs.Sources {
 		if safe := upgradeSourceDisplay(source); safe != "" && !slices.Contains(out.Sources, safe) {
 			out.Sources = append(out.Sources, safe)
@@ -418,9 +439,9 @@ func (a *App) UpgradeCheck(game string, force bool) (_ UpgradePlan, logErr error
 		return UpgradePlan{}, err
 	}
 	defer finish()
-	target := a.upgradeGame(game)
+	target := a.upgradeSelectedGame(game)
 	if !target.Ready {
-		return UpgradePlan{}, errors.New("请先在软件设置中配置游戏安装目录")
+		return UpgradePlan{}, errors.New("请先在软件设置中配置所选的下载目录")
 	}
 	a.upgrade.mu.Lock()
 	a.upgrade.plan, a.upgrade.retry = nil, nil

@@ -228,7 +228,15 @@
 #completion-history-folders { padding: 10px 16px; overflow: auto; }
 #completion-history-folders summary { cursor: pointer; color: var(--accent-dark); }
 #completion-history footer { align-items: center; }
-#completion-action-message { white-space: pre-line; overflow-wrap: anywhere; }
+#completion-destinations { border: 0; min-width: 0; padding: 0; margin: 0 0 12px; }
+#completion-destinations legend { margin-bottom: 7px; padding: 0; font-weight: 650; }
+#completion-destination-options { display: flex; flex-wrap: wrap; gap: 7px; }
+#completion-destination-options label { display: flex; flex: 1 1 134px; align-items: center; gap: 6px; min-height: 40px; padding: 7px 10px; white-space: nowrap; border-radius: 7px; border: 1px solid var(--line); cursor: pointer; }
+#completion-destination-options label:has(:checked) { background: var(--accent-soft); color: var(--accent-dark); border-color: var(--accent-line); font-weight: 650; }
+#completion-destination-options label:has(:disabled) { background: var(--paper); color: var(--muted); cursor: not-allowed; }
+#completion-destination-options input { margin: 0; accent-color: var(--accent-dark); }
+#completion-destination-note { margin-top: 7px; }
+#completion-action-message { white-space: pre-line; overflow-wrap: anywhere; max-height: 26vh; overflow: auto; }
 #completion-candidate-list { display: grid; gap: 8px; max-height: 45vh; overflow: auto; }
 #completion-candidate-list fieldset { min-width: 0; margin: 8px 1px 1px; padding: 6px 10px 8px; border: 1px solid var(--line); border-radius: 8px; }
 #completion-candidate-list legend { font-weight: 650; }

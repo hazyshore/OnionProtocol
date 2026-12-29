@@ -22,7 +22,6 @@ import (
 
 const (
 	upgradeOfficialSources     = "https://raw.githubusercontent.com/IllusionMods/KKManager/master/src/KKManager.Updater/sources.config"
-	upgradeDefaultMirror       = "https://onionprotocol-mod-index-1301414656.cos.ap-shanghai.myqcloud.com/mod-index/latest.json"
 	upgradeDefaultBetterRepack = "https://mod.xrmpc.com/betterrepack_crawl.ndjson"
 	upgradeMaxData             = 128 << 20
 )
@@ -358,6 +357,10 @@ func (s *upgradeProcessStream) Close() error {
 }
 
 func upgradeFTP(ctx context.Context, u *url.URL) (io.ReadCloser, error) {
+	return upgradeFTPRequest(ctx, u, false)
+}
+
+func upgradeFTPRequest(ctx context.Context, u *url.URL, recursive bool) (io.ReadCloser, error) {
 	if u.Hostname() == "" || u.Scheme != "ftp" || strings.ContainsAny(u.String(), "\n\r") {
 		return nil, errors.New("FTP 更新地址无效")
 	}
@@ -369,7 +372,15 @@ func upgradeFTP(ctx context.Context, u *url.URL) (io.ReadCloser, error) {
 	// The URL is passed over stdin so inherited FTP credentials do not appear
 	// in arguments, logs or the upgrade plan sent to the frontend.
 	config := "url = \"" + strings.NewReplacer("\\", "\\\\", "\"", "\\\"").Replace(u.String()) + "\"\n"
-	cmd := exec.CommandContext(ctx, binary, "--disable", "--globoff", "--silent", "--fail", "--proto", "=ftp", "--connect-timeout", "15", "--speed-limit", "1", "--speed-time", "30", "--config", "-")
+	args := []string{"--disable", "--globoff", "--silent", "--fail", "--proto", "=ftp", "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "45", "--config", "-"}
+	// Catalogs, directory listings and torrent descriptors also use FTP.
+	if u.User != nil && !upgradeIsPublicFTP(ctx, u) {
+		args = append(args, "--ssl-reqd")
+	}
+	if recursive {
+		args = append(args, "--request", "LIST -R")
+	}
+	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	cmd.Stdin = strings.NewReader(config)
 	pipe, err := cmd.StdoutPipe()

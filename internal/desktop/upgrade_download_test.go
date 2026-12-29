@@ -28,6 +28,7 @@ func TestUpgradeContinuesAndReusesOnlyVerifiedFiles(t *testing.T) {
 	app, _, _ := upgradeFixture(t)
 	target := app.upgradeGame("kk")
 	root, mods := target.Root, filepath.Join(target.Root, "mods")
+	revision := upgradeFixtureZip(t)
 	var ready atomic.Bool
 	var saved, changed, missing, next atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +43,8 @@ func TestUpgradeContinuesAndReusesOnlyVerifiedFiles(t *testing.T) {
 			saved.Add(1)
 		case "/changed.zipmod":
 			changed.Add(1)
+			w.Write(revision)
+			return
 		case "/next":
 			next.Add(1)
 		default:
@@ -57,6 +60,7 @@ func TestUpgradeContinuesAndReusesOnlyVerifiedFiles(t *testing.T) {
 		plan.Tasks[0].Items = append(plan.Tasks[0].Items, upgradeDownloadItem(mods, server.URL, name))
 	}
 	plan.Tasks[0].Items[3].remote.SHA = ""
+	plan.Tasks[0].Items[3].RemoteSize = int64(len(revision))
 	plan.Tasks[1].Items = []UpgradeItem{upgradeDownloadItem(mods, server.URL, "next")}
 	app.upgrade.plan = &plan
 	batch, err := app.UpgradeApply(plan.ID, []string{"missing", "saved", "missing2", "changed.zipmod", "next"}, false)
@@ -87,6 +91,7 @@ func TestUpgradeContinuesAndReusesOnlyVerifiedFiles(t *testing.T) {
 		upgradeDownloadItem(mods, server.URL, "saved"), upgradeDownloadItem(mods, server.URL, "changed.zipmod"),
 	}}}}
 	fresh.Tasks[0].Items[1].remote.SHA = ""
+	fresh.Tasks[0].Items[1].RemoteSize = int64(len(revision))
 	fresh.findCached(context.Background(), app.upgradeGame("kk"))
 	if !fresh.Tasks[0].Items[0].Cached || fresh.Tasks[0].Items[1].Cached {
 		t.Fatal(fresh)
@@ -96,14 +101,18 @@ func TestUpgradeContinuesAndReusesOnlyVerifiedFiles(t *testing.T) {
 	if !fresh.Tasks[0].Items[1].Cached {
 		t.Fatal("identical catalog should reuse size-only ZipMod after a node switch")
 	}
-	upgradeText(t, batch.Items[3].Staged, "evil")
+	upgradeText(t, batch.Items[3].Staged, strings.Repeat("x", len(revision)))
 	ready.Store(true)
 	done, err := app.UpgradeApply(retry.ID, []string{"missing", "saved", "missing2", "changed.zipmod"}, false)
 	if err != nil || done.Status != "completed" || saved.Load() != 1 || changed.Load() != 2 || missing.Load() != 4 || next.Load() != 1 {
 		t.Fatalf("wrong retry requests saved=%d changed=%d missing=%d next=%d: %+v %v", saved.Load(), changed.Load(), missing.Load(), next.Load(), done, err)
 	}
 	for _, entry := range done.Items {
-		upgradeAssertFile(t, entry.Target, "data")
+		if entry.Path == "changed.zipmod" {
+			upgradeAssertFile(t, entry.Target, string(revision))
+		} else {
+			upgradeAssertFile(t, entry.Target, "data")
+		}
 	}
 	stat, err := os.Stat(filepath.Join(mods, "saved"))
 	if err != nil || stat.ModTime().Unix() != 1700000000 {

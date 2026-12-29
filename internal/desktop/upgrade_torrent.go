@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,8 +20,6 @@ import (
 
 type upgradeTorrentSpec struct {
 	URL        string
-	SHA        string
-	Size       int64
 	Prefix     string
 	Descriptor []byte
 	Files      map[string]upgradeTorrentFile
@@ -35,21 +32,8 @@ type upgradeTorrentFile struct {
 	Size     int64
 }
 
-func upgradeTorrentFromManifest(m upgradeManifest, mirror string) *upgradeTorrentSpec {
+func upgradeTorrentFromManifest(m upgradeManifest, official bool) *upgradeTorrentSpec {
 	spec := &upgradeTorrentSpec{Prefix: m.TorrentRoot}
-	if mirror != "" && m.TorrentArtifact.Key != "" {
-		u, err := upgradeSourceURL(mirror)
-		key, keyErr := upgradeRelative(m.TorrentArtifact.Key, false)
-		artifact := m.TorrentArtifact
-		sha, shaErr := hex.DecodeString(artifact.SHA)
-		if err != nil || keyErr != nil || shaErr != nil || len(sha) != sha256.Size || artifact.Bytes < 0 || artifact.Bytes > 16<<20 ||
-			u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(key, "?#%") {
-			return nil
-		}
-		u.Path, u.RawPath, u.RawQuery, u.Fragment = "/"+key, "", "", ""
-		spec.URL, spec.SHA, spec.Size = u.String(), strings.ToLower(artifact.SHA), artifact.Bytes
-		return spec
-	}
 	if m.TorrentFile == "" {
 		return nil
 	}
@@ -60,6 +44,10 @@ func upgradeTorrentFromManifest(m upgradeManifest, mirror string) *upgradeTorren
 		return nil
 	}
 	switch {
+	case official:
+		// KKManager's TorrentFileName is relative to the XML source. Its
+		// TorrentServerPath filters entries inside the torrent.
+		spec.URL = upgradeJoin(source, file)
 	case source.Scheme == "mega" || upgradeMegaPublic(source):
 		root, err := upgradeMegaRemoteRoot(source, dir)
 		if err != nil {
@@ -99,9 +87,6 @@ func (a *App) upgradeReadTorrent(ctx context.Context, client *http.Client, spec 
 	raw, err := upgradeReadLimited(in, 16<<20)
 	if err != nil {
 		return nil, nil, err
-	}
-	if (spec.Size > 0 && int64(len(raw)) != spec.Size) || (spec.SHA != "" && fmt.Sprintf("%x", sha256.Sum256(raw)) != spec.SHA) {
-		return nil, nil, errors.New("Torrent 元数据校验失败")
 	}
 	files, err := upgradeParseTorrent(raw, spec.Prefix)
 	return raw, files, err
@@ -309,7 +294,7 @@ func (a *App) upgradeTorrentPack(ctx context.Context, client *http.Client, batch
 	selected := map[string]upgradeTorrentFile{}
 	var paths []string
 	for _, item := range pack.items {
-		if item.Action == "extra" {
+		if item.Action == "extra" || item.remote.noTorrent {
 			continue
 		}
 		file, ok := files[strings.ToLower(item.Path)]

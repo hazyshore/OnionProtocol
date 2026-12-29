@@ -200,7 +200,7 @@ func modNotification(action uint32, name string) bool {
 		return false
 	}
 	for dir := range strings.SplitSeq(filepath.ToSlash(name), "/") {
-		if strings.EqualFold(dir, "_DuplicateArchive") {
+		if strings.EqualFold(dir, "_DuplicateArchive") || strings.EqualFold(dir, "OnionProtocol_Backups") {
 			return false
 		}
 	}
@@ -358,7 +358,7 @@ func modPathsRelevant(ctx context.Context, db *sql.DB, root string, paths map[st
 				if err != nil {
 					return nil
 				}
-				if d.IsDir() && strings.EqualFold(d.Name(), "_DuplicateArchive") {
+				if d.IsDir() && (strings.EqualFold(d.Name(), "_DuplicateArchive") || strings.EqualFold(d.Name(), "OnionProtocol_Backups")) {
 					return fs.SkipDir
 				}
 				if !d.IsDir() && isModArchive(d.Name()) {

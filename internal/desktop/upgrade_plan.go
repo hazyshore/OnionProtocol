@@ -24,11 +24,14 @@ type UpgradePlan struct {
 	ID         string        `json:"id"`
 	Game       string        `json:"game"`
 	Root       string        `json:"root"`
+	SourceKey  string        `json:"sourceKey"`
+	Mods       string        `json:"mods"`
 	Source     string        `json:"source"`
 	Tasks      []UpgradeTask `json:"tasks"`
 	Warnings   []string      `json:"warnings"`
 	prefs      upgradePreferences
 	catalogSHA string
+	publicFTP  upgradePublicFTP
 }
 
 type UpgradeTask struct {
@@ -73,40 +76,39 @@ type upgradeHash struct {
 	SB3U uint32 `json:"sb3u_hash"`
 }
 type upgradeManifest struct {
-	GUID            string             `json:"guid"`
-	Name            string             `json:"name"`
-	Client          string             `json:"client_path"`
-	Server          string             `json:"server_path"`
-	Recursive       bool               `json:"recursive"`
-	Extra           bool               `json:"remove_extra_client_files"`
-	Versioning      string             `json:"versioning"`
-	Default         string             `json:"install_by_default"`
-	Expands         string             `json:"expands_guid"`
-	Games           []string           `json:"supported_games"`
-	Checks          []upgradeCondition `json:"conditions"`
-	Hashes          []upgradeHash      `json:"content_hashes"`
-	Version         int                `json:"manifest_version"`
-	From            string             `json:"source_url"`
-	Reference       string             `json:"source_ref"`
-	Status          string             `json:"status"`
-	Error           string             `json:"error"`
-	Files           []upgradeRemote    `json:"files"`
-	TorrentFile     string             `json:"torrent_file_name"`
-	TorrentRoot     string             `json:"torrent_server_path"`
-	TorrentArtifact upgradeArtifact    `json:"torrent_artifact"`
-	catalogSHA      string
-	torrent         *upgradeTorrentSpec
+	GUID        string             `json:"guid"`
+	Name        string             `json:"name"`
+	Client      string             `json:"client_path"`
+	Server      string             `json:"server_path"`
+	Recursive   bool               `json:"recursive"`
+	Extra       bool               `json:"remove_extra_client_files"`
+	Versioning  string             `json:"versioning"`
+	Default     string             `json:"install_by_default"`
+	Expands     string             `json:"expands_guid"`
+	Games       []string           `json:"supported_games"`
+	Checks      []upgradeCondition `json:"conditions"`
+	Hashes      []upgradeHash      `json:"content_hashes"`
+	Version     int                `json:"manifest_version"`
+	From        string             `json:"source_url"`
+	Files       []upgradeRemote    `json:"files"`
+	TorrentFile string             `json:"torrent_file_name"`
+	TorrentRoot string             `json:"torrent_server_path"`
+	listErr     error
+	torrent     *upgradeTorrentSpec
 }
 type upgradeRemote struct {
-	Path       string  `json:"relative_path"`
-	URL        string  `json:"remote_url"`
-	Size       int64   `json:"size"`
-	Modified   float64 `json:"modified_at"`
-	CRC        uint32  `json:"crc32"`
-	SHA        string  `json:"sha256"`
-	SB3U       uint32  `json:"sb3u_hash"`
-	fallback   string
-	contentCRC uint32
+	Path                string  `json:"relative_path"`
+	URL                 string  `json:"remote_url"`
+	Size                int64   `json:"size"`
+	Modified            float64 `json:"modified_at"`
+	CRC                 uint32  `json:"crc32"`
+	SHA                 string  `json:"sha256"`
+	SB3U                uint32  `json:"sb3u_hash"`
+	original            string
+	disputed, noTorrent bool
+	fallback            string
+	alternatives        []string
+	contentCRC          uint32
 }
 type upgradeFile struct {
 	Exists bool
@@ -199,6 +201,15 @@ func upgradeHashFile(ctx context.Context, file string, dest io.Writer) error {
 }
 
 func upgradeApplies(m upgradeManifest, target UpgradeGame) (bool, error) {
+	if target.SourceKey != "" {
+		client, err := upgradeRelative(m.Client, true)
+		if err != nil {
+			return false, err
+		}
+		if _, ok := upgradeUnderPrefix(client, "mods"); !ok {
+			return false, nil
+		}
+	}
 	possible := []string{"kk", "koikatsu", "koikatsusteam", "emotioncreators", "unknown"}
 	if target.Game == "kks" {
 		possible = []string{"kks", "koikatsusunshine", "unknown"}
@@ -212,7 +223,14 @@ func upgradeApplies(m upgradeManifest, target UpgradeGame) (bool, error) {
 		if !strings.HasSuffix(kind, "exists") && !strings.HasSuffix(kind, "contains") {
 			continue
 		}
-		file, err := upgradeTarget(target.Root, relative, false)
+		base := target.Root
+		if target.Separate {
+			base = target.InstallRoot
+			if base == "" {
+				return false, nil
+			}
+		}
+		file, err := upgradeTarget(base, relative, false)
 		if err != nil {
 			return false, err
 		}
@@ -271,6 +289,19 @@ func upgradeBuildTask(ctx context.Context, target UpgradeGame, pack upgradeManif
 	client, err := upgradeRelative(pack.Client, true)
 	if err != nil {
 		return task, err
+	}
+	if target.SourceKey != "" {
+		sub, ok := upgradeUnderPrefix(client, "mods")
+		if !ok {
+			return task, errors.New("升级目标超出 Mods 目录")
+		}
+		if target.Separate {
+			client = sub
+			task.Path = client
+		}
+		if target.repositoryDestination() || sub == "" {
+			pack.Extra = false
+		}
 	}
 	targetRoot, err := upgradeTarget(target.Root, client, false)
 	if err != nil {
@@ -347,7 +378,7 @@ func upgradeBuildTask(ctx context.Context, target UpgradeGame, pack upgradeManif
 		if err != nil {
 			return task, err
 		}
-		if same {
+		if same && !remote.disputed {
 			continue
 		}
 		item := UpgradeItem{ID: shareID(), Path: flat, Target: file, Action: "new", Safe: true, Selected: selectByDefault, RemoteSize: remote.Size, RemoteTime: int64(remote.Modified), Method: method, Reason: "本地缺少文件", remote: remote, snapshot: snapshot}
@@ -358,6 +389,9 @@ func upgradeBuildTask(ctx context.Context, target UpgradeGame, pack upgradeManif
 			if err != nil {
 				return task, err
 			}
+		}
+		if remote.disputed {
+			item.Safe, item.Selected, item.Reason = false, false, "多个来源的版本冲突，无法确认最新文件"
 		}
 		if base := path.Base(key); ignored[key] || ignored[base] || ignored[strings.TrimSuffix(base, path.Ext(base))] {
 			item.Safe, item.Selected, item.Reason = false, false, "ignorelist.txt"

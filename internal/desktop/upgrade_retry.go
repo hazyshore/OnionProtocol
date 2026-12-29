@@ -185,11 +185,11 @@ func (a *App) UpgradeRetryPlan(game string) (UpgradePlan, error) {
 	if !a.CanLeaveModRepository() {
 		return UpgradePlan{}, errors.New("请等待当前操作结束")
 	}
-	target := a.upgradeGame(game)
+	target := a.upgradeSelectedGame(game)
 	a.upgrade.mu.Lock()
 	defer a.upgrade.mu.Unlock()
 	retry := a.upgrade.retry
-	if retry == nil || !target.Ready || retry.plan.Game != game || !sameModPath(target.Root, retry.plan.Root) {
+	if retry == nil || !target.Ready || retry.plan.Game != game || !retry.plan.matchesDestination(target) {
 		return UpgradePlan{}, errors.New("没有可重试的文件，请重新检查更新")
 	}
 	plan := retry.plan

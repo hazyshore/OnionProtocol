@@ -23,6 +23,7 @@ type UpgradeBatch struct {
 	CatalogSHA  string             `json:"catalog_sha256,omitempty"`
 	ID          string             `json:"batch_id"`
 	Game        string             `json:"game"`
+	SourceKey   string             `json:"source_key,omitempty"`
 	Root        string             `json:"game_root"`
 	GUIDs       []string           `json:"manifest_guids"`
 	Items       []UpgradeBatchItem `json:"items"`
@@ -37,23 +38,27 @@ type UpgradeBatch struct {
 	Recoverable bool               `json:"recoverable,omitempty"`
 }
 type UpgradeBatchItem struct {
-	Path       string  `json:"relative_path"`
-	Target     string  `json:"target_path"`
-	Backup     string  `json:"backup_path"`
-	Action     string  `json:"action"`
-	Status     string  `json:"status"`
-	OldSize    int64   `json:"old_size"`
-	NewSize    int64   `json:"new_size"`
-	OldSHA     string  `json:"old_sha256"`
-	NewSHA     string  `json:"new_sha256"`
-	Error      string  `json:"error"`
-	GUID       string  `json:"task_guid"`
-	GameRel    string  `json:"game_relative_path"`
-	BackupKind string  `json:"backup_kind"`
-	Journal    string  `json:"journal_state"`
-	Staged     string  `json:"staged_path"`
-	Method     string  `json:"verify_method"`
-	Committed  float64 `json:"committed_at"`
+	Path         string  `json:"relative_path"`
+	Target       string  `json:"target_path"`
+	Backup       string  `json:"backup_path"`
+	Action       string  `json:"action"`
+	Status       string  `json:"status"`
+	OldSize      int64   `json:"old_size"`
+	NewSize      int64   `json:"new_size"`
+	OldSHA       string  `json:"old_sha256"`
+	NewSHA       string  `json:"new_sha256"`
+	Error        string  `json:"error"`
+	GUID         string  `json:"task_guid"`
+	GameRel      string  `json:"game_relative_path"`
+	BackupKind   string  `json:"backup_kind"`
+	Journal      string  `json:"journal_state"`
+	Staged       string  `json:"staged_path"`
+	Method       string  `json:"verify_method"`
+	Committed    float64 `json:"committed_at"`
+	DownloadNode string  `json:"download_node,omitempty"`
+	ResumedBytes int64   `json:"resumed_bytes,omitempty"`
+	ModGUID      string  `json:"mod_guid,omitempty"`
+	ModAuthor    string  `json:"mod_author,omitempty"`
 }
 
 type upgradeSelectedPack struct {
@@ -74,18 +79,29 @@ func (a *App) UpgradeApply(id string, choices []string, extras bool) (_ UpgradeB
 	if plan == nil || id == "" || plan.ID != id {
 		return UpgradeBatch{}, errors.New("更新计划已失效，请重新检查")
 	}
-	target := a.upgradeGame(plan.Game)
-	if !target.Ready || !sameModPath(target.Root, plan.Root) {
-		return UpgradeBatch{}, errors.New("游戏目录已更改，请重新检查")
+	target := a.upgradeSelectedGame(plan.Game)
+	if !plan.matchesDestination(target) {
+		return UpgradeBatch{}, errors.New("下载目录已更改，请重新检查")
 	}
 	packs, err := upgradeResolveSelection(plan, choices, extras)
 	if err != nil {
 		return UpgradeBatch{}, err
 	}
-	if err = a.repository.gamesClosed(); err != nil {
+	if !target.repositoryDestination() {
+		if err = a.repository.gamesClosed(); err != nil {
+			return UpgradeBatch{}, err
+		}
+	}
+	needed, _ := upgradeSpaceEstimate(packs, plan.prefs, plan.prefs.UseAria && a.upgradeHelper("aria2") != "")
+	free, err := upgradeAvailableSpace(target.Root)
+	if err != nil {
+		return UpgradeBatch{}, fmt.Errorf("无法读取下载目录可用空间：%w", err)
+	}
+	if err = upgradeRequireSpace(free, needed); err != nil {
 		return UpgradeBatch{}, err
 	}
 	transfer := &upgradeTransfer{}
+	defer transfer.closeFTP()
 	a.upgrade.mu.Lock()
 	a.upgrade.plan, a.upgrade.transfer = nil, transfer
 	a.upgrade.mu.Unlock()
@@ -151,18 +167,22 @@ func newUpgradeBatch(target UpgradeGame) (UpgradeBatch, error) {
 		return UpgradeBatch{}, err
 	}
 	folder := filepath.Join(target.Root, filepath.FromSlash(rel))
-	batch := UpgradeBatch{ID: id, Game: target.Game, Root: target.Root, GUIDs: []string{}, Items: []UpgradeBatchItem{},
+	batch := UpgradeBatch{ID: id, Game: target.Game, SourceKey: target.SourceKey, Root: target.Root, GUIDs: []string{}, Items: []UpgradeBatchItem{},
 		Manifest: filepath.Join(folder, "batch.json"), Status: "pending", Errors: []string{}, Warnings: []string{},
 		Staging: filepath.Join(folder, "staging"), Started: modTimestamp(), Schema: 2}
 	return batch, saveUpgradeBatch(&batch)
 }
 
 func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []upgradeSelectedPack, transfer *upgradeTransfer, plan *UpgradePlan) (UpgradeBatch, error) {
+	ctx = plan.publicFTP.bind(ctx)
 	batch, err := newUpgradeBatch(target)
 	if err != nil {
 		return batch, err
 	}
 	batch.CatalogSHA = plan.catalogSHA
+	if _, unknown := upgradeSpaceEstimate(groups, plan.prefs, false); unknown > 0 {
+		batch.Warnings = append(batch.Warnings, fmt.Sprintf("%d 个文件大小未知，空间预检仅计算已知大小", unknown))
+	}
 	client := a.upgradeClient()
 	defer client.CloseIdleConnections()
 	var completed int
@@ -269,8 +289,10 @@ func (a *App) upgradeRunPack(ctx context.Context, client *http.Client, batch *Up
 	if err := a.upgradeStagePack(ctx, client, batch, pack, start, transfer, prefs); err != nil {
 		return err
 	}
-	if err := a.repository.gamesClosed(); err != nil {
-		return err
+	if batch.SourceKey != "mod_repository" && batch.SourceKey != "mod_repository_2" {
+		if err := a.repository.gamesClosed(); err != nil {
+			return err
+		}
 	}
 	for k := start; k < len(batch.Items); k++ {
 		if err := transfer.wait(ctx); err != nil {
@@ -371,6 +393,10 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 			continue
 		}
 		entry.NewSHA, entry.NewSize = result.sha, result.size
+		transfer.mu.Lock()
+		entry.DownloadNode = transfer.served[pack.items[result.index].ID]
+		entry.ResumedBytes = transfer.resumed[pack.items[result.index].ID]
+		transfer.mu.Unlock()
 		entry.Status, entry.Journal = "staged", "verified"
 		if ctx.Err() == nil {
 			if err := saveUpgradeBatch(batch); err != nil {
@@ -446,6 +472,12 @@ func (a *App) upgradeCopyVerified(ctx context.Context, staged string, item Upgra
 		if wantCRC != 0 && crc.Sum32() != wantCRC {
 			return errors.New("下载 CRC32 校验失败")
 		}
+		if upgradeIsZipMod(item.Path) || upgradeIsZipMod(item.Target) {
+			a.repository.report("正在校验 ZipMod", 0, 0, item.Path)
+			if err := upgradeVerifyZipMod(ctx, out, size, transfer); err != nil {
+				return err
+			}
+		}
 		if item.remote.SB3U != 0 {
 			if err := out.Sync(); err != nil {
 				return err
@@ -505,7 +537,7 @@ func upgradeBatchTarget(batch *UpgradeBatch, item *UpgradeBatchItem) (string, er
 		return "", err
 	}
 	if relative == "" || !sameModPath(target, upgradeLongPath(item.Target)) {
-		return "", errors.New("升级记录的目标路径与当前游戏目录不符")
+		return "", errors.New("升级记录的目标路径与当前下载目录不符")
 	}
 	return target, nil
 }
@@ -560,6 +592,7 @@ func upgradeCommitItem(ctx context.Context, batch *UpgradeBatch, item *UpgradeBa
 		if err != nil || !verified.Exists || item.NewSHA == "" || verified.SHA != item.NewSHA {
 			return errors.New("暂存文件不可用或已更改")
 		}
+		upgradeReadModInfo(item, staged)
 	}
 	if item.Action != "new" {
 		backup, err := upgradeBatchAsset(batch, item.Backup)
@@ -709,9 +742,15 @@ func upgradeRestoreItem(ctx context.Context, batch *UpgradeBatch, item *UpgradeB
 }
 
 func (a *App) upgradeRefreshChanges(target UpgradeGame, batch *UpgradeBatch) {
+	if target.repositoryDestination() || (target.Separate && target.InstallRoot == "") {
+		if err := a.upgradeRefreshIndex(target, batch); err != nil {
+			batch.Warnings = append(batch.Warnings, "Mod 仓库索引更新失败 · "+err.Error())
+		}
+		return
+	}
 	configured := a.repository.configuredPath(target.Game + "_bepinex")
 	if configured == "" {
-		configured = filepath.Join(target.Root, "BepInEx")
+		configured = filepath.Join(upgradeFirst(target.InstallRoot, target.Root), "BepInEx")
 	}
 	// Post-install cleanup only touches the chosen game's BepInEx cache.
 	if err := a.repository.gamesClosed(); err == nil {
