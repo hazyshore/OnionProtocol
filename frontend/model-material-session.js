@@ -1,4 +1,4 @@
-import {materialName,materialScope,previewMaterial} from "./model-materials.js";
+import {materialName,materialScope,previewMaterial,faceMaterial} from "./model-materials.js";
 
 const garments=["上衣","下装","内搭","内裤","手套","裤袜","袜子","室内鞋","室外鞋"];
 function partLabel(object,slot,part) {
@@ -10,7 +10,7 @@ function partLabel(object,slot,part) {
 
 // MaterialEditor targets every matching material within a slot. Keep separate
 // draw bindings so that a shared Unity material never changes an unrelated slot.
-export function createMaterialSession(shading,redraw) {
+export function createMaterialSession(shading,redraw,blushRate) {
   const groups=new Map(),objects=new Map(),byMesh=new WeakMap();
   let selected=null;
   function outline(object){
@@ -40,7 +40,8 @@ export function createMaterialSession(shading,redraw) {
     const slots=[];
     byMesh.set(mesh,{target,slots});
     item.materials.forEach((id,index)=>{
-      const source=sources.get(id), name=materialName(source.name);
+      const source=faceMaterial(sources.get(id),item.previewPart,mesh.material[index],blushRate);
+      const name=materialName(source.name);
       if (!name) return;
       const key=scope+"/"+name;
       slots[index]=key;
@@ -57,15 +58,19 @@ export function createMaterialSession(shading,redraw) {
     try {
       for (const b of group.bindings) {
         if (disposed || revision!==group.revision) return;
-        const mat=changes.length ? await shading.material(previewMaterial(b.source,changes),b.part,b.meshName,true) : b.initial;
-        next.push([b,mat]);
+        const source=changes.length?previewMaterial(b.source,changes):b.source;
+        const mat=changes.length ? await shading.material(source,b.part,b.meshName,true) : b.initial;
+        next.push([b,mat,source]);
       }
       if (disposed || revision!==group.revision) return;
       const affected=new Set();
-      for (const [b,mat] of next) {
+      for (const [b,mat,source] of next) {
         const {mesh,index,initial}=b;
         const old=mesh.material[index];
         mesh.material[index]=mat;
+        // Publish the resolved shader and its uniforms together. A stale
+        // async edit must never override the latest Unity draw state.
+        b.preview=source;
         if (old!==initial) shading.release(old);
         affected.add(mesh);
       }

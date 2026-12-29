@@ -88,6 +88,7 @@
     get("notice").textContent=message;
   }
   function tab(name) {
+    if(name==="wear"&&current&&!opening&&!page.hasAttribute("data-unity-pending"))preload(current,true);
     const animate=current&&!page.hidden&&!page.hasAttribute("data-clean");
     const before=animate&&!panel.hidden?panel.getBoundingClientRect():null;
     const opacity=before?getComputedStyle(panel).opacity:"0";
@@ -215,7 +216,7 @@
       else bar.value=step===8?4.5:step===7?4:step;
     }
   }
-  function preload(info){
+  function preload(info,now=false){
     cancelPoll();
     if(!info||info!==current||opening||info.trialName)return;
     outfitStage(info.outfit,-2);
@@ -234,7 +235,10 @@
       }
       if(state?.pending)pollTimer=setTimeout(poll,220);
     }
-    void poll();
+    // Give rapid card changes priority over speculative wardrobe reads.
+    // A direct outfit click still starts its foreground read immediately.
+    if(now)poll();
+    else pollTimer=setTimeout(poll,tabName()==="wear"?500:750);
   }
   function outfits(info) {
     get("count").textContent=(info.outfit+1)+" / "+info.outfits;
@@ -258,6 +262,7 @@
     }
     get("trial").hidden=!info.trialName;
     get("trial-name").textContent=info.trialName||"";
+    get("assemble-trial").disabled=!info.editableTrial;
     get("hair-choice").hidden=!model.hairMeshes.length;
     get("hair").checked=model.hairMeshes.some(m=>m.visible);
     get("hair").onchange=e=>{
@@ -411,15 +416,21 @@
     get("mouth-open").disabled=viewer.faceOptions("mouth").length<2;
     get("face-eyes").value=get("eyes").value;
     busy(false);
-    if (tabName()==="closet") tab("wear");
+    if (tabName()==="closet" && !get("closet").hasAttribute("data-compose")) tab("wear");
   }
   window.onionModelControls={face,load,clear,notice,busy,preload,outfitStage,updateParts,closePanel,
+    refreshWardrobe(){if(current)void refresh()},
     inspect(){if(!opening&&current&&tabName()!=="material")tab("material");},
     init(callbacks){
     ({effects,wear,trial,layout}=callbacks);
     clear();
-  },drop(file){
-    if (!current||tabName()!=="closet")return false;
+  },drop(file,kind){
+    if(kind==="character"||(!kind&&tabName()!=="closet"))return false;
+    if(!current){
+      if(kind!=="coordinate")return false;
+      notice("请先打开角色卡，再拖入服装卡试穿。");
+      return true;
+    }
     if (!opening) trial(file);
     return true;
   }};

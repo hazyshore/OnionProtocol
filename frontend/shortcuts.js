@@ -180,8 +180,10 @@
   function updateHints(){
     const scope=current();
     const inFocus=scope==="preview"||scope==="image";
-    const host=inFocus?get(scope==="preview"?"rb-focus":"rb-lightbox"):shell;
-    if(footer.parentElement!==host)host.append(footer);
+    // Keep the model canvas at full height, including when H toggles controls.
+    const anchor=!inFocus&&shell.dataset.activeModule==="model"?get("sk-open"):null;
+    const host=inFocus?get(scope==="preview"?"rb-focus":"rb-lightbox"):anchor?.parentElement||shell;
+    if(footer.parentElement!==host)host.insertBefore(footer,anchor);
     const items=[];
     const add=(id,label)=>items.push([keyFor(byID.get(id)),label]);
     if(scope==="cards"){
@@ -218,7 +220,7 @@
     else if(scope==="editor"&&get("editor-viewer-scroll")?.getClientRects().length)items.push(["＋ / −","缩放贴图"]);
     const hide=!prefs.hints||!items.length||scope==="model"&&get("model-page").hasAttribute("data-clean");
     footer.hidden=hide;
-    shell.classList.toggle("sk-has-hints",!hide);
+    shell.classList.toggle("sk-has-hints",!hide&&!anchor);
     if(hide)return;
     items.push(["F1","快捷键指南"]);
     const signature=JSON.stringify(items);

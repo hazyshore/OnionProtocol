@@ -38,6 +38,9 @@ export function environment(time=0,brightness=1,background="auto") {
 
 const garmentSlots=["top","bottom","inner","shorts","gloves","tights","socks","shoes","shoes"];
 export function garmentGroup(slot) {return garmentSlots[slot];}
+export function convertedBra(part,renderer) {
+  return part?.role==="accessory"&&part.categoryNo===107&&/^o_bra_[ab]$/i.test(renderer);
+}
 // Zero means no garment owns the mask. Only explicit layer toggles disable
 // coverage. Missing groups (e.g. a top recovered inside Unity) stay intact.
 export function garmentMaskBit(slot) {

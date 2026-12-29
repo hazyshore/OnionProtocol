@@ -431,7 +431,7 @@
       get("inventory-refresh").disabled=false;
       apply.disabled=discard.disabled=restore.disabled=true;
     }
-    function prepare(edition){
+    function prepare(edition,cold=false){
       if(ready&&game===edition)return ready;
       clear();game=edition;
       const at=epoch;
@@ -443,12 +443,16 @@
         applied=new Set(prefs.enabled||[]);saved=new Set(applied);savedLinks={...prefs.links};
         resetState();
         build();draw();
-        if(!get("addons").hidden||[...applied,...Object.keys(links)].some(extra))await readInventory();
+        // Cold launch stages the selected DLLs from a fresh scan. Use that
+        // inventory for the panel once the host has validated the selection.
+        if(!cold||![...applied].some(extra)){
+          if(!get("addons").hidden||[...applied,...Object.keys(links)].some(extra))await readInventory();
+        }
 
       })().catch(e=>{if(at===epoch){ready=null;note("无法读取默认设置。"+String(e),true);}throw e;});
       return ready;
     }
-    async function readInventory(scan=false,nextStamp=""){
+    async function readInventory(scan=false,nextStamp="",staged=false){
       if(!game||scanning||!draft)return;
       const at=epoch,button=get("inventory-refresh");
       scanning=button.disabled=true;draw();
@@ -458,7 +462,7 @@
           try{snapshot=await api.ModelUnityPluginStamp(game);}catch{/* A full scan can still succeed. */}
         }
         if(at!==epoch)return;
-        const data=await api.ModelUnityPluginCatalog(game,scan||!records);
+        const data=await api.ModelUnityPluginCatalog(game,scan||(!records&&!staged));
         if(at!==epoch)return;
         const previous=records?catalog:null;
         stamp=snapshot;records=data||[];scanError="";
@@ -499,6 +503,10 @@
     search.oninput=()=>{items.scrollTop=0;draw();};
     clear();
     return {prepare,clear,sync,parameters:()=>[...savedParams],choices:()=>({enabled:selected(applied),links:savedLinks,trusted:selected(trusted)}),
-      report(value,counts,entries,files){report=value;mapped=counts||{};entryReport=entries||{};showTrust(files);if(draft)draw();}};
+      report(value,counts,entries,files){
+        report=value;mapped=counts||{};entryReport=entries||{};showTrust(files);
+        if(draft)draw();
+        if(value&&!records&&[...applied].some(extra))void readInventory(false,"",true);
+      }};
   };
 })();

@@ -47,7 +47,7 @@ func (a *App) previewMods(ctx context.Context, game, root string) (*previewCatal
 	if err != nil {
 		return nil, err
 	}
-	scan, _, err := a.repository.scanSource(ctx, db, ModSource{Root: root, Game: game, Key: game + "_mods"}, nil)
+	scan, _, err := a.repository.collectSource(ctx, db, ModSource{Root: root, Game: game, Key: game + "_mods"}, nil, false)
 	if err != nil {
 		return nil, err
 	}

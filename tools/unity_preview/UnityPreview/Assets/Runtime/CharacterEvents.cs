@@ -150,7 +150,11 @@ internal sealed class CharacterEvents : IDisposable {
                         using(var reader=new BinaryReader(input,Encoding.UTF8,true))
                             return (bool)load.Invoke(file,new object[]{reader,true,false});
                     }
-                    if(!Read(stream)){
+                    if(!string.IsNullOrEmpty(actor.data.sourceGame)){
+                        if(!PreviewPlayer.ReadEditionView(actor.cardSurface,actor.data.sourceHash,Read))
+                            throw new InvalidDataException("game reader declined the converted card");
+                        Debug.Log("EVENT in-memory card "+actor.data.sourceGame+" -> "+actor.data.game);
+                    }else if(!Read(stream)){
                         var error=fileType.GetMethod("GetLastErrorCode",All);
                         if(!string.Equals(actor.data.game,"kk",StringComparison.OrdinalIgnoreCase)||
                            error==null||(int)error.Invoke(file,null)!=-1||
@@ -244,6 +248,7 @@ internal sealed class CharacterEvents : IDisposable {
         singleton=field;characterManager=component;characters=entries;
         Debug.Log("EVENT preview character registry ready");
     }
+    public void Detach()=>SwitchIdentity(null);
     void SwitchIdentity(Component next){
         if(ReferenceEquals(activeIdentity,next))return;
         if(characters!=null){

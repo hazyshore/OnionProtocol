@@ -39,6 +39,18 @@
 .sk-hints .sk-help:hover { background: var(--paper); color: var(--accent-dark); }
 .sk-hint { display: inline-flex; align-items: center; gap: 6px; }
 .sk-hints kbd { border-bottom-width: 1px; min-width: 17px; font: 600 10px/14px var(--body); padding: 1px 4px; border-radius: 4px; background: var(--paper); }
+.titlebar > .sk-hints {
+  align-self: center; max-width: min(46vw, calc(100vw - 580px));
+  background: transparent; border: 0; border-radius: var(--control-radius);
+}
+.titlebar > .sk-hints .sk-help {
+  justify-content: flex-start; flex-wrap: wrap; gap: 0 16px; padding-inline: 8px;
+  overflow: hidden; outline-offset: -2px;
+}
+.titlebar > .sk-hints .sk-hint { height: 28px; flex: none; }
+@media (max-width: 800px) {
+  .titlebar > .sk-hints { display: none; }
+}
 .rb-compact .sk-hints { display: none; }
 .rb-compact .app-shell.sk-has-hints { grid-template-rows: var(--titlebar-height) minmax(0,1fr); }
 :is(#rb-focus,#rb-lightbox) > .sk-hints {

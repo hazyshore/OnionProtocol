@@ -15,27 +15,35 @@ internal static class CardDigest {
     [DllImport(Lib)] static extern int BCryptFinishHash(IntPtr hash,[Out]byte[] digest,uint size,uint flags);
     [DllImport(Lib)] static extern int BCryptDestroyHash(IntPtr hash);
     static void Check(int status){if(status!=0)throw new CryptographicException(status);}
-    static byte[] Hash(Stream stream){
+    static byte[] Hash(Stream stream,byte[] data){
         Check(BCryptOpenAlgorithmProvider(out var alg,"SHA256",null,0));
         try{
             Check(BCryptCreateHash(alg,out var hash,IntPtr.Zero,0,IntPtr.Zero,0,0));
             try{
-                var buffer=new byte[256*1024];
-                int n;
-                while((n=stream.Read(buffer,0,buffer.Length))!=0)Check(BCryptHashData(hash,buffer,(uint)n,0));
+                if(data!=null)Check(BCryptHashData(hash,data,(uint)data.Length,0));
+                else{
+                    var buffer=new byte[256*1024];
+                    int n;
+                    while((n=stream.Read(buffer,0,buffer.Length))!=0)Check(BCryptHashData(hash,buffer,(uint)n,0));
+                }
                 var result=new byte[32];
                 Check(BCryptFinishHash(hash,result,32,0));
                 return result;
             }finally{BCryptDestroyHash(hash);}
         }finally{BCryptCloseAlgorithmProvider(alg,0);}
     }
-    public static bool Matches(Stream stream,string expected){
+    // Hash exactly the verified in-memory DLL or shader bytes, without a
+    // second file read or a separate platform-specific implementation.
+    public static string Hex(byte[] data)=>Hex(null,data);
+    public static bool Matches(Stream stream,string expected)=>
+        string.Equals(Hex(stream),expected,StringComparison.OrdinalIgnoreCase);
+    static string Hex(Stream stream,byte[] data=null){
         byte[] hash;
-        try{hash=Hash(stream);}
+        try{hash=Hash(stream,data);}
         catch(Exception ex) when(ex is CryptographicException||ex is DllNotFoundException||ex is EntryPointNotFoundException){
-            stream.Position=0;
-            using(var sha=SHA256.Create())hash=sha.ComputeHash(stream);
+            if(stream!=null)stream.Position=0;
+            using(var sha=SHA256.Create())hash=data!=null?sha.ComputeHash(data):sha.ComputeHash(stream);
         }
-        return string.Equals(BitConverter.ToString(hash).Replace("-",""),expected,StringComparison.OrdinalIgnoreCase);
+        return BitConverter.ToString(hash).Replace("-","").ToLowerInvariant();
     }
 }

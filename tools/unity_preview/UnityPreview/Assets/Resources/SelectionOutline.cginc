@@ -1,0 +1,20 @@
+// Blend the silhouette in display space after grading and bloom.
+// R covers the full object and G only the part visible to the camera.
+sampler2D _Selection;
+float4 _SelectionStep;
+float4 selectionOutline(float4 base,float2 uv){
+    UNITY_BRANCH if(_SelectionStep.x<=0)return base;
+    float center=tex2D(_Selection,uv).r;
+    float2 around=0;
+    [unroll] for(int k=0;k<12;k++){
+      float2 d=float2(cos(k*.523598776),sin(k*.523598776))*_SelectionStep.xy;
+      around=max(around,tex2D(_Selection,uv+d).rg);
+    }
+    // Both edges exclude the full interior, so an occluder never
+    // introduces a seam across the selected object.
+    float2 edges=saturate(around-center);
+    float edge=lerp(edges.g,edges.r,.28);
+    float a=edge+base.a*(1-edge);
+    float3 rgb=float3(1,.435,.035)*edge+base.rgb*base.a*(1-edge);
+    return edge>0?float4(rgb/max(a,.00001),a):base;
+}

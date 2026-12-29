@@ -60,6 +60,7 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
     static long UnityMB()=>Profiler.GetTotalAllocatedMemoryLong()/1048576;
 
     void Start(){
+        bool timing=Environment.GetEnvironmentVariable("ONION_PREVIEW_QA")=="1";
         shared=Arg("-surface","");
         lab=Array.IndexOf(Environment.GetCommandLineArgs(),"-measure")>=0;
         var probe=Arg("-probeBundle","");
@@ -92,6 +93,8 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
             Application.runInBackground=lab;
             gameRoot=Arg("-nativeRoot","");
             game=Arg("-edition","KK");
+            var feedId=Arg("-textureFeed","");
+            if(shared!=""&&feedId.Length>0)feed=new TextureFeed(feedId,game=="KK"?gameRoot:null);
             if(gameRoot!=""){
                 keyLight=new GameObject("Wardrobe Key").AddComponent<Light>();
                 keyLight.type=LightType.Directional;
@@ -101,8 +104,8 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
                 string dll=Arg("-plugins","off");
                 if(dll=="material"||dll=="effects"||dll=="inspect"){
                     try{
-                        plugins=new PluginLab(gameRoot,game,Arg("-shaderPack",""),Arg("-previewPlugins",""),Arg("-previewTrust",""),Arg("-previewBepRoot",""));
-                        plugins.wardrobeShaders?.ConfigureAz(output);
+                        plugins=new PluginLab(gameRoot,game,Arg("-shaderPack",""),Arg("-previewPlugins",""),Arg("-previewTrust",""),Arg("-previewBepRoot",""),feed==null?null:(Action)PumpHints);
+                        if(Arg("-lateAz","")!="1")plugins.wardrobeShaders?.ConfigureAz(output);
                         if(Arg("-shaderProbe","")=="yes")plugins.wardrobeShaders?.Probe();
                         if(dll!="material")plugins.StartFilter(cam,dll=="inspect");
                     }catch(Exception ex){PluginLab.Problem("start",ex);}
@@ -119,7 +122,30 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
                 streaming=Arg("-stream","")=="yes";
                 string verify=Arg("-verifyUI","");
                 Application.runInBackground=shared!=""||!string.IsNullOrEmpty(verify);
-                if(shared!=""){OpenSurface();plugins?.LoadLocal(output);}
+                if(shared!=""){
+                    OpenSurface();
+                    if(Arg("-awaitLocal","")=="1"){
+                        // Booting Unity may overlap discovery. Do not load any
+                        // selected assembly before staging and validation finish.
+                        var ready=Path.Combine(output,"local.ready");
+                        double deadline=Now+30000;
+                        while(!File.Exists(ready)){
+                            if(Now>=deadline)throw new TimeoutException("等待本机插件校验超时");
+                            System.Threading.Thread.Sleep(8);
+                        }
+                    }
+                    double before=Now;
+                    plugins?.LoadLocal(output);
+                    if(timing)Debug.Log($"PLUGIN_MS base={(int)before} local={(int)(Now-before)}");
+                }
+                if(feed!=null&&game=="KK"&&plugins?.wardrobeShaders!=null){
+                    // Warm the common portrait shaders from the same verified
+                    // MaterialEditor bundle while waiting for the first scene.
+                    foreach(var name in new[]{"main_skin","toon_eyew_lod0","toon_eye_lod0","main_hair","main_hair_front"}){
+                        try{plugins.wardrobeShaders.Resolve("Shader Forge/"+name);}
+                        catch(Exception ex){Debug.LogWarning("Portrait shader preload: "+ex.Message);}
+                    }
+                }
                 Change(0);
                 StartCoroutine(BeginInteractive());
             }
@@ -136,8 +162,9 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
         if(Arg("-nativeTest","")=="yes")yield return NativeTest();
         else yield return Measure();
     }
-    IEnumerator BeginInteractive(){
-        yield return null;VerifyPlugins();
+    IEnumerator BeginInteractive(bool resumed=false){
+        yield return null;
+        if(!resumed)VerifyPlugins();
         if(Arg("-previewPlugins","").Split(',').Contains("local"))yield return null;
         if(shared!=""){
             // The reader and local plugin Start routines run independently.
@@ -287,8 +314,10 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
         string key=cards[index]; bool cached=loaded.TryGetValue(key,out var next);
         if(!cached){
             // Validate the replacement before evicting a working scene.
-            next=new Actor(Path.Combine(directory,key),shader,plugins);
+            next=new Actor(Path.Combine(directory,key),shader,plugins,feed,previousUploads);
+            previousUploads?.Dispose();previousUploads=null;
             if(inputPaths!=null)next.selectedPath=inputPaths[index];
+            next.cardSurface=shared;
             if(gameRoot!=""){
                 try{next.wardrobe=new NativeWardrobe(next,gameRoot,game,plugins);}
                 catch(Exception ex){Debug.LogWarning("NATIVE fallback "+ex.Message);}
@@ -348,7 +377,7 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
         irises.Render(cam,current?.portrait);
         var eyes=details?current?.portrait?.EyeCoverage():null;
         const UnityEngine.Rendering.CameraEvent stage=UnityEngine.Rendering.CameraEvent.AfterForwardAlpha;
-        var outline=details?current?.portrait?.OpaqueSupport():null;
+        var outline=details?current?.portrait?.OpaqueSupport(eyeDepth):null;
         const UnityEngine.Rendering.CameraEvent opaque=UnityEngine.Rendering.CameraEvent.AfterForwardOpaque;
         var cloth=details?current?.wardrobe?.Coverage():null;
         var aperture=details?current?.AzAperture():null;
@@ -482,17 +511,38 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
         requested=i;error=null;waitingSince=Now;
         PollScene();
     }
+    bool warmedKKUTS;
+    void PumpHints(){
+        try{
+            feed?.Pump();
+            if(!warmedKKUTS&&game=="KK"&&feed?.WantsKKUTS==true&&plugins?.wardrobeShaders!=null){
+                warmedKKUTS=true;
+                plugins.wardrobeShaders.Resolve("KKUTS");
+            }
+        }
+        catch(Exception ex){
+            Debug.LogWarning("Texture preload skipped: "+ex.Message);
+            feed?.Dispose();feed=null;
+        }
+    }
     void PollScene(){
         if(requested<0)return;
-        pollAt=Now+80;
+        pollAt=Now+(shared!=""?10:80);
         try{
             if(streaming&&!File.Exists(Path.Combine(directory,cards[requested]+".ready"))){
+                PumpHints();
                 string failure=Path.Combine(directory,"failed.txt");
                 if(File.Exists(failure))throw new InvalidDataException(File.ReadAllText(failure));
                 if(Now-waitingSince>150000*(requested+1))throw new TimeoutException("角色准备超时");
                 return;
             }
-            int i=requested;requested=-1;Select(i);
+            int i=requested;requested=-1;
+            double start=Now;
+            if(Arg("-lateAz","")=="1")plugins?.wardrobeShaders?.ConfigureAz(output);
+            Select(i);
+            feed?.Dispose();feed=null;
+            if(shared!=""&&Environment.GetEnvironmentVariable("ONION_PREVIEW_QA")=="1")
+                Debug.Log($"SELECT_MS wait={(int)(start-waitingSince)} build={(int)(Now-start)}");
         }catch(Exception e){requested=-1;Fail(e);}
     }
     void SetLighting(){

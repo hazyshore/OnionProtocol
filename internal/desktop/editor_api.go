@@ -71,8 +71,20 @@ func (a *App) EditorChooseOutput(source, mode string) (string, error) {
 	<-a.ready
 	ext, suffix := ".png", "_编辑"
 	title := "另存为角色卡"
+	dir := filepath.Dir(source)
 	switch mode {
 	case "card":
+	case "coordinate":
+		suffix, title = "_衣装", "导出服装卡"
+		a.model.Lock()
+		game := a.model.unityInfo.Game
+		a.model.Unlock()
+		if game == "kk" || game == "kks" {
+			folder := a.modelCoordinateDir(game)
+			if st, err := os.Stat(folder); filepath.IsAbs(folder) && err == nil && st.IsDir() {
+				dir = folder
+			}
+		}
 	case "json":
 		ext, suffix, title = ".json", "_解析", "导出解析 JSON"
 	case "kkex-json":
@@ -83,7 +95,7 @@ func (a *App) EditorChooseOutput(source, mode string) (string, error) {
 		return "", errors.New("未知的导出方式")
 	}
 	name := strings.TrimSuffix(filepath.Base(source), filepath.Ext(source)) + suffix + ext
-	target, err := a.saveFileDialog(runtime.SaveDialogOptions{Title: title, DefaultDirectory: filepath.Dir(source), DefaultFilename: name,
+	target, err := a.saveFileDialog(runtime.SaveDialogOptions{Title: title, DefaultDirectory: dir, DefaultFilename: name,
 		Filters: []runtime.FileFilter{{DisplayName: strings.ToUpper(strings.TrimPrefix(ext, ".")), Pattern: "*" + ext}}})
 	if err == nil && target != "" && !strings.EqualFold(filepath.Ext(target), ext) {
 		target += ext

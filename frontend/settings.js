@@ -33,6 +33,15 @@
       status.textContent = "正在检测…";
       caption.after(status);
       input.setAttribute("aria-describedby", status.id);
+      if(api.ChooseGamePath){
+        const exe=document.createElement("button");
+        exe.type="button";
+        exe.className="share-button";
+        exe.dataset.pathAction="exe";
+        exe.textContent="选 EXE";
+        exe.setAttribute("aria-label","选择 "+gameRoot.toUpperCase()+" 游戏主程序");
+        row.querySelector('[data-path-action="choose"]').after(exe);
+      }
     }
 
     const choose = row.querySelector('[data-path-action="choose"]');

@@ -520,6 +520,48 @@ test("pitch acts about camera right, and a pose reset or disabled physics cancel
   assert.equal(positions()[2].x,0);
 });
 
+test("long sleeve pendants stay pinned and hang on opposite sides when the arms lower",()=>{
+  const names=new Map(),inverse=new Map(),arms=[];
+  for(const side of [1,-1]){
+    const arm=new Bone();
+    arm.name="cf_j_arm00_"+(side===1?"L":"R");
+    arm.position.set(.1*side,1.2,0);
+    arm.updateMatrixWorld();
+    names.set(arm.name,arm);
+    inverse.set(arm,arm.matrixWorld.clone().invert());
+    arms.push(arm);
+  }
+  const sim=createDynamics({names,nodes:arms,inverse},[],[],{gaze:{profile:"kk-test"}});
+  const chains=arms.map((arm,i)=>{
+    const side=i===0?1:-1;
+    const bones=[0,1,2,3].map(j=>({parent:j-1,driver:arm.name,localOffset:true,
+      matrix:new Matrix4().makeTranslation(.24*side,1.2-.14*j,0).toArray()}));
+    const dynamics=[{role:"clothes",version:2,bones,force:[0,-.003,0]}];
+    const proxies=sim.bind({dynamics,dynamicBindings:bones.map((_,j)=>[0,"hair:"+j])},bones.map(()=>arm),arm);
+    return j=>new Vector3(.14*side,-.14*j,0).applyMatrix4(proxies[j].matrixWorld);
+  });
+  sim.step(0,true,true);
+  for(let i=0;i<2;i++)assert.ok(chains[i](3).y<.8);
+  for(let n=1;n<=90;n++){
+    for(const [i,arm] of arms.entries()){
+      arm.rotation.z=(i===0?-1:1)*Math.min(n/60,1)*Math.PI/2;
+      arm.updateMatrixWorld();
+    }
+    sim.step(n/60);
+    for(const [i,at] of chains.entries()){
+      const pin=new Vector3(i===0?.14:-.14,0,0).applyMatrix4(arms[i].matrixWorld);
+      assert.ok(at(0).distanceTo(pin)<1e-7);
+      for(let j=1;j<4;j++)assert.ok(Math.abs(at(j).distanceTo(at(j-1))-.14)<1e-7);
+    }
+  }
+  assert.ok(chains[0](3).x>.14&&chains[1](3).x<-.14);
+  for(const at of chains)assert.ok(at(3).y<at(0).y-.32);
+  sim.configure(true,0,1,{clothes:false});
+  for(const at of chains)assert.ok(Math.abs(at(3).y-at(0).y)<1e-7);
+  sim.configure(true,0,1,{clothes:true});
+  for(const at of chains)assert.ok(at(3).y<at(0).y-.32);
+});
+
 test("several garment particles can follow a single named joint without collapsing",()=>{
   const waist=new Bone();
   waist.position.y=1;

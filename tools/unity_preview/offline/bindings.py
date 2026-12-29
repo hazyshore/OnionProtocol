@@ -1,6 +1,18 @@
 """Read static binding metadata from a single local UnityFS stream, without running scripts."""
 import base64,json,sys,struct,math,os
-import UnityPy
+import gc
+# The generated Unity classes are all retained after import. Defer cyclic
+# collection until the first packet is sent, just like the asset graph.
+defer_import_gc=__name__=="__main__" and sys.argv[1:]==["--character"] and gc.isenabled()
+if defer_import_gc:gc.disable()
+if getattr(sys,"frozen",False) and sys.argv[1:]==["--character"]:
+    from character_core.attrs_cache import templates
+    import _onion_attrs
+    with templates(_onion_attrs.methods):
+        import UnityPy
+    _onion_attrs.methods.clear()
+else:
+    import UnityPy
 from UnityPy.helpers.MeshHelper import MeshHandler
 
 def point_bytes(rows):
@@ -238,7 +250,7 @@ if __name__=='__main__':
             from pathlib import Path
             sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
         from character_core.reader import main
-        main()
+        main(restore_gc=defer_import_gc)
         sys.exit(0)
     if sys.argv[1:]==['--motion']:
         if not getattr(sys,'frozen',False):

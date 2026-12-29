@@ -65,6 +65,7 @@ func (r *modRepository) setConfiguredPaths(paths map[string]string) error {
 	for key, path := range paths {
 		r.logs.add("软件设置", "已更新目录 %s · %s", key, path)
 	}
+	r.reloadModWatchLocked()
 	return nil
 }
 
@@ -115,7 +116,7 @@ func (a *App) ModRepositoryCancel() {
 func (a *App) CanLeaveModRepository() bool {
 	a.repository.mu.Lock()
 	defer a.repository.mu.Unlock()
-	return a.repository.job == nil
+	return a.repository.job == nil || a.repository.autoIndex
 }
 
 func (a *App) ModRepositoryBuild() (_ int, logErr error) {

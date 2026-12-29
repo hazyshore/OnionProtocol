@@ -1,12 +1,70 @@
 package desktop
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
+
+func TestModelMetadataKeepsEnvelopeValidation(t *testing.T) {
+	bulk := bytes.Repeat([]byte("A"), 65536)
+	packet := []byte(`{"ok":true,"textures":[{"image":"iVBORw0KGgo` + string(bulk) + `"}],"geometryPacket":{"deflate":"` + string(bulk) + `"},"warnings":["a"]}`)
+	reduced := modelMetadata(packet)
+	if len(reduced) > 180 || !json.Valid(reduced) || !bytes.Contains(reduced, []byte(`"warnings":["a"]`)) {
+		t.Fatal("metadata damaged")
+	}
+	for _, bad := range [][]byte{bytes.Replace(packet, bulk, append(bulk, 0), 1), bytes.Replace(packet, bulk, append(bulk, '\\', '?'), 1), packet[:len(packet)-1]} {
+		if _, err := validateModelPacket(bad); err == nil {
+			t.Fatal("accepted malformed packet")
+		}
+	}
+}
+
+func TestUnityHeaderPacketPreservesTextureAccess(t *testing.T) {
+	raw := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{55}, 8192)...)
+	b64 := base64.StdEncoding.EncodeToString(raw)
+	packet := []byte(`{"textures":[{"image":"` + b64 + `"},{"image":"tiny"},{"image":"` + b64 + `"}]}`)
+	a := new(App)
+	a.model.id = "test"
+	a.model.packet = packet
+	read := func(query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		a.modelData(w, httptest.NewRequest("GET", "/model/data?id=test"+query, nil))
+		return w
+	}
+	var reduced struct {
+		Textures []struct {
+			Image        string
+			PacketOffset int
+		}
+	}
+	if err := json.Unmarshal(read("&headers=1").Body.Bytes(), &reduced); err != nil {
+		t.Fatal(err)
+	}
+	if len(reduced.Textures) != 3 || reduced.Textures[1].Image != "tiny" || !bytes.Equal(read("").Body.Bytes(), packet) {
+		t.Fatal("incorrect packet projection")
+	}
+	for _, i := range []int{0, 2} {
+		row := reduced.Textures[i]
+		if row.Image != b64[:32] || !bytes.Equal(read("&asset=packetTexture&offset="+strconv.Itoa(row.PacketOffset)).Body.Bytes(), raw) {
+			t.Fatal("texture changed")
+		}
+	}
+	for _, offset := range []string{"-1", "5", "1000000000", "bad"} {
+		if read("&asset=packetTexture&offset="+offset).Code != 404 {
+			t.Fatal("unvalidated texture offset")
+		}
+	}
+	a.model.id = "next"
+	if read("&asset=packetTexture&offset="+strconv.Itoa(reduced.Textures[0].PacketOffset)).Code != 404 {
+		t.Fatal("stale texture")
+	}
+}
 
 func TestModelRejectsInvalidInput(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "incomplete.png")

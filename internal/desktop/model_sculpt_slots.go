@@ -105,37 +105,11 @@ func (r *sculptCard) writeExtra(c *editorCard, outfit int, targets map[int]int) 
 	dec := xml.NewDecoder(strings.NewReader(raw))
 	var out strings.Builder
 	enc := xml.NewEncoder(&out)
-	emit := func(s ModelSlotEdit) error {
-		el := xml.StartElement{Name: xml.Name{Local: "accessory"}}
-		add := func(k, v string) { el.Attr = append(el.Attr, xml.Attr{Name: xml.Name{Local: k}, Value: v}) }
-		f := func(n float64) string { return strconv.FormatFloat(n, 'g', -1, 32) }
-		add("type", strconv.Itoa(s.Type))
-		if s.Type != 120 {
-			add("id", strconv.Itoa(s.ID))
-			add("parentKey", s.Parent)
-			for i, row := range s.Move {
-				for j, n := range row {
-					add(fmt.Sprintf("addMove%d%d%c", i/3, i%3, "xyz"[j]), f(n))
-				}
-			}
-			for i, row := range s.Color {
-				for j, n := range row {
-					add(fmt.Sprintf("color%d%c", i, "rgba"[j]), f(n))
-				}
-			}
-			add("hideCategory", strconv.Itoa(s.Hide))
-			add("noShake", strconv.FormatBool(s.NoShake))
-		}
-		if err := enc.EncodeToken(el); err != nil {
-			return err
-		}
-		return enc.EncodeToken(el.End())
-	}
 	i, depth := 20, 0
 	selected, found, skip := false, false, false
 	fill := func() error {
 		for ; i < len(r.slots); i++ {
-			if err := emit(r.slots[i]); err != nil {
+			if err := emitAccessory(enc, r.slots[i]); err != nil {
 				return err
 			}
 		}
@@ -167,7 +141,7 @@ func (r *sculptCard) writeExtra(c *editorCard, outfit int, targets map[int]int) 
 			}
 			if selected && depth == 3 && el.Name.Local == "accessory" {
 				if _, changed := targets[i]; changed {
-					if err := emit(r.slots[i]); err != nil {
+					if err := emitAccessory(enc, r.slots[i]); err != nil {
 						return err
 					}
 					skip = true
@@ -214,6 +188,43 @@ func (r *sculptCard) writeExtra(c *editorCard, outfit int, targets map[int]int) 
 	return nil
 }
 
+func sculptResolverInfo(c *editorCard) (*editorMP, error) {
+	ex := c.block("KKEx")
+	if ex == nil {
+		c.add("KKEx", "3", mpEditorMap())
+		ex = c.block("KKEx")
+	}
+	if ex.data == nil || ex.data.kind != 'm' {
+		return nil, errSculpt
+	}
+	ex.changed = true
+	var data *editorMP
+	for _, p := range ex.data.pairs {
+		if !isModResolverKey(p.key.text()) {
+			continue
+		}
+		if data != nil {
+			return nil, errSculpt
+		}
+		_, data = editorPluginData(p.value)
+		if data == nil || data.kind != 'm' {
+			return nil, errSculpt
+		}
+	}
+	if data == nil {
+		data = mpEditorMap()
+		ex.data.set("com.bepis.sideloader.universalautoresolver", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(0), data}})
+	}
+	info := data.at("info")
+	if info == nil {
+		info = &editorMP{kind: 'a'}
+		data.set("info", info)
+	}
+	if info.kind != 'a' {
+		return nil, errSculpt
+	}
+	return info, nil
+}
 func addSculptMods(c *editorCard, outfit int, edits []ModelSlotEdit) error {
 	var info *editorMP
 	for _, s := range edits {
@@ -221,52 +232,54 @@ func addSculptMods(c *editorCard, outfit int, edits []ModelSlotEdit) error {
 			continue
 		}
 		if info == nil {
-			ex := c.block("KKEx")
-			if ex == nil {
-				c.add("KKEx", "3", mpEditorMap())
-				ex = c.block("KKEx")
-			}
-			if ex.data == nil || ex.data.kind != 'm' {
-				return errSculpt
-			}
-			ex.changed = true
-			var data *editorMP
-			for _, p := range ex.data.pairs {
-				if !isModResolverKey(p.key.text()) {
-					continue
-				}
-				if data != nil {
-					return errSculpt
-				}
-				_, data = editorPluginData(p.value)
-				if data == nil || data.kind != 'm' {
-					return errSculpt
-				}
-			}
-			if data == nil {
-				data = mpEditorMap()
-				ex.data.set("com.bepis.sideloader.universalautoresolver", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(0), data}})
-			}
-			info = data.at("info")
-			if info == nil {
-				info = &editorMP{kind: 'a'}
-				data.set("info", info)
-			}
-			if info.kind != 'a' {
-				return errSculpt
+			var err error
+			info, err = sculptResolverInfo(c)
+			if err != nil {
+				return err
 			}
 		}
-		row := mpEditorMap()
-		row.set("ModID", mpEditorValue(s.GUID))
-		row.set("Slot", mpEditorValue(s.ID))
-		// Runtime-local IDs are allocated by Sideloader on load.
-		row.set("LocalSlot", mpEditorValue(0))
-		row.set("Property", mpEditorValue(fmt.Sprintf("outfit%d.accessory%d.ChaFileAccessory.PartsInfo.id", outfit, s.Index)))
-		row.set("CategoryNo", mpEditorValue(s.Type))
-		for _, k := range []string{"Author", "Name", "Website"} {
-			row.set(k, mpEditorValue(""))
-		}
+		row := sculptModRow(s.GUID, fmt.Sprintf("outfit%d.accessory%d.ChaFileAccessory.PartsInfo.id", outfit, s.Index), s.ID, s.Type)
 		info.items = append(info.items, mpEditorValue(row.append(nil)))
 	}
 	return nil
+}
+func sculptModRow(guid, property string, id, category int) *editorMP {
+	row := mpEditorMap()
+	row.set("ModID", mpEditorValue(guid))
+	row.set("Slot", mpEditorValue(id))
+	// Runtime-local IDs are allocated by Sideloader on load.
+	row.set("LocalSlot", mpEditorValue(0))
+	row.set("Property", mpEditorValue(property))
+	row.set("CategoryNo", mpEditorValue(category))
+	for _, k := range []string{"Author", "Name", "Website"} {
+		row.set(k, mpEditorValue(""))
+	}
+	return row
+}
+
+func emitAccessory(enc *xml.Encoder, s ModelSlotEdit) error {
+	el := xml.StartElement{Name: xml.Name{Local: "accessory"}}
+	add := func(k, v string) { el.Attr = append(el.Attr, xml.Attr{Name: xml.Name{Local: k}, Value: v}) }
+	f := func(n float64) string { return strconv.FormatFloat(n, 'g', -1, 32) }
+	add("type", strconv.Itoa(s.Type))
+	if s.Type != 120 {
+		add("id", strconv.Itoa(s.ID))
+		add("parentKey", s.Parent)
+		for i, row := range s.Move {
+			for j, n := range row {
+				add(fmt.Sprintf("addMove%d%d%c", i/3, i%3, "xyz"[j]), f(n))
+			}
+		}
+		for i, row := range s.Color {
+			for j, n := range row {
+				add(fmt.Sprintf("color%d%c", i, "rgba"[j]), f(n))
+			}
+		}
+		add("hideCategory", strconv.Itoa(s.Hide))
+		add("noShake", strconv.FormatBool(s.NoShake))
+	}
+	if err := enc.EncodeToken(el); err != nil {
+		return err
+	}
+	return enc.EncodeToken(el.End())
 }

@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text;
 using UnityEngine;
 
@@ -66,7 +65,6 @@ internal sealed partial class PluginLab {
         }
         return path;
     }
-    static string Hash(SHA256 sha,byte[] bytes)=>BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();
     // Read metadata with the already verified Cecil, never load the candidate
     // to inspect it. KK and KKS scripts share names and version 0.0.0.0.
     void CheckGameScript(string id,byte[] bytes){
@@ -87,11 +85,10 @@ internal sealed partial class PluginLab {
     }
     byte[] VerifyLibrary(string id,Pin pin,string path,FileStream file,out string digest){
         if(file.Length>32<<20)throw new InvalidDataException("assembly too large");
-        using(var reader=new BinaryReader(file,Encoding.UTF8,true))
-        using(var sha=SHA256.Create()){
+        using(var reader=new BinaryReader(file,Encoding.UTF8,true)){
             byte[] bytes=reader.ReadBytes((int)file.Length);
             if(bytes.Length!=file.Length)throw new EndOfStreamException();
-            digest=Hash(sha,bytes);
+            digest=CardDigest.Hex(bytes);
             if(digest==pin.sha||digest==pin.legacy)return bytes;
             string group=Group(id);
             if(selection==null||group==null||(!GameScript(id)&&!pin.file.StartsWith("BepInEx/",StringComparison.Ordinal)))
@@ -103,7 +100,7 @@ internal sealed partial class PluginLab {
             if(id=="BepInEx"&&identity.Version.Major!=5)
                 throw new InvalidDataException("仅支持 BepInEx 5.x，当前 "+identity.Version);
             if(GameScript(id))CheckGameScript(id,bytes);
-            string token=Hash(sha,Encoding.UTF8.GetBytes(game+"\0"+path.ToUpperInvariant()+"\0"+digest));
+            string token=CardDigest.Hex(Encoding.UTF8.GetBytes(game+"\0"+path.ToUpperInvariant()+"\0"+digest));
             reviews[id]=new Review{token=token,path=path,version=identity.Version.ToString(),sha=digest,group=group};
             if(!approved.Contains(token))throw new PendingTrust(GameScript(id)?"游戏基础库 "+id:id);
             return bytes;

@@ -105,18 +105,23 @@ export function unityCanvas(canvas){
   if(!ctx)throw Error("无法创建 Unity 画面显示层");
   const wideTarget=ctx.getContextAttributes?.().colorSpace==="display-p3";
   const quality=playbackResolution();
+  const viewport={clientWidth:0,clientHeight:0};
   let fullWidth=0,fullHeight=0,requestedWidth=0,requestedHeight=0,auto=false;
   function size(w,h){
     if(canvas.width!==w)canvas.width=w;
     if(canvas.height!==h)canvas.height=h;
   }
   return {
+    viewport,
     get ratio(){return devicePixelRatio;},
     configure({gamut,wide}){
       space=wideTarget&&(gamut==="display-p3"||(gamut==="auto"&&wide))?"display-p3":"srgb";
       return space;
     },
     resize(width,height){
+      // The stage ResizeObserver drives this with CSS dimensions. A pose
+      // submission must not force layout of a just-rebuilt material panel.
+      viewport.clientWidth=width;viewport.clientHeight=height;
       // Read the current DPI on each resize (including moving to another
       // monitor). Round physical pixels before applying transport limits.
       const pw=Math.max(1,Math.round(width*devicePixelRatio)),ph=Math.max(1,Math.round(height*devicePixelRatio));

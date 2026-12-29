@@ -14,9 +14,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode/utf8"
-
-	"golang.org/x/text/encoding/japanese"
 )
 
 // The card's resolver records disambiguate slots shared by several zipmods.
@@ -580,10 +577,7 @@ func modelListRow(raw []byte, category, slot int) map[string]string {
 }
 
 func modelSelectRow(raw []byte, category, slot int, match func(map[string]string) bool) map[string]string {
-	if !utf8.Valid(raw) {
-		raw, _ = japanese.ShiftJIS.NewDecoder().Bytes(raw)
-	}
-	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
+	reader := csv.NewReader(bytes.NewReader(decodeModList(raw)))
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
 	line, err := reader.Read()

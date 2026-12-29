@@ -4,7 +4,6 @@ using System.IO.Compression;
 using System.Xml;
 using System.Linq;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Collections.Generic;
 using UnityEngine;
 using Obj=UnityEngine.Object;
@@ -14,7 +13,7 @@ using Obj=UnityEngine.Object;
 [Serializable] internal class WardrobeMap {public string name; public float[] uv; public int index; public bool linear;}
 [Serializable] internal class WardrobeKeyword {public string name; public bool on;}
 [Serializable] internal class WardrobeOverride {
-    public bool oldHair,fabric,contour,restoreAlpha,maskDye,cutout;
+    public bool oldHair,fabric,contour,faceEdge,restoreAlpha,maskDye,cutout;
     public string shader;
     public WardrobeProperty[] @base;
     public string[] initialKeywords;
@@ -22,9 +21,9 @@ using Obj=UnityEngine.Object;
     public WardrobeMap[] maps;
     public int queue;
     public WardrobeKeyword[] keywords;
-    public void Initialize(Actor actor,Material material){
-        if(queue>=1000&&queue<=5000)material.renderQueue=queue;
-        foreach(var entry in @base??Array.Empty<WardrobeProperty>()){
+    internal static void ApplyValues(Material material,WardrobeProperty[] values){
+        foreach(var entry in values??Array.Empty<WardrobeProperty>()){
+            if(string.IsNullOrEmpty(entry?.name))continue;
             int index=material.shader.FindPropertyIndex(entry.name);
             if(index<0)continue;
             var type=material.shader.GetPropertyType(index);
@@ -37,6 +36,10 @@ using Obj=UnityEngine.Object;
             }else if(type==UnityEngine.Rendering.ShaderPropertyType.Float||type==UnityEngine.Rendering.ShaderPropertyType.Range)
                 material.SetFloat(entry.name,entry.scalar);
         }
+    }
+    public void Initialize(Actor actor,Material material){
+        if(queue>=1000&&queue<=5000)material.renderQueue=queue;
+        ApplyValues(material,@base);
         foreach(string key in initialKeywords??Array.Empty<string>()){
             if(material.shader.keywordSpace.FindKeyword(key).isValid)material.EnableKeyword(key);
         }
@@ -69,7 +72,8 @@ using Obj=UnityEngine.Object;
 // Per-player shader sources. Never use a card value as a file path, assembly
 // name or shader source. Each shader must also match its actual Unity name.
 internal sealed partial class WardrobeShaders : IDisposable {
-    readonly string root,game,alternate;
+    readonly string root,game;
+    string alternate;
     readonly Assembly editor;
     readonly Dictionary<string,AssetBundle> bundles=new Dictionary<string,AssetBundle>();
     readonly Dictionary<string,string> names=new Dictionary<string,string>();
@@ -132,10 +136,7 @@ internal sealed partial class WardrobeShaders : IDisposable {
         using(var xml=(zip.GetEntry("manifest.xml")??throw new InvalidDataException("Manifest absent")).Open())
         using(var input=(zip.GetEntry("abdata/"+name)??throw new InvalidDataException("Shader asset absent")).Open()){
             byte[] data=Read(input,8<<20);
-            using(var hash=SHA256.Create()){
-                if(BitConverter.ToString(hash.ComputeHash(data)).Replace("-","").ToLowerInvariant()!=digest)
-                    throw new InvalidDataException(key+" version mismatch");
-            }
+            if(CardDigest.Hex(data)!=digest)throw new InvalidDataException(key+" version mismatch");
             Register(key,Read(xml,2<<20),data,name);
         }
     }

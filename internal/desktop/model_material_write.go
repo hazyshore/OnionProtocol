@@ -65,11 +65,11 @@ func (a *App) ModelSaveMaterials(id, target string, changes []ModelMaterialChang
 	defer a.editorMu.Unlock()
 	m := &a.model
 	m.Lock()
-	path, token, outfit, active := m.sourcePath, m.sourceToken, m.outfit, m.id
+	path, token, outfit, active := m.sourcePath, m.editToken(), m.outfit, m.id
 	sculpt := m.sculpt
 	m.Unlock()
 	if id == "" || id != active || token == "" {
-		return EditorResult{}, errors.New("请先载入角色卡并还原卡内衣装")
+		return EditorResult{}, errors.New("当前预览无法编辑，请重新打开角色卡")
 	}
 	card, err := editorLoadVersion(path, token)
 	if err != nil {

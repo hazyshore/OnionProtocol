@@ -1,5 +1,23 @@
 import {shaderProfiles} from "./model-shader-profiles.js";
 
+// A shader-only swap can reuse the native garment's texture bindings.
+// Texture edits need the general draft path, including UV-only changes.
+export function garmentShaderDraft(part,source,changes){
+  if(!["clothes","clothesPart"].includes(part?.role)||[107,108].includes(part.categoryNo)||
+     !/^KKU(?:TS|SS)(?:alpha)?$/.test(source.shader)||source.copied||
+     !changes.some(c=>c.kind==="shader"&&c.shader===source.shader)||changes.some(c=>c.kind==="texture"))return;
+  const props=[],valid=name=>/^_[a-zA-Z0-9_]{1,80}$/.test(name);
+  for(const name of new Set([...(source.shaderDefaults||[]),...(source.edited||[])])){
+    if(!valid(name))continue;
+    const color=source.colors?.[name],scalar=source.floats?.[name];
+    if(Array.isArray(color)&&color.length===4&&color.every(Number.isFinite))props.push({name,color});
+    else if(Number.isFinite(scalar))props.push({name,scalar});
+  }
+  const keywords=Object.entries(source.keywordEdits||{}).filter(([name])=>valid(name))
+    .slice(0,128).map(([name,on])=>({name,on}));
+  return {shader:source.shader,queue:source.queue??-1,props,keywords};
+}
+
 export function liningSurface(data,source){
   // A live material edit may explicitly switch the paired slot to Cull Off.
   if(["_Cull","_CullMode","_CullOption"].some(k=>source?.edited?.has(k)))return data;
@@ -29,6 +47,21 @@ export function unityDrawState(draw,source,eye){
   return Number.isInteger(queue)&&queue>=1000&&queue<=5000?{...draw,queue}:draw;
 }
 
+// ChaCopyBodyMaterial adds a second patch of skin to some garments.
+// At equal depth Unity can draw it over the body or under it depending
+// on allocation order. Give the original body the last equal-depth pass.
+export function resolveBodyCopyQueue(body,patch,source){
+  const queue=body?.draw?.queue;
+  if(!body||!patch||!source||!/^c[fm]_m_body$/.test(body.name)||
+     patch.name!=="DoNotEdit_"+body.name||patch.main!==body.main||!(body.main>=0)||
+     source.shader!=="Shader Forge/main_skin"||source.queue!==-1||source.explicitQueue||
+     source.makerQueue!=null||source.copied||source.edited?.size||
+     queue!==shaderProfiles.get(source.shader)?.queue||!Number.isInteger(queue)||
+     patch.draw?.queue!==queue||body.blend||patch.blend||!body.depthWrite||!patch.depthWrite||
+     body.draw.zTest!==4||patch.draw.zTest!==4||body.draw.write||patch.draw.write)return;
+  patch.draw={...patch.draw,queue:queue-1};
+}
+
 // A painted KKS hair accessory without a dye mask ignores the native
 // colour property. Keep untouched atlases native. Use the same tint path
 // for a live ME override and its saved equivalent.
@@ -51,7 +84,8 @@ export function alignedReason(game,part,source,data){
   // mouth and eyelid strokes. Preserve a face which depends on that contour.
   if(part.role==="head"&&data.face&&shader==="Shader Forge/main_skin"&&
      data.aligned.ink?.width>0&&source.floats?._outline>0&&
-     !edited("shader")&&!["_outline","_OutlineOn","_LineWidthS"].some(edited)&&
+     (!edited("shader")||part.guid&&source.passState?.outline===true)&&
+     !["_outline","_OutlineOn","_LineWidthS","_linewidth"].some(edited)&&
      source.keywordEdits?._OUTLINE_ON!==false)return "faceOutline";
   if(!edited("_MainTex"))return;
   const atlasOnly=source.textures.every(t=>!t.texture||t.property==="_MainTex");
@@ -74,9 +108,10 @@ export function nativeSurfacePlan(game,part,source,surface,reason,repeated=false
   const {shader,edited}=source;
   const changed=k=>!!edited?.has(k);
   if(["_ZTest","_ZWrite","_Cull","_CullOption","_SrcBlend","_DstBlend","_Stencil","_StencilRef",
-      "_StencilComp","_StencilPass","_AlphaOptionZWrite","_Cutoff","_alpha"].some(changed))return;
+      "_StencilComp","_StencilPass","_AlphaOptionZWrite","_Cutoff"].some(changed))return;
   if(game!=="kk"&&part.role!=="accessory")return;
   if(reason==="faceOutline"&&surface.main>=0&&surface.face&&shader==="Shader Forge/main_skin")return {contour:true};
+  if(changed("_alpha"))return;
   if(surface.over>=0||surface.under>=0)return;
   // main_hair with a painted cutout atlas and no dye mask ignores the ME
   // tint on reload. Match the live cutout draft for explicitly tinted slots.

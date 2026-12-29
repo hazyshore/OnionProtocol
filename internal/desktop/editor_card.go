@@ -252,6 +252,14 @@ func (c *editorCard) add(name, version string, value *editorMP) {
 	c.blocks = append(c.blocks, &editorBlock{name: name, version: version, index: index, data: value, pos: len(c.payload), changed: true})
 }
 func (c *editorCard) build(preview []byte) ([]byte, error) {
+	return c.buildInto(preview, func(size int) ([]byte, error) {
+		return make([]byte, size), nil
+	})
+}
+
+// A cross-edition preview builds directly into its short-lived shared
+// memory. Use exactly the same serialization and verification as the editor.
+func (c *editorCard) buildInto(preview []byte, allocate func(int) ([]byte, error)) ([]byte, error) {
 	if c.truncated {
 		return nil, errEditorTruncated
 	}
@@ -314,7 +322,14 @@ func (c *editorCard) build(preview []byte) ([]byte, error) {
 	if cardSize > editorMaxCardBytes {
 		return nil, errors.New("生成后的角色卡超过大小上限")
 	}
-	result := make([]byte, 0, cardSize)
+	storage, err := allocate(cardSize)
+	if err != nil {
+		return nil, err
+	}
+	if len(storage) != cardSize {
+		return nil, io.ErrShortBuffer
+	}
+	result := storage[:0:cardSize]
 	result = append(result, preview...)
 	result = binary.LittleEndian.AppendUint32(result, uint32(c.product))
 	result = append(append(result, byte(len(c.header))), c.header...)
@@ -328,6 +343,9 @@ func (c *editorCard) build(preview []byte) ([]byte, error) {
 		result = append(result, chunk...)
 	}
 	result = append(result, c.tail...)
+	if len(result) != cardSize {
+		return nil, errors.New("角色卡序列化长度不一致")
+	}
 	parsed, err := parseEditorCard(result)
 	if err != nil {
 		return nil, fmt.Errorf("写回验证失败：%w", err)

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -106,6 +107,7 @@ func TestWardrobeCoordinate(t *testing.T) {
 		data = append(data, byte(len(value)))
 		data = append(data, value...)
 	}
+	nameStart := len(data)
 	data = append(data, 0)
 	span := func(b, contents []byte) []byte {
 		return append(binary.LittleEndian.AppendUint32(b, uint32(len(contents))), contents...)
@@ -128,6 +130,31 @@ func TestWardrobeCoordinate(t *testing.T) {
 	data = span(data, payload)
 	data = append(data, []byte("\x04KKEx\x03\x00\x00\x00")...)
 	data = span(data, mpEditorMap().append(nil))
+	for _, name := range []string{"", "Unzipped 1", "制服 · 夏季🌻", strings.Repeat("服", 55)} {
+		named := binary.AppendUvarint(bytes.Clone(data[:nameStart]), uint64(len(name)))
+		named = append(named, []byte(name)...)
+		named = append(named, data[nameStart+1:]...)
+		for _, game := range []string{"kk", "kks"} {
+			got, err := parseModelCoordinate(named, game)
+			if err != nil || got.card.game != game || got.card.block("KKEx") == nil || len(editorCoordinateSegment(got.parts, 0).at("parts").items) != 9 {
+				t.Fatalf("name %q game %s: %v", name, game, err)
+			}
+		}
+	}
+	flagged := bytes.Clone(data)
+	flagged[nameStart] = 1
+	if _, err := parseModelCoordinate(flagged, "kk"); err != nil {
+		t.Fatal("legacy flag", err)
+	}
+	legacy := append(bytes.Clone(data[:nameStart]), data[nameStart+1:]...)
+	if _, err := parseModelCoordinate(legacy, "kks"); err != nil {
+		t.Fatal("nameless layout", err)
+	}
+	for _, bad := range [][]byte{{0x80}, {0xff, 0xff, 0xff, 0xff, 0xff, 1}, {7, 'a', 'b'}, {0x80, 1, 'x'}} {
+		if _, err := parseModelCoordinate(append(bytes.Clone(data[:nameStart]), bad...), "kks"); err == nil {
+			t.Fatal("accepted invalid coordinate name")
+		}
+	}
 	suit, err := parseModelCoordinate(data, "kk")
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +176,12 @@ func TestWardrobeCoordinate(t *testing.T) {
 		}
 	}
 	var app App
+	if kind, err := app.ModelDropKind(filepath.Join(dir, "folder", "衣服.PNG")); err != nil || kind != "coordinate" {
+		t.Fatal(kind, err)
+	}
+	if _, err := app.ModelDropKind(filepath.Join(dir, "other.png")); err == nil {
+		t.Fatal("accepted plain PNG")
+	}
 	list, err := app.ModelWardrobe("kk", dir)
 	if err != nil || len(list.Cards) != 1 || list.Cards[0].Folder != "folder" || list.Cards[0].Name != "衣服" || list.Skipped != 1 {
 		t.Fatal(list, err)

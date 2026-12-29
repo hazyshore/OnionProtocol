@@ -1,7 +1,10 @@
 """Local asset lookup. Catalog rows and archive paths are data, never code."""
 from functools import lru_cache
+from collections import OrderedDict
+from collections.abc import Mapping
 from bisect import bisect_right
 import mmap
+import os
 from pathlib import Path, PurePosixPath
 import re
 import struct
@@ -11,15 +14,72 @@ from PIL import Image
 
 import lz4.block
 import msgpack
+import numpy as np
 import UnityPy
 from UnityPy.files import SerializedFile
+from UnityPy.files.File import File
+from UnityPy.files.SerializedFile import (BuildTarget,ClassIDType,ContainerHelper,FileIdentifier,
+    LocalSerializedObjectIdentifier,ObjectReader,SerializedFileHeader,SerializedType)
 from UnityPy.streams import EndianBinaryReader
 
 
-def relative(name):
+class ReadCancelled(BaseException):
+    """Escape optional-asset fallbacks and discard the entire request."""
+
+
+def _interrupt():
+    name=os.getenv("ONION_CHARACTER_CANCEL","")
+    if os.name!="nt" or not name.startswith("Local\\OnionCharacterCancel-"):return None
+    import ctypes
+    kernel=ctypes.WinDLL("kernel32")
+    kernel.OpenEventW.restype=ctypes.c_void_p
+    handle=kernel.OpenEventW(0x100000,False,name)
+    if handle:
+        # One read-only event per worker, released at process exit.
+        wait=kernel.WaitForSingleObject
+        wait.argtypes=[ctypes.c_void_p,ctypes.c_uint32]
+        return lambda:wait(handle,0)==0
+
+
+_cancelled=_interrupt()
+
+
+def check_cancel():
+    if _cancelled and _cancelled():raise ReadCancelled()
+
+
+class ByteCache:
+    def __init__(self,limit):
+        self.limit=limit
+        self.used=0
+        self.entries=OrderedDict()
+
+    def get(self,key):
+        hit=self.entries.get(key)
+        if hit is None:return None
+        self.entries.move_to_end(key)
+        return hit[0]
+
+    def put(self,key,value,size):
+        if size>self.limit:return
+        old=self.entries.pop(key,None)
+        if old:self.used-=old[1]
+        while self.entries and (self.used+size>self.limit or len(self.entries)>=512):
+            self.used-=self.entries.popitem(last=False)[1][1]
+        self.entries[key]=(value,size)
+        self.used+=size
+
+
+def _asset_path(name):
     key=name.replace("\\","/").removeprefix("abdata/")
-    if (not key or ":" in key or "\0" in key or any(p in ("","..",".") for p in key.split("/"))
-            or not key.lower().endswith(".unity3d")):
+    if not key or ":" in key or "\0" in key or any(p in ("","..",".") for p in key.split("/")):
+        raise ValueError("资源包路径无效")
+    return key
+
+
+def relative(name):
+    key=_asset_path(name)
+    if not key.lower().endswith(".unity3d"):
         raise ValueError("资源包路径无效")
     return key
 
@@ -78,8 +138,10 @@ def mapped(path):
 
 
 class BundleBlocks:
-    """One shared, seekable block directory. Keep at most one decoded block."""
-    def __init__(self,blob,at,blocks):
+    """One seekable directory, with a shared budget for revisited LZ4 blocks."""
+    def __init__(self,blob,at,blocks,cache=None):
+        self.cache=cache
+        self.token=object()
         self.source=memoryview(blob)
         self.blocks=[]
         self.ends=[]
@@ -101,9 +163,14 @@ class BundleBlocks:
             at,packed,plain,codec=self.blocks[i]
             data=self.source[at:at+packed]
             if codec:
-                try:data=memoryview(lz4.block.decompress(data,uncompressed_size=plain))
-                except lz4.block.LZ4BlockError as e:raise ValueError("invalid compressed block") from e
-                if len(data)!=plain:raise ValueError("short UnityFS block")
+                key=(self.token,i)
+                hit=self.cache.get(key) if self.cache else None
+                if hit is not None:data=hit
+                else:
+                    try:data=memoryview(lz4.block.decompress(data,uncompressed_size=plain))
+                    except lz4.block.LZ4BlockError as e:raise ValueError("invalid compressed block") from e
+                    if len(data)!=plain:raise ValueError("short UnityFS block")
+                    if self.cache and plain<=256<<10:self.cache.put(key,data,plain)
             self.cached=i
             self.data=data
         return self.data
@@ -147,7 +214,102 @@ class BundleSlice(RawIOBase):
         return n
 
 
-def unpack(blob):
+class ObjectIndex(Mapping):
+    """Unity 5.6 stores a sorted, 20-byte directory entry per object.
+    Keep the directory packed and instantiate only referenced ObjectReaders."""
+    layout=np.dtype([("id","<i8"),("offset","<u4"),("size","<u4"),("type","<i4")])
+
+    def __init__(self,file,raw):
+        self.file=file
+        self.cache={}
+        self.texture_names=None
+        self.rows=np.frombuffer(raw,dtype=self.layout)
+        self.ids=self.rows["id"].copy()
+        types=self.rows["type"]
+        if (np.any(self.ids[1:]<=self.ids[:-1]) or np.any(types<0) or np.any(types>=len(file.types)) or
+                np.any(self.rows["offset"].astype(np.uint64)+self.rows["size"]>file.header.file_size-file.header.data_offset)):
+            raise ValueError("nonstandard object directory")
+
+    def __len__(self):return len(self.ids)
+    def __iter__(self):return map(int,self.ids)
+
+    def __getitem__(self,key):
+        if key in self.cache:return self.cache[key]
+        i=self.ids.searchsorted(key)
+        if i>=len(self.ids) or self.ids[i]!=key:raise KeyError(key)
+        row=self.rows[i]
+        index=int(row["type"])
+        typ=self.file.types[index]
+        obj=ObjectReader(self.file,self.file.reader,int(key),index,typ,typ.class_id,ClassIDType(typ.class_id),
+                         self.file.header.data_offset+int(row["offset"]),int(row["size"]),None,None)
+        self.cache[key]=obj
+        return obj
+
+    def matching(self,kind):
+        indices=[i for i,t in enumerate(self.file.types) if ClassIDType(t.class_id).name==kind]
+        for i in np.flatnonzero(np.isin(self.rows["type"],indices)):
+            yield self[int(self.ids[i])]
+
+    def named_textures(self,name):
+        if self.texture_names is None:
+            names={}
+            for obj in self.matching("Texture2D"):
+                names.setdefault((texture_name(obj) or "").lower(),[]).append(obj)
+            self.texture_names=names
+        return self.texture_names.get(name,())
+
+
+def objects_of(file,kind):
+    if isinstance(file.objects,ObjectIndex):return file.objects.matching(kind)
+    return (obj for obj in file.objects.values() if obj.type.name==kind)
+
+
+class IndexedFile(SerializedFile):
+    """Read-only v17 subset. UnityPy still parses types, references and payloads."""
+    def __init__(self,r,env,name):
+        File.__init__(self,parent=env,name=name)
+        self.reader=r
+        self._cache={}
+        self.unknown=self.big_id_enabled=0
+        h=self.header=SerializedFileHeader(r)
+        if h.version!=17 or r.read_boolean() or not 20<h.data_offset<=h.file_size<=r.Length:
+            raise ValueError("not a little-endian v17 file")
+        h.endian=r.endian="<"
+        h.reserved=r.read_bytes(3)
+        self.set_version(r.read_string_to_null())
+        self._m_target_platform=r.read_int()
+        self.target_platform=BuildTarget(self._m_target_platform)
+        self._enable_type_tree=r.read_boolean()
+        def count(limit):
+            n=r.read_int()
+            if not 0<=n<=limit:raise ValueError("invalid metadata count")
+            return n
+        self.types=[SerializedType(r,self,False) for _ in range(count(65536))]
+        n=count(1000000)
+        r.align_stream()
+        if r.Position+n*20>h.data_offset:raise ValueError("directory exceeds metadata")
+        self.objects=ObjectIndex(self,r.read_bytes(n*20))
+        self.script_types=[LocalSerializedObjectIdentifier(h,r) for _ in range(count(65536))]
+        self.externals=[FileIdentifier(h,r) for _ in range(count(65536))]
+        self.userInformation=r.read_string_to_null()
+        if r.Position>h.data_offset:raise ValueError("metadata exceeds file")
+        bundle=next(self.objects.matching("AssetBundle"),None)
+        self.assetbundle=bundle.parse_as_object() if bundle else None
+        self._container=ContainerHelper(self.assetbundle or [])
+
+
+def serialized_file(reader,env,name):
+    if reader.Length>=20 and reader.read_bytes(12)[8:]==b"\x00\x00\x00\x11":
+        reader.Position=0
+        try:return IndexedFile(reader,env,name)
+        except (ValueError,KeyError,AttributeError,IndexError,TypeError,EOFError,struct.error):
+            # Some mods use a different directory order or custom metadata.
+            reader.endian=">"
+    reader.Position=0
+    return SerializedFile(reader,env,name=name)
+
+
+def unpack(blob,cache=None):
     """Keep uncompressed .resS data file-backed, especially for KKS clothing."""
     env=UnityPy.Environment()
     try:
@@ -159,12 +321,12 @@ def unpack(blob):
         return UnityPy.load(bytes(blob))
     # A 32 MiB LZ4 zipmod can contain a 1.3 GiB serialized file, most
     # of which belongs to other characters. Never inflate that whole file.
-    directory=BundleBlocks(blob,at,blocks) if compressed else None
+    directory=BundleBlocks(blob,at,blocks,cache) if compressed else None
     view=memoryview(blob)
     for name,start,length,kind in entries:
         data=BufferedReader(BundleSlice(directory,start,length),65536) if directory else view[at+start:at+start+length]
         reader=EndianBinaryReader(data)
-        item=SerializedFile(reader,env,name=name) if kind&4 else reader
+        item=serialized_file(reader,env,name) if kind&4 else reader
         env.files[name]=item
         env.register_cab(name,item)
     return env
@@ -176,6 +338,20 @@ def files(env):
 
 def normalized(asset):
     return PurePosixPath(asset).name.lower().removesuffix(".prefab")
+
+
+def texture_name(obj):
+    # UnityPy's accelerated peek copies the whole object, including inline
+    # pixels. Read just the length-prefixed string for the standard layout.
+    tree=obj.serialized_type.node if obj.serialized_type else None
+    if tree and tree.m_Children and obj.byte_size>=4:
+        first=tree.m_Children[0]
+        if first.m_Name=="m_Name" and first.m_Type=="string":
+            obj.reset()
+            size=obj.reader.read_int()
+            if 0<=size<=min(4096,obj.byte_size-4):
+                return bytes(obj.reader.read_bytes(size)).decode("utf8","surrogateescape")
+    return obj.peek_name()
 
 
 def find(env,asset,kind="GameObject",*,equivalent=None,choose=None):
@@ -191,8 +367,12 @@ def find(env,asset,kind="GameObject",*,equivalent=None,choose=None):
                     if path.lower()==asset.lower():exact.append(obj)
     if exact:matches=exact
     if not matches:
-        matches=[o for f in files(env) for o in f.objects.values()
-                 if o.type.name==kind and (o.peek_name() or "").lower()==wanted]
+        for file in files(env):
+            if kind=="Texture2D" and isinstance(file.objects,ObjectIndex):
+                matches.extend(file.objects.named_textures(wanted))
+            else:
+                matches.extend(o for o in objects_of(file,kind)
+                    if ((texture_name(o) if kind=="Texture2D" else o.peek_name()) or "").lower()==wanted)
     choices=list({(o.assets_file.name,o.path_id):o for o in matches}.values())
     if len(choices)!=1:
         if (kind=="GameObject" and 1<len(choices)<=4 and
@@ -246,10 +426,13 @@ class Assets:
         self.opened={}
         self.cabs={}
         self.origins={}
+        self.sources={}
+        self.blocks=ByteCache(12<<20)
         self.warnings=[]
         self.dependencies=set()
 
     def bundle(self,key,archive=None):
+        check_cancel()
         name=relative(key)
         token=(name.lower(),archive)
         if token in self.opened:return self.opened[token]
@@ -257,6 +440,7 @@ class Assets:
             path=Path(archive)
             if not path.is_absolute() or path.suffix.lower() not in (".zipmod",".zip"):
                 raise ValueError("无效的 Mod 包")
+            stat=path.stat()
             with zipfile.ZipFile(path) as z:
                 wanted="abdata/"+name.lower()
                 matches=[i for i in z.infolist() if i.filename.replace("\\","/").lower()==wanted]
@@ -265,12 +449,18 @@ class Assets:
                 blob=z.read(matches[0])
         else:
             path=under(self.root,name)
+            stat=path.stat()
             blob=mapped(path)
         self.dependencies.add(path)
-        env=unpack(blob)
+        env=unpack(blob,self.blocks)
+        after=path.stat()
+        if not os.path.samestat(stat,after) or (stat.st_mtime_ns,stat.st_size)!=(after.st_mtime_ns,after.st_size):
+            raise ValueError("读取期间资源已更改")
+        stamp=(str(path),stat.st_ino,stat.st_size,stat.st_mtime_ns,name)
         for f in files(env):
             self.cabs[f.name.lower(),archive]=f
             self.origins[id(f)]=archive
+            self.sources[id(f)]=(stamp,f.name)
         self.opened[token]=env
         return env
 
@@ -278,7 +468,13 @@ class Assets:
         """Sideloader also exposes PNGs inside an archive as virtual bundle leaves."""
         if not archive or not bundle or not asset or asset in ("0","none"):return None
         if not re.fullmatch(r"[^/\\\\:\x00]{1,220}",asset):return None
-        try:path="abdata/"+relative(bundle)[:-8]+"/"+asset.removesuffix(".png")+".png"
+        # Sideloader lists may name the PNG directory directly (e.g. chara)
+        # or its virtual .unity3d bundle. Validate the directory components
+        # before adding any suffix so that a trailing ".." is still rejected.
+        folder=bundle[:-8] if bundle.lower().endswith(".unity3d") else bundle
+        if not folder or folder=="0":return None
+        leaf=asset if asset.lower().endswith(".png") else asset+".png"
+        try:path="abdata/"+_asset_path(folder)+"/"+leaf
         except ValueError:return None
         name=Path(archive)
         if not name.is_absolute() or name.suffix.lower() not in (".zipmod",".zip"):return None

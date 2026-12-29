@@ -171,7 +171,10 @@ export async function configureMod({input,mat,family,u,slot,bind,color,value,cha
   // writes depth. Global blending here darkens the back of overlapping cards.
   const fringe=/^xukmi\/HairFrontPlus$/i.test(name)&&input.queue===2475&&
     !changed("_SrcBlend")&&!changed("_DstBlend")&&!changed("_ZWrite");
-  const opacity=changed("_alpha") ? f._alpha : changed("_Alpha") && blend ? f._Alpha :
+  // KK main_skin exposes _alpha_a/_alpha_b only. A stale _alpha from a
+  // different shader must not turn solid face skin into a blended pass.
+  const solidFace=mat.defines.OP_FACE&&name==="Shader Forge/main_skin"&&!input.copied;
+  const opacity=changed("_alpha")&&!solidFace ? f._alpha : changed("_Alpha") && blend ? f._Alpha :
     changed("_transparency") && mat.defines.OP_HAIR && !fringe ? 1.-clamp(f._transparency)*.5 : 1;
   // Stock hair uses RGB tint channels. Its fringe mask and the studio
   // layer's separate _alpha control coverage, even with zero tint alpha.

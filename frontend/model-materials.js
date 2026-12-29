@@ -66,6 +66,9 @@ function override(input,rows,id,images,used,name=input.name) {
           if(profile){
             if(az||!(row.object===4&&eyeQueues.has(normalize(name))))result.queue=profile.queue;
             for(const [key,v] of Object.entries(profile.defaults)){
+              // Live edits start from an already resolved card. Its explicit
+              // properties are applied after shader defaults on reload.
+              if(input.edited?.has(key))continue;
               if(Array.isArray(v))result.colors[key]=v.slice();
               else result.floats[key]=v;
               // AZ starts with the actual Unity defaults, including HDR
@@ -110,15 +113,38 @@ function override(input,rows,id,images,used,name=input.name) {
   return result;
 }
 
+// On face skin this channel is driven by the character's expression. A
+// replacement texture defines its shape, not its opacity. Eyes and nails
+// reuse the same property, so resolve it only after classifying the draw.
+export function faceMaterial(source,part,mat,rate=0){
+  if(part?.role!=="head"||!mat?.defines?.OP_FACE||mat.userData?.eyePass||source.copied)return source;
+  return applyBlush(source,Number.isFinite(rate)&&rate>=0&&rate<=1?rate:0);
+}
+function applyBlush(source,rate){
+  if(!/^(?:Az\/StandardSkin|Shader Forge\/main_skin|xukmi\/SkinPlus\w*|KKUTS(?:_Tess)?)$/.test(source.shader))return source;
+  if(source.edited?.has("_overcolor2"))return source;
+  const rgba=source.colors?._overcolor2;
+  const hasMap=source.textures?.some(t=>t.property==="_overtex2"&&t.texture);
+  if(!hasMap&&(!rgba||source.shader.startsWith("KKUTS")))return source;
+  const rgb=rgba?.length===4?rgba.slice(0,3):[1,1,1];
+  // Keep this separate from edited: changing an expression is not a
+  // MaterialEditor record and must not make a card dirty.
+  return {...source,faceBlushRate:rate,colors:{...source.colors,_overcolor2:[...rgb,rate]}};
+}
+
 export function previewMaterial(source,changes) {
   const rows=changes.map(c=>{
     if (c.kind==="texture") {
       const original=source.textures.find(t=>t.property===c.property);
       return {...c,texture:c.bitmap?"draft:"+c.property:undefined,draft:{original,bitmap:c.bitmap}};
     }
-    return {...c,value:c.kind==="float"?c.value[0]:c.kind==="keyword"?!!c.value[0]:c.kind==="shader"?c.shader:c.value};
+    if(c.kind==="shader")return {...c,value:c.shader,queue:c.queue??(source.explicitQueue?source.queue:undefined)};
+    return {...c,value:c.kind==="float"?c.value[0]:c.kind==="keyword"?!!c.value[0]:c.value};
   });
-  return override(source,rows,source.id,new Map(),new Set());
+  const result=override(source,rows,source.id,new Map(),new Set());
+  if(source.faceBlushRate==null)return result;
+  delete result.faceBlushRate;
+  return applyBlush(result,source.faceBlushRate);
 }
 
 // Large KKS tops are resolved in the isolated Unity player, after the
@@ -302,7 +328,14 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
   const saved=new Map((packet.cardMaterials||[]).map(t=>[t.id,t]));
   const sources=new Map(packet.materials.map(t=>{
     const card=saved.get(packet.cardMaterialMap?.[t.id]);
-    const source=hairDefaults(card ? {...t,...card} : t,info);
+    let source=hairDefaults(card ? {...t,...card} : t,info);
+    // Pick the generated skin atlas before MaterialEditor. Keep the packet
+    // immutable so toggling KSOX can return to the original without a reload.
+    const under=source.skinUnder;
+    if(under&&info.useOverlays!==false&&info.overlays?.[under.slot]&&images.has(under.texture)){
+      source={...source,textures:source.textures.map(t=>
+        t.property==="_MainTex"&&t.texture===under.base?{...t,texture:under.texture}:t)};
+    }
     if(card?.shader&&card.shader!==t.shader)delete source.passState;
     return [t.id,info.game==="kks"?{...source,game:"kks"}:source];
   }));

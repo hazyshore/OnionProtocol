@@ -4,8 +4,9 @@ from base64 import b64encode,b64decode
 import math
 import struct
 import zlib
+import msgpack
 import numpy as np
-from .assets import find,files,script_bytes
+from .assets import ByteCache,find,files,objects_of,script_bytes,check_cancel
 
 
 def xyz(v):
@@ -54,9 +55,22 @@ def identifier(obj):
     return dict(file=obj.assets_file.name,pathId=str(obj.path_id))
 
 
+# Store local prefab data before applying any sliders, hair length or ABMX.
+# A byte snapshot cannot keep a UnityPy environment or its mappings alive.
+_prefabs=ByteCache(8<<20)
+
+
 class Tree:
     def __init__(self,assets,root):
         self.assets=assets
+        origin=assets.sources.get(id(root.assets_file))
+        key=(origin,root.path_id) if origin else None
+        saved=_prefabs.get(key) if key else None
+        if saved:
+            self.nodes,self.ids,self.names,components,self.active,self.paths=msgpack.unpackb(saved,strict_map_key=False)
+            self.components=[[root.assets_file.objects[i] for i in group] for group in components]
+            self.update()
+            return
         self.nodes=[]
         self.ids={}
         self.names={}
@@ -67,12 +81,18 @@ class Tree:
         if not top.m_Component:raise ValueError("empty object")
         stack=[(top.m_Component[0].component,-1)]
         while stack:
+            if len(self.nodes)%128==0:check_cancel()
             ptr,parent=stack.pop()
+            if ptr.file_id:key=None
             obj=assets.obj(ptr)
-            if not obj:continue
+            if not obj:
+                key=None
+                continue
             if obj.path_id in self.ids or len(self.nodes)>24000:raise ValueError("bad transform tree")
             tr=obj.read()
+            if tr.m_GameObject.file_id:key=None
             game=assets.obj(tr.m_GameObject).read()
+            if any(pair.component.file_id for pair in game.m_Component[1:]):key=None
             i=len(self.nodes)
             self.ids[obj.path_id]=i
             self.names.setdefault(game.m_Name,i)
@@ -85,6 +105,11 @@ class Tree:
             self.nodes.append(dict(name=game.m_Name,identity=[obj.assets_file.name,str(tr.m_GameObject.path_id)],parent=parent,
                 position=xyz(tr.m_LocalPosition),rotation=xyz(rotation)+[rotation.w],scale=xyz(tr.m_LocalScale)))
             stack.extend((child,i) for child in reversed(tr.m_Children))
+        if (key and 20<=len(self.nodes)<=4096 and sum(map(len,self.paths))<=1<<20 and
+                all(c and c.assets_file is root.assets_file for group in self.components for c in group)):
+            ids=[[c.path_id for c in group] for group in self.components]
+            data=msgpack.packb((self.nodes,self.ids,self.names,ids,self.active,self.paths))
+            _prefabs.put(key,data,len(data))
         self.update()
 
     def update(self):
@@ -321,8 +346,8 @@ def apply_bones(tree,mods):
 
 def text(env,name):
     for f in files(env):
-        for o in f.objects.values():
-            if o.type.name=="TextAsset" and o.peek_name().casefold()==name.casefold():return script_bytes(o)
+        for o in objects_of(f,"TextAsset"):
+            if o.peek_name().casefold()==name.casefold():return script_bytes(o)
     raise LookupError(name)
 
 

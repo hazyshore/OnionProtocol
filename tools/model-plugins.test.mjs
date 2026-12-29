@@ -61,6 +61,19 @@ const info={hasMaterialEdits:true,overlays:{FaceOver:"face"},boneCount:3,
   hairColors:[[.3,.6,.9,1]],notes:["source"]};
 const viewer={materialReport:{matched:4,total:7},objStats:{meshes:1},hairSlots:1};
 
+test("KSOX face and body underlays switch independently and leave upper layers intact",()=>{
+  const card={overlays:{FaceUnder:"a",BodyUnder:"b",FaceOver:"c",BodyOver:"d",EyeOverL:"e"}};
+  const state={...defaults,faceUnder:false};
+  const next=preparePreview(card,state);
+  assert.deepEqual(next.overlays,{BodyUnder:"b",FaceOver:"c",BodyOver:"d",EyeOverL:"e"});
+  assert.equal(preparePreview(card,{...defaults,bodyUnder:false}).overlays.FaceUnder,"a");
+  assert.equal(preparePreview(card,defaults).overlays.BodyUnder,"b");
+  const rows=pluginRows(card,{...viewer,compatStats:{skinUnderlays:{BodyUnder:"atlas"}}},state);
+  assert.equal(rows.find(r=>r.key==="faceUnder").active,false);
+  assert.match(rows.find(r=>r.key==="bodyUnder").label,/合成/);
+  assert.ok(!pluginRows(card,viewer,{...defaults,overlays:false}).some(r=>r.key==="bodyUnder"));
+});
+
 test("preview adapters are independent and do not mutate the original packet or next card",()=>{
   const state={...defaults,materials:false,hair:false,objects:false};
   const preview=preparePreview(info,state);

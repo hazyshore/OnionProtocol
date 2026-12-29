@@ -44,7 +44,7 @@ prefs=r/"internal/desktop/model_unity_plugins.go"
 profile=prefs.read_text(encoding="utf8").replace("a.repository.profile",'os.Getenv("QA_OUT")')
 (tmp/"prefs.go").write_text(profile,encoding="utf8")
 src=r/"internal/desktop/main.go"
-s=src.read_text(encoding="utf8").replace('Width:            1380,','StartHidden: true, Width: 1120,').replace('app.library.restore(*folder)','').replace('app.library.watchBrowser(ctx)','').replace('onionprotocol-v3-native','onion-preview-embed-test-host').replace('windows.Options{Theme: windows.Light}','windows.Options{Theme: windows.Light,WebviewUserDataPath:filepath.Join(os.Getenv("QA_OUT"),"profile")}')
+s=src.read_text(encoding="utf8").replace('Width:            1380,','StartHidden: true, Width: 1120,').replace('app.library.restore(*folder)','_ = folder').replace('app.library.watchBrowser(ctx)','').replace('onionprotocol-v3-native','onion-preview-embed-test-host').replace('windows.Options{Theme: windows.Light}','windows.Options{Theme: windows.Light,WebviewUserDataPath:filepath.Join(os.Getenv("QA_OUT"),"profile")}')
 s=s.replace('app.startPluginScans(ctx)','''runtime.EventsOn(ctx,"qa-embed",func(args ...interface{}){
     if len(args)==2 {
        key:=args[0].(string)
@@ -63,10 +63,17 @@ if args.visible:s=s.replace("StartHidden: true, Width: 1120,","Width: 1380,")
 elif args.transitions:s=s.replace("Width: 1120,","Width: 1380,")
 (tmp/'main.go').write_text(s,encoding="utf8")
 embed=r/"internal/desktop/model_embed_windows.go"
-s=embed.read_text(encoding='utf8').replace('defer os.RemoveAll(work)','''defer os.RemoveAll(work)
- defer func(){
-  b,_:=os.ReadFile(filepath.Join(work,"unity.log"));os.WriteFile(filepath.Join(os.Getenv("QA_OUT"),"player-"+s.id+".log"),b,0600)
- }()''')
+s=embed.read_text(encoding='utf8')
+# A process can now serve multiple scenes. Capture one complete log at
+# process exit, before the original work directory is removed.
+player=r/"internal/desktop/model_player_windows.go"
+marker='windows.CloseHandle(p.job)'
+code=player.read_text(encoding='utf8')
+assert code.count(marker)==1
+(tmp/'player.go').write_text(code.replace(marker,marker+'''
+ b,_:=os.ReadFile(filepath.Join(p.origin,"unity.log"))
+ os.WriteFile(filepath.Join(os.Getenv("QA_OUT"),fmt.Sprintf("player-%d.log",p.cmd.Process.Pid)),b,0600)
+'''),encoding="utf8")
 if args.shader_probe:
     s=s.replace('"-batchmode", "-lighting"', '"-batchmode", "-shaderProbe", "yes", "-lighting"')
 if args.packaged and (not args.regression_host or not args.no_reference or args.visible or args.bindings_dir or args.player_dir!="native"):
@@ -76,7 +83,7 @@ if args.regression_host and not args.packaged:
 if not args.player_dir.replace("-","").isalnum():raise ValueError("Invalid player folder")
 s=s.replace('"native", "Player", "OnionPreview.exe"',json.dumps(args.player_dir)+', "Player", "OnionPreview.exe"')
 if args.layered_top or args.portrait_check or args.regression_host:
-    s=s.replace('defer os.RemoveAll(work)','''defer os.RemoveAll(work)
+    s=s.replace('defer s.cleanWork()','''defer s.cleanWork()
  defer func(){
   b,_:=os.ReadFile(filepath.Join(work,"card1","scene.json"))
   os.WriteFile(filepath.Join(os.Getenv("QA_OUT"),"outfit.json"),b,0600)
@@ -110,6 +117,7 @@ if args.iris_audit:
   }""")
 (tmp/'model_embed_windows.go').write_text(s,encoding="utf8")
 replacements={str(prefs):str(tmp/'prefs.go'),str(src):str(tmp/'main.go'),str(embed):str(tmp/'model_embed_windows.go')}
+replacements[str(player)]=str(tmp/'player.go')
 if args.bindings_dir:
     exe=(args.bindings_dir/'OnionBindings.exe').resolve(strict=True)
     if not args.regression_host or args.visible or not exe.is_relative_to((r/'build/unity-preview').resolve()):
@@ -1014,7 +1022,7 @@ for a,b in [("webgl","loaded"),("face","faceweb"),("faceweb","second"),("side","
     for item in ("rect","views","buttons","tools","zoom","panel","card"):
         assert data(a).get(item)==data(b).get(item),(item,data(a),data(b))
 logs=[f.read_text(encoding="utf8",errors="replace") for f in folder.glob("player-*.log")]
-assert len(logs)==(3 if args.trial else 1),len(logs)
+assert len(logs)+sum(log.count("PREVIEW resumed ") for log in logs)==(3 if args.trial else 1),len(logs)
 for log in logs:assert "SURFACE " in log and "NATIVE quit bundles=0" in log and "Exception" not in log
 assert data("default")["engine"]=="ready"
 if args.lighting:

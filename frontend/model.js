@@ -3,7 +3,7 @@
   const get=id=>document.getElementById("model-"+id);
   const page=get("page"), canvas=get("image"), stage=get("stage");
   const effects=get("effects");
-  let toon;
+  let toon,heels;
   const scenery=window.onionModelBackground(get);
   const wideDisplay=matchMedia("(color-gamut: p3)");
   const actions=get("list"), search=get("search"), controls=window.onionModelControls;
@@ -23,7 +23,6 @@
   const axis=createAxis(get("axis"),(dx,dy)=>{
     if(!viewer)return;
     orbit(camera.yaw+dx,camera.pitch+dy);
-    view();
   });
   function view(duration=null) {
     get("zoom").value=camera.zoom;
@@ -50,6 +49,7 @@
     const following=mmd.setCamera(name==="reset");
     Object.assign(camera,{yaw:0,pitch:0,lift:0,zoom:1,closeUp:name==="face"});
     if (directions[name]) [camera.yaw,camera.pitch]=directions[name];
+    if(name==="heels")Object.assign(camera,{yaw:directions.left[0],zoom:4,lift:-.44});
     if (name==="face") camera.zoom=4;
     if (name==="portrait") Object.assign(camera,{zoom:2.1,lift:.265});
     markView(name==="reset"?"front":name);
@@ -172,17 +172,18 @@
   function orbit(nextYaw,nextPitch){
     mmd.manual();
     const {yaw,pitch}=camera;
-    markView("");
+    if(camera.direction)markView("");
     camera.yaw=nextYaw;
     camera.pitch=clamp(nextPitch,-pole,pole);
     viewer?.turn(camera.yaw-yaw,camera.pitch-pitch,(yaw+camera.yaw)/2);
+    viewer?.dragView(camera);
   }
   canvas.oncontextmenu=e=>e.preventDefault();
   let pickTicket=0;
   canvas.onpointerdown=e=>{
     ++pickTicket;
     canvas.setPointerCapture(e.pointerId);
-    drag={x:e.clientX,y:e.clientY,move:e.button===2||e.shiftKey,pointer:e.pointerId,
+    drag={x:e.clientX,y:e.clientY,height:Math.max(1,canvas.clientHeight),move:e.button===2||e.shiftKey,pointer:e.pointerId,
       click:e.button===0&&!e.shiftKey&&e.isPrimary!==false,...camera};
   };
   canvas.onpointerup=async e=>{
@@ -202,13 +203,16 @@
   canvas.onpointercancel=()=>{drag=null;};
   canvas.onlostpointercapture=()=>{drag=null;};
   canvas.onpointermove=e=>{
-    if (!drag) return;
+    if (!drag||drag.pointer!==e.pointerId) return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(drag.click&&Math.hypot(dx,dy)<=4)return;
     drag.click=false;
-    if (drag.move) {mmd.manual();camera.lift=clamp(drag.lift+dy/canvas.clientHeight/camera.zoom,-.65,.7);}
+    if (drag.move) {
+      mmd.manual();
+      camera.lift=clamp(drag.lift+dy/drag.height/camera.zoom,-.65,.7);
+      viewer?.dragView(camera);
+    }
     else orbit(drag.yaw-dx*.009,drag.pitch+dy*.007);
-    view();
   };
   canvas.onwheel=e=>{
     e.preventDefault();
@@ -218,6 +222,7 @@
   // of the stage. Recompute the camera and output size in the same callback.
   const viewportResize=new ResizeObserver(()=>view());
   viewportResize.observe(stage);
+  document.getElementById("me-browse").addEventListener("click",()=>requestAnimationFrame(()=>view(220)));
   viewportResize.observe(canvas,{box:"device-pixel-content-box"});
   effects.addEventListener("toggle",()=>{
     if (effects.open) controls.closePanel();
@@ -247,12 +252,20 @@
   const sculptView=()=>detailView("face",page.dataset.panel==="face"||
     (page.dataset.panel==="sculpt"&&sculpt?.closeUp()));
   controls.init({effects:applyEffects,layout:name=>{
+    if(name!=="wear")heels?.leave();
+    if(name==="closet")sculpt?.enterCloset();
     if(name==="sculpt")sculptView();
     else detailView("face",name==="face");
   },
     wear:i=>open(path,i,null,card.hasShoeChoice?card.shoes:-1,""),
-    trial:coordinate=>open(path,card.outfit,null,card.shoes,coordinate)
+    trial:coordinate=>page.dataset.panel==="closet"&&sculpt?.assembling()
+      ?sculpt.addGarment(coordinate):open(path,card.outfit,null,card.shoes,coordinate)
   });
+  get("assemble-trial").onclick=()=>{
+    if(!card?.editableTrial||!sculpt?.canAssemble())return;
+    get("tab-closet").click();
+    sculpt.openAssembly();
+  };
   const ratio=id=>Number(get(id).value)/100;
   function graphicDefaults(info,globals,keep) {
     const cfg=info.graphics||{};
@@ -348,6 +361,7 @@
     const torsoProfile=profileSelect.value==="legacy"?"legacy":importedProfiles.get(profileSelect.value)?.profile;
     const moving=physics&&[...viewer.physicsRoles].some(role=>physicsGroups[role]);
     controls.updateParts();
+    heels?.visibility(viewer.parts.state("shoes")!=="false");
     get("skin-shadow").disabled=!get("shadows").checked;
     get("physics").disabled=!viewer.chains;
     get("blink").disabled=get("eyes").disabled=!viewer.hasEyelids;
@@ -442,7 +456,9 @@
     document.getElementById("completion-page").dispatchEvent(new CustomEvent("onion:completion-drop",{detail:files}));
     document.querySelector('[data-module="completion"]').click();
   };
+  const rootRepair=window.onionPreviewRecovery(api,get,page);
   function display(busy=false,error="") {
+    rootRepair.clear();
     unityController?.sync();
     for (const id of ["image","views","tools","utilities","effects","focus","tabs"]) get(id).hidden=!viewer;
     get("cardbar").hidden=!viewer&&!busy;
@@ -472,11 +488,12 @@
       actions.replaceChildren();
     }
   }
-  function release(keep=false) {
+  function release(keep=false,switching=false) {
+    heels?.clear();
     if(!keep)scenery.clear();
     if(!keep){mmd.clear();beforeDance=null;lockDance(false);}
     else mmd.speed(0);
-    unityController?.release(!keep);
+    unityController?.release(!keep,switching);
     drag=null;
     materialEditor?.dispose();
     materialEditor=null;
@@ -504,8 +521,9 @@
     get("name").textContent="未载入角色卡";
   }
   get("stop").onclick=async()=>{
-    if (sculpt && !await sculpt.canLeave()) return;
-    if (materialEditor && !await materialEditor.canLeave()) return;
+    const owner=ticket;
+    if(sculpt?.busy()||materialEditor?.busy)return;
+    if(!await window.onionDrafts.confirmPreview()||ticket!==owner)return;
     ticket++;
     batch=[];
     scenery.stop();
@@ -851,7 +869,7 @@
       get("change").disabled=true;
       get("loading").textContent=coordinate?"正在试穿服装卡…":"正在更新预览…";
     } else {
-      release();display(true);
+      release(false,true);display(true);
       get("name").textContent=file.split(/[\\/]/).pop();
     }
     path=file;
@@ -867,33 +885,40 @@
       const state=options||defaults;
       const useEdits=state.materials, useObj=state.objects;
       if (serial!==ticket) return;
-      let info=existing;
+      let info=existing,launch;
       if (!info) {
         if (draft) info=await api.ModelPreviewSculpt(card.id,shoes,state.bones!==false,state.fit!==false,draft);
         else if (state.fit===false) info=await api.ModelPreviewWithAdapters(file,outfit,shoes,coordinate,state.bones,false);
         else if (!state.bones) info=await api.ModelPreviewWithBones(file,outfit,shoes,coordinate,false);
         else if (coordinate) info=await api.ModelTryOn(file,outfit,shoes,coordinate);
         else if (shoes!==-1 && api.ModelOpenWithShoes) info=await api.ModelOpenWithShoes(file,outfit,shoes);
+        else if (!keep&&unityController) ({info,launch}=await unityController.readCard(file,state,()=>api.ModelOpen(file,outfit)));
         else info=await api.ModelOpen(file,outfit);
       }
       if (serial!==ticket) return;
       if(switching)controls.outfitStage(outfit,7);
-      const response=await fetch("/model/data?id="+encodeURIComponent(info.id),{cache:"no-store"});
+      const unityOnly=await unityController?.ready;
+      if(serial!==ticket)return;
+      if(!keep)launch??=unityController?.preparing(info,state);
+      const response=await fetch("/model/data?id="+encodeURIComponent(info.id)+(unityOnly?"&headers=1":""),{cache:"no-store"});
       if (!response.ok) throw Error("模型数据已失效，请重新载入。");
       const packet=await response.json();
       const {createViewer}=await import("./model-renderer.js");
       const {openMaterialEditor}=await import("./model-material-editor.js");
       sculpt??=(await import("./model-sculpt.js")).sculptPanel(api,sculptView,
-        changes=>open(path,card.outfit,null,card.shoes,"",null,changes),
+        (changes,shoes=card.shoes)=>open(path,card.outfit,null,shoes,trialPath,null,changes),
         pose=>viewer?.sculptPose(pose),()=>materialEditor);
       toon??=(await import("./model-lighting.js")).lightingPanel(get,applyEffects);
+      heels??=(await import("./model-heels.js")).heelPanel(get,pose=>{
+        if(viewer){viewer.setShoePose(pose);view(0);}
+      },on=>detailView("heels",on));
       if (serial!==ticket) return;
       const preview=preparePreview(info,state);
       const carry=transfer&&materialEditor.hasDrafts()?materialEditor.takeDrafts():null;
-      if (keep) release(true);
-      const unityOnly=await unityController?.ready;
-      if(serial!==ticket)return;
-      unityController?.preparing();
+      if (keep) {
+        release(true,true);
+        launch=unityController?.preparing(info,state);
+      }
       const result=await createViewer(canvas,packet,preview,useEdits,!!unityOnly);
       if (serial!==ticket) { result.dispose();return; }
       viewer=result;
@@ -906,7 +931,7 @@
       if (!keep) get("blink").checked=get("blink").defaultChecked=!!info.blink;
       syncMaterialToggle();
       const {matched,total,families,rows}=viewer.materialReport;
-      const layers=state.overlays?Object.keys(info.overlays||{}).length:0;
+      const layers=state.overlays?Object.keys(preview.overlays||{}).length:0;
       const report=[useEdits && total ? `当前匹配 ${matched} / ${total} 条` : "",...families,layers ? `KSOX ${layers} 层` : ""].filter(Boolean).join(" · ") || "使用基础材质";
       get("audit").hidden=!useEdits||!rows.length;
       const hiddenParts=viewer.materialReport.clothingHides;
@@ -950,7 +975,8 @@
       display();
       if(!keep||!pose)currentLabel=active===tPose.id?tPose.label:imports.get(active)?.label||catalog.find(c=>c.id===active)?.label||active;
       get("current").textContent=currentLabel;
-      status(info.game.toUpperCase()+" · "+packet.meshes.length+" 个网格");
+      const edition=info.sourceGame?info.sourceGame.toUpperCase()+" → "+info.game.toUpperCase():info.game.toUpperCase();
+      status(edition+(info.stockHead?" · 原版头模代替":"")+" · "+packet.meshes.length+" 个网格");
       const recovered=state.coverage===false?[]:info.compatibility?.recoveredMasks||[];
       const warnings=(packet.warnings||[]).map(w=>typeof w==="string"&&w.includes("遮罩")&&
         recovered.some(ab=>w.toLowerCase().endsWith(ab.toLowerCase()))?"已从同一 Mod 的独立资源包找回衣装遮罩":w);
@@ -983,7 +1009,7 @@
       applyEffects();
       if (!keep) preset("reset",0);
       viewer.visible(!page.hidden&&!document.hidden);
-      unityController?.loaded();
+      unityController?.loaded(launch);
       if(!unityOnly)controls.preload(info);
       return true;
     } catch(e) {
@@ -993,12 +1019,17 @@
         controls.preload(card);
         get("change").disabled=false;
         get("shoes").value=card.shoes;
-        controls.notice(String(e));
+        controls.notice(String(e?.message||e));
         return;
       }
       release();
-      display(false,String(e));
+      display(false,String(e?.message||e));
       await api?.ModelStop?.();
+      if(serial===ticket&&e?.code==="preview_game_root"){
+        rootRepair.show(e,()=> {
+          if(serial===ticket)return open(file,outfit,null,shoes,coordinate,options);
+        });
+      }
     }
   }
   async function changePlugins(next,key) {
@@ -1012,7 +1043,10 @@
     field.indeterminate=!!(card.hasMaterialEdits && card.overlays && pluginState.overlays!==pluginState.materials);
   }
   get("shoes").onchange=async e=>{
-    if (await open(path,card.outfit,null,Number(e.target.value),trialPath)===false) e.target.value=card.shoes;
+    const next=Number(e.target.value);
+    const draft=sculpt?.appliedDraft();
+    const keep=draft&&(draft.shapes.length||draft.slots.length||draft.hair?.length||draft.garments?.length||sculpt.pending()||materialEditor?.hasDrafts());
+    if(await open(path,card.outfit,null,next,trialPath,null,keep?draft:null)!==true&&card)e.target.value=card.shoes;
   };
   get("use-materials").onchange=get("use-obj").onchange=e=>{
     const on=e.target.checked;
@@ -1045,6 +1079,9 @@
   get("prev-card").onclick=()=>stepCard(-1);
   get("next-card").onclick=()=>stepCard(1);
   const unityController=window.onionUnityController?.({
+    beforeAttach:(current,status)=>{
+      if(pluginState.heels!==false)heels?.load(current,status);
+    },
     firstFrame:()=>controls.preload(card),
     loadError:()=>{if(card&&!card.trialName)controls.outfitStage(card.outfit,-2);},
     api,get,notice:controls.notice,current:()=>({viewer,id:card?.id,game:card?.game,settings:pluginState})
@@ -1112,10 +1149,19 @@
     e.stopPropagation();
     if(showMmd())void mmd.importFiles(files,e.target.closest("[data-mmd-slot]")?.dataset.mmdSlot,folder?entries:null);
   },true);
-  page.addEventListener("onion:model-drop",e=>{
+  let dropSerial=0;
+  page.addEventListener("onion:model-drop",async e=>{
+    const serial=++dropSerial,request=ticket;
     clearDropHighlight();
     if(mediaFile(e.detail)){showMmd();return;}
     if(mmd.source){showMmd();return;}
-    if(!controls.drop(e.detail))open(e.detail);
+    try{
+      const kind=await api?.ModelDropKind?.(e.detail);
+      if(serial!==dropSerial||request!==ticket||page.hidden)return;
+      if(page.dataset.panel==="closet"&&sculpt?.acceptPartDrop(e.detail))return;
+      if(!controls.drop(e.detail,kind))void open(e.detail);
+    }catch(error){
+      if(serial===dropSerial&&request===ticket)controls.notice(String(error));
+    }
   });
 })();

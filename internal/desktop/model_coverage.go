@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"image/png"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -123,8 +124,11 @@ func (s *modelMaterialSet) garmentLayers(table *editorMP) map[string]outfitLayer
 			mode, _ := row.items[2].integer()
 			layer.Linear = mode == 1
 		}
-		layer.Texture = s.outfitTexture("cloth-"+name, row.items[0].binary())
-		if layer.Texture == "" {
+		// KCOX clears the base before drawing the optional overlay.
+		// [nil, true] is intentional. Do not clear on an invalid PNG.
+		tex := row.items[0]
+		layer.Texture = s.outfitTexture("cloth-"+name, tex.binary())
+		if layer.Texture == "" && !(layer.Override && tex != nil && tex.kind == 0 && tex.value == nil) {
 			continue
 		}
 		slot := "clothes/" + strconv.Itoa(i)
@@ -148,6 +152,31 @@ func (s *modelMaterialSet) outfitMasks(table *editorMP) map[string]string {
 		}
 	}
 	return result
+}
+
+// KCOX can supply a small constant mask to suppress the entire inner
+// layer. Only a completely black normal-state channel proves full coverage.
+func fullBraMask(data []byte) bool {
+	if len(data) == 0 || len(data) > 64<<10 {
+		return false
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width > 64 || cfg.Height > 64 {
+		return false
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return false
+	}
+	for y := range cfg.Height {
+		for x := range cfg.Width {
+			r, _, _, a := img.At(x, y).RGBA()
+			if r != 0 || a != 0xffff {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Some lists point to a second bundle inside the same indexed zipmod.

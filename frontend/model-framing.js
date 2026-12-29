@@ -1,8 +1,16 @@
 // Interpolate the final camera framing, after the drawer and portrait fit
 // rules have run. The input orbit remains editable throughout the transition.
 export function createFraming(){
-  let current,goal,offset,last,elapsed,duration;
+  let current,goal,offset,last,elapsed,duration,dirty=false;
+  // Pointer events can outnumber display refreshes. Only the last camera
+  // position matters for the next render. Keep the lens and drawer fit.
+  function drag({yaw,pitch,lift}){
+    if(!goal)return;
+    goal={...goal,yaw,pitch,lift};
+    dirty=true;
+  }
   function set(next,now,ms=0){
+    dirty=false;
     if(!current||ms===0){
       offset=null;
       return current=goal=next;
@@ -25,6 +33,7 @@ export function createFraming(){
     return sample(now);
   }
   function sample(now){
+    dirty=false;
     if(!offset)return current=goal;
     // A large plugin list can consume several animation frames on first open.
     // Limit the catch-up step, but settle immediately after a background pause.
@@ -44,5 +53,5 @@ export function createFraming(){
       distance:goal.distance*Math.exp(offset.zoom*remaining)
     };
   }
-  return {set,sample,get moving(){return !!offset;}};
+  return {set,sample,drag,get moving(){return dirty||!!offset;}};
 }

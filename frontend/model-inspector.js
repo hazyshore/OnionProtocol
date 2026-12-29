@@ -68,8 +68,6 @@ export function groupProperties(fields){
     const group=groups.find(g=>g.match.test(key));
     group.rows.push({kind,key,label:title(key)});
   }
-  const uv=groups.find(g=>g.id==="uv");
-  if(fields.texture?.length)uv.rows.unshift({kind:"uv",key:"_ST",label:"贴图缩放与偏移"});
   return result.map(f=>({...f,groups:f.groups.filter(g=>g.rows.length)})).filter(f=>f.groups.length);
 }
 
@@ -98,25 +96,33 @@ function readPresets(){
 }
 export function inspectorPanel(api){
   let group=null,sections=[],mode="detail",modified=false;
-  const expanded=new Set(["main"]),tabs=[...get("tabs").querySelectorAll("button")];
-  const textureSection=get("texture").closest("section"),raw=get("raw-fields");
-  function home(){
-    if(textureSection.parentNode===raw)return;
-    textureSection.parentNode.querySelector(".me-map-open")?.setAttribute("aria-expanded","false");
-    get("texture").hidden=false;
-    raw.append(textureSection);
-  }
-  function setMode(next){
+  const expanded=new Set(families.flatMap(([,parts])=>parts.map(([id])=>id)));
+  const tabs=[...get("tabs").querySelectorAll("button")];
+  // A large modded material can reference dozens of full-resolution PNGs.
+  // Decode thumbnails only for visible rows, never during character loading.
+  const paints=new Map();
+  const thumbnails=new IntersectionObserver(entries=>{
+    for(const entry of entries)if(entry.isIntersecting){
+      const paint=paints.get(entry.target);
+      thumbnails.unobserve(entry.target);paints.delete(entry.target);
+      paint?.();
+    }
+  },{root:get("scroll"),rootMargin:"100px"});
+  function setMode(next,resetScroll=true){
+    if(resetScroll)get("scroll").scrollTop=0;
     mode=next;
     for(const id of modes)get(id).hidden=id!==next;
     for(const tab of tabs)tab.setAttribute("aria-pressed",String(tab.dataset.inspector===next));
-    if(next==="settings")home();
+    if(next==="settings"&&get("raw").open)get("texture").onchange();
     if(next==="presets")library();
   }
   for(const tab of tabs)tab.onclick=()=>setMode(tab.dataset.inspector);
   get("program-name").onclick=()=>{setMode("settings");get("shader").focus();};
   get("search").value="";
   get("raw").open=false;
+  get("raw").ontoggle=()=>{
+    if(get("raw").open&&!get("settings").hidden)get("texture").onchange();
+  };
   function library(){
     const list=get("library"),presets=readPresets();list.replaceChildren();
     if(!presets.length)list.append(el("p","","还没有保存的预设。"));
@@ -144,15 +150,68 @@ export function inspectorPanel(api){
       get("preset-name").value="";api.status("已保存预设 · "+name);
     }
   };
-  function showTexture(node,key){
-    const close=textureSection.parentNode===node;
-    home();
-    if(close)return;
-    node.querySelector(".me-map-open").setAttribute("aria-expanded","true");
-    node.append(textureSection);
-    get("texture").hidden=!!key;
-    if(key)get("texture").value=key;
-    get("texture").onchange();
+  function textureFields(node,body,name,key,label){
+    const source=group.source.textures.find(t=>t.property===key);
+    const thumb=el("canvas","me-thumb"),size=el("small");
+    thumb.width=thumb.height=96;
+    const preview=el("div","me-texture-info");
+    preview.append(name,size);
+    const replace=button("替换",()=>api.replace(key)),save=button("导出",()=>api.exportPNG(key));
+    replace.title="替换 PNG · "+key;save.title="导出 PNG · "+key;
+    replace.setAttribute("aria-label","替换"+label);save.setAttribute("aria-label","导出"+label);
+    const view=button("",()=>api.viewTexture(view,key,label),"me-view-map");
+    view.title="放大查看"+label;
+    view.setAttribute("aria-label",view.title);
+    view.setAttribute("aria-haspopup","dialog");
+    view.append(thumb);
+    node.prepend(view,preview);body.append(replace,save);
+    const uv=el("div","me-inline-uv");
+    const values=()=>api.uv(key);
+    const inputs=["缩放 X","缩放 Y","偏移 X","偏移 Y"].map((axis,i)=>{
+      const box=input("number",label+" "+axis),line=el("label","",axis);
+      box.oninput=()=>{
+        if(Number.isFinite(box.valueAsNumber)&&box.validity.valid)api.setUV(key,i,box.valueAsNumber);
+      };
+      box.onchange=()=>{box.value=precision(values()[i]);};
+      line.append(box);uv.append(line);return box;
+    });
+    node.append(uv);
+    let last;
+    return ()=>{
+      const edit=api.edited("texture",key);
+      const current=edit?.file||source?.texture||null;
+      const coords=values();
+      inputs.forEach((box,i)=>{if(document.activeElement!==box)box.value=precision(coords[i]);});
+      uv.hidden=!current&&!edit?.scale&&!edit?.offset;
+      if(current===last)return;
+      last=current;
+      view.disabled=save.disabled=!current;replace.textContent=current?"替换":"添加";
+      size.textContent=current?"读取中…":"未设置";
+      size.title=edit?.file?.name||key;
+      thumb.width=96;
+      thumbnails.unobserve(thumb);paints.delete(thumb);
+      if(!current)return;
+      const paint=image=>{
+        const ctx=thumb.getContext("2d"),scale=96/Math.max(image.width,image.height);
+        ctx.setTransform(scale,0,0,-scale,48,48);
+        ctx.drawImage(image,-image.width/2,-image.height/2);
+      };
+      if(edit?.bitmap){
+        size.textContent=edit.bitmap.width+" × "+edit.bitmap.height;paint(edit.bitmap);return;
+      }
+      paints.set(thumb,async()=>{
+        const valid=()=>thumb.isConnected&&last===current;
+        try{
+          const header=await api.texture(current);
+          if(!valid())return;
+          if(!header){size.textContent="贴图不可用";return;}
+          size.textContent=header.width+" × "+header.height;
+          const img=await header.thumbnail();
+          try{if(valid())paint(img);}finally{img.close();}
+        }catch{if(valid())size.textContent="读取失败";}
+      });
+      thumbnails.observe(thumb);
+    };
   }
   function field(row){
     const {key,kind,label}=row;
@@ -166,31 +225,8 @@ export function inspectorPanel(api){
     const value=()=>api.value(kind,key);
     const assign=(input,v)=>{if(input!==document.activeElement)input.value=v;};
     let sync=()=>{};
-    if(kind==="uv"||kind==="texture"){
-      const open=button(kind==="uv"?"编辑 UV":"查看与替换",()=>showTexture(node,kind==="uv"?null:key),"me-map-open");
-      open.setAttribute("aria-expanded","false");
-      body.append(open);
-      if(kind==="uv")reset.hidden=true;
-      else{
-        const source=group.source.textures.find(t=>t.property===key);
-        let last;
-        sync=()=>{
-          const current=api.edited(kind,key)?.file||source?.texture||null;
-          if(current===last)return;
-          last=current;
-          open.textContent=current?"查看与替换":"设置贴图";
-          if(!current)return;
-          const map=el("canvas","me-thumb");map.width=map.height=42;open.prepend(map);
-          const paint=image=>{
-            const ctx=map.getContext("2d");ctx.translate(0,42);ctx.scale(1,-1);ctx.drawImage(image,0,0,42,42);
-          };
-          const bitmap=api.edited(kind,key)?.bitmap;
-          if(bitmap)paint(bitmap);
-          else Promise.resolve(api.texture(current)).then(h=>h?.thumbnail()).then(img=>{
-            if(img){try{if(map.isConnected)paint(img);}finally{img.close();}}
-          }).catch(()=>{map.hidden=true;});
-        };
-      }
+    if(kind==="texture"){
+      sync=textureFields(node,body,name,key,label);
     }else if(kind==="float"){
       const opts=enums[key],initial=value()[0];
       if(opts&&Number.isInteger(initial)&&opts[initial]!=null){
@@ -221,7 +257,9 @@ export function inspectorPanel(api){
         };
       }
     }else if(kind==="color"){
-      const picker=input("color",label),hex=input("text",label+" HEX");
+      const picker=button("",()=>api.pickColor(picker,key,label),"me-chip"),hex=input("text",label+" HEX");
+      picker.setAttribute("aria-label","选择"+label);
+      picker.setAttribute("aria-haspopup","dialog");
       hex.maxLength=7;hex.spellcheck=false;
       const rgba=el("div","me-values me-channels");rgba.hidden=true;
       const expand=button("RGBA",()=>{rgba.hidden=!rgba.hidden;expand.setAttribute("aria-expanded",String(!rgba.hidden));});
@@ -239,11 +277,10 @@ export function inspectorPanel(api){
         if(/^#?[a-f0-9]{6}$/i.test(text))api.set(kind,key,[...text.match(/../g).map(c=>parseInt(c,16)/255),value()[3]]);
       }
       hex.onchange=()=>{pick(hex.value.replace(/^#/,""));hex.value=api.hex(value());};
-      picker.oninput=()=>pick(picker.value.slice(1));
       body.append(picker,hex,expand);node.append(rgba);
       sync=()=>{
         const v=value(),color=api.hex(v);
-        assign(picker,color);assign(hex,color);
+        api.paintChip(picker,v);assign(hex,color);
         numbers.forEach((box,i)=>assign(box,precision(v[i])));
       };
     }
@@ -297,15 +334,23 @@ export function inspectorPanel(api){
     filter();
   };
   function build(next){
-    home();
+    thumbnails.disconnect();paints.clear();
     if(group!==next){
       get("search").value="";modified=false;
-      if(group&&mode!=="presets")setMode("detail");
+      if(mode==="settings")setMode("detail",false);
     }
     group=next;
-    const root=get("groups");root.replaceChildren();
+    const root=document.createDocumentFragment();
     const fields=Object.fromEntries(["color","texture","float"].map(kind=>[kind,[...get(kind).options].map(o=>o.value)]));
     sections=groupProperties(fields);
+    // Lead with the surface controls and keep the primary map beside its tint.
+    const surface=sections.findIndex(c=>c.groups.some(g=>g.id==="main"));
+    if(surface>0)sections.unshift(...sections.splice(surface,1));
+    const main=sections[0]?.groups.find(g=>g.id==="main");
+    if(main){
+      const priority=r=>/^_(Color|BaseColor)$/.test(r.key)?0:/^_(MainTex|BaseMap)$/.test(r.key)?1:2;
+      main.rows.sort((a,b)=>priority(a)-priority(b));
+    }
     for(const cat of sections){
       cat.node=el("div","me-family");
       cat.node.append(el("h4","",cat.label));root.append(cat.node);
@@ -324,14 +369,15 @@ export function inspectorPanel(api){
         part.body=el("div","me-fields");
         part.rows=part.rows.map(r=>{
           const row=field(r);
-          row.search=[cat.label,part.title,r.key,r.label].join(" ").toLowerCase();
+          row.search=[cat.label,part.title,r.key,r.label,r.kind==="texture"?"贴图 UV 缩放 偏移":""].join(" ").toLowerCase();
           part.body.append(row.node);
           return row;
         });
         part.node.append(head,part.body);cat.node.append(part.node);
       }
     }
-    filter();
+    sync();
+    get("groups").replaceChildren(root);
   }
   function sync(){
     if(!group)return;
@@ -352,7 +398,8 @@ export function inspectorPanel(api){
   }
   setMode("detail");get("preset-name").value="";
   return {build,sync,locate,mode:setMode,dispose(){
-    home();sections=[];group=null;
+    get("raw").ontoggle=null;
+    thumbnails.disconnect();paints.clear();sections=[];group=null;
     get("groups").replaceChildren();get("library").replaceChildren();
   }};
 }

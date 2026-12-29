@@ -8,7 +8,7 @@ using Obj=UnityEngine.Object;
 #pragma warning disable 0649
 [Serializable] internal class SceneData {
     public int format,frames,clip,boneCount,bytes,parseMs,stageMs,convertMs;
-    public string title,game,sourceHash,emblemBundle,emblemName;
+    public string title,game,sourceGame,sourceHash,emblemBundle,emblemName;
     public float duration,distance;
     public float[] center,physicsSettings;
     public ImageData[] textures;
@@ -105,7 +105,7 @@ internal sealed partial class Actor: IDisposable {
     public bool fileBound,reloadConfirmed,coordinateConfirmed;
     public readonly string extensionFile;
     public SavedPluginRecords extensions;
-    public string selectedPath;
+    public string selectedPath,cardSurface;
     public int look=7;
     public ExpressionRig face;
     public NativeWardrobe wardrobe;
@@ -214,9 +214,68 @@ internal sealed partial class Actor: IDisposable {
         colourMaps[id]=colour;
         return colour;
     }
-    public Actor(string dir,Shader shader,PluginLab plugins=null) {
+    PreviewPlayer.TextureFeed feed;
+    // One handoff, only for the built-in adapters. Never transfer a live
+    // material, a colour view, a resized texture or an editable CPU image.
+    internal sealed class Uploads : IDisposable {
+        static (TextureWrapMode,TextureWrapMode,FilterMode,int,float) Sampler(Texture2D img)=>
+            (img.wrapModeU,img.wrapModeV,img.filterMode,img.anisoLevel,img.mipMapBias);
+        sealed class Entry {
+            public byte[] png;
+            public bool mip;
+            public Texture2D image;
+            public uint version;
+            public (TextureWrapMode,TextureWrapMode,FilterMode,int,float) sampler;
+        }
+        readonly List<Entry> rows=new List<Entry>();
+        readonly int limit=(SystemInfo.graphicsMemorySize>=6144?40:16)<<20;
+        int bytes,pixels;
+        public int hits;
+        public void Remember(byte[] scene,ImageData e,bool mip,Texture2D image){
+            int n=e.width*e.height;
+            if(rows.Count>=96||pixels+n>limit||bytes+e.size>24<<20||image.isReadable)return;
+            rows.Add(new Entry{png=new ReadOnlySpan<byte>(scene,e.offset,e.size).ToArray(),mip=mip,
+                image=image,version=image.updateCount,sampler=Sampler(image)});
+            pixels+=n;bytes+=e.size;
+        }
+        public void Detach(List<Obj> owned){
+            rows.RemoveAll(row=>!row.image||row.image.updateCount!=row.version||!owned.Remove(row.image));
+        }
+        public Texture2D Take(byte[] scene,ImageData e,bool mip){
+            for(int i=0;i<rows.Count;i++){
+                var row=rows[i];
+                var img=row.image;
+                if(row.png.Length!=e.size||row.mip!=mip||!img||img.updateCount!=row.version||
+                   img.width!=e.width||img.height!=e.height)continue;
+                if(!new ReadOnlySpan<byte>(scene,e.offset,e.size).SequenceEqual(row.png))continue;
+                // Reset the previous map's sampler before applying the new
+                // scene's authored settings, including omitted defaults.
+                (img.wrapModeU,img.wrapModeV,img.filterMode,img.anisoLevel,img.mipMapBias)=row.sampler;
+                rows.RemoveAt(i);
+                return img;
+            }
+            return null;
+        }
+        public void Dispose(){
+            foreach(var row in rows)if(row.image)Obj.Destroy(row.image);
+            rows.Clear();
+        }
+    }
+    public Uploads DetachUploads(){
+        var saved=uploads;
+        saved?.Detach(owned);
+        uploads=null;
+        return saved;
+    }
+    Uploads previous;
+    Uploads uploads;
+    public Actor(string dir,Shader shader,PluginLab plugins=null,PreviewPlayer.TextureFeed feed=null,Uploads previous=null) {
+        this.feed=feed;
+        this.previous=previous;
+        if(previous!=null)uploads=new Uploads();
         programs=plugins?.wardrobeShaders;
         extensionFile=Path.Combine(dir,"extensions.json");
+        var timer=Environment.GetEnvironmentVariable("ONION_PREVIEW_QA")=="1"?System.Diagnostics.Stopwatch.StartNew():null;
         try {
             Require(new FileInfo(Path.Combine(dir,"scene.json")).Length<16<<20);
             data=JsonUtility.FromJson<SceneData>(File.ReadAllText(Path.Combine(dir,"scene.json")));
@@ -231,6 +290,7 @@ internal sealed partial class Actor: IDisposable {
             bones=BuildSkeleton();
             InitShoes();
             Animate(0);
+            long rigMs=timer?.ElapsedMilliseconds??0;
             PrepareLegacyColors();
             surfaces=Array.ConvertAll(data.materials,m=>MakeMaterial(m,shader));
             if(data.recovery?.edits!=null)foreach(var edit in data.recovery.edits){
@@ -258,7 +318,9 @@ internal sealed partial class Actor: IDisposable {
                 if(row.map>=0&&row.map<data.textures.Length&&!string.IsNullOrEmpty(row.pose))
                     Texture(row.map,null);
             face=new ExpressionRig(data.expressions);
+            long materialMs=timer?.ElapsedMilliseconds??0;
             foreach(var part in data.meshes) MakePart(part,surfaces);
+            long meshMs=timer?.ElapsedMilliseconds??0;
             face.Update(0,false);
             InitEyeLayers();
             if(plugins?.wardrobeShaders!=null)portrait=new NativePortrait(this,plugins);
@@ -266,6 +328,9 @@ internal sealed partial class Actor: IDisposable {
             if(data.garmentChains?.Length>0)garments=plugins?.AttachChains(data,bones,data.garmentChains,"clothes");
             if(data.bodyDynamics?.Length>0)body=plugins?.AttachBody(data,bones);
             images=maps.Count;
+            if(timer!=null)Debug.Log($"ACTOR_MS rig={rigMs} materials={materialMs-rigMs} mesh={meshMs-materialMs} adapters={timer.ElapsedMilliseconds-meshMs} images={images} prepared={feed?.used??0} reused={uploads?.hits??0}");
+            this.feed=null;
+            this.previous=null;
             buffer=null;
         } catch { Dispose(); throw; }
     }
@@ -309,14 +374,20 @@ internal sealed partial class Actor: IDisposable {
         if(maps.TryGetValue(id,out var old))return old;
         var e=data.textures[id];
         Require(e.offset>=0 && e.size>=24 && e.offset<=buffer.Length-e.size && e.width>0 && e.height>0 && (long)e.width*e.height<=33554432);
-        byte[] raw=new byte[e.size];Buffer.BlockCopy(buffer,e.offset,raw,0,e.size);
-        int dimension(int n)=>(raw[n]<<24)|(raw[n+1]<<16)|(raw[n+2]<<8)|raw[n+3];
-        Require(raw[0]==137 && raw[1]==80 && dimension(16)==e.width && dimension(20)==e.height);
+        int dimension(int n){int i=e.offset+n;return (buffer[i]<<24)|(buffer[i+1]<<16)|(buffer[i+2]<<8)|buffer[i+3];}
+        Require(buffer[e.offset]==137 && buffer[e.offset+1]==80 && dimension(16)==e.width && dimension(20)==e.height);
         bool reduce=Math.Max(e.width,e.height)>2048;
         bool mipmaps=!e.authored||e.sampler.mipmaps;
-        var img=new Texture2D(2,2,TextureFormat.RGBA32,!reduce&&mipmaps,true);
+        bool common=!reduce&&id<legacyStart&&e.width*e.height>=65536;
+        var img=common?previous?.Take(buffer,e,mipmaps):null;
+        if(img)uploads.hits++;
+        if(common&&!img)img=feed?.Take(buffer,e,mipmaps);
         try {
-            Require(LoadTexture(img,raw,id>=legacyStart));
+            if(!img){
+                byte[] raw=new byte[e.size];Buffer.BlockCopy(buffer,e.offset,raw,0,e.size);
+                img=new Texture2D(2,2,TextureFormat.RGBA32,!reduce&&mipmaps,true);
+                Require(LoadTexture(img,raw,id>=legacyStart));
+            }
             if(reduce){
                 float ratio=2048f/Math.Max(e.width,e.height);
                 var rt=RenderTexture.GetTemporary(Math.Max(1,(int)(e.width*ratio)),Math.Max(1,(int)(e.height*ratio)),0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
@@ -331,6 +402,7 @@ internal sealed partial class Actor: IDisposable {
                     img=small;
                 } finally{RenderTexture.active=before; RenderTexture.ReleaseTemporary(rt);}
             }else Keep(img);
+            if(common)uploads?.Remember(buffer,e,mipmaps,img);
             if(e.authored)e.sampler.Apply(img);
             else{
                 img.anisoLevel=4;

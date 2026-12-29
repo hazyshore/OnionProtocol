@@ -7,6 +7,7 @@
   get("editor-stage").textContent="本地编辑 · 覆盖写回前自动备份";
   let active;
   let baseline=new Map();
+  let savedCopy=null;
   let jsonLoaded=false;
   let applying=false;
   const selectedTextures=new Set();
@@ -114,17 +115,22 @@
   function request() {
     return {path:active.path,token:active.token,fields:draftFields(),textures:Array.from(replacements,([id,value])=>({id,data:value.data}))};
   }
-  function draftExists() {
-    return Boolean(active && (replacements.size || Object.keys(draftFields()).length));
+  function draftExists(fields=draftFields()) {
+    if (!active || (!replacements.size && !Object.keys(fields).length)) return false;
+    if (!savedCopy || savedCopy.fields!==JSON.stringify(fields) || savedCopy.textures.size!==replacements.size) return true;
+    for (const [id,record] of replacements) if (savedCopy.textures.get(id)!==record.data) return true;
+    return false;
   }
   function updateDraftStatus() {
     if (!active) return;
-    const fields=Object.values(draftFields()).reduce((count,value)=>count+
+    const draft=draftFields(), dirty=draftExists(draft);
+    window.onionDrafts?.set("editor",dirty);
+    const fields=Object.values(draft).reduce((count,value)=>count+
       (typeof value==="object" ? Object.keys(value).length : 1),0);
     const count=fields+replacements.size;
     const status=get("editor-draft-status");
-    status.dataset.dirty=String(count>0);
-    status.textContent=count ? count+" 项修改未保存" : "当前无修改";
+    status.dataset.dirty=String(dirty);
+    status.textContent=dirty ? count+" 项修改未保存" : count ? "修改已另存" : "当前无修改";
   }
   form.addEventListener("input",updateDraftStatus);
   function changeText(changes) {
@@ -134,6 +140,7 @@
   async function loadCard(path,replaceMessage) {
     const view=await working("正在读取角色卡…",()=>api.EditorRead(path));
     active=view;
+    savedCopy=null;
     jsonLoaded=false;
     await showNativeCard(view);
     baseline=fieldValues();
@@ -206,7 +213,13 @@
     if (!await confirm(title, (overwrite ? "覆盖前会先保存原卡备份。\n\n" : output+"\n\n")+changeText(differences))) return;
     const result=await working("正在写回角色卡…",()=>api.EditorSave(draft,output,overwrite));
     if (overwrite) await loadCard(result.output,resultText("已覆盖原卡",result));
-    else report(resultText("已另存为新卡",result));
+    else {
+      if (result.verified) {
+        savedCopy={fields:JSON.stringify(draft.fields),textures:new Map(draft.textures.map(t=>[t.id,t.data]))};
+        updateDraftStatus();
+      }
+      report(resultText("已另存为新卡",result));
+    }
   }
   get("editor-save-as").addEventListener("click",()=>run(()=>save(false)));
   get("editor-overwrite").addEventListener("click",()=>run(()=>save(true)));
@@ -477,6 +490,7 @@
       const url=URL.createObjectURL(file);
       textureURLs.add(url);
       replacements.set(record.info.id,{data,size:file.size});
+      updateDraftStatus();
       if (record.raw) { URL.revokeObjectURL(record.raw);textureURLs.delete(record.raw); }
       record.raw=url;
       await displayTexture(record);

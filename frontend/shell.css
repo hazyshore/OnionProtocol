@@ -444,6 +444,14 @@ button:is(.primary, .secondary, .share-button, .mod-button, .completion-button, 
 .secondary { background: var(--white); color: var(--ink); }
 .secondary:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-line); }
 
+#unsaved-close { width:min(384px,calc(100vw - 40px)); margin:auto; padding:20px; border:1px solid var(--line); border-radius:var(--radius); background:var(--white); color:var(--ink); box-shadow:0 12px 42px #132e492b; }
+#unsaved-close::backdrop { background:#0f243a59; }
+#unsaved-close h2 { font:700 17px/1.5 var(--title); margin:0; }
+#unsaved-close p { margin:8px 0 20px; line-height:1.7; color:var(--muted); }
+#unsaved-close footer { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+#unsaved-discard { color:var(--danger); }
+#unsaved-discard:hover { background:var(--danger-soft); border-color:var(--danger); }
+
 @media (max-width: 720px) {
   .app-shell { --titlebar-height: 55px; --brand-width: 159px; }
   .product { gap: 8px; }

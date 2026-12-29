@@ -1,8 +1,10 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,9 +14,18 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"golang.org/x/sys/windows"
 )
+
+type modelOpening struct {
+	id, game, root, path string
+	done                 <-chan struct{}
+}
 
 type modelPreview struct {
 	sync.Mutex
@@ -30,6 +41,7 @@ type modelPreview struct {
 	unityTop                modelFields
 	outfit                  int
 	pending                 string
+	opening                 *modelOpening
 	packet                  []byte
 	portrait                []byte
 	maker                   []byte
@@ -52,9 +64,11 @@ type ModelInfo struct {
 	Compatibility     modelCompatibility             `json:"compatibility"`
 	ID                string                         `json:"id"`
 	Game              string                         `json:"game"`
+	SourceGame        string                         `json:"sourceGame,omitempty"`
 	Title             string                         `json:"title"`
 	Outfits           int                            `json:"outfits"`
 	OutfitNames       []string                       `json:"outfitNames"`
+	EditableTrial     bool                           `json:"editableTrial,omitempty"`
 	TrialName         string                         `json:"trialName,omitempty"`
 	TrialHair         []int                          `json:"trialHair,omitempty"`
 	TrialHeadwear     []int                          `json:"trialHeadwear,omitempty"`
@@ -73,8 +87,10 @@ type ModelInfo struct {
 	Emblem            string                         `json:"emblem,omitempty"`
 	HasPortrait       bool                           `json:"hasPortrait"`
 	Maker             []makerSurface                 `json:"maker,omitempty"`
+	StockHead         bool                           `json:"stockHead,omitempty"`
 	HiddenHead        bool                           `json:"hiddenHead,omitempty"`
 	EyesOpen          float64                        `json:"eyesOpen"`
+	BlushRate         float64                        `json:"blushRate"`
 	EyesLook          int                            `json:"eyesLook"`
 	Blink             bool                           `json:"blink"`
 	HideEyeHighlight  bool                           `json:"hideEyeHighlight"`
@@ -313,6 +329,8 @@ func boundedPreview(character modelFields, limit int) (modelFields, int) {
 }
 
 func (a *App) ModelStop() {
+	a.unity.pool.clear()
+	a.unity.scenes.clear()
 	m := &a.model
 	m.Lock()
 	defer m.Unlock()
@@ -335,6 +353,7 @@ func (a *App) ModelStop() {
 	m.mmd = nil
 	m.id = ""
 	m.pending = ""
+	m.opening = nil
 	m.root = ""
 	m.sourcePath, m.sourceToken = "", ""
 	m.sculpt = nil
@@ -381,6 +400,7 @@ func (a *App) previewSculpt(path string, outfit, shoes int, coordinatePath strin
 	ctx, cancel := context.WithCancel(context.Background())
 	id := rand.Text()
 	m.pending, m.cancel = id, cancel
+	m.opening = nil
 	join := m.takePreload(path, outfit, shoes, coordinatePath, useBones, useFit)
 	mark := m.observe
 	m.Unlock()
@@ -389,6 +409,9 @@ func (a *App) previewSculpt(path string, outfit, shoes int, coordinatePath strin
 		m.Lock()
 		if m.pending == id {
 			m.pending = ""
+		}
+		if m.opening != nil && m.opening.id == id {
+			m.opening = nil
 		}
 		m.Unlock()
 	}()
@@ -419,9 +442,13 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	if ctx.Err() != nil || warm != nil && card.token != warm.group.token {
 		return info, context.Canceled
 	}
-	root := a.repository.configuredPath(card.game + "_root")
-	if err = a.checkSoftwareGameRoot(card.game, root); err != nil {
-		return info, fmt.Errorf("请在软件设置中检查 %s 游戏根目录。%w", strings.ToUpper(card.game), err)
+	if card.truncated {
+		return info, errors.New("角色卡数据被截断，无法预览。请重新获取完整的 PNG 原卡。")
+	}
+	sourceGame := card.game
+	game, root, err := a.previewInstallation(sourceGame)
+	if err != nil {
+		return info, err
 	}
 	saved := 0
 	if status := card.block("Status"); status != nil {
@@ -434,13 +461,24 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		shoes = 1
 	}
 	automatic := outfit == -1 || outfit == -2
-	outfit = previewOutfitIndex(card.game, outfit, saved)
-	if err := sculpt.apply(card, outfit); err != nil {
+	outfit = previewOutfitIndex(sourceGame, outfit, saved)
+	var effects *modelCoordinate
+	if err := sculpt.applyWithTrial(card, outfit, &effects); err != nil {
 		return info, err
+	}
+	// Keep the source token and original outfit indices. Only this private
+	// view resolves assets, shaders, motions and plugins in the target game.
+	source := card
+	if game != sourceGame {
+		view := *source
+		view.game = game
+		card = &view
 	}
 	var external *modelCoordinate
 	if coordinatePath != "" {
-		external, err = readModelCoordinate(coordinatePath, card.game)
+		budget := int64(editorMaxCardBytes)
+		external, err = loadCoordinateSource(coordinatePath, card.game, &budget)
+		effects = external
 		if err != nil {
 			return info, err
 		}
@@ -475,7 +513,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		}
 	}
 	character["status"] = poseSettings
-	compat := readModelCompatibility(card, outfit, external, character)
+	compat := readModelCompatibility(card, outfit, effects, character)
 	if card.game == "kk" {
 		if st, e := os.Lstat(filepath.Join(root, "BepInEx", "plugins", "IllusionFixes", "KK_Fix_HairShadows.dll")); e == nil && st.Mode().IsRegular() {
 			compat.HairShadows = true
@@ -496,6 +534,33 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		character["physicsSlots"] = physicsSlots
 	}
 	mark("character")
+	var cardFeed []byte
+	if warm == nil && sculpt == nil && external == nil && ctx.Err() == nil {
+		var stream string
+		// Only the desktop viewer can request a player. This event carries no
+		// model data. The session waits for publication of this exact card.
+		if a.ctx != nil && !modelMemoryPressure() {
+			m.Lock()
+			first := m.id == "" && m.pending == id
+			if first {
+				m.opening = &modelOpening{id: id, game: card.game, root: root, path: card.path, done: ctx.Done()}
+			}
+			m.Unlock()
+			if first {
+				stream = id
+			}
+		}
+		if stream != "" {
+			if view, release := newCardFeed(stream); view != nil {
+				defer release()
+				cardFeed = view
+			}
+			runtime.EventsEmit(a.ctx, "onion:model-opening", path, id, card.game)
+		}
+		if h := m.session.prime(ctx, a.modelRuntimeDir(), stream); h != 0 {
+			defer windows.CloseHandle(h)
+		}
+	}
 	unresolved := previewModReport{}
 	materials, notes := a.resolveTryOn(ctx, card, character, outfit, external, unresolved)
 	for _, piece := range character["pieces"].([]modelFields) {
@@ -508,13 +573,23 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	if ctx.Err() != nil {
 		return info, ctx.Err()
 	}
+	// A preloaded outfit must use the same skin inputs and cache key as
+	// an ordinary open, even when two outfits reuse the same meshes.
 	if warm == nil {
 		materials.addOverlays(card, outfit)
+	} else {
+		materials.readOverlays(card, outfit, true)
+	}
+	if layers := materials.skinUnderlays(); layers != nil {
+		character["skinUnderlays"] = layers
+	}
+	if warm == nil && cardFeed != nil {
+		publishCardTextures(cardFeed, materials)
 	}
 	baseBody := character["body"]
-	compat.Fit = applyOutfitFit(card, outfit, external, character, useFit)
+	compat.Fit = applyOutfitFit(card, outfit, effects, character, useFit)
 	boneCount, boneFallback := 0, false
-	bones, boneErr := modelWearingBones(card, outfit, external)
+	bones, boneErr := modelWearingBones(card, outfit, effects)
 	if boneErr != nil {
 		notes = append(notes, boneErr.Error()+"，已略过不可用的骨骼设置")
 	}
@@ -529,8 +604,8 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	var objInfo *ObjImportInfo
 	var geometry []byte
 	var objNotes []string
-	if external != nil {
-		objInfo, geometry, objNotes = readObjImport(external.card, -1, count)
+	if effects != nil {
+		objInfo, geometry, objNotes = readObjImport(effects.card, -1, count)
 	} else if warm == nil {
 		objInfo, geometry, objNotes = readObjImport(card, outfit, count)
 	}
@@ -538,8 +613,18 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	inventory := a.PluginInventory(card.game)
 	character["sliderUnlocker"] = modelSliderUnlocker(root, card.game, inventory)
 	var sculptData modelFields
-	if warm == nil && external == nil && sculpt == nil {
+	if warm == nil && sculpt == nil {
 		sculptData = sculptBase(card, outfit)
+		if external != nil && sculptData != nil {
+			var trial *trialEdit
+			trial, err = newTrialEdit(sculptData, external, coordinatePath)
+			if err != nil {
+				sculptData = nil
+				notes = append(notes, "试穿仅预览 · "+err.Error())
+			} else {
+				sculpt = &sculptRequest{token: card.token, trial: trial}
+			}
+		}
 		if sculptData != nil {
 			sculptData["unlocked"] = character["sliderUnlocker"]
 		}
@@ -549,7 +634,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	var hairAccessories map[int]modelHairAccessory
 	var selector *ModelSelectorInfo
 	if warm == nil {
-		plugins = modelPluginEntries(card, external, inventory)
+		plugins = modelPluginEntries(card, effects, inventory)
 		hairCard, hairOutfit := card, outfit
 		if external != nil {
 			hairCard, hairOutfit = external.card, -1
@@ -613,7 +698,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	}
 	var selectedSlots map[string]previewMaterialSlot
 	loadPreview := func() ([]byte, []string, error) {
-		return a.loadModelPacket(ctx, root, character, notes, mark, &selectedSlots, unresolved)
+		return a.loadModelPacket(ctx, root, character, notes, mark, &selectedSlots, unresolved, game != sourceGame)
 	}
 	packet, notes, err := loadPreview()
 	if err != nil && ctx.Err() == nil && strings.Contains(err.Error(), "衣装部件数量超过预览预算") {
@@ -658,7 +743,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		}
 	}
 	var reply outfitReply
-	if err = json.Unmarshal(packet, &reply); err != nil {
+	if err = json.Unmarshal(modelMetadata(packet), &reply); err != nil {
 		m.session.reject(packet)
 		return info, err
 	}
@@ -667,7 +752,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	if alt, targets := previewSplitCandidate(character, reply.Meshes, materials.edits); alt != nil {
 		var next outfitReply
 		var slots map[string]previewMaterialSlot
-		data, _, e := a.loadModelPacket(ctx, root, alt, slices.Clone(notes), mark, &slots, previewModReport{})
+		data, _, e := a.loadModelPacket(ctx, root, alt, slices.Clone(notes), mark, &slots, previewModReport{}, game != sourceGame)
 		if e == nil && json.Unmarshal(data, &next) == nil && len(next.Warnings) <= len(reply.Warnings) &&
 			previewSplitMatches(next.Meshes, targets) {
 			character, packet, reply, selectedSlots = alt, data, next, slots
@@ -702,7 +787,11 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	}
 	if external != nil && !roles["clothes"] && !roles["clothesPart"] {
 		m.session.reject(packet)
-		return info, errors.New("未能载入服装，请检查游戏版本或缺失的 Mod")
+		if len(unresolved) > 0 {
+			ids := slices.Sorted(maps.Keys(unresolved))
+			return info, fmt.Errorf("没有载入衣装部件。请检查 %s 的 Mod 目录或外部仓库，缺失或未索引 · %s", strings.ToUpper(game), strings.Join(ids[:min(3, len(ids))], "、"))
+		}
+		return info, errors.New("未能载入服装，请检查服装卡中的衣装部件及所需 Mod")
 	}
 	group := outfitGroup{token: card.token, shoes: shoes, bones: useBones, fit: useFit}
 	if warm != nil {
@@ -739,8 +828,17 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		}
 		table := outfitOverlayTable(card, outfit, external)
 		compat.Coverage = materials.outfitMasks(table)
+		compat.FullBraMask = fullBraMask(materials.textures[compat.Coverage["BraMask"]].data)
 		compat.Garments = materials.garmentLayers(table)
 		compat.RecoveredMasks = a.recoverOutfitMasks(ctx, root, character, &materials, compat.Coverage, reply.Warnings)
+		for _, part := range reply.CharacterPreview.Parts {
+			if part.Role == "clothes" && part.Index == 0 {
+				if materials.topBodyMask(card, outfit, external, compat.Coverage) {
+					notes = append(notes, "PPCAM · 已应用上衣身体遮罩")
+				}
+				break
+			}
+		}
 	}
 	// DBDE can be installed without the simpler editor. Resolve the same
 	// component IDs in both cases before handing the data to either renderer.
@@ -759,7 +857,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	}
 	var makerImage []byte
 	var makerState []makerSurface
-	if card.game == "kk" && outfit == 0 && external == nil {
+	if card.game == "kk" && outfit == 0 && effects == nil {
 		makerImage, makerState = readMakerReference(unityExecutableDir(), card.token)
 	}
 	m.Lock()
@@ -783,7 +881,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	m.sourcePath, m.sourceToken, m.outfit = card.path, card.token, outfit
 	m.sculpt = sculpt
 	m.sculptPose = reply.CharacterPreview.SculptPose
-	if external != nil {
+	if effects != nil {
 		m.sourceToken = ""
 	}
 	m.emblemBundle = emblemBundle
@@ -796,6 +894,11 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	}
 	a.logs.add("角色预览", "%s · %s · %d 个动作", strings.ToUpper(card.game), filepath.Base(card.path), len(states))
 	info = ModelInfo{ID: id, Game: card.game, Title: name, Outfits: count, HairColors: colors, HairTints: tints, Notes: notes, Emblem: emblem, HasPortrait: len(m.portrait) > 0, EyesOpen: 1, Blink: true}
+	if game != sourceGame {
+		info.SourceGame = sourceGame
+		info.StockHead = selectedSlots["4/0"].Missing
+		info.Notes = append([]string{fmt.Sprintf("%s 角色卡使用 %s 资源兼容预览。原卡保持不变，缺少的 Mod 可能影响外观。", strings.ToUpper(sourceGame), strings.ToUpper(game))}, info.Notes...)
+	}
 	info.Heel = heel
 	info.Sculpt = sculptData
 	info.HiddenHead = hiddenHead
@@ -814,13 +917,17 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	info.BoneCount, info.BoneFallback = boneCount, boneFallback
 	info.Outfit, info.SavedOutfit, info.Shoes, info.HasShoeChoice = outfit, saved, shoes, hasShoes
 	info.MaterialSlots = selectedSlots
-	info.ClothingUnlocked = previewClothingUnlocked(card, outfit, external)
+	info.ClothingUnlocked = previewClothingUnlocked(card, outfit, effects)
 	info.UnresolvedMods = unresolved
-	info.OutfitNames = modelOutfitNames(card, count)
-	if external != nil {
+	info.OutfitNames = modelOutfitNames(source, count)
+	if effects != nil {
+		if sculpt != nil && sculpt.trial != nil {
+			coordinatePath = sculpt.trial.path
+			info.EditableTrial = true
+		}
 		info.TrialName = strings.TrimSuffix(filepath.Base(coordinatePath), filepath.Ext(coordinatePath))
 		kept := map[int]bool{}
-		for _, slot := range external.slots {
+		for _, slot := range effects.slots {
 			kept[slot] = true
 		}
 		for _, piece := range character["pieces"].([]modelFields) {
@@ -836,6 +943,9 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		}
 	}
 	if status := card.block("Status"); status != nil && status.data != nil {
+		if n, ok := modelNumber(status.data.at("hohoAkaRate")); ok && n >= 0 && n <= 1 {
+			info.BlushRate = n
+		}
 		info.EyesLook, _ = status.data.at("eyesLookPtn").integer()
 		if eyes := status.data.at("eyesOpenMax"); eyes != nil {
 			if f, ok := editorSnapshot(eyes, 0).(float64); ok && f >= 0 && f <= 1 {
@@ -849,8 +959,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		}
 		info.HideEyeHighlight = status.data.at("hideEyesHighlight").truth()
 	}
-	// Trial coordinates intentionally have no write token. Keep read-only
-	// provenance and the actual outfit for the renderer, separately.
+	// A trial can only be saved through the version-checked composite draft.
 	m.unityInfo, m.unityToken, m.unityTop = info, card.token, nil
 	if info.Game == "kks" {
 		for _, part := range character["pieces"].([]modelFields) {
@@ -886,6 +995,55 @@ func (a *App) ModelMotion(id, state string) (string, error) {
 	return string(packet), err
 }
 
+// The embedded viewer needs only PNG dimensions to bind its materials.
+// Leave the full packet intact for conversion, WebGL, editing and export.
+var packetImagePrefix = []byte(`"image":"iVBORw0KGgo`)
+
+func unityHeaderPacket(packet []byte) []byte {
+	var out []byte
+	start, scan := 0, 0
+	for {
+		match := bytes.Index(packet[scan:], packetImagePrefix)
+		if match < 0 {
+			break
+		}
+		pos := scan + match + len(`"image":"`)
+		n := bytes.IndexByte(packet[pos:], '"')
+		if n < 0 {
+			return packet
+		}
+		scan = pos + n
+		if n <= 4096 || n%4 != 0 || bytes.IndexByte(packet[pos:scan], '\\') >= 0 {
+			continue
+		}
+		out = append(out, packet[start:pos+32]...)
+		out = append(out, `","packetOffset":`...)
+		out = strconv.AppendInt(out, int64(pos), 10)
+		start = scan + 1
+	}
+	if start == 0 {
+		return packet
+	}
+	return append(out, packet[start:]...)
+}
+
+func packetTexture(packet []byte, offset int) []byte {
+	start := offset - len(`"image":"`)
+	if start < 0 || start >= len(packet) || !bytes.HasPrefix(packet[start:], packetImagePrefix) {
+		return nil
+	}
+	end := bytes.IndexByte(packet[offset:], '"')
+	if end < 32 || end%4 != 0 {
+		return nil
+	}
+	buf := make([]byte, base64.StdEncoding.DecodedLen(end))
+	n, err := base64.StdEncoding.Decode(buf, packet[offset:offset+end])
+	if err != nil {
+		return nil
+	}
+	return buf[:n]
+}
+
 func (a *App) modelData(w http.ResponseWriter, r *http.Request) {
 	m := &a.model
 	m.Lock()
@@ -897,6 +1055,8 @@ func (a *App) modelData(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("asset") {
 		case "":
 			packet = m.packet
+		case "packetTexture":
+			packet, mime = m.packet, "image/png"
 		case "portrait":
 			packet, mime = m.portrait, "image/png"
 		case "maker":
@@ -923,6 +1083,15 @@ func (a *App) modelData(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	m.Unlock()
+	switch r.URL.Query().Get("asset") {
+	case "packetTexture":
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		packet = packetTexture(packet, offset)
+	case "":
+		if r.URL.Query().Get("headers") == "1" {
+			packet = unityHeaderPacket(packet)
+		}
+	}
 	if gradeGame != "" {
 		packet, mime = modelGrade(root, gradeGame), "application/octet-stream"
 		if len(packet) == 0 {

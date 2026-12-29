@@ -45,6 +45,7 @@
 
 .settings-card-copy h3 { font: 650 15px/1.4 var(--title); }
 .settings-card-copy .share-hint { margin-top: 4px; text-wrap: pretty; }
+#settings-find-other-game { margin-top:10px; }
 .settings-card .share-hint { font-size: 13px; }
 
 .settings-controls {
@@ -81,6 +82,28 @@
 }
 .settings-page #upgrade-game-settings { margin-block-start: 0; }
 
+.game-search {
+  display: grid; gap: 7px; min-width: 0;
+  padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--white); color: var(--ink);
+  & h3 { margin-right: auto; font: 650 15px/1.4 var(--title); }
+  & p { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  & [role=status] { color: var(--accent-dark); }
+  & .game-search-header, & .game-search-match {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  }
+  & .game-search-results { overflow: auto; max-height: 320px; }
+  & .game-search-results:empty { display: none; }
+  & .game-search-match { padding: 12px 2px; border-top: 1px solid var(--line); }
+  & .game-search-match > div { min-width: 0; flex: 1 1 210px; }
+  & .game-search-match b { font-size: 14px; }
+  & .game-search-match p { margin-top: 3px; user-select: text; }
+}
+#gl-search-games { margin-bottom: 14px; flex: none; padding: 18px 22px; }
+#gl-search-games .game-search-problem, #settings-search-games .game-search-problem { color: var(--warning); }
+#gl-search-games button.share-primary { background: var(--accent-dark); color: var(--white); border-color: var(--accent-dark); }
+#gl-search-games button.share-primary:hover { background: var(--accent-hover); }
+
 .settings-game-roots .settings-row { padding-block: 13px; }
 .settings-game-roots .settings-row + .settings-row { border-block-start: 1px solid var(--line); }
 .settings-game-roots .settings-feedback:not(:empty) { padding-block-end: 12px; }
@@ -112,7 +135,7 @@
   border: 1px solid currentColor;
   border-radius: 50%;
 }
-.settings-game-status[data-state="ready"] { color: var(--accent-dark); }
+.settings-game-status[data-state="ready"] { color: var(--success); }
 .settings-game-status[data-state="ready"]::before { background: currentColor; }
 .settings-game-status[data-state="warning"] { color: var(--warning); }
 
@@ -241,16 +264,19 @@
   .settings-cloud-key > .settings-actions { grid-column: 2; }
 }
 
+@container settings-controls (max-width: 675px) {
+  .settings-game-roots .settings-row:has(.settings-game-status) {
+    grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas: "label label" "status status" "field actions";
+    row-gap:4px;
+  }
+}
 @container settings-controls (max-width: 590px) {
   .settings-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
   .settings-row > label { grid-column: 1 / -1; }
   .settings-row-simple > .settings-field,
   .settings-cloud-key > .settings-field,
   .settings-cloud-key > .settings-actions { grid-column: 1 / -1; }
-  .settings-game-roots .settings-row:has(.settings-game-status) {
-    grid-template-areas: "label label" "status status" "field actions";
-    row-gap: 4px;
-  }
   .settings-path-summary { grid-template-columns: minmax(0, 1fr); }
   .settings-workers label { grid-template-columns: minmax(0, 1fr) minmax(0, 128px); }
 }
@@ -258,6 +284,7 @@
 @container settings-controls (max-width: 410px) {
   .settings-row { grid-template-columns: minmax(0, 1fr); }
   .settings-game-roots .settings-row:has(.settings-game-status) {
+    grid-template-columns:minmax(0,1fr);
     grid-template-areas: "label" "status" "field" "actions";
   }
 }

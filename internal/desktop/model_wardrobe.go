@@ -3,6 +3,8 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -75,7 +78,36 @@ type ModelWardrobe struct {
 }
 
 func (a *App) ModelChooseCoordinate() (string, error) {
-	return a.openFileDialog(runtime.OpenDialogOptions{Title: "选择试穿的服装卡", Filters: []runtime.FileFilter{{DisplayName: "PNG 服装卡", Pattern: "*.png"}}})
+	return a.openFileDialog(runtime.OpenDialogOptions{Title: "选择服装卡", Filters: []runtime.FileFilter{{DisplayName: "PNG 服装卡", Pattern: "*.png"}}})
+}
+
+// A dragged PNG can be either kind of card in either game's folder.
+// Check just the framing, leaving full validation to the selected reader.
+func (a *App) ModelDropKind(path string) (string, error) {
+	input, err := shareSingleFile(path)
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".png") || input.info.Size() > editorMaxCardBytes {
+		return "", errors.New("请拖入 KK 或 KKS 的角色卡或服装卡 PNG")
+	}
+	file, err := input.open()
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	meta, err := inspectOpenCard(file, input.info.Size(), 128)
+	if err != nil || meta == nil || (meta.Kind != "coordinate" && meta.Kind != "character") {
+		return "", errors.New("未识别出角色卡或服装卡，请检查 PNG 文件")
+	}
+	return meta.Kind, nil
+}
+
+func (a *App) modelCoordinateDir(game string) string {
+	if dir := a.repository.configuredPath(game + "_coordinate"); dir != "" {
+		return dir
+	}
+	return filepath.Join(a.repository.configuredPath(game+"_root"), "UserData", "coordinate")
 }
 
 // Inspect only the PNG framing and the short card marker. The wardrobe may
@@ -86,10 +118,7 @@ func (a *App) ModelWardrobe(game, dir string) (ModelWardrobe, error) {
 		return out, errors.New("游戏类型无效")
 	}
 	if dir == "" {
-		dir = a.repository.configuredPath(game + "_coordinate")
-		if dir == "" {
-			dir = filepath.Join(a.repository.configuredPath(game+"_root"), "UserData", "coordinate")
-		}
+		dir = a.modelCoordinateDir(game)
 	}
 	if !filepath.IsAbs(dir) {
 		return out, errors.New("请先选择服装卡目录")
@@ -127,19 +156,30 @@ func (a *App) ModelWardrobe(game, dir string) (ModelWardrobe, error) {
 }
 
 type modelCoordinate struct {
-	parts *editorMP
-	card  *editorCard
-	hair  []modelFields
-	slots map[int]int
+	parts   *editorMP
+	payload []byte
+	card    *editorCard
+	hair    []modelFields
+	slots   map[int]int
 }
 
 func readModelCoordinate(path, game string) (*modelCoordinate, error) {
+	return loadCoordinateSource(path, game, nil)
+}
+
+func loadCoordinateSource(path, game string, budget *int64) (*modelCoordinate, error) {
 	input, err := shareSingleFile(path)
 	if err != nil {
 		return nil, err
 	}
 	if !strings.EqualFold(filepath.Ext(path), ".png") || input.info.Size() > editorMaxCardBytes {
 		return nil, errors.New("请选择大小受支持的 PNG 服装卡")
+	}
+	if budget != nil {
+		*budget -= input.info.Size()
+		if *budget < 0 {
+			return nil, errors.New("组装所用的服装卡合计超过 384 MB，请减少来源")
+		}
 	}
 	f, err := input.open()
 	if err != nil {
@@ -150,7 +190,11 @@ func readModelCoordinate(path, game string) (*modelCoordinate, error) {
 	if _, err = io.ReadFull(f, data); err != nil {
 		return nil, err
 	}
-	return parseModelCoordinate(data, game)
+	x, err := parseModelCoordinate(data, game)
+	if err == nil && budget != nil {
+		x.card.token = fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	return x, err
 }
 
 func parseModelCoordinate(data []byte, game string) (*modelCoordinate, error) {
@@ -170,9 +214,20 @@ func parseModelCoordinate(data []byte, game string) (*modelCoordinate, error) {
 	if _, err = b.span(1); err != nil {
 		return nil, bad
 	}
-	// Some editions have a one-byte flag before the serialized coordinate.
+	// KK and KKS share this marker. The optional coordinate name is a
+	// BinaryWriter string with a 7-bit encoded UTF-8 byte count.
+	// Also accept older layouts with just a single flag or no name field.
+	skips := []int{1, 0}
+	rest := b.data[b.at:]
+	if size, width := binary.Uvarint(rest); width > 0 && width <= 5 && size <= uint64(len(rest)-width) {
+		end := width + int(size)
+		if end > 1 && utf8.Valid(rest[width:end]) {
+			skips = []int{end, 1, 0}
+		}
+	}
 	var parts *editorMP
-	for _, skip := range []int{1, 0} {
+	var payload []byte
+	for _, skip := range skips {
 		test := b
 		if _, err = test.take(skip); err != nil {
 			continue
@@ -190,6 +245,7 @@ func parseModelCoordinate(data []byte, game string) (*modelCoordinate, error) {
 			continue
 		}
 		parts = nested
+		payload = raw
 		b = test
 		break
 	}
@@ -211,7 +267,7 @@ func parseModelCoordinate(data []byte, game string) (*modelCoordinate, error) {
 		}
 		coordinate.blocks = []*editorBlock{{name: "KKEx", data: plugins}}
 	}
-	return &modelCoordinate{parts: parts, card: coordinate}, nil
+	return &modelCoordinate{parts: parts, payload: payload, card: coordinate}, nil
 }
 
 func headAttachment(p modelFields) bool {

@@ -12,7 +12,7 @@ import (
 )
 
 // Inventory is probe-only. Never stage assemblies, render or change a source card.
-func previewEntry(path string) (map[string]any, error) {
+func previewInventoryEntry(path string) (map[string]any, error) {
 	c, e := readEditorCard(path)
 	if e != nil {
 		return nil, e
@@ -89,7 +89,7 @@ func InventoryPreviewCards(roots []string) error {
 			if d.IsDir() || d.Type()&os.ModeSymlink != 0 || !strings.EqualFold(filepath.Ext(path), ".png") {
 				return nil
 			}
-			row, e := previewEntry(path)
+			row, e := previewInventoryEntry(path)
 			if e != nil {
 				row = map[string]any{"path": path, "error": e.Error()}
 			}

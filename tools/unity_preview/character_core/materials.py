@@ -1,10 +1,15 @@
 """Resolve serialized material slots and generate neutral albedos from card colours."""
 import base64
+import mmap
+import os
+import struct
+import threading
+from functools import partial
 from io import BytesIO
 import re
 import numpy as np
 from PIL import Image,ImageChops
-from .assets import find
+from .assets import ByteCache,check_cancel,find,texture_name
 from .rig import identifier
 from .passes import inspect_shader
 
@@ -51,8 +56,52 @@ def pattern_mask(texture,size,tiling,kks=False):
     return Image.fromarray(result)
 
 
-def dye(source,mask,colors,patterns=None):
+def skin_underlay(encoded):
+    """Only decode the current outfit's optional KSOX PNG, never a file path."""
+    if not isinstance(encoded,str) or len(encoded)>((32<<20)+2)//3*4:return None
+    try:
+        with Image.open(BytesIO(base64.b64decode(encoded,validate=True)),formats=["PNG"]) as image:
+            if max(image.size)>8192 or image.width*image.height>32<<20:return None
+            result=image.convert("RGBA")
+            # Pillow's PNG sRGB value is a rendering intent (often zero),
+            # not the boolean colour-space flag used by the Unity reader.
+            result.info["srgb"]=True
+            return result
+    except (ValueError,OSError,Image.DecompressionBombError):
+        return None
+
+
+def underpaint(base,layer):
+    # KSOX blends onto the source atlas before the game's tint masks and
+    # makeup pass. Keep the underlying mesh's coverage, including cutouts.
+    if layer.size!=base.size:layer=layer.resize(base.size,Image.Resampling.BILINEAR)
+    result=base.copy()
+    for y in range(0,base.height,128):
+        check_cancel()
+        box=(0,y,base.width,min(y+128,base.height))
+        ink=layer.crop(box)
+        low,high=ink.getchannel("A").getextrema()
+        if not high:continue
+        src=base.crop(box)
+        if low==255 and base.info.get("srgb",True):
+            ink.putalpha(src.getchannel("A"))
+            result.paste(ink,box)
+            continue
+        rgb=pixels(src)[:,:,:3]
+        paint=pixels(ink)
+        rgb+=(paint[:,:,:3]-rgb)*paint[:,:,3:]
+        encoded=srgb(rgb) if base.info.get("srgb",True) else np.rint(rgb*255).clip(0,255).astype(np.uint8)
+        patch=Image.fromarray(encoded)
+        patch.putalpha(src.getchannel("A"))
+        result.paste(patch,box)
+    return result
+
+
+def dye(source,mask,colors,patterns=None,under=None):
     if source is None:return None
+    if isinstance(source,PendingImage):source=source.result()
+    if isinstance(mask,PendingImage):mask=mask.result()
+    if under is not None:source=underpaint(source,under)
     base=source.convert("RGB")
     if mask is None:
         if colors:base=ImageChops.multiply(base,solid(colors[0],source.size))
@@ -61,14 +110,24 @@ def dye(source,mask,colors,patterns=None):
         paint=Image.new("RGB",base.size,"white")
         for index,(tint,channel) in enumerate(zip(colors,mask.split()[:3])):
             if not tint:continue
-            pigment=solid(tint,base.size)
+            pigment=color(tint)
             if patterns and index in patterns:
                 alt,pattern=patterns[index]
-                pigment=Image.composite(pigment,solid(alt,base.size),pattern)
-            paint=Image.composite(pigment,paint,channel)
+                pigment=Image.composite(Image.new("RGB",base.size,pigment),solid(alt,base.size),pattern)
+            paint.paste(pigment,(0,0,*base.size),channel)
         base=ImageChops.multiply(base,paint)
     base.putalpha(source.getchannel("A"))
     return base
+
+
+def dye_job(source,mask,colors,patterns=None):
+    # Reject invalid card colours while the reader can still skip just
+    # that optional part. Only the pixel work belongs in the encoder.
+    for i,tint in enumerate(colors[:3]):
+        if not tint:continue
+        if len(color(tint))!=3:raise ValueError("染色数据不完整")
+        if patterns and i in patterns:color(patterns[i][0])
+    return partial(dye,source,mask,colors,patterns)
 
 
 def linear(rgb):
@@ -102,12 +161,13 @@ def pixels(image):
     return v
 
 
-def face_atlas(base,mask,main,sub,overlays):
+def face_atlas(base,mask,main,sub,overlays,under=None):
     # Work in linear RGB; the face mask is multiplicative and uses its blue
     # channel as a minimum, unlike the ordered garment colour channels.
     size=(1024,1024)
     def resize(image):
         return image if image.size==size else image.resize(size,Image.Resampling.BILINEAR)
+    if under is not None:base=underpaint(base,under)
     rgb=pixels(resize(base))[:,:,:3]
     if mask:
         m=pixels(resize(mask))
@@ -212,8 +272,30 @@ def decode(texture):
     mode,codec,raw=layout[fmt]
     if texture.m_Width*texture.m_Height>33554432:
         return decode_large(pixels,fmt,mode,codec,raw,texture.m_Width,texture.m_Height,getattr(texture,"m_MipCount",1))
-    image=Image.frombytes(mode,(texture.m_Width,texture.m_Height),pixels,codec,raw)
-    return image.transpose(Image.Transpose.FLIP_TOP_BOTTOM).convert("RGBA")
+    return rgba_image(mode,(texture.m_Width,texture.m_Height),pixels,codec,raw)
+
+
+def rgba_image(mode,size,pixels,codec,raw):
+    image=Image.frombytes(mode,size,pixels,codec,raw).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    return image if image.mode=="RGBA" else image.convert("RGBA")
+
+
+class PendingImage:
+    """Only immutable DXT blocks go to the pool, never UnityPy streams."""
+    def __init__(self,pool,t):
+        self.width,self.height=t.m_Width,t.m_Height
+        self.size=(self.width,self.height)
+        self.info={}
+        fmt=1 if t.m_TextureFormat==10 else 3
+        raw=t.get_image_data()
+        if len(raw)<((self.width+3)//4)*((self.height+3)//4)*(8 if fmt==1 else 16):
+            raise ValueError("贴图数据不完整")
+        self.future=pool.submit(rgba_image,"RGBA",self.size,raw,"bcn",fmt)
+
+    def result(self):
+        image=self.future.result()
+        image.info.update(self.info)
+        return image
 
 
 # The game instantiates materials at the referenced renderer and slot.
@@ -232,14 +314,95 @@ def head_channel(renderer,index):
             "cf_Ohitomi_R":"white","cf_Ohitomi_L02":"left","cf_Ohitomi_R02":"right"}.get(renderer)
 
 
+class TextureFeed:
+    """Optional first-request PNG hints. Never replace bytes in the packet."""
+    capacity=32<<20
+    def __init__(self,view):
+        self.view=view
+        self.lock=threading.Lock()
+        self.end=4
+
+    @classmethod
+    def open(cls):
+        token=os.environ.pop("ONION_TEXTURE_STREAM","")
+        if os.name!="nt" or not re.fullmatch("[A-Z2-7]{26,64}",token):return None
+        try:return cls(mmap.mmap(-1,cls.capacity,tagname="Local\\OnionTextures-"+token))
+        except (OSError,ValueError):return None
+
+    def publish(self,data,kind):
+        with self.lock:
+            end=self.end+8+len(data)
+            if end>self.capacity:return
+            struct.pack_into("<II",self.view,self.end,len(data),int(kind))
+            self.view[self.end+8:end]=data
+            # Publish the aligned DWORD last. The Windows player never
+            # reads a record until the complete payload is visible.
+            struct.pack_into("<I",self.view,0,end)
+            self.end=end
+
+
+def encode_png(img,feed=None,mip=True):
+    if isinstance(img,PendingImage):img=img.result()
+    output=BytesIO()
+    img.save(output,format="PNG",compress_level=1)
+    png=output.getvalue()
+    if feed is not None and img.width*img.height>=65536:feed.publish(png,mip)
+    return base64.b64encode(png).decode("ascii")
+
+
+def bake_png(build,feed=None):
+    check_cancel()
+    img=build()
+    return img.width,img.height,encode_png(img,feed)
+
+
+# The worker serves requests serially. Keep only source pixels and PNG
+# payloads, never an asset environment, a dyed atlas or a character binding.
+_decoded=ByteCache(80<<20)
+_png=ByteCache(24<<20)
+
+
+def source_image(obj,key,pool=None):
+    t=obj.read()
+    if not (0<t.m_Width<=8192 and 0<t.m_Height<=8192 and t.m_Width*t.m_Height<=67108864):
+        raise ValueError("贴图尺寸异常")
+    if t.m_StreamData and t.m_StreamData.path and not obj.assets_file.environment.get_cab(t.m_StreamData.path.split("/")[-1]):
+        raise ValueError("外部贴图资源未载入")
+    if pool and t.m_TextureFormat in (10,12) and max(t.m_Width,t.m_Height)<=2048 and t.m_Width*t.m_Height>=65536:
+        image=PendingImage(pool,t)
+    else:
+        image=decode(t)
+    if max(image.size)>2048:image.thumbnail((2048,2048),Image.Resampling.BILINEAR)
+    image.info["srgb"]=bool(t.m_ColorSpace)
+    # Texture bytes alone cannot distinguish a repeating atlas
+    # from a clamped mask. Keep the serialized sampler per asset.
+    settings=getattr(t,"m_TextureSettings",None)
+    if settings:
+        wrap=getattr(settings,"m_WrapMode",0)
+        image.info["sampler"]=dict(
+            u=getattr(settings,"m_WrapU",wrap),
+            v=getattr(settings,"m_WrapV",wrap),
+            filter=getattr(settings,"m_FilterMode",1),
+            aniso=getattr(settings,"m_Aniso",1),
+            mipmaps=getattr(t,"m_MipCount",1)>1)
+    # Save the costly downsampled sources. Caching every ordinary map
+    # would evict them before the next outfit reaches the same renderer.
+    if key and max(t.m_Width,t.m_Height)>2048:
+        _decoded.put(key,image,image.width*image.height*4)
+    return image
+
+
 class Materials:
-    def __init__(self,assets,ch):
+    def __init__(self,assets,ch,encoder=None,feed=None):
         self.a=assets
+        self.feed=feed
         self.ch=ch
         self.face=ch["face"]
         self.body=ch["body"]
         self.records=[]
         self.textures=[]
+        self.encoder=encoder
+        self.pending=[]
         self.ids={}
         self.shaders={}
         self.images={}
@@ -257,7 +420,11 @@ class Materials:
         self.over_budget=set()
         self.reduced=0
 
-    def image(self,obj,*,eye_effect=False):
+    def source_key(self,obj):
+        source=getattr(self.a,"sources",{}).get(id(obj.assets_file))
+        return (source,obj.path_id) if source else None
+
+    def image(self,obj,*,eye_effect=False,defer=False):
         if not obj:return None
         key=(id(obj.assets_file),obj.path_id)
         # Some presets point their default texture at a gag atlas before
@@ -265,25 +432,11 @@ class Materials:
         if key not in self.images or eye_effect and key in self.over_budget:
             self.over_budget.discard(key)
             try:
-                t=obj.read()
-                if not (0<t.m_Width<=8192 and 0<t.m_Height<=8192 and t.m_Width*t.m_Height<=67108864):
-                    raise ValueError("贴图尺寸异常")
-                if t.m_StreamData and t.m_StreamData.path and not obj.assets_file.environment.get_cab(t.m_StreamData.path.split("/")[-1]):
-                    raise ValueError("外部贴图资源未载入")
-                image=decode(t)
-                if max(image.size)>2048:image.thumbnail((2048,2048),Image.Resampling.BILINEAR)
-                image.info["srgb"]=bool(t.m_ColorSpace)
-                # Texture bytes alone cannot distinguish a repeating atlas
-                # from a clamped mask. Keep the serialized sampler per asset.
-                settings=getattr(t,"m_TextureSettings",None)
-                if settings:
-                    wrap=getattr(settings,"m_WrapMode",0)
-                    image.info["sampler"]=dict(
-                        u=getattr(settings,"m_WrapU",wrap),
-                        v=getattr(settings,"m_WrapV",wrap),
-                        filter=getattr(settings,"m_FilterMode",1),
-                        aniso=getattr(settings,"m_Aniso",1),
-                        mipmaps=getattr(t,"m_MipCount",1)>1)
+                check_cancel()
+                cache_key=self.source_key(obj)
+                image=_decoded.get(cache_key) if cache_key else None
+                if image is None:
+                    image=source_image(obj,cache_key,self.encoder if eye_effect or (defer and self.texels<=116<<20) else None)
                 count=image.width*image.height
                 if eye_effect:
                     # Shared by the entire expression menu, never per entry.
@@ -296,6 +449,7 @@ class Materials:
                     if available < 24<<20:
                         limit=1024 if available>12<<20 else 512 if available>4<<20 else 256
                         if max(image.size)>limit:
+                            image=image.copy()
                             image.thumbnail((limit,limit),Image.Resampling.LANCZOS)
                             self.reduced+=1
                             count=image.width*image.height
@@ -307,24 +461,56 @@ class Materials:
             except Exception as ex:
                 self.a.warnings.append(f"贴图 {obj.path_id} · {str(ex)[:128]}")
                 self.images[key]=None
-        return self.images[key]
+        value=self.images[key]
+        if not (defer or eye_effect) and isinstance(value,PendingImage):return value.result()
+        return value
 
     def encode(self,img,name,source=None):
         if img is None:return None
         key=(id(source.assets_file),source.path_id) if source else None
         if key and key in self.encoded:return self.encoded[key]
-        output=BytesIO()
-        img.save(output,format="PNG",compress_level=1)
         index="img"+str(len(self.textures))
-        self.textures.append(dict(id=index,name=name,width=img.width,height=img.height,
-                                  source=identifier(source) if source else None,
-                                  image=base64.b64encode(output.getvalue()).decode("ascii")))
+        # Atlas inputs have already been resolved and decoded on this thread.
+        # Bake and encode them as one job while the next prefab is read.
+        if isinstance(img,partial):
+            if self.encoder:
+                row=dict(id=index,name=name,width=None,height=None,source=None)
+                self.pending.append((row,self.encoder.submit(bake_png,img,self.feed),None))
+                self.textures.append(row)
+                return index
+            img=img()
+        row=dict(id=index,name=name,width=img.width,height=img.height,
+                 source=identifier(source) if source else None)
+        # Reserve IDs on the reader thread. Only completed images cross
+        # threads, never UnityPy's shared, seekable bundle readers.
+        origin=self.source_key(source) if key and self.images.get(key) is img else None
+        png_key=(origin,img.size) if origin else None
+        cached=_png.get(png_key) if png_key else None
+        if cached is not None:
+            row["image"]=cached
+        elif self.encoder and img.width*img.height>=65536:
+            mip=img.info.get("sampler",{}).get("mipmaps",True) if source else True
+            self.pending.append((row,self.encoder.submit(encode_png,img,self.feed,mip),png_key))
+        else:
+            row["image"]=encode_png(img)
+        self.textures.append(row)
         if source and "srgb" in img.info:
             self.textures[-1]["linearSource"]=not img.info["srgb"]
         if source and "sampler" in img.info:
             self.textures[-1]["sampler"]=img.info["sampler"]
         if key:self.encoded[key]=index
         return index
+
+    def finish_textures(self):
+        for row,task,key in self.pending:
+            check_cancel()
+            if row["width"] is None:
+                row["width"],row["height"],row["image"]=task.result()
+            else:
+                row["image"]=task.result()
+            if key:_png.put(key,row["image"],len(row["image"]))
+        self.pending.clear()
+        return self.textures
 
     def resolve(self,bundle,name,archive=None):
         if not bundle or not name or bundle=="0" or name in ("0","none","-"):return None
@@ -398,8 +584,8 @@ class Materials:
             # Missing secondary maps must not fall back to the first atlas.
             image=None
             if main and mask:
-                base=self.image(main)
-                tint=self.image(mask)
+                base=self.image(main,defer=True)
+                tint=self.image(mask,defer=True)
                 if base is not None and tint is not None:
                     patterns={}
                     layers=(part.get("cardMaterialSnapshot") or {}).get("clothesColors") or []
@@ -412,7 +598,7 @@ class Materials:
                         tex=self.fabric_pattern(part,i,code)
                         if tex is None:continue
                         patterns[i]=(alt,pattern_mask(tex,base.size,scale,self.ch["game"]=="KKS"))
-                    image=dye(base,tint,colors,patterns)
+                    image=dye_job(base,tint,colors,patterns)
                     if patterns:self.patterns[key]=sorted(patterns)
             self.garment_atlases[key]=self.encode(image,"clothes-runtime")
         return self.garment_atlases[key]
@@ -455,6 +641,11 @@ class Materials:
             keywords=""
         if shader.startswith("Shader Forge/toon_"):shader=shader.split("/")[-1]
         if not shader:shader="Shader Forge/main_opaque"
+        if (self.feed and role in ("clothes","clothesPart") and not part.get("guid") and
+                not part.get("path") and re.fullmatch("[a-zA-Z0-9_-]{1,100}",name or "")):
+            bundle=spec.get("MainAB","")
+            if isinstance(bundle,str) and bundle.startswith("chara/") and bundle.isascii() and len(bundle)<128:
+                self.feed.publish((bundle+"|"+name).encode("ascii"),2)
         data=dict(id=mid,name=name,shader=shader,sourceProfile=profile(shader),colors=colors,floats=floats,
                   queue=queue,keywords=keywords,textures=[],source=identifier(obj) if obj else {})
         if pass_state:data["passState"]=pass_state
@@ -473,9 +664,9 @@ class Materials:
                 img=self.a.loose(archive,spec.get("MainTexAB"),spec.get(k))
             return img
         def paint(spec,key="MainTex",mask="ColorMaskTex",colors=()):
-            main=self.image(self.by_spec(spec,key,archive))
-            tint=self.image(self.by_spec(spec,mask,archive,"ColorMaskAB"))
-            return dye(main,tint,colors) if tint else main
+            main=self.image(self.by_spec(spec,key,archive),defer=True)
+            tint=self.image(self.by_spec(spec,mask,archive,"ColorMaskAB"),defer=True)
+            return dye_job(main,tint,colors) if main and tint else main
         b=self.body;f=self.face
         if role=="body" or channel=="face" and "main_skin" in shader:
             is_body=role=="body"
@@ -497,9 +688,20 @@ class Materials:
                                  makeup.get("cheekColor"),(.5,.64,-.33,-4)),
                                 (self.image(self.by_id(404,f.get("lipLineId"),"LiplineTex")),
                                  f.get("lipLineColor"),(.5,.745,-8,-20))]
-                        texture=face_atlas(layer,face_asset("ColorMaskTex"),main,sub,layers)
+                        texture=partial(face_atlas,layer,face_asset("ColorMaskTex"),main,sub,layers)
             if texture is None and is_body:texture=solid(main,(16,16)).convert("RGBA")
-            assign("_MainTex",texture,"body-runtime" if is_body else "character-face")
+            atlas_name="body-runtime" if is_body else "character-face"
+            assign("_MainTex",texture,atlas_name)
+            # Keep the original for the live KSOX switch. Material copies
+            # share both atlas IDs, but never change the cached game pixels.
+            slot_name="BodyUnder" if is_body else "FaceUnder"
+            encoded=(self.ch.get("skinUnderlays") or {}).get(slot_name)
+            if encoded and isinstance(texture,partial):
+                under=skin_underlay(encoded)
+                if under is not None:
+                    variant=self.encode(partial(texture,under=under),atlas_name)
+                    data["skinUnder"]=dict(slot=slot_name,base=maps["_MainTex"]["texture"],texture=variant)
+                else:self.a.warnings.append("皮肤底层纹理无法合成 · "+slot_name)
             # The atlas already contains the two skin colours. Retain the
             # authored fallback tint for draws with no texture. These controls
             # are evaluated before MaterialEditor applies saved changes.
@@ -525,7 +727,7 @@ class Materials:
             if base is not None:
                 tint=pupil.get("baseColor",WHITE)
                 gradient_map=self.image(self.by_id(409,pupil.get("gradMaskId"),"ColorMaskTex"))
-                img=eye_map(base,tint,pupil.get("subColor",tint),pupil,gradient_map)
+                img=partial(eye_map,base,tint,pupil.get("subColor",tint),pupil,gradient_map)
                 assign("_MainTex",img,"character-iris-"+str(side))
             for i,(key,label) in enumerate([("Up","EyeHiUpTex"),("Down","EyeHiDownTex")]):
                 attach("_overtex"+str(i+1),self.by_id(410+i,f.get("hl"+key+"Id"),label))
@@ -541,7 +743,7 @@ class Materials:
         elif role=="head":
             if channel=="white":
                 img=self.image(self.by_id(407,f.get("whiteId"),"EyeWhiteTex"))
-                if img is not None:assign("_MainTex",eye_map(img,f.get("whiteBaseColor",WHITE),f.get("whiteSubColor",WHITE)),"character-white")
+                if img is not None:assign("_MainTex",partial(eye_map,img,f.get("whiteBaseColor",WHITE),f.get("whiteSubColor",WHITE)),"character-white")
             for target,category,prop,tex,tint in [
                 ("brow",406,"eyebrowId","EyebrowTex","eyebrowColor"),
                 ("upper",412,"eyelineUpId","EyelineUpTex","eyelineColor"),
@@ -589,7 +791,7 @@ class Materials:
                 if allowed&32:
                     info.update({k:primary[k] for k in ("baseColor","startColor","endColor","outlineColor") if k in primary})
                     gloss=self.by_id(433,hair.get("glossId",0),"MainTex")
-                    if gloss:info["gloss"]=self.encode(self.image(gloss),gloss.peek_name(),gloss)
+                    if gloss:info["gloss"]=self.encode(self.image(gloss),texture_name(gloss),gloss)
                 data["hairComponent"]=info
             if shader=="Shader Forge/main_hair_front" and queue==2850:data["queue"]=2475
         elif role in ("clothes","clothesPart"):
@@ -621,10 +823,10 @@ class Materials:
                 data["queue"]=(2471+rank if not iris else 2474) if self.ch["game"]=="KK" else 2800+rank
         for k,ref in links.items():
             if not ref or ref.type.name!="Texture2D":continue
-            img=self.image(ref)
+            img=self.image(ref,defer=True)
             if img is not None:
                 entry=maps.setdefault(k,dict(property=k,scale=[1,1],offset=[0,0]))
-                entry["texture"]=self.encode(img,ref.peek_name(),ref)
+                entry["texture"]=self.encode(img,texture_name(ref),ref)
                 if k=="_AlphaMask" and (role=="body" or (role=="clothes" and slot==2)):
                     entry["previewGarmentSlot"]=0
         data["textures"]=list(maps.values())

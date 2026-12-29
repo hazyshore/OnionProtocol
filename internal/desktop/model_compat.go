@@ -20,6 +20,7 @@ type modelRigNode struct {
 type modelCompatibility struct {
 	Garments         map[string]outfitLayer `json:"garments,omitempty"`
 	Coverage         map[string]string      `json:"coverage,omitempty"`
+	FullBraMask      bool                   `json:"fullBraMask,omitempty"`
 	RecoveredMasks   []string               `json:"recoveredMasks,omitempty"`
 	HairShadows      bool                   `json:"hairShadows,omitempty"`
 	Fit              *modelFit              `json:"fit,omitempty"`

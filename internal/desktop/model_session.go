@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -11,9 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // One short-lived reader per preview. Only completed immutable responses
@@ -42,11 +46,13 @@ type modelSession struct {
 	idle     *time.Timer
 }
 type modelPipe struct {
-	cmd     *exec.Cmd
-	input   io.WriteCloser
-	output  *bufio.Reader
-	replies int
-	files   map[string]modelFileStamp
+	cmd       *exec.Cmd
+	input     io.WriteCloser
+	output    *bufio.Reader
+	replies   int
+	files     map[string]modelFileStamp
+	interrupt windows.Handle
+	primed    bool // imported the runtime but has never received a request
 }
 
 type modelFileStamp struct{ modified, size int64 }
@@ -80,6 +86,9 @@ func (s *modelSession) closeWorker() {
 		p.input.Close()
 		p.cmd.Process.Kill()
 		p.cmd.Wait()
+		if p.interrupt != 0 {
+			windows.CloseHandle(p.interrupt)
+		}
 	}
 }
 func (s *modelSession) clear() {
@@ -165,7 +174,40 @@ func (a *App) modelScope(root, game string) ([32]byte, error) {
 	return [32]byte(h.Sum(nil)), nil
 }
 
+// Import UnityPy and NumPy while the host resolves the first card's mods.
+// No game data goes to the worker until the regular scope check succeeds.
+func (s *modelSession) prime(ctx context.Context, dir, opening string) windows.Handle {
+	if !s.TryLock() {
+		return 0
+	}
+	defer s.Unlock()
+	if ctx.Err() != nil || s.worker != nil || len(s.entries) != 0 || modelMemoryPressure() {
+		return 0
+	}
+	var feed windows.Handle
+	if opening != "" {
+		name, _ := windows.UTF16PtrFromString("Local\\OnionTextures-" + opening)
+		if h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_READWRITE, 0, 32<<20, name); err == nil {
+			feed = h
+		} else {
+			if h != 0 {
+				windows.CloseHandle(h)
+			}
+			opening = ""
+		}
+	}
+	if s.startReader(dir, opening) == nil {
+		s.worker.primed = true
+		s.retireWhenIdle(s.worker)
+	}
+	return feed
+}
+
 func (s *modelSession) start(dir string) error {
+	return s.startReader(dir, "")
+}
+
+func (s *modelSession) startReader(dir, opening string) error {
 	if !filepath.IsAbs(dir) {
 		return errors.New("找不到内置角色解析器")
 	}
@@ -180,17 +222,51 @@ func (s *modelSession) start(dir string) error {
 		in.Close()
 		return err
 	}
+	// New readers stop at resource boundaries. Older helpers ignore the
+	// event and still use the bounded process termination fallback.
+	name := "Local\\OnionCharacterCancel-" + rand.Text()
+	eventName, _ := windows.UTF16PtrFromString(name)
+	interrupt, _ := windows.CreateEvent(nil, 1, 0, eventName)
+	if interrupt != 0 {
+		cmd.Env = append(cmd.Environ(), "ONION_CHARACTER_CANCEL="+name)
+	}
+	if opening != "" {
+		cmd.Env = append(cmd.Environ(), "ONION_TEXTURE_STREAM="+opening)
+	}
+	cmd.Env = append(cmd.Environ(), "ONION_REPLY_SIZE=1")
 	if err = cmd.Start(); err != nil {
+		if interrupt != 0 {
+			windows.CloseHandle(interrupt)
+		}
 		in.Close()
 		out.Close()
 		return err
 	}
-	s.worker = &modelPipe{cmd: cmd, input: in, output: bufio.NewReaderSize(out, 64<<10), files: map[string]modelFileStamp{}}
+	s.worker = &modelPipe{cmd: cmd, input: in, output: bufio.NewReaderSize(out, 64<<10), files: map[string]modelFileStamp{}, interrupt: interrupt}
 	return nil
 }
 func (p *modelPipe) exchange(ctx context.Context, request []byte) ([]byte, error) {
-	stop := context.AfterFunc(ctx, func() { p.cmd.Process.Kill() })
-	defer stop()
+	if p.interrupt != 0 {
+		windows.ResetEvent(p.interrupt)
+	}
+	done, stopped := make(chan struct{}), make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(stopped)
+		if ctx.Err() == context.Canceled && p.interrupt != 0 && windows.SetEvent(p.interrupt) == nil {
+			select {
+			case <-done:
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+		_ = p.cmd.Process.Kill()
+	})
+	defer func() {
+		close(done)
+		if !stop() {
+			<-stopped
+		}
+	}()
 	if _, err := p.input.Write(append(request, '\n')); err != nil {
 		return nil, err
 	}
@@ -211,7 +287,30 @@ func (p *modelPipe) exchange(ctx context.Context, request []byte) ([]byte, error
 			return nil, err
 		}
 		line = bytes.TrimSpace(line)
+		// A length announced by a new helper lets us read a multi-MiB
+		// packet straight into its final cache buffer. Keep legacy JSONL.
+		if size, ok := bytes.CutPrefix(line, []byte("ONION-SIZE ")); ok {
+			n, e := strconv.Atoi(string(size))
+			if e != nil || n < 2 || n >= left {
+				return nil, errors.New("模型数据长度无效")
+			}
+			packet := make([]byte, n)
+			if _, e = io.ReadFull(p.output, packet); e != nil {
+				return nil, e
+			}
+			if end, e := p.output.ReadByte(); e != nil || end != '\n' || packet[0] != '{' {
+				return nil, errors.New("模型数据不完整")
+			}
+			return packet, nil
+		}
 		if len(line) > 0 && line[0] == '{' {
+			// append grows geometrically. Don't let several MiB of unused pipe
+			// capacity evict another character from the byte-bounded cache.
+			if cap(line)-len(line) > 512<<10 && !modelMemoryPressure() {
+				packet := make([]byte, len(line))
+				copy(packet, line)
+				return packet, nil
+			}
 			return line, nil
 		}
 		line = nil
@@ -234,7 +333,9 @@ func (a *App) sessionPacket(ctx context.Context, root string, character modelFie
 	}
 	scope, err := a.modelScope(root, game)
 	if err != nil || scope != s.scope {
-		s.closeWorker()
+		if err != nil || s.worker == nil || !s.worker.primed || s.worker.cmd.Dir != dir {
+			s.closeWorker()
+		}
 		s.entries = nil
 		s.scope = scope
 		if err != nil {
@@ -302,10 +403,13 @@ func (a *App) sessionPacket(ctx context.Context, root string, character modelFie
 		}
 		return packet, err
 	}
-	if s.worker == nil {
-		if err = s.start(dir); err != nil {
-			return once()
+	if s.worker == nil || s.worker.primed {
+		if s.worker == nil {
+			if err = s.start(dir); err != nil {
+				return once()
+			}
 		}
+		s.worker.primed = false
 		mark("newWorker")
 	} else {
 		mark("warmWorker")
@@ -315,7 +419,11 @@ func (a *App) sessionPacket(ctx context.Context, root string, character modelFie
 	defer cancel()
 	packet, err := p.exchange(timed, data)
 	if timed.Err() != nil {
-		s.closeWorker()
+		if err == nil && timed.Err() == context.Canceled && bytes.Equal(packet, []byte(`{"cancelled":true}`)) && !modelMemoryPressure() {
+			s.retireWhenIdle(p)
+		} else {
+			s.closeWorker()
+		}
 		return nil, timed.Err()
 	}
 	if err != nil {
@@ -344,18 +452,23 @@ func (a *App) sessionPacket(ctx context.Context, root string, character modelFie
 	if p.replies >= modelMaxReplies {
 		s.closeWorker()
 	} else {
-		if s.idle != nil {
-			s.idle.Stop()
-		}
-		generation := p.replies
-		s.idle = time.AfterFunc(modelIdle, func() {
-			s.Lock()
-			defer s.Unlock()
-			if s.worker == p && generation == p.replies {
-				s.closeWorker()
-			}
-		})
+		s.retireWhenIdle(p)
 	}
 	remember(packet)
 	return packet, nil
+}
+
+func (s *modelSession) retireWhenIdle(p *modelPipe) {
+	if s.idle != nil {
+		s.idle.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(modelIdle, func() {
+		s.Lock()
+		defer s.Unlock()
+		if s.worker == p && s.idle == timer {
+			s.closeWorker()
+		}
+	})
+	s.idle = timer
 }

@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"encoding/json"
+	"image/color"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -183,6 +184,48 @@ func TestModelHairTargetsRejectConflicts(t *testing.T) {
 	row := modelSelectRow(raw, 122, 19, func(candidate map[string]string) bool { return candidate["MainData"] == targets[1] })
 	if row["ID"] != "21" || modelListRow(raw, 122, 19)["ID"] != "19" {
 		t.Fatal(row)
+	}
+}
+
+func TestModelSkinUnderlays(t *testing.T) {
+	face := makeEditorPNG(t, 2, 2, color.RGBA{R: 40, A: 255})
+	body := makeEditorPNG(t, 2, 2, color.RGBA{G: 60, A: 255})
+	legacy := mpEditorMap()
+	legacy.set("FaceUnder", mpEditorValue(face))
+	legacy.set("BodyUnder", mpEditorValue(body))
+	legacy.set("FaceOver", mpEditorValue(body))
+	read := func(version, outfit int, fields *editorMP) modelMaterialSet {
+		root := mpEditorMap()
+		root.set("KSOX", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(version), fields}})
+		var set modelMaterialSet
+		card := &editorCard{blocks: []*editorBlock{{name: "KKEx", data: root}}}
+		set.addOverlays(card, outfit)
+		var warm modelMaterialSet
+		warm.readOverlays(card, outfit, true)
+		if !reflect.DeepEqual(warm.skinUnderlays(), set.skinUnderlays()) || len(warm.overlays) != len(warm.skinUnderlays()) {
+			t.Fatal("preload must use the same skin inputs and omit other layers")
+		}
+		return set
+	}
+	want := map[string][]byte{"FaceUnder": face, "BodyUnder": body}
+	old := read(1, 2, legacy)
+	if !reflect.DeepEqual(old.skinUnderlays(), want) || old.overlays["FaceOver"] == "" {
+		t.Fatal("legacy skin layers were lost or mixed")
+	}
+	fields, tables, first, second := mpEditorMap(), mpEditorMap(), mpEditorMap(), mpEditorMap()
+	first.set("3", mpEditorValue(33))
+	first.set("4", mpEditorValue(44))
+	second.set("3", mpEditorValue(33))
+	tables.set("0", first)
+	tables.set("1", second)
+	fields.set("Lookup", mpEditorValue(tables.append(nil)))
+	fields.set("_TextureID_33", mpEditorValue(body))
+	fields.set("_TextureID_44", mpEditorValue(face))
+	a, b, absent := read(2, 0, fields), read(2, 1, fields), read(2, 2, fields)
+	if !reflect.DeepEqual(a.skinUnderlays(), want) ||
+		!reflect.DeepEqual(b.skinUnderlays(), map[string][]byte{"BodyUnder": body}) ||
+		absent.skinUnderlays() != nil {
+		t.Fatal("per-outfit skin layers leaked between outfits")
 	}
 }
 

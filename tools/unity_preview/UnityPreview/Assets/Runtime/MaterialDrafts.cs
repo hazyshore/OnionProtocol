@@ -14,6 +14,7 @@ internal sealed partial class Actor {
     [Serializable] class Drafts {public Draft[] entries;public string[] png;}
     readonly List<Obj> draftResources=new List<Obj>();
     readonly Dictionary<int,Material[]> originals=new Dictionary<int,Material[]>();
+    internal bool garmentBlendDraft;
     // Preserve the active native program when all edits are properties of
     // that program. Atlas changes and paired coverage passes use the existing
     // aligned draft path. Never change the shared original material.
@@ -52,7 +53,7 @@ internal sealed partial class Actor {
             v.mat.SetTextureOffset("_overtex2",v.second);
         }
         azOffsets.Clear();
-        azBlendDraft=false;
+        azBlendDraft=garmentBlendDraft=false;
         lastEye=null;
         foreach(var pair in originals)if(parts[pair.Key])parts[pair.Key].sharedMaterials=pair.Value;
         originals.Clear();
@@ -94,6 +95,13 @@ internal sealed partial class Actor {
             var src=data.materials[id];var s=edit.data;var a=s.aligned;var old=src.aligned;
             var original=originals[edit.part][slot];
             var direct=AzDraft(original,src,s,edit.fields,images)??NativeDraft(original,src,edit.fields);
+            if(!direct&&s.replacement!=null&&(part.role=="clothes"||part.role=="clothesPart")){
+                direct=wardrobe?.SwapDraft(this,original,src,s);
+                if(direct){
+                    draftResources.Add(direct);
+                    if(s.blend&&direct.renderQueue>2500)garmentBlendDraft=true;
+                }
+            }
             if(direct){
                 mats[slot]=direct;
                 renderer.sharedMaterials=mats;

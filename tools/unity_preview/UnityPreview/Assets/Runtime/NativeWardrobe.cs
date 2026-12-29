@@ -80,6 +80,46 @@ internal sealed partial class NativeWardrobe:IDisposable {
         var renderer=prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(x=>x.name==part.name);
         return renderer && renderer.sharedMaterial && renderer.sharedMaterial.name==fallback.name ? renderer.sharedMaterial:null;
     }
+    static void SetAlbedo(Material m,Surface surface,WardrobeOverride spec,Texture raw){
+        if(m.HasProperty("_Color"))m.SetColor("_Color",new Color(surface.color[0],surface.color[1],surface.color[2],1));
+        if(m.HasProperty("_ShadowColor"))m.SetColor("_ShadowColor",new Color(surface.shadow[0],surface.shadow[1],surface.shadow[2],1));
+        m.SetTexture("_MainTex",raw);
+        if(spec.shader.StartsWith("KKUTS",StringComparison.Ordinal)&&m.HasProperty("_BaseMap")
+            &&spec.maps?.Any(v=>v.name=="_BaseMap")!=true){
+            m.SetTexture("_BaseMap",raw);
+            m.SetTextureScale("_BaseMap",m.GetTextureScale("_MainTex"));
+            m.SetTextureOffset("_BaseMap",m.GetTextureOffset("_MainTex"));
+        }
+    }
+    // Reuse the loaded garment's maps and graded albedo. Only the new
+    // material belongs to the draft, so undo leaves the original untouched.
+    internal Material SwapDraft(Actor actor,Material source,Surface original,Surface edited){
+        var spec=edited.replacement;
+        if(spec==null||actor.programs==null||original.replacement?.maps==null||
+           original.mask>=0||original.copied||original.over>=0||original.under>=0||
+           original.replacement.fabric||spec.props?.Length>128)return null;
+        if(spec.shader!="KKUTS"&&spec.shader!="KKUSS"&&spec.shader!="KKUTSalpha"&&spec.shader!="KKUSSalpha")return null;
+        var pair=pairs.Find(x=>x.stock==source&&x.custom&&!x.az);
+        if(pair==null||!pair.raw||!pair.adjusted)return null;
+        Material m=null;
+        try{
+            var shader=actor.programs.Resolve(spec.shader);
+            if(!shader||!shader.isSupported)return null;
+            m=new Material(shader){name=source.name};
+            if(!m.HasProperty("_MainTex"))return null;
+            spec.maps=original.replacement.maps;
+            spec.Initialize(actor,m);
+            SetAlbedo(m,edited,spec,pair.raw);
+            WardrobeOverride.ApplyValues(m,spec.props);
+            spec.ApplyKeywords(m);
+            m.SetTexture("_MainTex",pair.adjusted);
+            var ready=m;m=null;
+            return ready;
+        }catch(Exception ex){
+            Debug.LogWarning("WARDROBE draft fallback "+ex.Message);
+            return null;
+        }finally{if(m)Obj.Destroy(m);}
+    }
     void OverrideSlot(Actor actor,SkinnedMeshRenderer r,int slot,Surface surface,PluginLab plugins,Material dye){
         var spec=surface.replacement;
         if(spec?.shader?.StartsWith("Az/",StringComparison.Ordinal)==true){
@@ -117,15 +157,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
                 m.SetTexture("_AlphaMask",mask);
                 m.SetFloat("_alpha_a",surface.channels[0]);m.SetFloat("_alpha_b",surface.channels[1]);
             }
-            if(m.HasProperty("_Color"))m.SetColor("_Color",new Color(surface.color[0],surface.color[1],surface.color[2],1));
-            if(m.HasProperty("_ShadowColor"))m.SetColor("_ShadowColor",new Color(surface.shadow[0],surface.shadow[1],surface.shadow[2],1));
-            m.SetTexture("_MainTex",raw);
-            if(spec.shader.StartsWith("KKUTS",StringComparison.Ordinal)&&m.HasProperty("_BaseMap")
-                &&spec.maps?.Any(v=>v.name=="_BaseMap")!=true){
-                m.SetTexture("_BaseMap",raw);
-                m.SetTextureScale("_BaseMap",m.GetTextureScale("_MainTex"));
-                m.SetTextureOffset("_BaseMap",m.GetTextureOffset("_MainTex"));
-            }
+            SetAlbedo(m,surface,spec,raw);
             int written=plugins.SetWardrobeValues(m,spec.props);
             spec.ApplyKeywords(m);
             if(spec.maskDye&&(!m.HasProperty("_ColorMask")||!m.GetTexture("_ColorMask")))return;
@@ -173,6 +205,15 @@ internal sealed partial class NativeWardrobe:IDisposable {
             case "_MatCap_Sampler":case "_Emissive_Tex":return actor.Albedo(map.index,map.linear);
             default:return actor.Map(map.index);
         }
+    }
+    // A temporary lease can be handed off to the actual wardrobe through
+    // the normal pool. Never load a prefab or resolve a mod from a hint.
+    internal NativeWardrobe(){}
+    internal void PrepareStock(string root,string bundle,string material){
+        if(leases.Count>=12||!allow.IsMatch(bundle)||!Regex.IsMatch(material,@"^[a-zA-Z0-9_-]{1,100}\z"))return;
+        var pack=Lease(Path.Combine(root,"abdata",bundle));
+        var name=pack?.names.FirstOrDefault(n=>n.EndsWith("/"+material+".mat",StringComparison.OrdinalIgnoreCase));
+        if(name!=null)pack.bundle.LoadAsset<Material>(name);
     }
     public NativeWardrobe(Actor actor,string root,string game,PluginLab plugins){
         if(!string.Equals(actor.data.game,game,StringComparison.OrdinalIgnoreCase))return;

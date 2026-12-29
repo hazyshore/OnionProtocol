@@ -1,12 +1,50 @@
 // The character, camera and UI live for the lifetime of the card.
 // Select the canvas backend before opening a card. Context types cannot be switched in place.
-window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
+window.onionUnityController=({api,get,current,notice,beforeAttach,firstFrame,loadError})=>{
   const engine=get("engine"),fps=get("fps"),retry=get("unity-mode"),plugins=window.onionUnityPlugins({api,get,restart});
   let available=false,wanted=true,failed=false,session="",layout=null,version=0,loading=false;
   let chain=Promise.resolve();
   const page=get("page");
-  function preparing(){
-    if(available&&wanted){loading=true;page.toggleAttribute("data-unity-pending",true);sync();}
+  async function readCard(file,settings,read){
+    const startVersion=version;
+    let launch,listening=true;
+    const off=window.runtime?.EventsOn?.("onion:model-opening",(path,id,game)=>{
+      if(listening&&path===file&&version===startVersion&&!launch){
+        launch=preparing({id,game},settings,true);
+      }
+    });
+    try{
+      const info=await read();
+      // Two rapid attempts can refer to the same file. Match the request
+      // identity before reusing a launch, even if the paths are identical.
+      if(launch&&launch.id!==info.id){
+        if(launch.token===version)release(true);
+        launch=undefined;
+      }
+      return {info,launch};
+    }finally{
+      listening=false;
+      off?.();
+    }
+  }
+  function preparing({id,game},settings,cold=false){
+    if(!available||!wanted)return;
+    loading=true;page.toggleAttribute("data-unity-pending",true);sync();
+    const token=++version;
+    // Start as soon as the host knows the edition. The actual viewer
+    // attaches only after publication of the matching card.
+    const opening=async()=>{
+      await plugins.prepare(game,cold);
+      if(token!==version||!wanted||session)return;
+      await enqueue(async()=>{
+        if(token!==version)return;
+        const opened=await api.ModelUnityOpen(id,plugins.choices(),{...settings,physicsSettings:plugins.parameters()});
+        if(token!==version){await api.ModelUnityStop(opened);return;}
+        session=opened;
+      });
+    };
+    // A failed launch may settle before the viewer is available to report it.
+    return {token,id,result:opening().then(()=>null,error=>({error}))};
   }
   function sync(){
     if(!wanted||!loading)page.removeAttribute("data-unity-pending");
@@ -19,7 +57,7 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
     engine.dataset.state=failed?"error":loading?"starting":wanted&&layout?"ready":wanted?"idle":"webgl";
   }
   function enqueue(fn){chain=chain.catch(()=>{}).then(fn);return chain;}
-  function release(clear=false){
+  function release(clear=false,switching=false){
     if(clear){
       plugins.clear();
       // Pixels belong to the card, not to the short-lived outfit viewer.
@@ -35,14 +73,16 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
     ++version;
     const old=session;
     session="";layout=null;loading=false;failed=false;
-    if(old)enqueue(()=>api.ModelUnityStop(old));
+    if(old)enqueue(()=>switching&&api.ModelUnityPark?api.ModelUnityPark(old):api.ModelUnityStop(old));
     sync();
   }
-  async function loaded(){
+  async function loaded(launch){
     if(!available)return;
     const {viewer,id:cardID,game,settings}=current();
     if(!viewer)return;
-    const token=++version;
+    launch??=preparing({id:cardID,game},settings);
+    if(!launch||launch.id!==cardID||launch.token!==version)return;
+    const {token}=launch;
     const valid=()=>token===version&&current().viewer===viewer;
     function fail(e){
       if(!valid())return;
@@ -51,17 +91,10 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
       const retained=page.hasAttribute("data-unity-frame")?"画面停留在上一次预览。":"";
       notice("预览中断。"+retained+"请点击左上角的“重试”。"+String(e?.message||e).slice(0,120));
     }
-    loading=wanted;sync();
     try{
-      await plugins.prepare(game);
+      const failure=await launch.result;
       if(!valid()||!wanted)return;
-      if(!session)await enqueue(async()=>{
-        if(!valid())return;
-        const id=await api.ModelUnityOpen(cardID,plugins.choices(),{...settings,physicsSettings:plugins.parameters()});
-        if(!valid()){await api.ModelUnityStop(id);return;}
-        session=id;
-      });
-      if(!valid())return;
+      if(failure)throw failure.error;
       const url="/model/unity?id="+encodeURIComponent(session);
       const start=performance.now();
       while(!layout){
@@ -69,7 +102,7 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
         if(!valid())return;
         if(reply.status===202){
           if(performance.now()-start>90000)throw Error("等待角色数据超时");
-          await new Promise(r=>setTimeout(r,140));
+          await new Promise(r=>setTimeout(r,performance.now()-start<3000?20:140));
           if(!valid())return;
           continue;
         }
@@ -84,6 +117,7 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
         if(!valid())return;
         viewer.onTopEdits?.(layout.renderStatus.topEdits||[]);
       }
+      beforeAttach?.(viewer,layout.renderStatus);
       viewer.attachSurface({url,layout,fps,waiting:page.hasAttribute("data-unity-pending"),onError:fail,onReady(){
         if(!valid())return;
         page.setAttribute("data-unity-frame","");
@@ -93,18 +127,18 @@ window.onionUnityController=({api,get,current,notice,firstFrame,loadError})=>{
   }
   retry.onclick=()=>{
     if(!available||(wanted&&!failed))return;
-    if(failed){failed=false;notice();preparing();}
+    if(failed){failed=false;notice();}
     wanted=true;sync();void loaded();
   };
   function restart(){
     release();
     if(!wanted)return;
-    preparing();current().viewer?.attachSurface(null);void loaded();
+    current().viewer?.attachSurface(null);void loaded();
   }
   const ready=Promise.resolve(api?.ModelUnityReady?.()).catch(()=>false).then(ok=>{
     available=wanted=!!ok;
     sync();
     return available;
   });
-  return {ready,sync,loaded,preparing,release,get layout(){return layout;}};
+  return {ready,sync,loaded,preparing,readCard,release,get layout(){return layout;}};
 };

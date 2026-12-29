@@ -61,6 +61,10 @@ func previewHeadTargets(edits []modelEdit) [][2]string {
 // KSOX keeps per-coordinate texture references separately from MaterialEditor.
 // Keep overlay keys in a distinct namespace and share the session texture route.
 func (set *modelMaterialSet) addOverlays(card *editorCard, outfit int) {
+	set.readOverlays(card, outfit, false)
+}
+
+func (set *modelMaterialSet) readOverlays(card *editorCard, outfit int, skinOnly bool) {
 	ex := card.block("KKEx")
 	if ex == nil || ex.data == nil {
 		return
@@ -88,6 +92,9 @@ func (set *modelMaterialSet) addOverlays(card *editorCard, outfit int) {
 		}
 	}
 	for index, name := range slots {
+		if skinOnly && name != "FaceUnder" && name != "BodyUnder" {
+			continue
+		}
 		var key string
 		switch editorVersion(version) {
 		case "1":
@@ -117,10 +124,35 @@ func (set *modelMaterialSet) addOverlays(card *editorCard, outfit int) {
 		}
 		texture := "ks-" + key
 		if _, ok := set.textures[texture]; !ok {
-			set.textures[texture] = modelTexture{bytes.Clone(data), "image/png"}
+			// A warm request ends with packet creation and retains no card bytes.
+			if !skinOnly {
+				data = bytes.Clone(data)
+			}
+			set.textures[texture] = modelTexture{data, "image/png"}
 		}
 		set.overlays[name] = texture
 	}
+}
+
+// KSOX skin underlays are inputs to the game's skin texture generator.
+// Keep the original texture route for old readers and non-generated skin.
+// The reader accepts a 64 MiB JSON line including base64 and rig data.
+func (set *modelMaterialSet) skinUnderlays() map[string][]byte {
+	var layers map[string][]byte
+	budget := 32 << 20
+	for _, slot := range []string{"FaceUnder", "BodyUnder"} {
+		id := set.overlays[slot]
+		t := set.textures[id]
+		if id == "" || t.mime != "image/png" || len(t.data) == 0 || len(t.data) > budget {
+			continue
+		}
+		if layers == nil {
+			layers = make(map[string][]byte, 2)
+		}
+		layers[slot] = t.data
+		budget -= len(t.data)
+	}
+	return layers
 }
 
 // Only infer a hair prefab when all material edits for an accessory identify

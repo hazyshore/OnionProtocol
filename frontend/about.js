@@ -309,8 +309,7 @@
     const ok=await showUpdateDialog(message("about.update.restart","重启更新"),
       message("about.update.ask_restart","{version} 已校验。请先保存工作。现在退出、安装并重新打开软件吗？",{version:state.version}),true);
     if(!ok)return;
-    await api.AboutInstallUpdate(state.version);
-    window.runtime.Quit();
+    await window.onionDrafts.requestExit(()=>api.AboutInstallUpdate(state.version));
   }
 
   function feedback(control, text) {

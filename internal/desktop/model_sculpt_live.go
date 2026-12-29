@@ -13,7 +13,7 @@ func (a *App) ModelSculptPose(id string, changes []ModelShapeEdit) (map[string][
 	m := &a.model
 	m.Lock()
 	data := m.sculptPose
-	if id == "" || id != m.id || m.sourceToken == "" || len(data) == 0 || len(data) > 4<<20 || len(changes) > 96 {
+	if id == "" || id != m.id || m.editToken() == "" || len(data) == 0 || len(data) > 4<<20 || len(changes) > 96 {
 		m.Unlock()
 		return nil, errSculpt
 	}

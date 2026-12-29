@@ -5,11 +5,12 @@ import {encodeUnityClip} from "./model-motion.js";
 import * as T from "./vendor/model/three.js";
 
 import {createDynamics} from "./model-physics.js";
-import {createTurntable,orbitCenter,poseBounds} from "./model-turntable.js";
+import {createTurntable,orbitCenter,poseBounds,shoePivot} from "./model-turntable.js";
+import {fitShoePose} from "./model-shoe-fit.js";
 import {createFraming} from "./model-framing.js";
 import {createMmdDance,mmdExpression} from "./model-mmd-rig.js";
 import {shotAt} from "./model-vmd.js";
-import {createPartGroups,hiddenGarments,environment,partGroup,previewGamut} from "./model-environment.js";
+import {createPartGroups,hiddenGarments,convertedBra,environment,partGroup,previewGamut} from "./model-environment.js";
 import {fitSleeves,fitOverInner,separateLining,fitSailorTie} from "./model-clothing.js";
 import {unityTextureHeaders} from "./model-unity-textures.js";
 import {createShading} from "./model-shading.js";
@@ -29,7 +30,8 @@ export const jointScale = n => Math.abs(n)<1e-6 ? (n<0?-1e-6:1e-6) : n;
 
 async function geometryBytes(packet) {
   if (!packet?.deflate || packet.bytes > 256 * 1024 * 1024) throw Error("不支持的模型网格数据");
-  const compressed = Uint8Array.from(atob(packet.deflate), c => c.charCodeAt(0));
+  const compressed = Uint8Array.fromBase64 ? Uint8Array.fromBase64(packet.deflate)
+    : Uint8Array.from(atob(packet.deflate), c => c.charCodeAt(0));
   const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate"));
   const bytes = await new Response(stream).arrayBuffer();
   if (bytes.byteLength !== packet.bytes) throw Error("模型网格数据不完整");
@@ -436,7 +438,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       // between solver ticks without speeding up the 60 Hz physics.
       const motionTime=surface.smoothMotion&&sample?.encode?time+elapsed*speed:time;
       surface.request({playing:speed!==0,camera:lens,floor,hairUp:shading.hairUp,root:table.root,eyeShape:shownEye,mouthShape:shownMouth,openness,browOpen,lips:shownLips,lightingOptions,irisShift,time:motionTime,mix:expressionMix,physics:dynamics.stream(),
-        motion:sample?.encode?sample:null,poseEffects});
+        motion:sample?.encode?sample:null,poseEffects,shoePose});
       if (surface.ready||surface.waiting) return;
     }
     if(display)return;
@@ -446,7 +448,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     try{post.draw(scene,lens,-focusPoint.z);}
     finally{for(const mesh of hidden)mesh.visible=true;}
   }
-  const materialSession=createMaterialSession(shading,draw);
+  const materialSession=createMaterialSession(shading,draw,info.blushRate);
   materialSession.texture=id=>images.has(id)?describeTexture(images.get(id)):null;
   let materialReport,edits=[];
   const objStats={meshes:0,vertices:0,triangles:0};
@@ -549,7 +551,11 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
   let elapsed=0;
   const height=Math.max(rig.head.getWorldPosition(new T.Vector3()).y+0.24,1.25);
   const center=new T.Vector3(), face=new T.Vector3();
-  let bareCenter,shoeCenter;
+  let bareCenter,shoeCenter,pivot,shoePose=null,autoHeel=null;
+  function setShoePose(value){
+    shoePose=value;
+    shoeCenter=pivot((shoePose??info.heel)?.leg);
+  }
   let extent=height;
   const size=new T.Vector3();
   let raf, last, time=0, speed=1, sample, disposed=false;
@@ -608,7 +614,8 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     dynamics.step(0,true,!player);
     const box=poseBounds(meshes);
     bareCenter=orbitCenter(rig,box);
-    shoeCenter=unityOnly&&info.heel?.leg?orbitCenter(rig,box,info.heel):bareCenter;
+    pivot=shoePivot(rig,box,bareCenter);
+    shoeCenter=unityOnly?pivot((shoePose??info.heel)?.leg):bareCenter;
     center.copy(parts.state("shoes")==="false"?bareCenter:shoeCenter);
     box.getSize(size);
     extent=clamp(Math.max(size.x,size.y,size.z),height*.65,height*1.25);
@@ -730,13 +737,15 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       meshes.push(mesh);
     }
     compatStats.extra=extraSlots.size;
-    if(!info.trialName&&useEdits)materialSession.disabled(packet.meshes,edits);
+    if((!info.trialName||info.editableTrial)&&useEdits)materialSession.disabled(packet.meshes,edits);
     if(!gazeSides.size)irisShift=null;
     compatStats.garmentLayers=shading.appliedGarments.size;
+    compatStats.skinUnderlays=shading.skinUnderlays;
     for (const mesh of meshes) {
       const part=mesh.userData.previewPart;
       parts.add(part.role==="accessory"&&keptHair.has(part.partIndex)?{role:"hair"}:part,mesh);
     }
+    if(unityOnly&&!info.heel)autoHeel=fitShoePose(meshes,rig);
     play(rigData.source);
     table.root.add(floor);
   } catch(error) { dispose(); throw error; }
@@ -769,13 +778,14 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     draw();
   }
   function place({yaw,pitch,lift,shift,distance,fov,focus}){
-    const w=canvas.clientWidth,h=canvas.clientHeight;
+    const {clientWidth:w,clientHeight:h}=display?.viewport??canvas;
     if(!w||!h)return;
     camera.aspect=w/h;
     camera.fov=fov;
     if(shift)camera.setViewOffset(w,h,shift,0,w,h);
     else camera.clearViewOffset();
-    const wearing=unityOnly&&info.heel&&parts.state("shoes")!=="false";
+    const heel=shoePose??info.heel;
+    const wearing=unityOnly&&heel&&parts.state("shoes")!=="false";
     center.copy(wearing?shoeCenter:bareCenter);
     floor.position.x=center.x;
     floor.position.z=center.z;
@@ -783,7 +793,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     orientAxis?.(yaw,pitch);
     target.lerpVectors(center,face,focus).applyMatrix4(table.root.matrix);
     target.y+=height*lift;
-    if(wearing)target.y+=info.heel.height*(.5+.5*focus);
+    if(wearing)target.y+=heel.height*(.5+.5*focus);
     camera.position.setFromSphericalCoords(distance,Math.PI/2-pitch,0).add(target);
     camera.lookAt(target);
   }
@@ -852,7 +862,16 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     light.shadow.radius=.75+3.25*(options.softness??0);
     if(renderer){renderer.shadowMap.autoUpdate=shadows;renderer.shadowMap.needsUpdate=shadows;}
     floor.visible=shadows;
-    for (const mesh of meshes) mesh.receiveShadow=shadows && mesh.userData.receivesShadow;
+    const coverInner=compat.fullBraMask&&["true","mixed"].includes(parts.state("top"));
+    for (const mesh of meshes) {
+      mesh.receiveShadow=shadows && mesh.userData.receivesShadow;
+      // ClothesToAccessories applies the top's mask to converted bras too.
+      // Keep the underlying MaterialEditor mask intact for removing the top.
+      if(compat.fullBraMask&&!mesh.userData.shadowOnly&&convertedBra(mesh.userData.previewPart,mesh.userData.sourceName)){
+        mesh.userData.coveredByTop=coverInner;
+        if(renderer)mesh.layers.set(coverInner?1:0);
+      }
+    }
     shading.configure({...options,useLookup,lighting,parts});
     post?.configure({...options.post,backdrop:lighting.backdrop,maker:makerLens&&useLookup});
     dynamics.configure(options.physics,options.wind,options.inertia,options.physicsGroups,options.torsoProfile);
@@ -888,7 +907,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     const first=ray.intersectObjects(targets,false)[0];
     return first?{mesh:first.object,index:first.face?.materialIndex??0}:null;
   }
-  const renderInputs={meshes,info,report:materialReport,warnings:packet.warnings||[]};
+  const renderInputs={meshes,info,autoHeel,report:materialReport,warnings:packet.warnings||[]};
   let stockRequest;
   function stock(url){
     return stockRequest??=(async()=>{
@@ -903,7 +922,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       draw();
     })().catch(e=>{stockRequest=null;throw e;});
   }
-  return {sculptPose,stock,renderInputs,pick,direct:!!display,hasMakerLookup:makerGrade,attachSurface,view,play,seekDance,advance,visible,dispose,configure,materialSession,materialReport,objStats,compatStats,hairSlots:shading.hairSlots.size,chains:dynamics.count,hasEyelids:faceController.hasEyelids,
+  return {sculptPose,setShoePose,stock,renderInputs,pick,direct:!!display,hasMakerLookup:makerGrade,attachSurface,view,play,seekDance,advance,visible,dispose,configure,materialSession,materialReport,objStats,compatStats,hairSlots:shading.hairSlots.size,chains:dynamics.count,hasEyelids:faceController.hasEyelids,
     faceOptions:faceController.list,initialEye:faceController.initialEye,accessories,hairMeshes,trialHeadwear,parts,physicsRoles:dynamics.roles,
     supportsMotion(source){
       const hashes=new Set(rigData.bindingTable.map(b=>b[0]));
@@ -914,5 +933,6 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       speed=value;
       if(!value&&surface&&display?.reduced)draw();
     },
+    dragView:framing.drag,
     turn(yaw,pitch,heading){dynamics.turn(yaw,pitch,heading,center,!speed);}};
 }

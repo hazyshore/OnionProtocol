@@ -322,3 +322,18 @@
   .mod-search-shortcut { display: none; }
   .mod-workspace .mod-compare { grid-template-columns: minmax(0, 1fr); }
 }
+
+#mod-index-notice {
+  position:fixed; inset:70px auto auto 50%; transform:translateX(-50%); z-index:1200;
+  margin:0; padding:11px 18px 11px 44px; width:max-content; max-width:calc(100vw - 24px);
+  border:1px solid var(--accent-line); border-radius:12px; box-shadow:0 5px 22px #16385826;
+  background:var(--paper); color:var(--ink); font:13px/1.5 var(--body);
+  pointer-events:none; user-select:none;
+}
+#mod-index-notice::before {
+  content:"✓"; position:absolute; left:13px; top:50%; transform:translateY(-50%); text-align:center;
+  width:22px; border-radius:50%; font:700 14px/22px var(--body); background:var(--success-soft); color:var(--success);
+}
+#mod-index-notice[data-warning]::before {content:"!";background:var(--warning-soft);color:var(--warning)}
+#mod-index-notice strong {margin-right:12px;font-weight:650}
+#mod-index-notice span {color:var(--muted);font-variant-numeric:tabular-nums}

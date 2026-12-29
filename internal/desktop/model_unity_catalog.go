@@ -258,7 +258,7 @@ func stageUnityFile(root *os.Root, dir string, item UnityLocalPlugin) error {
 
 // The browser never supplies a path. Only selected local records are
 // staged in the temporary player directory, without touching game files.
-func (a *App) stageUnityPlugins(ctx context.Context, game, work string, selected []string) ([]string, bool, error) {
+func (a *App) stageUnityPlugins(ctx context.Context, game, work string, selected []string, refresh bool) ([]string, bool, error) {
 	base := make([]string, 0)
 	enabled := map[string]bool{}
 	for _, k := range selected {
@@ -270,7 +270,7 @@ func (a *App) stageUnityPlugins(ctx context.Context, game, work string, selected
 	if len(base) == len(selected) {
 		return base, false, nil
 	}
-	inv, err := a.previewInventory(game, false)
+	inv, err := a.previewInventory(game, refresh)
 	if err != nil {
 		return nil, false, err
 	}

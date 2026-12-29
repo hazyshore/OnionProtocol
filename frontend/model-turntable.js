@@ -22,21 +22,12 @@ export function poseBounds(meshes) {
 // must not drag the camera around during an animation. The height is for
 // framing only. Every point on the vertical axis through the ankles is fixed.
 export function orbitCenter(rig,bounds,heel=null) {
+  if(heel?.leg)return shoePivot(rig,bounds)(heel.leg);
   const center=bounds.getCenter(new Vector3());
   function joint(name,side){
     const bone=rig.names.get(name+"_"+side);
     if(!bone)return null;
-    const parent=bone.parent;
-    let point;
-    if(name==="cf_j_foot"&&heel?.leg&&parent?.name==="cf_j_leg03_"+side&&
-        rig.names.get("cf_j_toes_"+side)?.parent===bone){
-      // ShoePose applies the calf pitch in Unity after the mirrored Z
-      // transfer. Reproduce only the ankle translation, without posing twice.
-      point=bone.position.clone().multiply(parent.scale)
-        .applyAxisAngle(new Vector3(1,0,0),heel.leg*Math.PI/180)
-        .applyQuaternion(parent.quaternion).add(parent.position);
-      if(parent.parent)point.applyMatrix4(parent.parent.matrixWorld);
-    }else point=bone.getWorldPosition(new Vector3());
+    const point=bone.getWorldPosition(new Vector3());
     return Number.isFinite(point.x)&&Number.isFinite(point.z)?point:null;
   }
   for(const name of ["cf_j_foot","cf_j_toes"]){
@@ -48,6 +39,30 @@ export function orbitCenter(rig,bounds,heel=null) {
     if(p&&Number.isFinite(p.x)&&Number.isFinite(p.z))return center.set(p.x,center.y,p.z);
   }
   return center;
+}
+
+// Freeze the leg transforms at the same instant as the bare pivot. A slider
+// change during a walk must not recenter the camera on the current stride.
+export function shoePivot(rig,bounds,bare=orbitCenter(rig,bounds)) {
+  const feet=[];
+  for(const side of ["L","R"]){
+    const foot=rig.names.get("cf_j_foot_"+side),calf=foot?.parent;
+    if(calf?.name!=="cf_j_leg03_"+side||rig.names.get("cf_j_toes_"+side)?.parent!==foot)return ()=>bare;
+    feet.push({offset:foot.position.clone().multiply(calf.scale),rotation:calf.quaternion.clone(),
+      position:calf.position.clone(),world:calf.parent?.matrixWorld.clone()});
+  }
+  const axis=new Vector3(1,0,0);
+  return leg=>{
+    if(!leg)return bare;
+    const center=new Vector3();
+    for(const f of feet){
+      const point=f.offset.clone().applyAxisAngle(axis,leg*Math.PI/180).applyQuaternion(f.rotation).add(f.position);
+      if(f.world)point.applyMatrix4(f.world);
+      center.addScaledVector(point,.5);
+    }
+    center.y=bare.y;
+    return Number.isFinite(center.x)&&Number.isFinite(center.z)?center:bare;
+  };
 }
 
 // Simulate in character space. The render root carries all geometry through

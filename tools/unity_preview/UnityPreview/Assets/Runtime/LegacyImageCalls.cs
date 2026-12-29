@@ -12,9 +12,20 @@ internal sealed partial class PluginLab {
 #pragma warning disable 0649
     [Serializable] sealed class ImageIndex { public string sha; public int[] methods; }
 #pragma warning restore 0649
-    byte[] PortImageCalls(byte[] original,string digest){
+    byte[] PortImageCalls(byte[] original,string digest,Action pump){
         var index=JsonUtility.FromJson<ImageIndex>(Resources.Load<TextAsset>("LegacyImageCalls").text);
         var cecil=Load("Mono.Cecil");
+        if(pump==null)return AdaptImageCalls(original,digest,index,cecil);
+        // Adapt verified metadata on a worker while Unity uploads on main.
+        // Join the worker before loading the adapted assembly.
+        var task=System.Threading.Tasks.Task.Run(()=>AdaptImageCalls(original,digest,index,cecil));
+        while(!task.IsCompleted){
+            pump();
+            if(!task.IsCompleted)System.Threading.Thread.Sleep(3);
+        }
+        return task.GetAwaiter().GetResult();
+    }
+    byte[] AdaptImageCalls(byte[] original,string digest,ImageIndex index,Assembly cecil){
         var definition=cecil.GetType("Mono.Cecil.ModuleDefinition",true);
         var codes=cecil.GetType("Mono.Cecil.Cil.OpCodes",true);
         var call=codes.GetField("Call").GetValue(null);

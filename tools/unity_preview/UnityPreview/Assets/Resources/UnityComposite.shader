@@ -1,5 +1,5 @@
 Shader "Onion/UnityComposite" {
- Properties { _MainTex ("Frame",2D)="black"{} }
+ Properties { _MainTex ("Frame",2D)="black"{} _Selection ("Selection",2D)="black"{} }
  SubShader {
   Cull Off ZWrite Off ZTest Always
   CGINCLUDE
@@ -63,7 +63,7 @@ Shader "Onion/UnityComposite" {
   float4 blur(v2f_img i):SV_Target{
     return float4(.227027*tex2D(_MainTex,i.uv).rgb+.316216*pairAt(i.uv,1.384615)+.070270*pairAt(i.uv,3.230769),1);
   }
-  float4 finish(v2f_img i):SV_Target{
+  float4 displayColor(v2f_img i){
     float4 f=tex2D(_MainTex,i.uv);
     // Canvas ImageData consumes straight alpha, including with effects off.
     if(_Mode.x<.5){
@@ -101,6 +101,10 @@ Shader "Onion/UnityComposite" {
     float edge=_Tone.w*smoothstep(.26,1.92,dot(pos,pos));
     float a=lerp(f.a+haze,1,edge);
     return float4((col*f.a+glow*haze)*(1-edge)/max(.0001,a),a);
+  }
+  #include "SelectionOutline.cginc"
+  float4 finish(v2f_img i):SV_Target{
+    return selectionOutline(displayColor(i),i.uv);
   }
   ENDCG
   Pass {

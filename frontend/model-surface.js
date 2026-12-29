@@ -1,6 +1,6 @@
 import {bindCharacter} from "./model-character.js";
 import {unityEffects,frameMeter} from "./model-unity-frame.js";
-import {unityMaterial,liningSurface,paintedHairTint} from "./model-unity-material.js";
+import {unityMaterial,liningSurface,paintedHairTint,garmentShaderDraft} from "./model-unity-material.js";
 import * as T from "./vendor/model/three.js";
 
 // Frames arrive in submission order. Limit outstanding work in request()
@@ -36,16 +36,16 @@ export function frameStream(address){
 // unbounded delay or charge the FPS counter for discarded frames.
 export function playbackPresenter(clock=()=>performance.now()){
   const queue=[];
-  let raf=0,last=-Infinity;
+  let raf=0,last=-Infinity,lastPaint=-Infinity;
   function paint(now){
     raf=0;
     if(!queue.length)return;
     const wall=clock();
-    // On fast displays avoid back-to-back 4 ms flashes. Permit a shorter
-    // gap to drain bursts, and skip stale frames on slower displays.
+    // Pace a burst already waiting at the previous refresh. A new frame
+    // delivered since then needn't wait an extra refresh at 200+ Hz.
     while(queue.length>1&&wall-queue[0].arrived>14)queue.shift();
-    if(now-last>=5.4||queue.length===3||wall-queue[0].arrived>=10){
-      last=now;
+    if(queue[0].arrived>lastPaint||now-last>=5.4||queue.length===3||wall-queue[0].arrived>=10){
+      last=now;lastPaint=wall;
       queue.shift().show();
     }
     if(queue.length)raf=requestAnimationFrame(paint);
@@ -58,7 +58,7 @@ export function playbackPresenter(clock=()=>performance.now()){
     },
     clear(){
       if(raf)cancelAnimationFrame(raf);
-      queue.length=0;raf=0;last=-Infinity;
+      queue.length=0;raf=0;last=lastPaint=-Infinity;
     }
   };
 }
@@ -73,7 +73,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
   const header=48;
   const simulation=layout.clipSampling?6:layout.rig?3:0;
   const poseSize=header+parts.length+10*bones.length+simulation;
-  const extended=new Float32Array(poseSize+5+14+1+4+5+3);
+  const extended=new Float32Array(poseSize+5+14+1+4+5+3+4);
   const pose=extended.subarray(0,poseSize);
   const pos=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3();
   function pack({camera,floor,hairUp,root,eyeShape,mouthShape,openness,lips,lightingOptions:fx,playing,physics},width,height) {
@@ -95,7 +95,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
       floor.scale.x,floor.scale.y,fx.hiddenGarments,0]);
     for(let i=0;i<parts.length;i++){
       const mesh=parts[i];
-      pose[header+i]=mesh?.visible===false||mesh?.userData?.meHidden?0:mesh?.userData?.meFocus?2:1;
+      pose[header+i]=mesh?.visible===false||mesh?.userData?.meHidden||mesh?.userData?.coveredByTop?0:mesh?.userData?.meFocus?2:1;
     }
     let at=header+parts.length;
     for(const m of bones){
@@ -141,17 +141,22 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         if(part==null)continue;
         // -1 means keep the card texture. Non-negative indices point only
         // into the current user-selected PNG array.
-        const data=unityMaterial(b.mesh.material[b.index],b.source,0,m=>files.get(m?.image)??-1);
+        const source=b.preview??b.source;
+        const data=unityMaterial(b.mesh.material[b.index],source,0,m=>files.get(m?.image)??-1);
+        data.replacement=garmentShaderDraft(b.part,source,g.changes);
         const {slots,instance}=layout.meshes[part];
         const dye=g.changes.find(c=>c.kind==="color"&&c.property==="_Color");
         // An empty native property list uses the fully resolved surface.
-        const aligned=dye&&paintedHairTint(b.source.game,b.part,b.source,data,dye.value);
+        const aligned=dye&&paintedHairTint(source.game,b.part,source,data,dye.value);
         const fields=aligned?[]:g.changes.map(({kind,property,value,bitmap,scale,offset,shader,queue})=>
           ({kind,property,value,scale,offset,shader,queue:queue??-2,image:files.get(bitmap)??-1}));
+        // A live AZ shader swap starts from a fresh Unity material.
+        if(source.faceBlushRate!=null&&fields.some(f=>f.kind==="shader"&&f.shader==="Az/StandardSkin"))
+          fields.push({kind:"color",property:"_overcolor2",value:source.colors._overcolor2});
         if(!slots)entries.push({part,slot:b.index,data,fields});
         else slots.forEach((sourceSlot,slot)=>{
           if(sourceSlot===b.index)entries.push({part,instance,slot,fields,
-            data:b.mesh.geometry.groups[slot]?.lining?liningSurface(data,b.source):data});
+            data:b.mesh.geometry.groups[slot]?.lining?liningSurface(data,source):data});
         });
       }
     }
@@ -169,6 +174,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     sent=version;
   }
   const meter=frameMeter(fps);
+  const viewport=present.viewport??canvas;
   const stream=frameStream(layout.frameStream);
   const playback=playbackPresenter();
   // During playback one frame can be on the wire while two GPU slots
@@ -190,7 +196,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     if(busy&&(!fast||!pipelined||busy>=limit)){pending=state;return;}
     // A queued pose may run after the page is hidden. Unity uses these CSS
     // dimensions to scale outlines and post effects, even at a fixed resolution.
-    const {clientWidth:width,clientHeight:height}=canvas;
+    const {clientWidth:width,clientHeight:height}=viewport;
     if(!width||!height)return;
     const token=generation;
     const stale=()=>closed||token!==generation;
@@ -241,6 +247,14 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         extended.set([ramp,lineDepth,lineWidth],length);
         length+=3;
       }
+      const shoe=state.shoePose;
+      if(shoe&&layout.renderStatus?.shoeSlot===shoe.slot){
+        pose[47]+=64;
+        extended[length++]=shoe.leg;
+        extended[length++]=shoe.ankle;
+        extended[length++]=shoe.toes;
+        extended[length++]=shoe.height;
+      }
       const [w,h]=pose;
       if(layout.clipSampling&&lastMotion!==state.motion)await changeClip(state.motion,state.poseEffects);
       if(stale())return;
@@ -261,7 +275,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
       }
       if(stale())return;
       function showFrame(){
-        if(stale()||width!==canvas.clientWidth||height!==canvas.clientHeight)return;
+        if(stale()||width!==viewport.clientWidth||height!==viewport.clientHeight)return;
         try{
           if(!present.draw(new Uint32Array(buffer),w,h,vignette))return;
           meter.present();

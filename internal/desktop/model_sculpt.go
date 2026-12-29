@@ -16,22 +16,26 @@ type ModelShapeEdit struct {
 	Value float64 `json:"value"`
 }
 type ModelSlotEdit struct {
-	GUID    string      `json:"guid,omitempty"`
-	Index   int         `json:"index"`
-	Source  int         `json:"source"` // original slot or -1 for a new stock item
-	Type    int         `json:"type"`
-	ID      int         `json:"id"`
-	Parent  string      `json:"parent"`
-	Move    [][]float64 `json:"move"`
-	Color   [][]float64 `json:"color"`
-	Hide    int         `json:"hide"`
-	NoShake bool        `json:"noShake"`
+	Import  *ModelPartSource `json:"import,omitempty"`
+	GUID    string           `json:"guid,omitempty"`
+	Index   int              `json:"index"`
+	Source  int              `json:"source"` // original slot or -1 for a new stock item
+	Type    int              `json:"type"`
+	ID      int              `json:"id"`
+	Parent  string           `json:"parent"`
+	Move    [][]float64      `json:"move"`
+	Color   [][]float64      `json:"color"`
+	Hide    int              `json:"hide"`
+	NoShake bool             `json:"noShake"`
 }
 type ModelSculptDraft struct {
-	Shapes []ModelShapeEdit `json:"shapes"`
-	Slots  []ModelSlotEdit  `json:"slots"`
+	Hair     []ModelHairEdit    `json:"hair,omitempty"`
+	Garments []ModelGarmentEdit `json:"garments,omitempty"`
+	Shapes   []ModelShapeEdit   `json:"shapes"`
+	Slots    []ModelSlotEdit    `json:"slots"`
 }
 type sculptRequest struct {
+	trial *trialEdit
 	token string
 	draft ModelSculptDraft
 }
@@ -41,16 +45,20 @@ var errSculpt = errors.New("卡内形态或饰品槽数据不完整，已停止�
 func (a *App) ModelPreviewSculpt(id string, shoes int, bones, fit bool, draft ModelSculptDraft) (ModelInfo, error) {
 	m := &a.model
 	m.Lock()
-	path, token, outfit, active := m.sourcePath, m.sourceToken, m.outfit, m.id
+	path, token, outfit, active := m.sourcePath, m.editToken(), m.outfit, m.id
 	game := m.unityInfo.Game
+	var trial *trialEdit
+	if m.sculpt != nil {
+		trial = m.sculpt.trial
+	}
 	m.Unlock()
 	if id == "" || active != id || token == "" {
-		return ModelInfo{}, errors.New("请先打开角色并还原卡内衣装")
+		return ModelInfo{}, errors.New("当前预览无法编辑，请重新打开角色卡")
 	}
 	if err := a.validateSculptMods(game, draft); err != nil {
 		return ModelInfo{}, err
 	}
-	return a.previewSculpt(path, outfit, shoes, "", bones, fit, &sculptRequest{token, draft})
+	return a.previewSculpt(path, outfit, shoes, "", bones, fit, &sculptRequest{token: token, draft: draft, trial: trial})
 }
 
 // The original PNG stays read-only. Both this and the material editor use
@@ -60,10 +68,10 @@ func (a *App) ModelSaveSculpt(id, target string) (EditorResult, error) {
 	defer a.editorMu.Unlock()
 	m := &a.model
 	m.Lock()
-	path, token, outfit, active, req := m.sourcePath, m.sourceToken, m.outfit, m.id, m.sculpt
+	path, token, outfit, active, req := m.sourcePath, m.editToken(), m.outfit, m.id, m.sculpt
 	m.Unlock()
-	if id == "" || active != id || token == "" || req == nil || len(req.draft.Shapes)+len(req.draft.Slots) == 0 {
-		return EditorResult{}, errors.New("请先应用捏人或饰品调整")
+	if id == "" || active != id || token == "" || req == nil || req.trial == nil && len(req.draft.Shapes)+len(req.draft.Slots)+len(req.draft.Garments)+len(req.draft.Hair) == 0 {
+		return EditorResult{}, errors.New("请先应用角色调整")
 	}
 	c, err := editorLoadVersion(path, token)
 	if err != nil {
@@ -72,7 +80,7 @@ func (a *App) ModelSaveSculpt(id, target string) (EditorResult, error) {
 	if err = req.apply(c, outfit); err != nil {
 		return EditorResult{}, err
 	}
-	return editorCommit(c, nil, target, false, []EditorChange{{"捏人", "原卡", fmt.Sprintf("形态 %d 项，饰品 %d 槽", len(req.draft.Shapes), len(req.draft.Slots))}})
+	return editorCommit(c, nil, target, false, []EditorChange{{"角色组装", "原卡", fmt.Sprintf("形态 %d 项，饰品 %d 槽，衣装 %d 件，发型 %d 项", len(req.draft.Shapes), len(req.draft.Slots), len(req.draft.Garments), len(req.draft.Hair))}})
 }
 
 func sculptSlot(i int, part *editorMP) (s ModelSlotEdit) {
@@ -96,6 +104,7 @@ func sculptSlot(i int, part *editorMP) (s ModelSlotEdit) {
 }
 
 type sculptCard struct {
+	garmentsChanged   bool
 	custom            []*editorMP
 	coordinate, parts *editorMP
 	segments          []*editorMP
@@ -122,6 +131,9 @@ func readSculpt(c *editorCard, outfit int) (*sculptCard, error) {
 		return nil, errSculpt
 	}
 	r.parts = r.segments[1].at("parts")
+	return r.readSlots(c, outfit)
+}
+func (r *sculptCard) readSlots(c *editorCard, outfit int) (*sculptCard, error) {
 	if r.parts == nil || len(r.parts.items) < 20 || len(r.parts.items) > previewSlotLimit {
 		return nil, errSculpt
 	}
@@ -158,7 +170,7 @@ func sculptBase(c *editorCard, outfit int) modelFields {
 	if face == nil && body == nil {
 		return nil
 	}
-	return modelFields{"face": face, "body": body, "slots": r.slots, "extended": r.more != nil || len(r.slots) > 20}
+	return modelFields{"face": face, "body": body, "slots": r.slots, "extended": r.more != nil || len(r.slots) > 20, "hair": hairIDs(r.custom[2]), "garments": garmentIDs(r.segments[0])}
 }
 
 // Preserve the opaque coordinate suffix (including the extra flags byte)
@@ -193,11 +205,24 @@ func sculptReplace(raw []byte, chunks []*editorMP, edits map[int]bool) ([]byte, 
 }
 
 func (req *sculptRequest) apply(c *editorCard, outfit int) error {
+	return req.applyWithTrial(c, outfit, nil)
+}
+
+func (req *sculptRequest) applyWithTrial(c *editorCard, outfit int, effects **modelCoordinate) error {
 	if req == nil {
 		return nil
 	}
 	if req.token != c.token {
 		return errors.New("原卡已变化，请重新打开")
+	}
+	if req.trial != nil {
+		source, err := req.trial.compose(c, outfit, effects == nil)
+		if err != nil {
+			return err
+		}
+		if effects != nil {
+			*effects = source
+		}
 	}
 	d := req.draft
 	if len(d.Shapes) > 96 || len(d.Slots) > previewSlotLimit {
@@ -224,6 +249,13 @@ func (req *sculptRequest) apply(c *editorCard, outfit int) error {
 		list.items[e.Index] = mpEditorValue(float32(e.Value))
 		changed[n] = true
 	}
+	if len(d.Hair) > 0 {
+		changed[2] = true
+	}
+	imported, err := r.assembleParts(c, outfit, d)
+	if err != nil {
+		return err
+	}
 	if len(changed) > 0 {
 		b := c.block("Custom")
 		raw, err := sculptReplace(b.raw, r.custom, changed)
@@ -232,10 +264,18 @@ func (req *sculptRequest) apply(c *editorCard, outfit int) error {
 		}
 		b.raw = raw
 	}
-	if len(d.Slots) == 0 {
-		return nil
+	if len(d.Garments) > 0 {
+		if err := r.writeGarments(c, outfit, d.Garments); err != nil {
+			return err
+		}
 	}
-	return r.writeSlots(c, outfit, d.Slots)
+	if len(d.Slots) > 0 {
+		return r.writeSlots(c, outfit, d.Slots, imported)
+	}
+	if len(d.Garments) > 0 {
+		return r.writeCoordinate(c, outfit, false)
+	}
+	return nil
 }
 
 func sculptFinite(x, limit float64) bool { return !math.IsNaN(x) && math.Abs(x) <= limit }
@@ -284,7 +324,7 @@ func (s ModelSlotEdit) part(base *editorMP) (*editorMP, error) {
 	return base, nil
 }
 
-func (r *sculptCard) writeSlots(c *editorCard, outfit int, edits []ModelSlotEdit) error {
+func (r *sculptCard) writeSlots(c *editorCard, outfit int, edits []ModelSlotEdit, imported map[int]importedSlot) error {
 	targets := map[int]int{}
 	native, extra := false, false
 	sources := append([]ModelSlotEdit(nil), r.slots...)
@@ -295,7 +335,9 @@ func (r *sculptCard) writeSlots(c *editorCard, outfit int, edits []ModelSlotEdit
 			return errSculpt
 		}
 		var base *editorMP
-		if s.Source >= 0 {
+		if src, ok := imported[i]; ok {
+			base = src.base
+		} else if s.Source >= 0 {
 			old := sources[s.Source]
 			if !previewAccessoryType(s.Type) || old.Type != s.Type || old.ID != s.ID {
 				return errSculpt
@@ -303,7 +345,7 @@ func (r *sculptCard) writeSlots(c *editorCard, outfit int, edits []ModelSlotEdit
 			if s.Source < len(orig) {
 				base = orig[s.Source]
 			}
-		} else if s.Type != 120 && (s.Type < 121 || s.Type > 130 || s.ID < 0 || s.ID >= 100000000) {
+		} else if s.Type != 120 && (s.Type < 121 || s.Type > 130 || s.ID < 0 || s.ID >= 100000000 && s.GUID == "") {
 			return errSculpt
 		}
 		x, err := s.part(base)
@@ -338,8 +380,21 @@ func (r *sculptCard) writeSlots(c *editorCard, outfit int, edits []ModelSlotEdit
 	if err := addSculptMods(c, outfit, edits); err != nil {
 		return err
 	}
-	if native {
-		raw, err := sculptReplace(r.coordinate.items[outfit].binary(), r.segments, map[int]bool{1: true})
+	for _, s := range edits {
+		if row := imported[s.Index].record; row != nil {
+			list, err := sculptResolverInfo(c)
+			if err != nil {
+				return err
+			}
+			list.items = append(list.items, row)
+		}
+	}
+	return r.writeCoordinate(c, outfit, native)
+}
+
+func (r *sculptCard) writeCoordinate(c *editorCard, outfit int, native bool) error {
+	if native || r.garmentsChanged {
+		raw, err := sculptReplace(r.coordinate.items[outfit].binary(), r.segments, map[int]bool{0: r.garmentsChanged, 1: native})
 		if err != nil {
 			return err
 		}

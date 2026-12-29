@@ -1,5 +1,5 @@
 // Recognise fixed data formats. Card-supplied names never select a script or DLL.
-export const defaults=Object.freeze({materials:true,overlays:true,objects:true,bones:true,hair:true,maker:false,
+export const defaults=Object.freeze({materials:true,overlays:true,faceUnder:true,bodyUnder:true,objects:true,bones:true,hair:true,maker:false,
   clothingHides:true,externalCoat:false,
   heels:true,extra:true,parents:true,dynamics:true,accessoryPhysics:true,hairShadows:true,coverage:true,shape:true,fit:true,breathing:null,shoulders:null});
 
@@ -17,16 +17,22 @@ const adapters=new Map([
 
 export function preparePreview(info,state) {
   const data=info.compatibility||{};
+  const overlays=info.overlays&&{...info.overlays};
+  if(overlays){
+    if(state.faceUnder===false)delete overlays.FaceUnder;
+    if(state.bodyUnder===false)delete overlays.BodyUnder;
+  }
   const ik=data.ik?{...data.ik,BreathingEnabled:state.breathing??data.ik.BreathingEnabled,
     ShoulderRotatorEnabled:state.shoulders??data.ik.ShoulderRotatorEnabled}:null;
   const compatibility={hideExtra:state.extra===false,parents:state.parents===false?null:data.parents,
     hairShadows:data.hairShadows&&state.hairShadows!==false,
     coverage:state.coverage===false?null:data.coverage,
+    fullBraMask:state.coverage!==false&&data.fullBraMask===true,
     garments:state.overlays===false?null:data.garments,
     accessoryPhysics:state.accessoryPhysics===false?null:data.accessoryPhysics,boneRoots:data.boneRoots,
     dynamics:state.dynamics===false?null:data.dynamics,shape:state.shape===false?null:data.shape,
     ik:ik?.BreathingEnabled||ik?.ShoulderRotatorEnabled?ik:null};
-  return {...info,heel:state.heels===false?null:info.heel,notes:[...(info.notes||[])],useOverlays:state.overlays,
+  return {...info,overlays,heel:state.heels===false?null:info.heel,notes:[...(info.notes||[])],useOverlays:state.overlays,
     clothingHides:state.clothingHides,externalCoat:state.externalCoat,
     maker:state.materials && state.maker===true ? info.maker : null,
     compatibility,
@@ -42,9 +48,19 @@ export function pluginRows(info,viewer,state) {
   const bones=info.boneCount||0;
   const report=viewer.materialReport;
   const data=info.compatibility||{},stats=viewer.compatStats||{};
+  const skin=[];
+  if(state.overlays!==false){
+    for(const [key,slot,title] of [["faceUnder","FaceUnder","面部底层纹理"],["bodyUnder","BodyUnder","身体底层纹理"]]){
+      if(!info.overlays?.[slot])continue;
+      const binding=stats.skinUnderlays?.[slot];
+      const detail=binding==="atlas"?"已在肤色与妆容前合成":binding==="layer"?"已叠加到皮肤":"当前材质未使用";
+      skin.push([key,title,true,"KSOX",detail]);
+    }
+  }
   const rows=[
     ["materials","MaterialEditor",info.hasMaterialEdits,"材质与贴图",`匹配 ${report.matched} / ${report.total} 条`],
     ["overlays",clothes?"KSOX / KCOX":"KSOX",layers,"覆盖贴图",`读取 ${layers} 层`+(clothes?` · 衣装匹配 ${stats.garmentLayers||0} / ${clothes}`:"")],
+    ...skin,
     ["objects","ObjImport",meshes,"自定义模型",`加载 ${viewer.objStats.meshes} / ${meshes} 个网格`],
     ["bones","ABMX",bones,"骨骼调整",info.boneFallback?"载入失败，已回退":`读取 ${bones} 条骨骼数据`],
     ["hair","HairAccessoryCustomizer",hair,"发饰配色、高光和描边",`匹配 ${viewer.hairSlots} / ${hair} 个槽位`]
@@ -141,9 +157,13 @@ export function recordSummary(entry,info,viewer,state) {
     return name+" · "+(state[key]===false?"已关闭":`匹配 ${count} / ${total}`);
   };
   switch(id) {
+    case "madevil.kk.ppcam":
+      if(!applies)return "PPCAM · 试穿时使用服装卡";
+      if(data.coverage?.BodyMask!=="coverage-ppcam-top")return "PPCAM · 当前上衣未使用此遮罩";
+      return "PPCAM · 上衣身体遮罩"+(state.coverage===false?"已关闭":"已载入");
     case "kcox":{
       if(!applies)return "KCOX · 试穿时使用服装卡";
-      const masks=Object.keys(data.coverage||{}).length-(data.recoveredMasks?.length||0);
+      const masks=Object.values(data.coverage||{}).filter(id=>id!=="coverage-ppcam-top").length-(data.recoveredMasks?.length||0);
         const count=Object.keys(data.garments||{}).length;
         if(count)return "KCOX · "+(state.overlays===false?"衣装叠图已关闭":`衣装叠图 ${stats.garmentLayers||0} / ${count}`)+
           (masks>0?(state.coverage===false?" · 遮罩已关闭":` · ${masks} 张遮罩`):"");

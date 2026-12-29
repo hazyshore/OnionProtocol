@@ -17,6 +17,12 @@
   let current;
   let settingsRead = 0;
   let writePending = Promise.resolve();
+  const finder = window.onionGameSearch(get("settings-search-games"), "settings", async game => {
+    feedback(get("upgrade-game-settings"), game.toUpperCase() + " 游戏目录已设置。");
+    await readSettings();
+  });
+  const findOther=get("settings-find-other-game");
+  findOther.onclick=()=>{findOther.hidden=true;finder.show()};
   const errorMessage = error => error?.message || String(error);
   const settingText = (key, fallback, values = {}) => {
     const source = window.onionSettingText?.(key) || fallback;
@@ -163,6 +169,12 @@
       }
       language.value = snapshot.language;
       showGameStatus();
+      const missing=["kk","kks"].filter(game=>snapshot.gameStatus?.[game]!==game.toUpperCase());
+      const optional=missing.length===1&&!snapshot.paths[missing[0]+"_root"];
+      findOther.hidden=!optional||!api.SearchGameInstalls;
+      if(optional)findOther.textContent="查找 "+missing[0].toUpperCase();
+      if(missing.length&&!optional)finder.show();
+      else finder.hide();
       showToolDetails();
       showPathSummary();
     } catch (error) {
@@ -184,6 +196,15 @@
       const draft = input.value;
       let normalized;
       try {
+        if(row.dataset.gameRoot && value && api.InspectGamePath){
+          const item=await api.InspectGamePath(row.dataset.gameRoot,value);
+          if(item.adjusted&&!await confirmSetting("使用上级游戏目录？",
+            "所选文件夹位于游戏目录内。确认后将使用 "+item.path+" 并重新设置对应的 Mod 和角色卡路径。","使用此目录","取消")){
+            if(input.value===draft)input.value=previous;
+            return;
+          }
+          value=item.path;
+        }
         if (key.startsWith("mod_repository") && value && api.SettingsRepositoryRisk) {
           const risk = await api.SettingsRepositoryRisk(key, value);
           if (risk) {
@@ -206,6 +227,7 @@
       }
       if (current) current.paths[key] = normalized;
       if (input.value === draft) input.value = normalized;
+      if (row.dataset.gameRoot) finder.hide();
       feedback(row, "设置已保存。");
       if (key === "winrar" || key === "sevenzip") {
         const snapshot = await api.SettingsRead();
@@ -228,6 +250,7 @@
         window.dispatchEvent(new Event("onion:mod-sources-changed"));
         window.dispatchEvent(new Event("onion:upgrade-options-changed"));
         if (key.endsWith("_root")) {
+          if(normalized)window.dispatchEvent(new CustomEvent("onion:game-installed",{detail:"settings"}));
           await window.onionCompletionNative?.refreshCardSources();
         }
       }
@@ -250,6 +273,11 @@
     row.querySelector('[data-path-action="choose"]').onclick = () => save(row, async () => {
       const path = await api.SettingsChoosePath(key);
       if (path) await commit(path);
+    });
+    const exe=row.querySelector('[data-path-action="exe"]');
+    if(exe)exe.onclick=()=>save(row,async()=>{
+      const path=await api.ChooseGamePath(row.dataset.gameRoot,true);
+      if(path)await commit(path);
     });
     row.querySelector('[data-path-action="reset"]').onclick = () => save(row, async () => {
       if (row.dataset.gameRoot && (current?.paths[key] || input.value)) {

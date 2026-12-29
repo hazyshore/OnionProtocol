@@ -7,7 +7,31 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/encoding/unicode"
 )
+
+func TestPreviewModListEncodings(t *testing.T) {
+	const list = "109\r\n0\r\nlist.bytes\r\nID,Name,MainAB,MainData\r\n45701,上着,chara/top.unity3d,coat\r\n"
+	for name, enc := range map[string]func(string) (string, error){
+		"UTF16LE":  unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewEncoder().String,
+		"UTF16BE":  unicode.UTF16(unicode.BigEndian, unicode.UseBOM).NewEncoder().String,
+		"ShiftJIS": japanese.ShiftJIS.NewEncoder().String,
+		"UTF8BOM":  func(s string) (string, error) { return "\ufeff" + s, nil },
+	} {
+		raw, err := enc(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := modelListRow([]byte(raw), 109, 45701)
+		entries := map[completionListKey]bool{}
+		completionCSVList([]byte(raw), "glove.csv", false, entries)
+		if row["Name"] != "上着" || row["MainData"] != "coat" || !entries[completionListKey{109, 45701}] {
+			t.Errorf("%s: %v %v", name, row, entries)
+		}
+	}
+}
 
 func TestPreviewSplitBundles(t *testing.T) {
 	root := t.TempDir()

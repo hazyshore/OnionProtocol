@@ -15,6 +15,7 @@ import (
 )
 
 const modelWorkerName = "OnionBindings.exe"
+
 // Invalidate cached reader packets built with the old linear stiffness approximation.
 const modelCoreVersion = "onion-character-core-v5"
 
@@ -120,12 +121,49 @@ func runModelWorker(parent context.Context, dir string, request any, limit int64
 	return validateModelPacket(packet)
 }
 
+// The Go envelope and outfit readers never use the PNG and mesh payloads.
+// Skip plain ASCII string contents only. Keep both quotes and leave all
+// escape sequences, control bytes and malformed input to encoding/json.
+func modelMetadata(packet []byte) []byte {
+	var out []byte
+	start := 0
+	for _, prefix := range [][]byte{packetImagePrefix, []byte(`"deflate":"`)} {
+		scan := start
+		for {
+			i := bytes.Index(packet[scan:], prefix)
+			if i < 0 {
+				break
+			}
+			begin := scan + i + len(prefix)
+			n := bytes.IndexByte(packet[begin:], '"')
+			if n < 0 {
+				return packet
+			}
+			scan = begin + n + 1
+			if n < 4096 {
+				continue
+			}
+			for _, b := range packet[begin : scan-1] {
+				if b < 32 || b >= 127 || b == '\\' {
+					return packet
+				}
+			}
+			out = append(out, packet[start:begin]...)
+			start = scan - 1
+		}
+	}
+	if start == 0 {
+		return packet
+	}
+	return append(out, packet[start:]...)
+}
+
 func validateModelPacket(packet []byte) ([]byte, error) {
 	var reply struct {
 		OK    bool
 		Error string
 	}
-	if json.Unmarshal(packet, &reply) != nil {
+	if json.Unmarshal(modelMetadata(packet), &reply) != nil {
 		return nil, errors.New("预览组件没有返回有效数据")
 	}
 	if !reply.OK {

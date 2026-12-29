@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"sync"
+	"sync/atomic"
 
 	webassets "onionprotocol-desktop/frontend"
 
@@ -31,6 +32,7 @@ type App struct {
 	scene            sceneState
 	archive          archiveState
 	software         softwareState
+	gameSearch       gameSearchState
 	storage          storageState
 	about            aboutState
 	cardWindows      browserWindowHub
@@ -38,6 +40,8 @@ type App struct {
 	browserFoldersMu sync.Mutex
 	logs             runtimeLog
 	editorMu         sync.Mutex
+	pendingEdits     atomic.Bool
+	confirmedExit    atomic.Bool
 	editorMediaMu    sync.Mutex
 	editorMedia      *editorMediaCache
 	editorBatch      editorBatchState
@@ -83,6 +87,12 @@ func Run() {
 	mux.HandleFunc("/model/mmd", app.modelMMDMedia)
 	mux.HandleFunc("/model/unity", app.unityFrame)
 	err = wails.Run(&options.App{
+		ErrorFormatter: func(err error) any {
+			if issue, ok := err.(*previewDirectoryError); ok {
+				return map[string]any{"code": "preview_game_root", "message": issue.Error(), "source": issue.source, "roots": issue.roots}
+			}
+			return err.Error()
+		},
 		Title:            app.uiText("洋葱协议 V3"),
 		Width:            1380,
 		Height:           880,
@@ -100,6 +110,8 @@ func Run() {
 			close(app.ready)
 		},
 		OnDomReady: func(ctx context.Context) {
+			go app.checkStartupGamePaths()
+			app.startModWatch(ctx)
 			app.startPluginScans(ctx)
 			app.scheduleStorageCleanup(ctx)
 			app.cleanUpdateCache()
@@ -121,6 +133,12 @@ func Run() {
 					app.about.mu.Unlock()
 				}
 			}()
+			// System close requests (including Alt+F4) bypass the title bar.
+			// Check drafts before cancelling any running background tasks.
+			if !app.confirmedExit.Swap(false) && app.pendingEdits.Load() {
+				runtime.EventsEmit(app.ctx, "onion:confirm-window-close")
+				return true
+			}
 			if app.requestUpgradeClose() || app.requestArchiveClose() {
 				return true
 			}
@@ -135,10 +153,12 @@ func Run() {
 			return !app.CanLeaveModRepository()
 		},
 		OnShutdown: func(context.Context) {
+			app.repository.stopModWatch()
 			app.cardWindows.close()
 			app.ModelUnityStop("")
 			app.ModelStop()
 			app.ArchiveCancel()
+			app.CancelGameSearch("")
 			app.stopPluginStartupScans()
 			app.stopUpgradeSeeds()
 			app.closePluginDrafts()
@@ -162,6 +182,15 @@ func Run() {
 }
 
 func (a *App) StartupModule() string { return "cards" }
+
+func (a *App) SetPendingEdits(pending bool) { a.pendingEdits.Store(pending) }
+
+// Authorize only this attempt. If an existing job vetoes the close the
+// editor is still intact and the next close must check it again.
+func (a *App) QuitAfterEditConfirmation() {
+	a.confirmedExit.Store(true)
+	runtime.Quit(a.ctx)
+}
 
 func (a *App) ChooseFolder() (bool, error) {
 	<-a.ready

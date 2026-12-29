@@ -1,3 +1,6 @@
+import {outfitCover} from "./model-assembly-media.js";
+import {partLibrary} from "./model-part-library.js";
+import {assemblyPanel,garmentChanges} from "./model-assembly.js";
 // Game indices are stable across KK and KKS. Display percentages, but
 // keep authored float32 values untouched until a field is actually edited.
 export const sections={
@@ -42,7 +45,12 @@ export function sculptChanges(base,state){
   if(value!==base[area][index])shapes.push({area,index,value});
  });
  state.slots.forEach((s,i)=>{if(!equal(s,base.slots[i]??empty(i)))slots.push(s)});
- return {shapes,slots};
+ const garments=garmentChanges(state.outfit);
+ const hair=hairChanges(state);
+ return {shapes,slots,...(garments.length?{garments}:{}),...(hair.length?{hair}:{})};
+}
+function hairChanges(state){
+ return (state?.hairEdits||[]).filter(Boolean).map(({label,...edit})=>edit);
 }
 const by=id=>document.getElementById("sc-"+id);
 function el(tag,className="",text=""){
@@ -91,10 +99,37 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
  const editingSlots=()=>!!base&&index>=0;
  const replacing=i=>{
   const a=state.slots[i]??empty(i),b=applied.slots.find(x=>x.index===i)??base.slots[i]??empty(i);
-  return a.source!==b.source||a.type!==b.type||a.id!==b.id||a.guid!==b.guid;
+  return a.source!==b.source||a.type!==b.type||a.id!==b.id||a.guid!==b.guid||!equal(a.import,b.import);
  };
  const nothing={shapes:[],slots:[]};
  const changes=()=>sculptChanges(base,state);
+ let parts=[];
+ const library=partLibrary(api,()=>base&&!busy?{base,state,info,parts,pending:!equal(changes(),applied)}:null,
+  (asset,target)=>run(false,{asset,target}));
+ meButton("add-object").addEventListener("click",()=>library.open());
+ const assembly=assemblyPanel(api,edits=>{
+  if(!base||busy)return;
+  edit(()=>{for(const entry of edits)state.outfit[entry.index]=entry.id==null?null:entry});
+ },{
+  hair(entries){
+   if(!base||busy)return;
+   edit(()=>{for(const x of entries)state.hairEdits[x.index]=x.id==null?null:x});
+  },
+  slot(i,part){
+   if(!base||busy||i<0||i>state.slots.length||i>=512)return;
+   edit(()=>{
+    const item=part&&clone(part);
+    state.slots[i]=item===undefined?clone(base.slots[i]??empty(i)):item?
+     {...empty(i),...item,...(item.import?slotValue(item,i):{}),index:i,source:-1}:empty(i);
+   });
+  },
+  transform(i){
+   transformOpen=true;
+   document.getElementById("model-tab-material").click();
+   chooseSlot(i);
+   host.querySelector(".sc-transform")?.scrollIntoView({block:"nearest"});
+  }
+ });
  const dirty=()=>base&&!equal(changes(),saved);
  function materialStep(redoing){
   const step=editor()?.history?.(redoing);
@@ -133,36 +168,42 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
  function refresh(){
   if(!base)return;
   const draft=changes(),pending=!equal(applied,draft),n=draft.shapes.length,m=draft.slots.length;
+  window.onionDrafts?.set("model",!equal(draft,saved));
+  const clothes=draft.garments?.length||0,hair=draft.hair?.length||0;
+  const summary=[n&&"形态 "+n+" 项",hair&&"发型 "+hair+" 项",m&&"饰品 "+m+" 槽",clothes&&"衣装 "+clothes+" 槽"].filter(Boolean).join(" · ")||"恢复原卡";
   const me=editor(),materials=me?.count||0;
+  meButton("add-object").disabled=busy||!!me?.locked||!!me?.pendingPreview;
   preview(draft.shapes);
   for(const key of ["undo","redo"]){
    const stack=key==="undo"?history:future;
    const step=materialStep(key==="redo");
    by(key).disabled=busy||!stack.length;
    meButton(key).disabled=busy||!!me?.locked||!step&&!stack.length;
-   meButton(key).title=step?(step.slot==null?"材质改动":"槽位 "+code(step.slot)+" 的材质改动"):"形态与槽位调整";
+   meButton(key).title=(key==="undo"?"撤销":"重做")+(step?(step.slot==null?"材质改动":"槽位 "+code(step.slot)+" 的材质改动"):"形态与槽位调整");
   }
   by("reset").textContent="还原形态";
   by("reset").disabled=!n;
   by("apply").disabled=busy||!pending;
-  by("save").disabled=busy||pending||(materials?!me.canSave:!n&&!m);
+  by("save").disabled=busy||pending||(materials?!me.canSave:!info.editableTrial&&!n&&!m&&!clothes&&!hair);
   meButton("save").disabled=by("save").disabled||!!me?.locked;
   meButton("apply").hidden=!pending;
   meButton("apply").disabled=busy||!!me?.locked;
   meButton("reset").hidden=pending;
   const note=meButton("draft");
-  note.textContent=pending?(notice||"形态 "+n+" 项 · 饰品 "+m+" 槽待应用"):!materials?notice:"";
+  note.textContent=pending?(notice||summary+"待应用"):!materials?notice:"";
   note.hidden=!note.textContent;
-  by("status").textContent=notice||((n||m||pending||materials)?
-   "形态 "+n+" 项 · 饰品 "+m+" 槽 · 材质 "+materials+" 项"+(pending?" · 待应用":""):
+  assembly.sync(state,notice||(pending?summary+" · 待应用":clothes||hair||m?"已应用 · "+summary:""),
+   applied.garments,!busy&&!pending&&!me?.locked&&(!materials||me.canSave));
+  by("status").textContent=notice||((n||m||clothes||hair||pending||materials)?
+   summary+" · 材质 "+materials+" 项"+(pending?" · 待应用":""):
    (live?"形态可实时预览，确认调整后点「应用到预览」。":"调整后点「应用到预览」，另存保留原卡面。"));
   for(const b of by("modes").children){
    b.setAttribute("aria-pressed",String(mode===b.dataset.mode));
    b.disabled=!base[b.dataset.mode];
   }
  }
- function remember(){
-  history.push({state:clone(state),stamp:performance.now()});if(history.length>40)history.shift();
+ function remember(previous=state){
+  history.push({state:clone(previous),stamp:performance.now()});if(history.length>40)history.shift();
   editor()?.forgetRedo();
   future=[];notice="";
  }
@@ -297,7 +338,7 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
   const list=state.slots;
   index=Math.min(index,list.length-1);
   const s=list[index],occupied=s&&s.type!==120;
-  const name=x=>x.type===120?"空槽":x.guid?x.label:(x.source>=0&&names.get(x.source))||
+  const name=x=>x.type===120?"空槽":x.guid||x.import?x.label:(x.source>=0&&names.get(x.source))||
     catalog.find(a=>a.type===x.type&&a.id===x.id)?.name||"类型 "+x.type+" · "+x.id;
   const head=el("div","sc-head");
   const items=list.map((x,i)=>[i,code(i)+" · "+name(x)]);
@@ -392,8 +433,8 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
   settings.append(field("类型",select("饰品类型",kinds,s.type,k=>setAsset(catalog.find(x=>x.type===+k)))));
   if(occupied){
    const options=catalog.filter(x=>x.type===s.type).map(x=>[x.id,x.name+" · "+x.id]);
-   if(s.source>=0||s.guid)options.unshift(["original",(s.guid?"Mod":"卡内")+" · "+name(s)+" · "+s.id]);
-   settings.append(field("饰品",select("饰品",options,s.source>=0||s.guid?"original":s.id,id=>setAsset(catalog.find(x=>x.type===s.type&&x.id===+id)))));
+   if(s.source>=0||s.guid||s.import)options.unshift(["original",(s.guid?"Mod":"卡内")+" · "+name(s)+" · "+s.id]);
+   settings.append(field("饰品",select("饰品",options,s.source>=0||s.guid||s.import?"original":s.id,id=>setAsset(catalog.find(x=>x.type===s.type&&x.id===+id)))));
   }
   const choices=list.map((x,i)=>[i,code(i)+" · "+name(x)]).filter(([i])=>i!==index);
   if(!choices.some(([i])=>i===source))source=choices.find(([i])=>list[i].type!==120)?.[0]??choices[0][0];
@@ -441,10 +482,10 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
   stop.prepend(check);transform.append(stop);
   settings.append(el("p","sc-note","基础色只对支持染色的饰品生效。材质参数可能覆盖它。"));
  }
- function drawSlots(){
+ function drawSlots(preserveScroll=true){
   if(drawing||!base||!editor())return;
   drawing=true;
-  const top=panel.scrollTop;
+  const top=preserveScroll?meButton("scroll").scrollTop:0;
   try{
    slotSync=null;
    host.replaceChildren();
@@ -452,11 +493,10 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
    slots();
    panel.toggleAttribute("data-slot",editingSlots());
    if(panel.hasAttribute("data-unbound-slot")&&editor().selected)editor().clearSlot();
-   if(editingSlots())meButton("clear").disabled=false;
    const grid=host.querySelector(".sc-slots"),selected=grid?.querySelector('[aria-pressed=true]');
-   if(selected)grid.scrollTop=selected.offsetTop-grid.offsetTop-grid.clientHeight/2+selected.offsetHeight/2;
+   if(expanded&&selected)grid.scrollTop=selected.offsetTop-grid.offsetTop-grid.clientHeight/2+selected.offsetHeight/2;
    editor().outline();
-  }finally{drawing=false;panel.scrollTop=top}
+  }finally{drawing=false;if(preserveScroll)meButton("scroll").scrollTop=top}
  }
  function draw(){
   if(!base)return;
@@ -465,15 +505,40 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
   drawSlots();
   refresh();
  }
- async function run(save){
+ async function run(save,addition=null){
   if(!base||busy)return;
   if(!save&&document.getElementById("model-page").hasAttribute("data-mmd-playing")){
-   meButton("draft").textContent="请先结束 MMD 播放，再应用饰品调整。";return;
+   notice="请先结束 MMD 播放，再应用角色调整。";refresh();return;
   }
-  busy=true;work.inert=panel.inert=true;notice=save?"选择另存位置…":"正在重建角色…";refresh();
+  const previous=state;
+  let accepted=false,shoes;
+  if(addition){
+   const {asset:{name,type,id,guid,parent},target:{slot,object}}=addition;
+   state=clone(previous);
+   if(object===2)state.slots[slot]={...empty(slot),type,id,guid,parent:parent||"",label:name};
+   else if(object===3)state.hairEdits[slot]={index:slot,id,guid,label:name};
+   else {
+    state.outfit[slot]={index:slot,id,guid,name};
+    if(type===112)shoes=slot-7;
+   }
+  }
+  busy=true;work.inert=panel.inert=document.getElementById("model-closet").inert=true;notice=save?"选择另存位置…":"正在重建角色…";refresh();
   const owner=revision;
   try{
-   if(save){
+   if(save==="coordinate"){
+    const cover=outfitCover();
+    const target=await api.EditorChooseOutput(file,"coordinate");
+    if(owner!==revision)return;
+    notice="";
+    if(!target)return;
+    notice="正在写入并校验服装卡…";refresh();
+    const changes=await editor().outfitRecords();
+    if(owner!==revision)return;
+    const result=await api.ModelExportCoordinate(info.id,target,cover,changes);
+    if(!result.verified)throw Error("服装卡校验失败");
+    notice="已导出衣装与饰品 · "+result.output;
+    window.onionModelControls?.refreshWardrobe();
+   }else if(save){
     if(editor()?.hasDrafts()){
      const output=await editor().save();
      notice=output?"已另存角色与材质 · "+output:output===false?document.getElementById("me-status").textContent:"";
@@ -488,12 +553,35 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
     saved=clone(applied);notice="已另存，卡面沿用原图 · "+result.output;
    }else{
     const draft=clone(changes());
-    if(await apply(draft)){applied=draft;signature=JSON.stringify(draft.shapes);notice="";draw()}
-    else notice="未应用，已保留调整。";
+    if(await apply(draft,shoes)){
+     if(owner!==revision)return;
+     accepted=true;
+     if(addition){
+      remember(previous);
+      index=addition.target.object===2?addition.target.slot:-1;
+      handle=0;expanded=showSettings=false;
+     }
+     applied=draft;signature=JSON.stringify(draft.shapes);notice="";draw();
+    }else notice=addition?"未添加，已保留原搭配。":"未应用，已保留调整。";
    }
   }catch(e){notice=String(e)}
-  finally{if(owner===revision){busy=false;work.inert=panel.inert=false;refresh()}}
+  finally{
+   if(owner===revision){
+    busy=false;work.inert=panel.inert=document.getElementById("model-closet").inert=false;
+    if(addition){
+     if(!accepted){state=previous;draw()}
+     else{
+      const {object,slot,label}=addition.target;
+      const found=editor()?.focusPart(object,slot);
+      notice=found?label+" · "+addition.asset.name+" 已应用":label+" 已写入草稿，未找到可见网格，请检查 Mod 依赖。";
+      if(object===2)drawSlots(false);
+     }
+    }
+    refresh();
+   }
+  }
  }
+ document.getElementById("as-export").onclick=()=>run("coordinate");
  by("apply").onclick=()=>run(false);
  by("save").onclick=()=>run(true);
  function chooseSlot(i,fromEditor=false){
@@ -501,10 +589,13 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
   if(index!==i)handle=0;
   index=i;notice="";
   if(!fromEditor&&i<0){editor()?.clearSlot();return}
-  drawSlots();refresh();
-  if(!fromEditor)panel.scrollTop=0;
+  if(!fromEditor)meButton("scroll").scrollTop=0;
+  drawSlots(false);refresh();
  }
  function clear(){
+  library.reset();parts=[];meButton("add-object").disabled=true;
+  window.onionDrafts?.set("model",false);
+  assembly.clear();
   host.hidden=true;host.replaceChildren();slotSync=null;
   meButton("apply").hidden=meButton("draft").hidden=true;
   meButton("reset").hidden=false;
@@ -517,16 +608,23 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
   applied=saved=nothing;fields.replaceChildren();
  }
  return {
+  appliedDraft:()=>base?clone(applied):null,
+  assembling:assembly.active,addGarment:assembly.importCard,acceptPartDrop:assembly.acceptPartDrop,
+  replacingHair:i=>!equal(hairChanges(state).find(x=>x.index===i),applied.hair?.find(x=>x.index===i)),
+  canAssemble:()=>!!base?.garments,
+  enterCloset(){if(base?.garments&&dirty()&&!assembly.active())assembly.open()},
+  openAssembly:assembly.open,
+  replacingGarment:i=>!equal(garmentChanges([state?.outfit?.[i]])[0],applied.garments?.find(x=>x.index===i)),
   lastEdit:()=>history.at(-1)?.stamp??0,
   materialEdited(){future=[];notice=""},
-  available:()=>!!base,replacing,run,
+  available:()=>!!base,busy:()=>busy,replacing,run,
   travel:redo=>redo?travel(future,history):travel(history,future),
   bindMaterials(){
    host.hidden=!base;
    if(base){drawSlots();refresh()}
   },
   fromMaterial(i,keep){
-   if(!base||drawing||keep&&index===(i??-1))return;
+   if(!base||drawing||index===(i??-1)&&(keep||i==null))return;
    chooseSlot(i??-1,true);
   },
   syncMaterials(){
@@ -540,14 +638,16 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
   load(next,path,preview,keep){
    if(!keep)clear();
    info=next;file=path;
+   parts=preview.parts;
    live=!!preview.sculptPose&&!!api.ModelSculptPose;
    queued=null;
+   assembly.load(info,preview,keep&&!!base);
    if(keep&&base)return;
    work.hidden=!info.sculpt;by("unavailable").hidden=!!info.sculpt;
    if(!info.sculpt){
-    by("unavailable").textContent=info.trialName?"请先在衣装面板还原卡内衣装。":"此卡的形态数据无法安全编辑。";return;
+    by("unavailable").textContent=info.trialName?"此服装卡的槽位数据不完整，仅支持试穿。":"此卡的形态数据无法安全编辑。";return;
    }
-   base={...info.sculpt,slots:info.sculpt.slots.map(slotValue)};state=clone(base);
+   base={...info.sculpt,outfit:Array(9).fill(null),hairEdits:Array(4).fill(null),slots:info.sculpt.slots.map(slotValue)};state=clone(base);
    catalog=preview.accessoryCatalog||[];parents=preview.accessoryParents||[];
    names=new Map(preview.parts.filter(x=>x.role==="accessory").map(x=>[x.index,x.name||x.asset]));
    mode=base.face?"face":"body";index=-1;draw();

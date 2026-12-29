@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {createShading,eyePass,linearPng} from "../frontend/model-shading.js";
 import {lidOpenness,gazeRates,irisMotion,restoreEyeMaterials} from "../frontend/model-expression.js";
 import {unityMaterial} from "../frontend/model-unity-material.js";
+import {resolveMaterials} from "../frontend/model-materials.js";
 import {Mesh,BufferGeometry,SRGBColorSpace,EqualStencilFunc,ReplaceStencilOp} from "../frontend/vendor/model/three.js";
 
 // Supply texture metadata without persisting card images or game assets.
@@ -133,6 +134,54 @@ test("KCOX resolves the active colour pair, respects replacements and exports bo
   images.set("me:42",{id:"me:42",textureId:"42"});
   const edited={...src,id:"edited",edited:new Set(["_MainTex"]),textures:[{property:"_MainTex",texture:"me:42"}]};
   assert.equal((await sh.material(edited,part)).defines.OP_LAYER_OVER,undefined);
+  info.compatibility.garments["clothes/0"]={texture:"",override:true};
+  const cleared=await sh.material({...src,id:"cleared"},part);
+  assert.equal(cleared.opacity,0);
+  assert.equal(cleared.userData.ink,undefined);
+  assert.equal(cleared.defines.OP_GARMENT_LAYER,1);
+  assert.equal((await sh.material({...edited,id:"explicit"},part)).opacity,1);
+  assert.equal((await sh.material({...alpha,id:"otherPair"},part)).opacity,1);
+});
+
+test("converted bra renderers inherit top coverage without replacing the saved material mask",async t=>{
+  const {images,input}=fixture(t);
+  const info={compatibility:{coverage:{BraMask:"kcox"}}};
+  const sh=createShading(images,info,null,true,1,async()=>({index:1,close(){}}));
+  t.after(()=>sh.dispose());
+  const part={role:"accessory",categoryNo:107,partIndex:15};
+  const src={...input,name:"inner",sourceProfile:"main-alpha",shader:"xukmi/MainAlphaPlus"};
+  const draw=async (name,s=src,p=part)=>{
+    const mat=await sh.material(s,p,name);
+    return unityMaterial(mat,s,0,m=>m?1:-1);
+  };
+  assert.equal((await draw("o_bra_a")).garmentBit,1);
+  assert.equal((await draw("decoration")).mask,-1);
+  assert.equal((await draw("o_bra_a",src,{...part,categoryNo:122})).mask,-1);
+  const edit={...src,id:"edit",textures:[...src.textures,{property:"_AlphaMask",texture:"me:21"}],edited:new Set(["_AlphaMask"])};
+  images.set("me:21",{id:"me:21",textureId:"21"});
+  const saved=await draw("o_bra_a",edit);
+  assert.equal(saved.mask,1);
+  assert.equal(saved.garmentBit,0);
+});
+
+test("KK Vanilla Plus garment cutouts occlude later layers and respect depth overrides",async t=>{
+  const {images,input}=fixture(t);
+  const sh=createShading(images,{game:"kk"},null,true);
+  t.after(()=>sh.dispose());
+  let id=0;
+  const draw=async(shader,floats={},categoryNo=105)=>{
+    const src={...input,id:String(id++),name:"coat",sourceProfile:"main-alpha",shader,
+      floats:{_Cutoff:.4,...floats},edited:new Set(["shader","_Cutoff",...Object.keys(floats)])};
+    const mat=await sh.material(src,{role:"clothes",categoryNo,partIndex:categoryNo-105});
+    return unityMaterial(mat,src,0,()=>1);
+  };
+  for(const shader of ["xukmi/MainAlphaPlus","xukmi/MainAlphaPlusTess"]){
+    const top=await draw(shader);
+    assert.ok(top.depthWrite&&top.blend&&top.cutoff===.4);
+    for(const option of ["_AlphaOptionZWrite","_ZWrite","_AlphaOptionCutoff"])
+      assert.equal((await draw(shader,{[option]:0})).depthWrite,false);
+    assert.equal((await draw(shader,{},110)).depthWrite,false);
+  }
 });
 
 function garment(t) {
@@ -678,6 +727,41 @@ test("cutout front hair retains depth without flattening authored alpha",async t
   assert.equal(alpha.opacity,.55);
   assert.equal(alpha.depthWrite,false);
 });
+test("generated KSOX skin is used once, before upper layers and MaterialEditor",async t=>{
+  const {images,input}=fixture(t);
+  const info={overlays:{FaceUnder:"under",FaceOver:"over"}};
+  images.set("baked",{id:"baked",name:"character-skin-under",blob:new Blob()});
+  const skin={...input,name:"cf_m_face_00",skinUnder:{slot:"FaceUnder",base:"_MainTex",texture:"baked"}};
+  const part={role:"head",partIndex:0};
+  const packet={materials:[skin],meshes:[{name:"cf_O_face",enabled:true,clothesStates:["normal"],
+    previewPart:part,materials:[skin.id],geometry:{groups:[{materialIndex:0,start:0,count:6}]}}]};
+  for(const [on,edit,expected] of [[true,null,"baked"],[false,null,"_MainTex"],[true,"bad","baked"],[true,"ok","me:ok"]]){
+    const settings={...info,useOverlays:on};
+    const rows=edit?[{object:4,slot:0,name:skin.name,kind:"texture",property:"MainTex",texture:edit}]:[];
+    const {sources,meshes}=resolveMaterials(packet,images,rows,settings);
+    const source=sources.get(meshes[0].materials[0]);
+    const shading=createShading(images,settings,{},true,1,async img=>img.id==="me:bad"?null:{id:img.id});
+    t.after(()=>shading.dispose());
+    const m=await shading.material(source,part,"cf_O_face");
+    assert.equal(m.map.image.id,expected);
+    assert.equal(m.defines.OP_LAYER_UNDER,undefined);
+    assert.equal(!!m.defines.OP_LAYER_OVER,on&&edit!=="ok");
+    assert.equal(shading.skinUnderlays.FaceUnder,expected==="baked"?"atlas":undefined);
+  }
+  assert.equal(skin.textures[0].texture,"_MainTex");
+});
+
+test("copied garment skin follows body layers, without painting unrelated accessories",async t=>{
+  const {images,input}=fixture(t);
+  const shading=createShading(images,{overlays:{BodyUnder:"base",BodyOver:"ink"}},{},true,1,async img=>({id:img.id}));
+  t.after(()=>shading.dispose());
+  const patch={...input,name:"DoNotEdit_cf_m_body"};
+  const m=await shading.material(patch,{role:"clothes",partIndex:0});
+  assert.equal(m.defines.OP_LAYER_UNDER,1);
+  assert.equal(m.defines.OP_LAYER_OVER,1);
+  assert.equal((await shading.material(patch,{role:"accessory",partIndex:0})).defines.OP_LAYER_OVER,undefined);
+});
+
 test("face overlays use the primary custom skin and leave transparent eye slots alone",async t=>{
   const {images,input}=fixture(t);
   const shading=createShading(images,{overlays:{FaceOver:"paint"}},null,true,1,async()=>({index:1,close(){}}));
@@ -689,6 +773,25 @@ test("face overlays use the primary custom skin and leave transparent eye slots 
   assert.equal((await shading.material(skin,head,"cf_O_face")).defines.OP_LAYER_OVER,1);
   assert.equal((await shading.material(lid,head,"cf_O_face")).defines.OP_LAYER_OVER,undefined);
 });
+test("custom cf_<model> skin keeps the face atlas, depth and ink despite an unrelated alpha edit",async t=>{
+  const {images,input}=fixture(t);
+  const sh=createShading(images,{game:"kk",overlays:{FaceOver:"paint"}},null,true,1,async()=>({index:1,close(){}}));
+  t.after(()=>sh.dispose());
+  const skin={...input,id:"skin",name:"cf_example_face_00",edited:new Set(["_alpha"]),floats:{_alpha:.33,_outline:1}};
+  const lid={...input,id:"lid",name:"cf_m_face_00_眼",shader:"Shader Forge/main_alpha",sourceProfile:"main-alpha"};
+  const part={role:"head",guid:"custom",partIndex:0};
+  sh.setupEyes([{name:"cf_O_face",geometry:{groups:[{materialIndex:0},{materialIndex:1}]},materials:["skin","lid"]}],new Map([["skin",skin],["lid",lid]]));
+  const m=await sh.material(skin,part,"cf_O_face");
+  assert.equal(m.defines.OP_FACE,1);
+  assert.equal(m.defines.OP_LAYER_OVER,1);
+  assert.equal(m.transparent,false);
+  assert.equal(m.depthWrite,true);
+  assert.ok(m.userData.ink.width>0);
+  assert.equal((await sh.material(lid,part,"cf_O_face")).defines.OP_LAYER_OVER,undefined);
+  const transparent={...skin,id:"copy",name:"cf_m_face_decal",shader:"Shader Forge/main_item_studio_alpha"};
+  assert.equal((await sh.material(transparent,part,"cf_O_face")).opacity,.33);
+});
+
 test("painted UTS hair does not add a second stock highlight, manual specular remains available",async t=>{
   const {shading,input}=fixture(t);
   const base=[.69,.56,.53,1],part={role:"accessory",partIndex:20,categoryNo:122};
@@ -858,4 +961,27 @@ test("painted Plus hair keeps its tone model without changing opacity or the dep
   const m=await shading.material(src,{role:"accessory",categoryNo:122,partIndex:2});
   const s=unityMaterial(m,src,0,()=>1);
   assert.equal(s.aligned.hair[3],1);assert.equal(s.depthWrite,true);assert.equal(s.opacity,1);
+});
+
+test("PPCAM upper-body coverage follows the top and preserves explicit skin mask edits",async t=>{
+  const {images,input}=fixture(t);
+  const info={game:"kk",compatibility:{coverage:{BodyMask:"coverage-ppcam-top"}}};
+  const sh=createShading(images,info,null,true,1,async image=>({index:image.textureId==="coverage-ppcam-top"?5:8,close(){}}));
+  t.after(()=>sh.dispose());
+  const body={role:"body",partIndex:0};
+  const src={...input,floats:{...input.floats,_alpha_a:0,_alpha_b:0}};
+  const mat=await sh.material(src,body,"o_body_a");
+  const data=unityMaterial(mat,src,0,m=>m?.image?.index??-1);
+  assert.equal(data.mask,5);
+  assert.equal(data.garmentBit,1);
+  assert.deepEqual(data.channels,[1,0]);
+  for(const visible of [false,true]){
+    sh.configure({line:0,lighting:{key:[1,1,1],fill:[1,1,1]},parts:{state:key=>String(key!=="top"||visible)}});
+    assert.equal(mat.unityParameters.opGarment.value,Number(visible));
+  }
+  images.set("me:9",{id:"me:9",textureId:"9"});
+  const edit={...input,id:"explicit",edited:new Set(["_AlphaMask"]),textures:[...input.textures,{property:"_AlphaMask",texture:"me:9"}]};
+  const saved=unityMaterial(await sh.material(edit,body),edit,0,m=>m?.image?.index??-1);
+  assert.equal(saved.mask,8);
+  assert.equal(saved.garmentBit,0);
 });

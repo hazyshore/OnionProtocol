@@ -183,6 +183,16 @@ class Strands:
             ref=s.get("m_Root") or {}
             first=tree.ids.get(ref.get("m_PathID"))
             if first is None or not s["m_Enabled"] or first in self.map:continue
+            # Imported sleeve joints live only in the garment prefab. Use the
+            # same shaped arm ancestor as palette(), not the generic hip anchor.
+            # Standard rig chains retain their original animation drivers.
+            rebase=body is not None
+            if rebase and role in ("clothes","clothesPart"):
+                anchor=first
+                while anchor>=0 and tree.nodes[anchor]["name"] not in body.names:
+                    anchor=tree.nodes[anchor]["parent"]
+                rebase=anchor>=0 and anchor!=first and tree.nodes[anchor]["name"].startswith(
+                    ("cf_j_arm","cf_s_arm","cf_j_forearm","cf_s_forearm","cf_s_elbo","cf_j_hand","cf_s_wrist"))
             skip={tree.ids.get(r["m_PathID"]) for r in s["m_Exclusions"]}
             locked={tree.ids.get(r["m_PathID"]) for r in s.get("m_notRolls",[])}
             chain=[]
@@ -201,7 +211,7 @@ class Strands:
                 slot=len(chain)
                 chain.append(dict(parent=parent,driver=n["name"] if role.startswith("clothes") else None,
                                   rotate=i not in locked,matrix=right(tree.world[i])))
-                if body is not None:
+                if rebase:
                     ancestor=i
                     while ancestor>=0 and tree.nodes[ancestor]["name"] not in body.names:
                         ancestor=tree.nodes[ancestor]["parent"]

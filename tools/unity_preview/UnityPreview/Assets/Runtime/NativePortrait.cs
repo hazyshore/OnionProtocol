@@ -11,7 +11,7 @@ internal sealed class NativePortrait:IDisposable {
         public Renderer view;
         public int index,bit,inkPass=-1;
         public int eye;
-        public Material original,native,coverage,fringe,faceDepth;
+        public Material original,native,coverage,fringe,faceDepth,faceEdge;
         public Part part;
         public Surface surface;
     }
@@ -56,13 +56,16 @@ internal sealed class NativePortrait:IDisposable {
         slot.faceDepth.SetFloat("_OpSolidFace",1);
         solidFaces.Add(slot);
     }
-    public CommandBuffer OpaqueSupport(){
+    public CommandBuffer OpaqueSupport(Texture contactDepth){
         if(contours.Count==0)return null;
         contourCommands??=new CommandBuffer{name="Portrait coverage and contours"};
         contourCommands.Clear();
         foreach(var slot in contours){
             if(!Bound(slot))continue;
-            if(slot.inkPass>=0)contourCommands.DrawRenderer(slot.view,slot.original,slot.index,slot.inkPass);
+            if(slot.faceEdge&&contactDepth){
+                slot.faceEdge.SetTexture("_ContactDepth",contactDepth);
+                contourCommands.DrawRenderer(slot.view,slot.faceEdge,slot.index,0);
+            }else if(slot.inkPass>=0)contourCommands.DrawRenderer(slot.view,slot.original,slot.index,slot.inkPass);
             else contourCommands.DrawRenderer(slot.view,slot.coverage,slot.index,0);
         }
         return contourCommands;
@@ -277,6 +280,16 @@ internal sealed class NativePortrait:IDisposable {
                         contours.Add(slot);
                     }
                     if(actor.data.game=="kk")AddSolidFace(slot);
+                    // A custom head can have deliberately flattened lighting
+                    // normals. Use the tagged face depth for its silhouette.
+                    if(p.faceEdge&&slot.inkPass>=0&&slot.faceDepth){
+                        var edge=Resources.Load<Shader>("FaceEdge");
+                        if(edge&&edge.isSupported){
+                            slot.faceEdge=Keep(new Material(edge));
+                            slot.faceEdge.SetVector("_Ink",slot.original.GetVector("_Ink"));
+                            slot.faceEdge.SetFloat("_InkWidth",s.aligned.ink.width);
+                        }
+                    }
                     slots.Add(slot);
                 }catch(Exception ex){Debug.LogWarning("PORTRAIT fallback "+ex.Message);}
             }

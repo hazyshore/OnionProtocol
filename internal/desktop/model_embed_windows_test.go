@@ -2,11 +2,76 @@ package desktop
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"image"
+	"image/png"
 	"math"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
 )
+
+func TestCardFeedStaysNamedUntilReaderFinishes(t *testing.T) {
+	id := rand.Text()
+	view, release := newCardFeed(id)
+	if view == nil {
+		t.Fatal("cannot create feed")
+	}
+	defer release()
+	name, _ := windows.UTF16PtrFromString("Local\\OnionCardTextures-" + id)
+	h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_READWRITE, 0, cardFeedBytes, name)
+	if h != 0 {
+		defer windows.CloseHandle(h)
+	}
+	if err != windows.ERROR_ALREADY_EXISTS {
+		t.Fatalf("lost named mapping: %v", err)
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 512, 512))); err != nil {
+		t.Fatal(err)
+	}
+	publishCardTextures(view, modelMaterialSet{edits: []byte(`{"value":"KKUTS"}`), textures: map[string]modelTexture{
+		"original": {data.Bytes(), "image/png"}, "invalid": {[]byte("bad"), "image/png"}, "jpeg": {data.Bytes(), "image/jpeg"},
+	}})
+	word := func(i int) int { return int(binary.LittleEndian.Uint32(view[i:])) }
+	if word(0) != data.Len()+21 || word(8) != 3 || word(13) != data.Len() || word(17) != 1 || !bytes.Equal(view[21:word(0)], data.Bytes()) {
+		t.Fatal("unexpected card texture feed")
+	}
+}
+
+func TestUnitySwitchWaitsForDetachedPlayer(t *testing.T) {
+	app := &App{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first := &unitySession{id: "first", cancel: cancel, done: make(chan struct{})}
+	app.unity.active, app.unity.last = first, first.done
+	app.ModelUnityStop("stale")
+	if ctx.Err() != nil || app.unity.active != first {
+		t.Fatal("stale stop cancelled current player")
+	}
+	app.ModelUnityStop(first.id)
+	if ctx.Err() == nil || app.unity.active != nil {
+		t.Fatal("player not detached")
+	}
+	// A second request can be cancelled before its player ever starts.
+	next := &unitySession{previous: app.unity.last, done: make(chan struct{})}
+	go next.finish()
+	select {
+	case <-next.done:
+		t.Fatal("lost the previous player's shutdown barrier")
+	case <-time.After(20 * time.Millisecond):
+	}
+	first.finish()
+	select {
+	case <-next.done:
+	case <-time.After(time.Second):
+		t.Fatal("switch still blocked after player exit")
+	}
+}
 
 func TestUnityPackRows(t *testing.T) {
 	var packed []byte
@@ -61,9 +126,9 @@ func TestUnityFrameTrailers(t *testing.T) {
 			t.Fatalf("flags %g with %d floats got %d, want %d", flags, floats, w.Code, want)
 		}
 	}
-	for flags := 0; flags < 64; flags++ {
+	for flags := 0; flags < 128; flags++ {
 		n := base
-		for bit, extra := range []int{5, 5, 4, 14, 1, 3} {
+		for bit, extra := range []int{5, 5, 4, 14, 1, 3, 4} {
 			if flags&(1<<bit) != 0 {
 				n += extra
 			}
@@ -77,5 +142,28 @@ func TestUnityFrameTrailers(t *testing.T) {
 	check(32, base, false, 400)
 	check(32, base+3, true, 400)
 	check(64, base, false, 400)
+	check(64, base+4, true, 400)
+	check(128, base+4, false, 400)
 	check(8.5, base+14, false, 400)
+}
+
+func TestUnityShoePoseLimits(t *testing.T) {
+	const base = 48 * 4
+	frame := make([]byte, base+16)
+	put := func(i int, value float32) {
+		binary.LittleEndian.PutUint32(frame[i*4:], math.Float32bits(value))
+	}
+	put(0, 320)
+	put(1, 200)
+	put(47, 64)
+	for _, p := range [][4]float32{{25, 10, -30, .04}, {90, -90, 90, -.1}, {0, 0, 0, .5},
+		{91, 0, 0, 0}, {0, -91, 0, 0}, {0, 0, 91, 0}, {0, 0, 0, -.11}, {0, 0, 0, .51}} {
+		for i, v := range p {
+			put(48+i, v)
+		}
+		w, _ := unityPoseDimensions(frame, base)
+		if (w > 0) != (p[0] <= 90 && p[1] >= -90 && p[2] <= 90 && p[3] >= -.1 && p[3] <= .5) {
+			t.Errorf("unexpected result for shoe pose %v: %d", p, w)
+		}
+	}
 }

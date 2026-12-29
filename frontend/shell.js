@@ -128,6 +128,41 @@
   compact.addEventListener("change", (event) => setCollapsed(event.matches));
 
   const desktop = window.runtime;
+  const drafts = new Set();
+  const closeDialog = get("unsaved-close");
+  const host = window.onionCardWindow ? null : window.onionDesktopApp;
+  let sync = Promise.resolve();
+  function setDraft(key, pending) {
+    const wasDirty = drafts.size > 0;
+    if (pending) drafts.add(key);
+    else drafts.delete(key);
+    const dirty = drafts.size > 0;
+    if (wasDirty === dirty || !host?.SetPendingEdits) return;
+    // Preserve ordering on quick edit / undo / save sequences.
+    sync = sync.then(() => host.SetPendingEdits(dirty)).catch(() => {});
+  }
+  function confirmClose(previewOnly) {
+    if (closeDialog.open) return false;
+    const labels = [];
+    if (drafts.has("model") || drafts.has("materials")) labels.push("角色预览");
+    if (!previewOnly && drafts.has("editor")) labels.push("角色卡编辑");
+    if (!labels.length) return true;
+    const action = previewOnly ? "结束预览" : "退出";
+    get("unsaved-description").textContent = labels.map(name => "「"+name+"」").join("和")+
+      "中有未保存的修改。"+action+"后，这些修改会丢失。";
+    get("unsaved-discard").textContent = "放弃修改并"+action;
+    closeDialog.returnValue = "cancel";
+    closeDialog.showModal();
+    return new Promise(resolve => closeDialog.addEventListener("close",
+      () => resolve(closeDialog.returnValue === "discard"), {once:true}));
+  }
+  window.onionDrafts = {set:setDraft, confirmPreview:()=>confirmClose(true), requestExit};
+  async function requestExit(beforeQuit) {
+    if (!await confirmClose(false)) return;
+    if (typeof beforeQuit==="function") await beforeQuit();
+    if (host?.QuitAfterEditConfirmation) await host.QuitAfterEditConfirmation();
+    else desktop.Quit();
+  }
   const maximize = get("window-maximize");
   if (!desktop) {
     document.querySelectorAll(".window-control").forEach((button) => { button.disabled = true; });
@@ -143,7 +178,8 @@
   }
   function toggleMaximize() { desktop.WindowToggleMaximise(); }
   get("window-minimize").addEventListener("click", () => desktop.WindowMinimise());
-  get("window-close").addEventListener("click", () => desktop.Quit());
+  get("window-close").addEventListener("click", requestExit);
+  desktop.EventsOn?.("onion:confirm-window-close", requestExit);
   maximize.addEventListener("click", toggleMaximize);
   document.querySelectorAll(".drag-region").forEach((region) => region.addEventListener("dblclick", toggleMaximize));
   let resizeTimer;

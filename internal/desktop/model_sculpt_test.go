@@ -38,7 +38,7 @@ func TestSculptLocalCards(t *testing.T) {
 			dest = r.slots[0]
 			dest.Index = 27
 		}
-		req := &sculptRequest{c.token, ModelSculptDraft{[]ModelShapeEdit{{"face", 0, .88}, {"body", 0, .2}, {"face", 19, .95}}, []ModelSlotEdit{slot, dest, {Type: 120, Source: -1, Index: 0}}}}
+		req := &sculptRequest{token: c.token, draft: ModelSculptDraft{Shapes: []ModelShapeEdit{{"face", 0, .88}, {"body", 0, .2}, {"face", 19, .95}}, Slots: []ModelSlotEdit{slot, dest, {Type: 120, Source: -1, Index: 0}}}}
 		if err := req.apply(c, 0); err != nil {
 			t.Fatal(n, err)
 		}
@@ -89,10 +89,10 @@ func TestSculptSlotResolverAndShapeBounds(t *testing.T) {
 	root := &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(coord), mpEditorValue(coord)}}
 	c := &editorCard{token: "token", blocks: []*editorBlock{{name: "Custom", raw: custom}, {name: "Coordinate", raw: root.append(nil)}}}
 	patch := func(slots ...ModelSlotEdit) error {
-		return (&sculptRequest{c.token, ModelSculptDraft{Slots: slots}}).apply(c, 0)
+		return (&sculptRequest{token: c.token, draft: ModelSculptDraft{Slots: slots}}).apply(c, 0)
 	}
 	for _, bad := range []ModelShapeEdit{{"face", 52, 1}, {"body", -1, 0}, {"test", 2, 1}, {"face", 1, math.NaN()}} {
-		if (&sculptRequest{c.token, ModelSculptDraft{Shapes: []ModelShapeEdit{bad}}}).apply(c, 0) == nil {
+		if (&sculptRequest{token: c.token, draft: ModelSculptDraft{Shapes: []ModelShapeEdit{bad}}}).apply(c, 0) == nil {
 			t.Fatal(bad)
 		}
 	}

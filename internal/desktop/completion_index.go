@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/encoding/unicode"
 )
 
 type completionIndexedMod struct {
@@ -241,11 +242,27 @@ func completionModList(mod completionIndexedMod) map[completionListKey]bool {
 	return entries
 }
 
-func completionCSVList(raw []byte, name string, studio bool, entries map[completionListKey]bool) {
+// Some Sideloader lists use UTF-16. Check the BOM before falling back
+// to Shift JIS so preview and dependency checks see the same slot IDs.
+func decodeModList(raw []byte) []byte {
+	if bytes.HasPrefix(raw, []byte{0xff, 0xfe}) || bytes.HasPrefix(raw, []byte{0xfe, 0xff}) {
+		if len(raw)%2 != 0 {
+			return nil
+		}
+		decoded, err := unicode.UTF16(unicode.LittleEndian, unicode.ExpectBOM).NewDecoder().Bytes(raw)
+		if err != nil {
+			return nil
+		}
+		return decoded
+	}
 	if !utf8.Valid(raw) {
 		raw, _ = japanese.ShiftJIS.NewDecoder().Bytes(raw)
 	}
-	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
+	return bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
+}
+
+func completionCSVList(raw []byte, name string, studio bool, entries map[completionListKey]bool) {
+	reader := csv.NewReader(bytes.NewReader(decodeModList(raw)))
 	reader.FieldsPerRecord, reader.LazyQuotes = -1, true
 	var rows [][]string
 	for row, err := reader.Read(); err != io.EOF; row, err = reader.Read() {

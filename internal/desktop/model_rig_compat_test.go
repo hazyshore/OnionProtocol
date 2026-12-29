@@ -1,9 +1,34 @@
 package desktop
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"path/filepath"
 	"testing"
 )
+
+func TestFullBraMask(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i+1], img.Pix[i+3] = 255, 255
+	}
+	check := func(want bool) {
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err != nil {
+			t.Fatal(err)
+		}
+		if fullBraMask(b.Bytes()) != want {
+			t.Fatalf("unexpected mask coverage, wanted %v", want)
+		}
+	}
+	check(true)
+	img.SetNRGBA(7, 7, color.NRGBA{R: 255, A: 255})
+	check(false)
+	img.SetNRGBA(7, 7, color.NRGBA{})
+	check(false)
+}
 
 func TestOutfitMaskOwners(t *testing.T) {
 	row := map[string]string{"MainTex": "fabric", "ColorMaskTex": "dye"}
@@ -125,6 +150,13 @@ func TestGarmentLayerSlots(t *testing.T) {
 	var set modelMaterialSet
 	got := set.garmentLayers(table)
 	if len(got) != 2 || !got["clothes/0"].Linear || !got["clothesPart/2"].Override || len(set.textures) != 2 {
+		t.Fatal(got)
+	}
+	table.set("ct_gloves", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(nil), mpEditorValue(true)}})
+	table.set("ct_bra", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue(nil), mpEditorValue(false)}})
+	table.set("ct_shorts", &editorMP{kind: 'a', items: []*editorMP{mpEditorValue([]byte("invalid")), mpEditorValue(true)}})
+	got = set.garmentLayers(table)
+	if len(got) != 3 || got["clothes/4"] != (outfitLayer{Override: true}) || len(set.textures) != 2 {
 		t.Fatal(got)
 	}
 }

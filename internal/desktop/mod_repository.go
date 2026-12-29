@@ -85,8 +85,11 @@ type modRepository struct {
 	legacy        map[string]json.RawMessage
 	prefs         modPreferences
 	db            *sql.DB
+	indexMu       sync.Mutex
 	mu            sync.Mutex
 	job           context.CancelFunc
+	autoIndex     bool
+	modWatch      *modWatcher
 	progress      ModProgress
 	logs          *runtimeLog
 	logTask       runtimeLogTask
@@ -199,8 +202,10 @@ func (r *modRepository) connection() (*sql.DB, error) {
 }
 
 func (r *modRepository) indexConnection() (*sql.DB, string, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	// Opening SQLite can take longer than a game-path lookup. Serialize
+	// opens and switches without blocking readers of the preferences.
+	r.indexMu.Lock()
+	defer r.indexMu.Unlock()
 	if r.db == nil {
 		db, err := openModIndex(r.database)
 		if err != nil {
@@ -234,6 +239,8 @@ func (r *modRepository) indexFile() string {
 }
 
 func (r *modRepository) switchIndex(path string) (string, error) {
+	r.indexMu.Lock()
+	defer r.indexMu.Unlock()
 	r.mu.Lock()
 	var retired *sql.DB
 	defer func() {
@@ -272,6 +279,7 @@ func (r *modRepository) switchIndex(path string) (string, error) {
 	if next != nil {
 		retired, r.db, r.database = r.db, next, file
 		clear(r.plans)
+		r.reloadModWatchLocked()
 	}
 	r.logs.add("软件设置", "已切换 Mod 索引目录 · %s", dir)
 	return dir, nil
@@ -477,7 +485,12 @@ func (r *modRepository) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	data, err := r.thumbnail(req.Context(), row)
+	var data []byte
+	if texture := req.URL.Query().Get("texture"); texture != "" {
+		data, err = partThumbnail(row, texture)
+	} else {
+		data, err = r.thumbnail(req.Context(), row)
+	}
 	if err != nil {
 		http.NotFound(w, req)
 		return
@@ -488,6 +501,47 @@ func (r *modRepository) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 const modThumbnailMax = 12 << 20
+
+// Loose virtual icons are addressed by texture name within the indexed
+// package. A miss must not return another item's cached package thumbnail.
+func partThumbnail(row ModRow, texture string) ([]byte, error) {
+	if len(texture) > 512 {
+		return nil, errors.New("缩略图名称过长")
+	}
+	file, err := modOpenIndexed(row)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	archive, err := zip.NewReader(file, info.Size())
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range archive.File {
+		name := strings.ToLower(strings.ReplaceAll(entry.Name, "\\", "/"))
+		if entry.UncompressedSize64 > modThumbnailMax || !strings.HasPrefix(name, "abdata/") || !strings.Contains(name, "/thumb/") {
+			continue
+		}
+		base := filepath.Base(name)
+		switch ext := filepath.Ext(base); ext {
+		case ".png", ".jpg", ".jpeg", ".webp":
+			if !strings.EqualFold(base, texture) && !strings.EqualFold(strings.TrimSuffix(base, ext), texture) {
+				continue
+			}
+			in, err := entry.Open()
+			if err != nil {
+				return nil, err
+			}
+			defer in.Close()
+			return boundedModImage(in)
+		}
+	}
+	return nil, errors.New("部件没有独立缩略图")
+}
 
 func (r *modRepository) thumbnail(ctx context.Context, row ModRow) ([]byte, error) {
 	file, err := modOpenIndexed(row)
@@ -576,12 +630,17 @@ func boundedModImage(reader io.Reader) ([]byte, error) {
 }
 
 func (r *modRepository) beginJob(scope, action string, result *error) (context.Context, func(), error) {
+	return r.startJob(context.Background(), scope, action, result, false)
+}
+
+func (r *modRepository) startJob(parent context.Context, scope, action string, result *error, automatic bool) (context.Context, func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.job != nil {
 		return nil, nil, errors.New("请等待当前仓库操作完成")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
+	r.autoIndex = automatic
 	r.job = cancel
 	r.progress = ModProgress{}
 	r.logTask = r.logs.start(scope, action)
@@ -590,6 +649,7 @@ func (r *modRepository) beginJob(scope, action string, result *error) (context.C
 		defer r.mu.Unlock()
 		r.logTask.finish(ctx, result)
 		cancel()
+		r.autoIndex = false
 		r.job, r.progress, r.logTask = nil, ModProgress{}, runtimeLogTask{}
 	}, nil
 }

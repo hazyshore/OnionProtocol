@@ -6,6 +6,12 @@ export function unityTextureHeaders(id){
   const entries=new WeakMap();
   async function describe(img){
     async function load(header){
+      if(!header&&Number.isInteger(img.packetOffset)){
+        const q=new URLSearchParams({asset:"packetTexture",id,offset:img.packetOffset});
+        const response=await fetch("/model/data?"+q,{cache:"no-store"});
+        if(!response.ok)throw Error("贴图不可用");
+        return response.blob();
+      }
       if(img.image){
         const text=header?img.image.slice(0,32):img.image;
         return new Blob([Uint8Array.from(atob(text),c=>c.charCodeAt(0))]);

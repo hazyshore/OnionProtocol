@@ -19,9 +19,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
-
-	"golang.org/x/text/encoding/japanese"
 )
 
 const unityModThumbnailLimit = 96 << 20
@@ -206,12 +203,8 @@ func unityThumbnailParts(archive *zip.Reader) []unityThumbnailPart {
 		if err != nil {
 			continue
 		}
-		if !utf8.Valid(raw) {
-			if decoded, err := japanese.ShiftJIS.NewDecoder().Bytes(raw); err == nil {
-				raw = decoded
-			}
-		}
-		reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(raw), "\ufeff")))
+		reader := csv.NewReader(bytes.NewReader(decodeModList(raw)))
+		reader.LazyQuotes = true
 		reader.FieldsPerRecord = -1
 		bundle, texture := -1, -1
 		for {
@@ -240,7 +233,7 @@ func unityThumbnailParts(archive *zip.Reader) []unityThumbnailPart {
 			}
 			found := slices.IndexFunc(parts, func(part unityThumbnailPart) bool { return part.file == member })
 			if found >= 0 {
-				if !slices.Contains(parts[found].Textures, name) && len(parts[found].Textures) < 12 {
+				if len(name) <= 512 && len(parts[found].Textures) < 256 && !slices.Contains(parts[found].Textures, name) {
 					parts[found].Textures = append(parts[found].Textures, name)
 				}
 				continue

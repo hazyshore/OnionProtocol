@@ -246,7 +246,7 @@ func (report previewModReport) collect(ch modelFields) {
 	}
 }
 
-func (a *App) loadModelPacket(ctx context.Context, root string, character modelFields, notes []string, mark func(string), slots *map[string]previewMaterialSlot, unresolved previewModReport) ([]byte, []string, error) {
+func (a *App) loadModelPacket(ctx context.Context, root string, character modelFields, notes []string, mark func(string), slots *map[string]previewMaterialSlot, unresolved previewModReport, crossEdition bool) ([]byte, []string, error) {
 	// Character Core can read exact zipmod entries from any indexed root.
 	// Cache against the original files, avoiding a second resource tree.
 	staged, resolved := a.modelExternalParts(ctx, character)
@@ -258,7 +258,14 @@ func (a *App) loadModelPacket(ctx context.Context, root string, character modelF
 			}
 		}
 	}
-	packet, err := a.sessionPacket(ctx, root, scopeOutfitMasks(character), mark, nil)
+	request := character
+	if crossEdition {
+		if substitute, guid := previewStockHead(character); guid != "" {
+			request = substitute
+			notes = append(notes, "缺少头模 "+guid+"，本次使用原版头模，脸部外观可能不同。")
+		}
+	}
+	packet, err := a.sessionPacket(ctx, root, scopeOutfitMasks(request), mark, nil)
 	if err == nil {
 		*slots = materialSlotIndex(character)
 		unresolved.collect(character)

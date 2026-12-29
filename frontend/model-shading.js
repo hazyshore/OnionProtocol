@@ -1,7 +1,7 @@
 import {applyDrawState,forwardState,splitEyeFringes} from "./model-draw-state.js";
 import * as T from "./vendor/model/three.js";
 import {shaderFamily,mappedUTSHosiery} from "./model-materials.js";
-import {garmentGroup,garmentMaskBit} from "./model-environment.js";
+import {garmentGroup,garmentMaskBit,convertedBra} from "./model-environment.js";
 import {modUniforms, modLighting, configureMod} from "./model-mod-shaders.js";
 
 const color = (channels, fallback=[1,1,1]) =>
@@ -591,7 +591,10 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       }
       if(item.name==="cf_O_face"){
         const first=sources.get(item.materials[item.geometry.groups[0]?.materialIndex]);
-        if(first?.sourceProfile==="main-skin" && /^c[fm]_m_.+_face_\d+$/i.test(first.name))
+        // The head's first skin slot may be named cf_<model>_face_00,
+        // cf_m_<model>_face_00 or simply cf_m_face_00.
+        if(first?.skinUnder?.slot==="FaceUnder"||
+           /^(?:kks-)?main-skin$/.test(first?.sourceProfile)&&/^c[fm]_.+_face_\d+$/i.test(first.name))
           primaryFace=first.id;
       }
       for(const group of item.geometry.groups){
@@ -604,7 +607,7 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     }
   }
   const overlays=(info.useOverlays??useEdits) ? info.overlays||{} : {};
-  const hairSlots=new Set();
+  const hairSlots=new Set(),skinUnderlays={};
   const textures=new Map(), surfaces=new Map(), lines=new Map(), depths=new Map(), outlines=new Map();
   let disposed=false;
   const noLine=new T.ShaderMaterial({visible:false});
@@ -640,7 +643,7 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     } else if (image.textureId) {
       // Keep room for late-loaded accessory and garment masks. Small maps
       // return their unused share to the textures still waiting to decode.
-      remaining??=new Set([...images.values()].map(t=>t.textureId).filter(Boolean).concat(Object.values(overlays),Object.values(garments).map(g=>g.texture)));
+      remaining??=new Set([...images.values()].map(t=>t.textureId).filter(Boolean).concat(Object.values(overlays),Object.values(garments).map(g=>g.texture).filter(Boolean)));
       const share=pixelBudget/Math.max(1,remaining.size);
       remaining.delete(image.textureId);
       const fallback=()=>cachedTexture(transform?.fallback,srgb,null);
@@ -701,9 +704,11 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     if(depthOnly)pass=0;
     const eye=!!pass||iris||/sirome|eyeline|mayuge|noseline|eyewhite/i.test(input.name);
     const face=!eye&&((primaryFace!=null&&input.id===primaryFace)||/^c[fm]_m_face/i.test(input.name));
-    const skin=face || part.role==="body" || input.sourceProfile==="main-skin";
+    const bodyPatch=/^DoNotEdit_c[fm]_m_body$/i.test(input.name)&&["clothes","clothesPart"].includes(part.role);
+    const skin=face || part.role==="body" || bodyPatch || input.sourceProfile==="main-skin";
     const side=iris ? (/hitomi_R/i.test(meshName)?"R":"L") : "";
-    const key=input.id+"|"+part.role+"|"+part.partIndex+"|"+side+"|"+pass;
+    const bra=convertedBra(part,meshName);
+    const key=input.id+"|"+part.role+"|"+part.partIndex+"|"+side+"|"+pass+(bra?"|bra":"");
     if (!live && surfaces.has(key)) return surfaces.get(key);
     // Never mutate the shared texture transform or cached material of a
     // different slot. Draft maps share pixels, but own their UV transforms.
@@ -795,23 +800,33 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     let line=color(input.colors?._LineColor,[.32,.26,.32]);
     // Custom heads can put a renamed skin first and use cf_m_face* for
     // eyelids, decals and even deliberately blank replacement slots.
-    const layer=iris?"Eye":face?(!primaryFace||input.id===primaryFace?"Face":""):/^c[fm]_m_body/i.test(input.name)?"Body":
+    const layer=iris?"Eye":face?(!primaryFace||input.id===primaryFace?"Face":""):bodyPatch||/^c[fm]_m_body/i.test(input.name)?"Body":
       /mayuge/i.test(input.name)?"Eyebrow":/eyeline.*up/i.test(input.name)?"Eyeline":"";
     // MaterialEditor replaces the already composited atlas. Offset-only
     // changes, and failed replacements using a fallback, retain its layers.
     if (layer && part.role!=="accessory" && !replaced) {
+      const atlas=failed.has(main?.texture)?main?.fallback:main?.texture;
+      const skinSlot=layer==="Face"||layer==="Body"?layer+"Under":null;
       for (const kind of ["Under","Over"]) {
         const id=overlays[layer+kind+side]||overlays[layer+kind];
         if (!id) continue;
+        // Only skip the underlay that is already inside this exact atlas.
+        if(kind==="Under"&&skinSlot&&map&&input.skinUnder?.slot===skinSlot&&input.skinUnder.texture===atlas){
+          if(!live)skinUnderlays[skinSlot]="atlas";
+          continue;
+        }
         images.set(id,{id,name:id,textureId:id});
         await bind("op"+kind,"OP_LAYER_"+kind.toUpperCase(),id,true);
+        if(!live&&kind==="Under"&&skinSlot&&u.opUnder)skinUnderlays[skinSlot]??="layer";
         if (iris) mat.defines.OP_IRIS_LAYER=1;
       }
     }
     const garmentKey=part.role+"/"+part.partIndex;
     const garment=garments[garmentKey],first=garmentSets.get(garmentKey);
     const group=input.runtimeClothes?.group;
-    if(garment&&first&&(group===first||group===first+1)&&!replaced&&!input.copied&&!layer&&map){
+    const applyGarment=garment&&first&&(group===first||group===first+1)&&!replaced&&!input.copied&&!layer&&map;
+    const clearGarment=applyGarment&&garment.override&&garment.texture==="";
+    if(applyGarment&&garment.texture){
       const id=garment.texture;
       images.set(id,{id,name:id,textureId:id});
       await bind("opOver","OP_LAYER_OVER",id,true);
@@ -823,7 +838,7 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       }
     }
     const coverageName=part.role==="body"&&/^c[fm]_m_body/i.test(input.name)?"BodyMask":
-      part.role==="clothes"&&part.partIndex===2?"BraMask":
+      (part.role==="clothes"&&part.partIndex===2||bra)?"BraMask":
       part.role==="clothesPart"&&part.partIndex===0?"InnerMask":null;
     const coverageId=coverageName&&info.compatibility?.coverage?.[coverageName];
     let mask=slot("_AlphaMask");
@@ -843,6 +858,10 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       const strandMask=info.game==="kk"&&hair&&mask.previewGarmentSlot==null&&
         /^(?:Shader Forge\/main_hair(?:_front)?|xukmi\/Hair(?:Front)?Plus(?:Tess)?(?:Reflect)?)$/i.test(input.shader);
       u.opMaskChannels=value(new T.Vector2(input.floats?._alpha_a??1,input.floats?._alpha_b??(strandMask?0:1)));
+      // PPCAM uses a single visibility channel. Stock material defaults can
+      // disable both mask channels on a top with no original AlphaMask.
+      if(mask.texture==="coverage-ppcam-top"&&!changed("_alpha_a")&&!changed("_alpha_b"))
+        u.opMaskChannels.value.set(1,0);
       mat.userData.garmentBit=garmentMaskBit(mask.previewGarmentSlot);
       const garment=garmentGroup(mask.previewGarmentSlot);
       if (garment && !coverage.has(garment)) coverage.set(garment,value(1));
@@ -1040,6 +1059,14 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       }
     }
     await configureMod({input,mat,family,u,slot,bind,color,value,changed});
+    // Vanilla Plus binds its forward depth write to _AlphaOptionZWrite
+    // (default on). Keep the cutoff and blend so openings still show the
+    // layers underneath when the native shader is unavailable.
+    if(info.game==="kk"&&(part.role==="clothes"||part.role==="clothesPart")&&!hosiery&&
+       mat.transparent&&!input.copied&&/^xukmi\/MainAlphaPlus(?:Tess)?$/i.test(input.shader)&&
+       !changed("_SrcBlend")&&!changed("_DstBlend")&&input.floats?._AlphaOptionCutoff!==0&&
+       mat.alphaTest>0)
+      mat.depthWrite=input.floats?._AlphaOptionZWrite!==0;
     // A late queue and alpha blending do not imply ZWrite Off. Keep the
     // prefab's depth-writing pass for overlapping panels on the same atlas.
     if(info.game==="kk"&&part.guid&&(cloth||part.role==="accessory")&&
@@ -1062,12 +1089,20 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       }
     }
     applyDrawState(mat,input,pass,layeredFringe&&haveWhite&&haveIris);
+    if(clearGarment){
+      // KCOX can clear an outfit slot without providing a replacement.
+      // Clear coverage as well, including the depth and shadow passes.
+      appliedGarments.add(garmentKey);
+      mat.defines.OP_GARMENT_LAYER=1;
+      mat.opacity=0;
+      mat.alphaTest=Math.max(mat.alphaTest,.001);
+    }
     // Plus replacements retain the garment's coverage and fabric highlight.
     if(hosiery&&part.role==="clothes"&&info.game!=="kks"&&!input.copied&&mat.transparent&&
        /^xukmi\/MainAlphaPlus(?:Tess)?$/i.test(input.shader)&&!mat.defines.OP_SURFACE&&
        !mat.defines.OP_CAPTURE&&!changed("_SrcBlend")&&!changed("_DstBlend"))
       mat.defines.OP_PLUS_HOSIERY=1;
-    mat.userData.depthFirst=info.game==="kk"&&mat.transparent&&!eye&&
+    mat.userData.depthFirst=!clearGarment&&info.game==="kk"&&mat.transparent&&!eye&&
       /^(KKUTSalpha|IBL_Shader_alpha)$/.test(input.shader)&&!changed("_ZWrite");
     if(input.insideFringe&&mat.userData.fringeAlpha==null)mat.visible=false;
     if(mat.userData.fringeAlpha!=null)mat.defines.OP_FRINGE_ALPHA=1;
@@ -1140,7 +1175,7 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     const outlineEnabled=(input.keywordEdits?._OUTLINE_ON??(input.floats?._OutlineOn!==0 && (!cloth || input.floats?._outline!==0)))
       && (!changed("_LineWidthS")||input.floats._LineWidthS>0);
     const fringeInk=input.fringeMask&&mat.depthWrite&&mat.opacity===1;
-    if (outlineEnabled && !eye && (!mat.transparent||fringeInk) && !input.copied && !/tooth|tang|emblem/i.test(input.name)) {
+    if (outlineEnabled && !clearGarment && !eye && (!mat.transparent||fringeInk) && !input.copied && !/tooth|tang|emblem/i.test(input.name)) {
       const ink=changed("_LineColor") ? line : skin ? color([.50,.29,.31]) : line.lerp(tint,.34).multiplyScalar(.26);
       const nativeWidth=native ? (input.floats?._linewidth??.5)*2 : 1;
       const width=changed("_LineWidthS") ? input.floats._LineWidthS*2 : input.floats?._OutlineAdjust??nativeWidth;
@@ -1236,6 +1271,6 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
   function orientHair(restUp,headMatrix,modelMatrix) {
     opHairUp.value.copy(restUp).transformDirection(headMatrix).transformDirection(modelMatrix);
   }
-  return {material,setupEyes,outline,configure,release,dispose,orientHair,orientEyes,opSeconds,hairSlots,appliedGarments,hairUp:opHairUp.value,resize(w,h){opPixel.value.set(2/w,2/h);}};
+  return {material,setupEyes,outline,configure,release,dispose,orientHair,orientEyes,opSeconds,hairSlots,skinUnderlays,appliedGarments,hairUp:opHairUp.value,resize(w,h){opPixel.value.set(2/w,2/h);}};
 }
 

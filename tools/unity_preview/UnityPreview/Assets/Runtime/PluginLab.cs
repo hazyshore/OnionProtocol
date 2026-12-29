@@ -19,6 +19,7 @@ internal sealed partial class PluginLab {
     readonly string root,game;
     readonly Dictionary<string,Pin> pins;
     readonly Dictionary<string,Assembly> loaded=new Dictionary<string,Assembly>();
+    readonly Dictionary<string,string> libraryDigests=new Dictionary<string,string>();
     readonly Dictionary<string,string> failures=new Dictionary<string,string>();
     const BindingFlags Any=BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
     Type colorType,boneEditor;
@@ -111,6 +112,20 @@ internal sealed partial class PluginLab {
     public void CloseEvents(){
         try{events?.Dispose();}finally{events=null;}
     }
+    public void DetachCharacter(){
+        events?.Detach();
+        physics.parameters=null;
+        physics.floor=false;
+        physics.capsules.Clear();
+    }
+    public bool LibrariesUnchanged(){
+        foreach(var pair in libraryDigests){
+            using(var file=new FileStream(LibraryPath(pins[pair.Key]),FileMode.Open,FileAccess.Read,FileShare.Read)){
+                if(file.Length>32<<20||!CardDigest.Matches(file,pair.Value))return false;
+            }
+        }
+        return true;
+    }
     public bool configured{get;private set;}
     public WardrobeShaders wardrobeShaders{get;private set;}
     public NativeHair AttachChains(SceneData data,Transform[] bones,HairChain[] chains,string role){
@@ -136,7 +151,7 @@ internal sealed partial class PluginLab {
                 ?stage+" 缺少组件":stage+" · "+Explain(ex);
         Problem(stage,ex);
     }
-    Assembly Load(string id){
+    Assembly Load(string id,Action pump=null){
         if(loaded.TryGetValue(id,out var cached))return cached;
         var pin=pins[id];
         string path=LibraryPath(pin);
@@ -148,10 +163,13 @@ internal sealed partial class PluginLab {
         using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
             byte[] bytes=VerifyLibrary(id,pin,path,file,out var digest);
             if(id=="Assembly-CSharp"&&game=="KK"&&selection!=null&&Wants("local")){
-                try{bytes=PortImageCalls(bytes,digest);}
+                var timer=System.Diagnostics.Stopwatch.StartNew();
+                try{bytes=PortImageCalls(bytes,digest,pump);}
                 catch(Exception ex){Problem("legacy image calls",ex);}
+                if(Environment.GetEnvironmentVariable("ONION_PREVIEW_QA")=="1")Debug.Log("PORT_MS "+timer.ElapsedMilliseconds);
             }
             assembly=id=="BepInEx"?Assembly.LoadFile(path):Assembly.Load(bytes);
+            libraryDigests[id]=digest;
         }
         Debug.Log("BRIDGE assembly "+assembly.GetName().Name+" "+assembly.GetName().Version);
         loaded.Add(id,assembly);
@@ -200,7 +218,7 @@ internal sealed partial class PluginLab {
         if(!table.Contains("default"))table["default"]=Activator.CreateInstance(groupType);
         Debug.Log("BRIDGE MaterialEditor XML groups="+table.Count);
     }
-    public PluginLab(string root,string game,string shaderPack,string selected="",string trusted="",string pluginRoot=""){
+    public PluginLab(string root,string game,string shaderPack,string selected="",string trusted="",string pluginRoot="",Action pump=null){
         if(!string.IsNullOrEmpty(selected)){
             selection=new HashSet<string>(selected.Split(','));
             if((Wants("material")||Wants("bones")||Wants("colliders")||Wants("bpc"))&&!Wants("api"))throw new InvalidDataException("Missing preview API group");
@@ -215,7 +233,7 @@ internal sealed partial class PluginLab {
             foreach(string lib in coreLibraries)Load(lib);
             Configure();
             Load("Assembly-CSharp-firstpass");
-            Load("Assembly-CSharp");
+            Load("Assembly-CSharp",pump);
             configured=true;
         }catch(Exception e){RecordFailure("base","base",e);return;}
         if(selection!=null&&Wants("api"))StartEvents();

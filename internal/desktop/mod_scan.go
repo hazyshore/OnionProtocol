@@ -359,6 +359,24 @@ func (r *modRepository) build(ctx context.Context) (int, error) {
 }
 
 func (r *modRepository) scanSource(ctx context.Context, db *sql.DB, source ModSource, progress func(string, int, int, string)) (modScanSource, map[string]modFileCache, error) {
+	return r.collectSource(ctx, db, source, progress, true)
+}
+
+// A live preview needs the resolved manifests, but never writes the library
+// cache. Use the directory listing's file metadata on that read-only path.
+func (r *modRepository) collectSource(ctx context.Context, db *sql.DB, source ModSource, progress func(string, int, int, string), save bool) (modScanSource, map[string]modFileCache, error) {
+	return r.scanModFiles(ctx, db, source, progress, save, nil)
+}
+
+// Automatic refresh shares the scanner's ordering, alias resolution and
+// compatibility checks. Only changed rows need a SQLite write.
+type modScanDelta struct {
+	force                    map[string]bool
+	removed                  []string
+	added, replaced, invalid int
+}
+
+func (r *modRepository) scanModFiles(ctx context.Context, db *sql.DB, source ModSource, progress func(string, int, int, string), save bool, delta *modScanDelta) (modScanSource, map[string]modFileCache, error) {
 	result := modScanSource{Source: source, Index: make(map[string]modManifest), Bad: []string{}, Warnings: []string{}, Duplicates: []modManifest{}}
 	root, err := os.OpenRoot(source.Root)
 	if err != nil {
@@ -387,7 +405,11 @@ func (r *modRepository) scanSource(ctx context.Context, db *sql.DB, source ModSo
 		return result, nil, err
 	}
 	rows.Close()
-	var paths []string
+	type archiveEntry struct {
+		path  string
+		entry fs.DirEntry
+	}
+	var paths []archiveEntry
 	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -399,15 +421,19 @@ func (r *modRepository) scanSource(ctx context.Context, db *sql.DB, source ModSo
 			return fs.SkipDir
 		}
 		if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) == 0 && !entry.IsDir() && isModArchive(entry.Name()) {
-			paths = append(paths, path)
+			paths = append(paths, archiveEntry{path, entry})
 		}
 		return nil
 	})
 	if err != nil {
 		return result, nil, err
 	}
-	cache := make(map[string]modFileCache, len(paths))
-	for index, path := range paths {
+	var cache map[string]modFileCache
+	if save {
+		cache = make(map[string]modFileCache, len(paths))
+	}
+	for index, item := range paths {
+		path := item.path
 		if ctx.Err() != nil {
 			return result, nil, ctx.Err()
 		}
@@ -420,15 +446,26 @@ func (r *modRepository) scanSource(ctx context.Context, db *sql.DB, source ModSo
 		if strings.ContainsFunc(rel, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf) }) {
 			result.Bad = append(result.Bad, "路径含不可见字符："+rel)
 		}
-		stat, err := root.Stat(rel)
+		var stat fs.FileInfo
+		if save && delta == nil {
+			stat, err = root.Stat(rel)
+		} else {
+			stat, err = item.entry.Info()
+		}
 		if err != nil {
+			if delta != nil {
+				return result, nil, err
+			}
 			result.Bad = append(result.Bad, rel+"："+err.Error())
 			continue
 		}
 		current := modFileCache{Relative: rel, MTime: float64(stat.ModTime().UnixNano()) / 1e9, Size: stat.Size()}
 		var info modManifest
 		prev, found := old[key]
-		if found && prev.MTime == current.MTime && prev.Size == current.Size && prev.OK && json.Unmarshal([]byte(prev.Payload), &info) == nil && info.MetadataVersion >= 5 && info.GUID != "" {
+		delete(old, key)
+		reuse := found && prev.MTime == current.MTime && prev.Size == current.Size && (delta == nil || !delta.force[key])
+		cached := reuse && prev.OK && json.Unmarshal([]byte(prev.Payload), &info) == nil && info.MetadataVersion >= 5 && info.GUID != ""
+		if cached {
 			current.OK = true
 		} else {
 			file, openErr := root.Open(rel)
@@ -439,8 +476,16 @@ func (r *modRepository) scanSource(ctx context.Context, db *sql.DB, source ModSo
 			}
 			if parseErr != nil {
 				result.Bad = append(result.Bad, rel+"："+parseErr.Error())
-				current.Payload = rawModJSON(map[string]string{"reason": parseErr.Error()})
-				cache[key] = current
+				if save {
+					current.Payload = rawModJSON(map[string]string{"reason": parseErr.Error()})
+					if delta != nil {
+						if reuse && !prev.OK && current.Payload == prev.Payload {
+							continue
+						}
+						delta.invalid++
+					}
+					cache[key] = current
+				}
 				continue
 			}
 			current.OK = true
@@ -451,8 +496,17 @@ func (r *modRepository) scanSource(ctx context.Context, db *sql.DB, source ModSo
 		if info.Name == "" {
 			info.Name = strings.TrimSuffix(info.File, filepath.Ext(info.File))
 		}
-		current.Payload = rawModJSON(info)
-		cache[key] = current
+		if save && (delta == nil || !cached) {
+			current.Payload = rawModJSON(info)
+			cache[key] = current
+			if delta != nil {
+				if found {
+					delta.replaced++
+				} else {
+					delta.added++
+				}
+			}
+		}
 		if _, exists := result.Index[info.GUID]; exists {
 			result.Duplicates = append(result.Duplicates, info)
 			continue
@@ -464,10 +518,19 @@ func (r *modRepository) scanSource(ctx context.Context, db *sql.DB, source ModSo
 			}
 		}
 	}
+	if delta != nil {
+		for path := range old {
+			delta.removed = append(delta.removed, path)
+		}
+	}
 	return result, cache, nil
 }
 
 func saveModSource(ctx context.Context, db *sql.DB, scan modScanSource, cache map[string]modFileCache) error {
+	return commitModSource(ctx, db, scan, cache, nil)
+}
+
+func commitModSource(ctx context.Context, db *sql.DB, scan modScanSource, cache map[string]modFileCache, delta *modScanDelta) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -476,10 +539,18 @@ func saveModSource(ctx context.Context, db *sql.DB, scan modScanSource, cache ma
 	s := scan.Source
 	now := modTimestamp()
 	rootKey := normalizedModKey(s.Root)
-	if _, err = tx.ExecContext(ctx, `DELETE FROM zipmod_cache WHERE root=?`, rootKey); err != nil {
-		return err
+	if delta == nil {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM zipmod_cache WHERE root=?`, rootKey); err != nil {
+			return err
+		}
+	} else {
+		for _, path := range delta.removed {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM zipmod_cache WHERE root=? AND path=?`, rootKey, path); err != nil {
+				return err
+			}
+		}
 	}
-	writeCache, err := tx.PrepareContext(ctx, `INSERT INTO zipmod_cache(root,path,relative_path,mtime,size,ok,payload,updated_at) VALUES(?,?,?,?,?,?,?,?)`)
+	writeCache, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO zipmod_cache(root,path,relative_path,mtime,size,ok,payload,updated_at) VALUES(?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -489,8 +560,16 @@ func saveModSource(ctx context.Context, db *sql.DB, scan modScanSource, cache ma
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM zipmod_global_index WHERE source_key=?`, s.Key); err != nil {
-		return err
+	var unchanged map[string]bool
+	if delta == nil {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM zipmod_global_index WHERE source_key=?`, s.Key); err != nil {
+			return err
+		}
+	} else {
+		unchanged, err = reconcileModGUIDs(ctx, tx, scan, cache)
+		if err != nil {
+			return err
+		}
 	}
 	writeIndex, err := tx.PrepareContext(ctx, `INSERT INTO zipmod_global_index(source_key,guid,primary_guid,name,version,author,description,game,schema_ver,path,relative_path,file_name,file_size,enabled,source_root,migration_guids,manifest_path,assetbundle_count,texture_file_count,thumbnail_count,text_file_count,list_file_count,bundle_candidate_count,total_entries,total_uncompressed_size,sha256,payload,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
@@ -498,6 +577,9 @@ func saveModSource(ctx context.Context, db *sql.DB, scan modScanSource, cache ma
 	}
 	defer writeIndex.Close()
 	for alias, m := range scan.Index {
+		if unchanged[alias] {
+			continue
+		}
 		if _, err = writeIndex.ExecContext(ctx, s.Key, alias, m.GUID, m.Name, m.Version, m.Author, m.Description, m.Game, m.Schema, m.Path, m.Relative, m.File, m.Size, m.Enabled, m.Root, rawModJSON(m.Aliases), m.ManifestPath, m.Bundles, m.Textures, m.Thumbs, m.Text, m.Lists, m.Candidates, m.Entries, m.Uncompressed, m.SHA256, rawModJSON(m), now); err != nil {
 			return err
 		}

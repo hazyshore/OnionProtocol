@@ -1,11 +1,14 @@
 """No game or local card is required by these tests."""
 import io
+import gc
+import json
 from pathlib import Path
 import struct
 import sys
 import tempfile
 from types import SimpleNamespace as Obj
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import numpy as np
@@ -15,6 +18,200 @@ from character_core import assets, geometry, rig, face, dynamics, materials, rea
 
 
 class CoreTests(unittest.TestCase):
+    def test_skin_underlay_precedes_tint_and_cheek_paint(self):
+        base=Image.new("RGBA",(4,4),(0,0,0,190))
+        white=Image.new("RGBA",(4,4),(255,255,255,255))
+        red=Image.new("RGBA",(4,4),(255,0,0,255))
+        tint=[.5,1,1,1]
+        cheek=[(red,materials.WHITE,(.5,.5,-1,-1))]
+        face=materials.face_atlas(base,red,tint,materials.WHITE,cheek,under=white)
+        self.assertEqual(face.getpixel((512,512)),(255,0,0,255))
+        self.assertAlmostEqual(face.getpixel((0,0))[0],128,delta=1)
+        body=materials.dye(base,red,[tint],under=white)
+        self.assertEqual(body.getpixel((0,0)),(128,255,255,190))
+        self.assertEqual(base.getpixel((0,0)),(0,0,0,190))
+
+    def test_skin_underlay_alpha_and_invalid_inputs(self):
+        base=Image.new("RGBA",(3,1),(0,0,0,64))
+        under=Image.new("RGBA",base.size,(255,255,255,0))
+        under.putpixel((1,0),(255,255,255,128))
+        under.putpixel((2,0),(255,255,255,255))
+        decoded=materials.skin_underlay(materials.encode_png(under))
+        result=materials.underpaint(base,decoded)
+        self.assertEqual([result.getpixel((x,0)) for x in range(3)],
+                         [(0,0,0,64),(188,188,188,64),(255,255,255,64)])
+        for bad in (None,"","abc?","YWJj"):
+            self.assertIsNone(materials.skin_underlay(bad))
+
+    def test_streamed_parts_match_single_deflate(self):
+        buf=geometry.Buffer()
+        with reader.ThreadPoolExecutor(max_workers=1) as pool:
+            for length in (450000,570000,23,900000):
+                buf.data.extend(np.random.default_rng(length).bytes(length))
+                buf.seal_part(pool)
+            expected=geometry.Buffer()
+            expected.data=buf.data
+            self.assertEqual(buf.packet(),expected.packet())
+
+    def test_attrs_templates_rebind_hash_salt_and_restore_compiler(self):
+        from character_core import attrs_cache as cache
+        original=cache.make._compile_and_eval
+        code={}
+        def generate(salt):
+            namespace={}
+            cache.make._compile_and_eval("def __hash__(self):\n    return hash((\n        %d,\n        self.value))"%salt,
+                {},namespace,"<attrs generated methods UnityPy.classes.generated.Sample>")
+            return namespace["__hash__"](Obj(value=12))
+        with cache.templates(code,building=True):
+            self.assertEqual(generate(42),hash((42,12)))
+        self.assertEqual(len(code),1)
+        with cache.templates(code):
+            self.assertEqual(generate(-31),hash((-31,12)))
+        self.assertIs(original,cache.make._compile_and_eval)
+
+    def test_index_materializes_only_matching_objects(self):
+        file=Obj(types=[Obj(class_id=1),Obj(class_id=28)],reader=Obj(),
+                 header=Obj(file_size=1024,data_offset=128))
+        row=lambda i,kind:struct.pack("<qIIi",i,20,30,kind)
+        file.objects=assets.ObjectIndex(file,row(-100,0)+row(17,1)+row(120,0))
+        self.assertEqual(len(file.objects.cache),0)
+        found,=assets.objects_of(file,"Texture2D")
+        self.assertEqual(found.byte_start,148)
+        self.assertEqual(list(file.objects.cache),[17])
+        self.assertIs(found,file.objects[17])
+        self.assertIsNone(file.objects.get(19))
+        self.assertEqual(list(file.objects),[-100,17,120])
+        for invalid in [row(17,0)+row(-2,1),row(4,3),struct.pack("<qIIi",1,890,40,1)]:
+            with self.assertRaises(ValueError):assets.ObjectIndex(file,invalid)
+
+    def test_shared_feed_bounds_and_deferred_texture_bytes(self):
+        view=bytearray(128)
+        feed=materials.TextureFeed(view)
+        feed.capacity=len(view)
+        feed.publish(b"garment",2)
+        feed.publish(b"png",True)
+        self.assertEqual(struct.unpack_from("<III",view),(30,7,2))
+        self.assertEqual(struct.unpack_from("<II",view,19),(3,1))
+        self.assertEqual(view[27:30],b"png")
+        feed.publish(bytes(120),False)
+        self.assertEqual(feed.end,30)
+        with reader.ThreadPoolExecutor(max_workers=2) as pool:
+            for fmt,block in [(10,8),(12,16)]:
+                t=Obj(m_TextureFormat=fmt,m_Width=256,m_Height=256,get_image_data=lambda:bytes(range(256))*(16*block))
+                pending=materials.PendingImage(pool,t)
+                self.assertEqual(materials.encode_png(pending),materials.encode_png(materials.decode(t)))
+
+    def test_character_packet_transport_preserves_unicode_and_encoded_data(self):
+        packet=dict(type="character",title='角色 "test" 🧅',textures=[dict(id="img0",image="AA==")],
+                    geometryPacket=dict(bytes=3,deflate="abc/"),warnings=["警告"])
+        self.assertEqual(json.loads(reader.packet_bytes(packet)),packet)
+        packet["textures"][0]["image"]='bad"payload'
+        with self.assertRaises(ValueError):reader.packet_bytes(packet)
+
+    def test_deferred_atlas_keeps_pixels_and_order(self):
+        from PIL import ImageChops
+        pixels=np.random.default_rng(24).integers(0,256,(90,96,4),dtype=np.uint8)
+        image=Image.fromarray(pixels)
+        mask=Image.fromarray(pixels[::-1])
+        colors=[[.3,.6,.8,1],None,[.6,.3,.1,1]]
+        alt=[.1,.1,.9,1]
+        pattern=mask.getchannel("A")
+        paint=Image.new("RGB",image.size,"white")
+        for i,tint in enumerate(colors):
+            if not tint:continue
+            pigment=materials.solid(tint,image.size)
+            if i==2:pigment=Image.composite(pigment,materials.solid(alt,image.size),pattern)
+            paint=Image.composite(pigment,paint,mask.getchannel(i))
+        expected=ImageChops.multiply(image.convert("RGB"),paint)
+        expected.putalpha(image.getchannel("A"))
+        with reader.ThreadPoolExecutor(max_workers=2) as pool:
+            store=materials.Materials(Obj(),dict(body={},face={}),pool)
+            self.assertEqual(store.encode(materials.dye_job(image,mask,colors,{2:(alt,pattern)}),"cloth"),"img0")
+            self.assertEqual(store.encode(image,"plain"),"img1")
+            rows=store.finish_textures()
+        self.assertEqual(rows[0]["image"],materials.encode_png(expected))
+        self.assertEqual((rows[0]["width"],rows[0]["height"]),image.size)
+        self.assertEqual(rows[1]["image"],materials.encode_png(image))
+        with self.assertRaises(ValueError):materials.dye_job(image,mask,[["invalid",0,1]])
+
+    def test_reader_collects_after_reply_and_restores_gc(self):
+        inp=io.BytesIO(b'{"mode":"character"}\n{"mode":"character"}\n')
+        out=io.BytesIO()
+        enabled=gc.isenabled()
+        replies=[]
+        def request(_):
+            self.assertFalse(gc.isenabled())
+            if not replies:raise assets.ReadCancelled()
+            return dict(ok=True)
+        with patch.object(reader.sys,"stdin",Obj(buffer=inp)),patch.object(reader.sys,"stdout",Obj(buffer=out)), \
+             patch.object(reader,"request",request),patch.object(gc,"collect",side_effect=lambda:replies.append(out.getvalue())):
+            reader.main()
+        self.assertEqual(enabled,gc.isenabled())
+        self.assertEqual(replies,[b'{"cancelled":true}\n',b'{"cancelled":true}\n{"ok":true}\n'])
+
+    def test_resource_cache_uses_bytes_and_recent_access(self):
+        cache=assets.ByteCache(10)
+        cache.put("a",1,5)
+        cache.put("b",2,5)
+        self.assertEqual(cache.get("a"),1)
+        cache.put("c",3,4)
+        self.assertIsNone(cache.get("b"))
+        cache.put("a",4,2)
+        cache.put("huge",5,11)
+        self.assertEqual(cache.used,6)
+        self.assertEqual(cache.get("a"),4)
+        self.assertIsNone(cache.get("huge"))
+
+    def test_cancel_escapes_optional_asset_handlers(self):
+        with patch.object(assets,"_cancelled",return_value=True):
+            m=materials.Materials(Obj(warnings=[]),dict(body={},face={}))
+            with self.assertRaises(assets.ReadCancelled):
+                m.image(Obj(assets_file=object(),path_id=5))
+            self.assertFalse(m.images)
+            self.assertFalse(m.a.warnings)
+
+    def test_cached_texture_keeps_original_size_and_charges_each_request(self):
+        file=object()
+        a=Obj(sources={id(file):("bundle-v1","file")},warnings=[])
+        data=Obj(m_Width=4096,m_Height=4,m_StreamData=None,m_ColorSpace=1,m_TextureFormat=4,
+                 get_image_data=lambda:bytes([5,10,12,255])*4096*4)
+        obj=Obj(assets_file=file,path_id=7,read=lambda:data)
+        def store():return materials.Materials(a,dict(body={},face={}))
+        with patch.object(materials,"_decoded",assets.ByteCache(1<<20)):
+            small=store()
+            small.texels=138<<20
+            self.assertEqual(small.image(obj).width,256)
+            obj.read=lambda:self.fail("cache miss")
+            full=store()
+            self.assertEqual(full.image(obj).width,2048)
+            self.assertEqual(full.texels,2048*2)
+            a.sources[id(file)]=("bundle-v2","file")
+            obj.read=lambda:None
+            self.assertIsNone(store().image(obj))
+
+    def test_cached_prefab_rebinds_components_and_does_not_share_transforms(self):
+        file=Obj(name="fixture",objects={})
+        source=Obj(sources={id(file):("fixture-v1","file")},obj=lambda p:file.objects[p.path_id])
+        def ptr(i):return Obj(file_id=0,path_id=i)
+        def obj(i,record):
+            file.objects[i]=Obj(path_id=i,assets_file=file,read=lambda:record)
+        v=Obj(x=0,y=0,z=0,w=1)
+        for i in range(20):
+            obj(i+1,Obj(m_GameObject=ptr(i+101),m_LocalPosition=v,m_LocalRotation=v,
+                        m_LocalScale=Obj(x=1,y=1,z=1),m_Children=[ptr(i+2)] if i<19 else []))
+            obj(i+101,Obj(m_Component=[Obj(component=ptr(i+1)),Obj(component=ptr(201))],
+                          m_Name=str(i),m_IsActive=True))
+        obj(201,"first")
+        root=file.objects[101]
+        with patch.object(rig,"_prefabs",assets.ByteCache(1<<20)):
+            first=rig.Tree(source,root)
+            first.nodes[0]["position"][0]=100
+            root.read=lambda:self.fail("tree was rebuilt")
+            obj(201,"replacement")
+            second=rig.Tree(source,root)
+            self.assertEqual(second.nodes[0]["position"][0],0)
+            self.assertEqual(second.components[0][0].read(),"replacement")
+
     def test_torso_curve_clamps_the_product_and_preserves_gravity(self):
         for size,softness,expected in [
                 (.5,-1,(.2,.2,1)),(.5,.48,(.15,.175,.55)),
@@ -135,7 +332,7 @@ class CoreTests(unittest.TestCase):
         mat=materials.Materials(Obj(),dict(body={},face={}))
         maps={"t":Image.new("RGBA",(1,1),(255,255,255,180)),
               "m":Image.new("RGBA",(1,1),(0,255,0,255))}
-        mat.image=lambda value:maps[value]
+        mat.image=lambda value,**options:maps[value]
         mat.by_spec=lambda spec,key,*args:spec.get(key)
         part=dict(index=0,role="clothes")
         spec=dict(MainTex02="t",ColorMask02Tex="m")
@@ -146,6 +343,33 @@ class CoreTests(unittest.TestCase):
         import base64
         im=Image.open(io.BytesIO(base64.b64decode(mat.textures[0]["image"])))
         self.assertEqual(im.getpixel((0,0)),(0,0,255,180))
+
+    def test_background_png_preserves_ids_order_and_bytes(self):
+        with reader.ThreadPoolExecutor(max_workers=2) as pool:
+            mat=materials.Materials(Obj(),dict(body={},face={}),pool)
+            images=[Image.new("RGBA",(size,size),(25,50,90,130)) for size in (512,8,256)]
+            for i,img in enumerate(images):
+                self.assertEqual(mat.encode(img,str(i)),"img"+str(i))
+            self.assertEqual(len(mat.pending),2)
+            rows=mat.finish_textures()
+            self.assertFalse(mat.pending)
+            self.assertEqual([r["image"] for r in rows],[materials.encode_png(img) for img in images])
+            self.assertEqual([r["id"] for r in rows],["img0","img1","img2"])
+
+    def test_texture_lookup_only_reads_name_with_known_layout(self):
+        name="头发".encode()
+        data=struct.pack("<i",len(name))+name+b"inline pixels"
+        stream=assets.EndianBinaryReader(data,endian="<")
+        field=Obj(m_Type="string",m_Name="m_Name")
+        obj=Obj(reader=stream,byte_size=len(data),reset=lambda:setattr(stream,"Position",0),
+                serialized_type=Obj(node=Obj(m_Children=[field])),peek_name=lambda:"fallback")
+        self.assertEqual(assets.texture_name(obj),"头发")
+        self.assertEqual(stream.Position,4+len(name))
+        obj.byte_size=5
+        self.assertEqual(assets.texture_name(obj),"fallback")
+        obj.byte_size=len(data)
+        field.m_Name="other"
+        self.assertEqual(assets.texture_name(obj),"fallback")
 
     def test_pattern_channels_repeat_and_uv_origin(self):
         raw=np.zeros((4,4,4),np.uint8)
@@ -255,10 +479,17 @@ class CoreTests(unittest.TestCase):
             Image.new("RGBA",(4,5),(17,128,92,151)).save(buf,format="PNG")
             with zipfile.ZipFile(archive,"w") as z:
                 z.writestr("abdata/chara/thumb/MyFace.png",buf.getvalue())
+                z.writestr("abdata/chara/Direct.PNG",buf.getvalue())
             a=assets.Assets(root)
             im=a.loose(archive,"chara/thumb.unity3d","myface")
             self.assertEqual(im.getpixel((1,1)),(17,128,92,151))
             self.assertIsNone(a.loose(archive,"chara/thumb.unity3d","../MyFace"))
+            for directory in ("chara","abdata/chara","chara.unity3d"):
+                self.assertEqual(a.loose(archive,directory,"direct").size,(4,5))
+            self.assertEqual(a.loose(archive,"chara","DIRECT.PNG").size,(4,5))
+            for directory in ("../chara","chara/..","chara/../chara","/chara","c:chara","abdata/"):
+                self.assertIsNone(a.loose(archive,directory,"direct"))
+            with self.assertRaises(ValueError):assets.relative("chara")
             with zipfile.ZipFile(archive,"a") as z:z.writestr("abdata/CHARA/THUMB/myface.PNG",buf.getvalue())
             self.assertIsNone(a.loose(archive,"chara/thumb.unity3d","myface"))
 
@@ -475,6 +706,29 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(valid(0,np.eye(4)))
         self.assertFalse(valid(1,np.eye(4)))
         self.assertFalse(valid(0,np.eye(4)*2))
+
+    def test_sleeve_follows_shaped_arm_not_prefab_origin(self):
+        props=dict(m_Root={"m_PathID":7},m_Enabled=1,m_Exclusions=[],m_EndOffset=dict(x=0,y=-.1,z=0),
+                   m_Damping=.3,m_Elasticity=.2,m_Stiffness=.2,m_Inert=.5,m_Radius=.01,m_Force=dict(x=0,y=-.003,z=0),
+                   m_Gravity=dict(x=0,y=0,z=0),m_FreezeAxis=0,m_UpdateRate=60,m_Colliders=[],_component="11")
+        arm="cf_j_arm00_L"
+        def pos(x,y):
+            return rig.matrix([x,y,0],[0,0,0,1],[1]*3)
+        tree=Obj(nodes=[dict(parent=-1,name=arm),dict(parent=0,name="pendant",identity=["cab","7"])],
+                 ids={7:1},world=[pos(.1,1.4),pos(.3,1.4)],scripts=lambda kinds:[(0,"DynamicBone",props)])
+        body=Obj(names={arm:0},transform=lambda key:pos(.15,1.2))
+        def chain():
+            p=dynamics.Strands(tree,dict(role="clothes",index=4),dict(MainAB="a",MainData="b"),np.eye(4),None,body)
+            return p.map[1][0]
+        profile=chain()
+        self.assertEqual(profile["rootName"],"pendant")
+        self.assertEqual(profile["force"],[0,-.003,0])
+        for i,bone in enumerate(profile["bones"]):
+            self.assertEqual(bone["driver"],arm)
+            self.assertTrue(bone["localOffset"])
+            np.testing.assert_allclose(bone["matrix"][12:15],[-.35,1.2-i*.1,0])
+        body.names["pendant"]=1
+        self.assertEqual(chain()["bones"][0]["driver"],"pendant")
 
     def test_virtual_tip(self):
         props=dict(m_Root={"m_PathID":7},m_Enabled=1,m_Exclusions=[],m_EndOffset=dict(x=0,y=-.025,z=0),

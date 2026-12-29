@@ -10,6 +10,96 @@ using Unity.Collections;
 // V3 owns the UI, animation clock and orbit. Render only on demand, with
 // a synchronous control surface and two optional playback slots. No HWND, desktop DPI or swap-chain size involved.
 public sealed partial class PreviewPlayer {
+    // A cold reader publishes a bounded sequence of already encoded PNGs.
+    // These are hints only. The final scene is authoritative for every map.
+    internal sealed class TextureFeed : IDisposable {
+        readonly int capacity;
+        readonly TextureFeed edits;
+        IntPtr view;
+        int cursor=4,texels;
+        readonly NativeWardrobe stock=new NativeWardrobe();
+        readonly string root;
+        int requests;
+        bool kkuts;
+        public bool WantsKKUTS=>edits?.kkuts==true;
+        readonly System.Collections.Generic.List<(int at,int size,bool mip,Texture2D image)> loaded=new System.Collections.Generic.List<(int,int,bool,Texture2D)>();
+        public int used;
+        public TextureFeed(string id,string root,bool card=false){
+            this.root=root;
+            capacity=card?16<<20:32<<20;
+            if(!card)edits=new TextureFeed(id,null,true);
+            var handle=OpenFileMappingW(4,false,(card?@"Local\OnionCardTextures-":@"Local\OnionTextures-")+id);
+            if(handle==IntPtr.Zero)return;
+            try{view=MapViewOfFile(handle,4,0,0,new UIntPtr((uint)capacity));}
+            finally{CloseHandle(handle);}
+        }
+        public void Pump(){
+            int limit=(SystemInfo.graphicsMemorySize>=6144?88:44)<<20;
+            if(edits!=null)edits.ReadBatch(limit-texels,128-loaded.Count);
+            ReadBatch(limit-(edits?.texels??0),128-(edits?.loaded.Count??0));
+        }
+        void ReadBatch(int limit,int count){
+            if(view==IntPtr.Zero||cursor<0)return;
+            int end=Marshal.ReadInt32(view);
+            Thread.MemoryBarrier();
+            if(end>capacity||end<cursor)return;
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            while(cursor+8<=end&&clock.ElapsedMilliseconds<16){
+                int size=Marshal.ReadInt32(view,cursor);
+                int kind=Marshal.ReadInt32(view,cursor+4);
+                bool mip=kind==1;
+                int at=cursor+8;
+                if(size<1||size>end-at||loaded.Count>=count){cursor=-1;return;}
+                cursor=at+size;
+                if(kind==3&&size==1){kkuts=true;continue;}
+                if(kind==2){
+                    if(root!=null&&size<=256&&++requests<=32){
+                        var pair=Marshal.PtrToStringAnsi(IntPtr.Add(view,at),size).Split('|');
+                        if(pair.Length==2)stock.PrepareStock(root,pair[0],pair[1]);
+                    }
+                    continue;
+                }
+                if(size<33||(kind!=0&&kind!=1))continue;
+                var raw=new byte[size];
+                Marshal.Copy(IntPtr.Add(view,at),raw,0,size);
+                int dim(int n)=>(raw[n]<<24)|(raw[n+1]<<16)|(raw[n+2]<<8)|raw[n+3];
+                int w=dim(16),h=dim(20);
+                if(dim(0)!=unchecked((int)0x89504e47)||dim(4)!=0x0d0a1a0a||w<1||h<1||w>2048||h>2048||texels+w*h>limit)continue;
+                var img=new Texture2D(2,2,TextureFormat.RGBA32,mip,true);
+                try{
+                    if(ImageConversion.LoadImage(img,raw,true)&&img.width==w&&img.height==h){
+                        loaded.Add((at,size,mip,img));
+                        texels+=w*h;
+                        img=null;
+                    }
+                }finally{if(img)Destroy(img);}
+            }
+        }
+        public unsafe Texture2D Take(byte[] scene,ImageData e,bool mip){
+            if(edits!=null&&!e.authored){
+                var edit=edits.Take(scene,e,mip);
+                if(edit){used++;return edit;}
+            }
+            for(int i=0;i<loaded.Count;i++){
+                var item=loaded[i];
+                if(item.size!=e.size||item.mip!=mip||item.image.width!=e.width||item.image.height!=e.height)continue;
+                var bytes=new ReadOnlySpan<byte>((byte*)view.ToPointer()+item.at,e.size);
+                if(!bytes.SequenceEqual(new ReadOnlySpan<byte>(scene,e.offset,e.size)))continue;
+                loaded.RemoveAt(i);
+                used++;
+                return item.image;
+            }
+            return null;
+        }
+        public void Dispose(){
+            edits?.Dispose();
+            stock.Dispose();
+            foreach(var item in loaded)Destroy(item.image);
+            loaded.Clear();
+            if(view!=IntPtr.Zero){UnmapViewOfFile(view);view=IntPtr.Zero;}
+        }
+    }
+    TextureFeed feed;
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern IntPtr OpenFileMappingW(uint access,bool inherit,string name);
     [DllImport("kernel32.dll")] static extern IntPtr MapViewOfFile(IntPtr handle,uint access,uint high,uint low,UIntPtr size);
     [DllImport("kernel32.dll")] static extern bool UnmapViewOfFile(IntPtr view);
@@ -17,6 +107,35 @@ public sealed partial class PreviewPlayer {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern IntPtr OpenEventW(uint access,bool inherit,string name);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle,uint ms);
     [DllImport("kernel32.dll")] static extern bool SetEvent(IntPtr handle);
+    // The host publishes one immutable conversion before card1.ready,
+    // including on cache hits. The source stream was verified separately.
+    internal static unsafe bool ReadEditionView(string surfaceName,string sourceHash,Func<Stream,bool> load){
+        const int header=4+64+64;
+        if(string.IsNullOrEmpty(surfaceName))throw new InvalidDataException("Missing card surface");
+        var h=OpenFileMappingW(4,false,surfaceName+"-card");
+        if(h==IntPtr.Zero)throw new IOException("Cannot open converted card");
+        try{
+            var prefix=MapViewOfFile(h,4,0,0,new UIntPtr(header));
+            if(prefix==IntPtr.Zero)throw new IOException("Cannot read converted card header");
+            int size;
+            string digest;
+            try{
+                size=Marshal.ReadInt32(prefix);
+                if(size<33||size>384<<20||Marshal.PtrToStringAnsi(IntPtr.Add(prefix,4),64)!=sourceHash)
+                    throw new InvalidDataException("Converted card source mismatch");
+                digest=Marshal.PtrToStringAnsi(IntPtr.Add(prefix,68),64);
+            }finally{UnmapViewOfFile(prefix);}
+            var ptr=MapViewOfFile(h,4,0,0,new UIntPtr((uint)(header+size)));
+            if(ptr==IntPtr.Zero)throw new IOException("Cannot map converted card");
+            try{
+                using(var input=new UnmanagedMemoryStream((byte*)ptr.ToPointer()+header,size)){
+                    if(!CardDigest.Matches(input,digest))throw new InvalidDataException("Converted card changed");
+                    input.Position=0;
+                    return load(input);
+                }
+            }finally{UnmapViewOfFile(ptr);}
+        }finally{CloseHandle(h);}
+    }
     IntPtr wake,done;
     static readonly bool measureFrames=Environment.GetEnvironmentVariable("ONION_PREVIEW_QA")=="1" &&
         Environment.GetEnvironmentVariable("ONION_FRAME_TRACE")=="1";
@@ -85,6 +204,7 @@ public sealed partial class PreviewPlayer {
     readonly float[] shot=new float[5];
     readonly float[] eyeUV=new float[5];
     readonly float[] toonStyle=new float[3];
+    readonly float[] shoePose=new float[4];
     readonly float[] browRate=new float[1];
     readonly float[] faceMix=new float[4];
     bool[] partDefaults;
@@ -113,16 +233,26 @@ public sealed partial class PreviewPlayer {
     CharacterMotion clip;
     float keyPower;
     double lastRequest;
+    bool reusable,parked;
+    Actor.Uploads previousUploads;
     void OpenSurface(){
+        reusable=Arg("-reuse","")=="1"&&streaming&&details&&cards.Length==1;
+        if(reusable&&SystemInfo.graphicsMemorySize>=4096&&SystemInfo.systemMemorySize>=8192&&
+           Array.IndexOf(Arg("-previewPlugins","").Split(','),"local")<0)previousUploads=new Actor.Uploads();
+        OpenMapping();
+        if(aligned)displaySurface=new Material(Resources.Load<Shader>("DisplaySurface"));
+        if(details&&Arg("-unityComposite","")=="1")OpenComposite();
+        cam.backgroundColor=Color.clear;
+        supersample=details&&SystemInfo.graphicsMemorySize>=4096;
+        Application.targetFrameRate=120;
+    }
+    void OpenMapping(){
         var h=OpenFileMappingW(6,false,shared);
         if(h==IntPtr.Zero)throw new IOException("Cannot open V3 surface");
         bool extended=details&&Arg("-streamSlots","")=="2";
         try{surface=MapViewOfFile(h,6,0,0,extended?new UIntPtr(3u*SlotBytes):UIntPtr.Zero);}
         finally{CloseHandle(h);}
         if(surface==IntPtr.Zero)throw new IOException("Cannot map V3 surface");
-        if(aligned)displaySurface=new Material(Resources.Load<Shader>("DisplaySurface"));
-        if(details&&Arg("-unityComposite","")=="1")OpenComposite();
-        cam.backgroundColor=Color.clear;
         wake=OpenEventW(0x100000,false,shared+"-wake");
         done=OpenEventW(2,false,shared+"-done");
         playSlots=extended&&wake!=IntPtr.Zero&&done!=IntPtr.Zero;
@@ -131,24 +261,77 @@ public sealed partial class PreviewPlayer {
             Marshal.WriteInt32(surface,12,2);
             Debug.Log($"PLAYBACK slots=2 async={asyncFrames}");
         }
-        supersample=details&&SystemInfo.graphicsMemorySize>=4096;
-        Application.targetFrameRate=120;
     }
-    void CloseSurface(){
-        CompleteTransfer();
+    void CloseMapping(){
         if(wake!=IntPtr.Zero){CloseHandle(wake);wake=IntPtr.Zero;}
         if(done!=IntPtr.Zero){CloseHandle(done);done=IntPtr.Zero;}
+        if(surface!=IntPtr.Zero){UnmapViewOfFile(surface);surface=IntPtr.Zero;}
+    }
+    void CloseSurface(){
+        previousUploads?.Dispose();previousUploads=null;
+        feed?.Dispose();feed=null;
+        CompleteTransfer();
+        CloseMapping();
         ReleaseCoverage();
         ReleasePicking();
         CloseComposite();
         if(depthCamera){depthCamera.targetTexture=null;Destroy(depthCamera.gameObject);}
         if(eyeDepth){eyeDepth.Release();Destroy(eyeDepth);}
         if(displaySurface)Destroy(displaySurface);
-        if(surface!=IntPtr.Zero){UnmapViewOfFile(surface);surface=IntPtr.Zero;}
+    }
+    // After the host detaches the old viewer, its control slot belongs
+    // exclusively to the handoff. Never use that mapping for another actor.
+    unsafe void Park(){
+        CompleteTransfer();
+        ReleaseCoverage();ReleasePicking();
+        plugins?.DetachCharacter();
+        previousUploads=current?.DetachUploads();
+        Clear();
+        Shader.SetGlobalTexture("_RampG",null);
+        clip=null;clipVersion=draftVersion=nextSlot=0;
+        pose=null;partDefaults=null;previousHidden=-1;
+        tracedFrame=pluginsChecked=false;
+        inputPaths=null;requested=-1;
+        parked=true;
+        // A stop may arrive during GPU readback. Never overwrite its -1.
+        Interlocked.CompareExchange(ref *(int*)surface.ToPointer(),-3,-2);
+    }
+    void ResumeScene(){
+        Thread.MemoryBarrier();
+        int size=Marshal.ReadInt32(surface,4);
+        if(size<3||size>32768)throw new InvalidDataException("Invalid scene switch");
+        var bytes=new byte[size];
+        Marshal.Copy(IntPtr.Add(surface,16),bytes,0,size);
+        string[] fields=System.Text.Encoding.UTF8.GetString(bytes).Split('\0');
+        if(fields.Length!=2||!System.Text.RegularExpressions.Regex.IsMatch(fields[0],"^[A-Z2-7]{26,64}$")||
+           !Path.IsPathRooted(fields[1]))throw new InvalidDataException("Invalid preview destination");
+        var folder=Path.GetFullPath(fields[1]);
+        var paths=JsonUtility.FromJson<Inputs>(File.ReadAllText(Path.Combine(folder,"request.json"))).cards;
+        if(paths==null||paths.Length!=1||plugins?.LibrariesUnchanged()==false||Marshal.ReadInt32(surface)!=-4){
+            Application.Quit();return;
+        }
+        CloseMapping();
+        directory=output=folder;
+        shared=@"Local\OnionPreview-"+fields[0];
+        inputPaths=paths;
+        OpenMapping();
+        parked=false;
+        Application.targetFrameRate=120;
+        File.WriteAllText(Path.Combine(output,"attached"),"1");
+        Debug.Log("PREVIEW resumed rss="+Memory()+" unity="+UnityMB());
+        Change(0);
+        StartCoroutine(BeginInteractive(true));
     }
     void PumpSurface(){
         if(surface==IntPtr.Zero)return;
         int state=Marshal.ReadInt32(surface);
+        if(reusable&&state==-2&&!parked){Park();return;}
+        if(reusable&&parked&&state==-3){
+            if(wake!=IntPtr.Zero)WaitForSingleObject(wake,50);
+            else Thread.Sleep(20);
+            return;
+        }
+        if(reusable&&parked&&state==-4){ResumeScene();return;}
         if(state<0){Application.Quit();return;}
         // ColorCorrector initializes after the first frame. Report verified
         // state only once the interactive startup coroutine has run.
@@ -173,6 +356,7 @@ public sealed partial class PreviewPlayer {
                 if(picker&&picker.isSupported)pickMaterial=new Material(picker);
                 File.WriteAllText(Path.Combine(output,"render-status.json"),current.RenderStatus(pickMaterial!=null));
             }
+            if(reusable)File.WriteAllText(Path.Combine(output,"reuse.ready"),"1");
             File.WriteAllText(Path.Combine(output,"surface.ready"),controls>0?"6":composite?"4":details?"3":aligned?"2":"1");
             if(wake!=IntPtr.Zero)Application.targetFrameRate=-1;
         }
@@ -247,7 +431,13 @@ public sealed partial class PreviewPlayer {
             gaze=new Vector4(eyeUV[0],eyeUV[1],eyeUV[2],eyeUV[3]);
         }
         bool liveStyle=(flags&32)!=0;
-        if(liveStyle)Marshal.Copy(IntPtr.Add(input,16+4*trailer),toonStyle,0,toonStyle.Length);
+        if(liveStyle){
+            Marshal.Copy(IntPtr.Add(input,16+4*trailer),toonStyle,0,toonStyle.Length);
+            trailer+=toonStyle.Length;
+        }
+        bool adjustShoes=(flags&64)!=0;
+        if(adjustShoes)Marshal.Copy(IntPtr.Add(input,16+4*trailer),shoePose,0,shoePose.Length);
+        current.SetShoePose(adjustShoes?shoePose:null);
         Shader.SetGlobalVector("_OpGaze",gaze);
         Shader.SetGlobalFloat("_OpSeconds",(flags&2)!=0?eyeUV[4]:0);
         var rotation=cinematic?new Quaternion(shot[0],shot[1],shot[2],shot[3]).normalized:Quaternion.Euler(pose[5],0,0);
@@ -364,9 +554,11 @@ public sealed partial class PreviewPlayer {
                 FinishFrame(converted,finished,linear);
             }
             var frame=finished?finished:converted?converted:target;
-            if(hasSelection){
+            // The normal V3 compositor applies the outline in its final pass.
+            if(hasSelection&&!finish){
                 outlined=RenderTexture.GetTemporary(w,h,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
-                DrawSelection(frame,outlined);
+                BindSelection(pickMaterial);
+                Graphics.Blit(frame,outlined,pickMaterial,3);
             }
             var outputFrame=outlined?outlined:frame;
             postEnd=Now;
@@ -375,7 +567,7 @@ public sealed partial class PreviewPlayer {
                 // previous GPU copy. Never reuse its target until it finishes.
                 CompleteTransfer();
                 if(asyncFrames&&StartTransfer(input,outputFrame)){
-                    if(outlined)outlined=null;else finished=null;
+                    finished=null;
                     if(measureFrames&&++frameNumber%15==0)
                         Debug.Log(FormattableString.Invariant($"PIPE rig={rigEnd-lastRequest:F2} depth={depthEnd-rigEnd:F2} scene={sceneEnd-depthEnd:F2} post={postEnd-sceneEnd:F2} wait={Now-postEnd:F2}"));
                     return;
@@ -443,7 +635,7 @@ public sealed partial class PreviewPlayer {
     // Save actual resolved coverage, including cutouts, body masks and MSAA.
     // A depth-only pass would also cover transparent prepasses and hidden skin.
     CommandBuffer OpaqueCoverage(){
-        if(current?.wardrobe?.NeedsOpaqueCoverage!=true&&current?.azBlendDraft!=true){
+        if(current?.wardrobe?.NeedsOpaqueCoverage!=true&&current?.azBlendDraft!=true&&current?.garmentBlendDraft!=true){
             ReleaseCoverage();
             displaySurface.SetTexture("_OpaqueCoverage",Texture2D.blackTexture);
             return null;

@@ -34,9 +34,12 @@
           button.style.zIndex=String(101+Math.round(z*100));
           const other=ends[1-index];
           const aligned=z>.99;
-          button.dataset.target=aligned?other.dataset.view:button.dataset.view;
-          button.title=button.getAttribute("aria-label")+(aligned?" · 点击切换到"+other.getAttribute("aria-label"):"");
-          button.toggleAttribute("data-near",aligned);
+          const target=aligned?other.dataset.view:button.dataset.view;
+          if(button.dataset.target!==target){
+            button.dataset.target=target;
+            button.title=button.getAttribute("aria-label")+(aligned?" · 点击切换到"+other.getAttribute("aria-label"):"");
+            button.toggleAttribute("data-near",aligned);
+          }
         });
       });
     }

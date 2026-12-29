@@ -4,7 +4,6 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Security.Cryptography;
 using UnityEngine;
 
 // Optional local managed plugins live only in this preview process. The
@@ -179,9 +178,8 @@ internal sealed partial class PluginLab {
             if(!configured){item.status="error:"+(failures.TryGetValue("base",out var reason)?reason:"运行环境未就绪");continue;}
             try{
                 string file=Path.Combine(output,"local-plugins",item.key+".dll");
-                using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read))
-                using(var sha=SHA256.Create()){
-                    if(stream.Length>128<<20||BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant()!=item.hash)
+                using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                    if(stream.Length>128<<20||!CardDigest.Matches(stream,item.hash))
                         throw new InvalidDataException("Local dependency changed");
                     var identity=AssemblyName.GetAssemblyName(file);
                     if(AppDomain.CurrentDomain.GetAssemblies().Any(a=>string.Equals(a.GetName().Name,identity.Name,StringComparison.OrdinalIgnoreCase))){

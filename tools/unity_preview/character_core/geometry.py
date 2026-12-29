@@ -12,6 +12,10 @@ from .rig import apply_bones,euler,identifier,local,matrix,right
 class Buffer:
     def __init__(self):
         self.data=bytearray()
+        self.stream=None
+        self.pending=None
+        self.chunks=[]
+        self.sent=0
 
     def write(self,values,dtype="<f4"):
         blob=np.asarray(values,dtype=dtype).tobytes()
@@ -20,8 +24,27 @@ class Buffer:
         self.data.extend(blob)
         return [offset,len(blob)]
 
+    def seal_part(self,encoder):
+        # Geometry, repaired weights and expression deltas of earlier parts
+        # are final. Only one bounded chunk can be in flight per request.
+        if len(self.data)-self.sent<256<<10:return
+        if self.pending is not None:
+            if not self.pending.done():return
+            self.chunks.append(self.pending.result())
+        if self.stream is None:self.stream=zlib.compressobj(1)
+        end=min(len(self.data),self.sent+(8<<20))
+        self.pending=encoder.submit(self.stream.compress,bytes(memoryview(self.data)[self.sent:end]))
+        self.sent=end
+
     def packet(self):
-        return dict(bytes=len(self.data),deflate=base64.b64encode(zlib.compress(self.data,1)).decode("ascii"))
+        if self.stream is None:
+            packed=zlib.compress(self.data,1)
+        else:
+            self.chunks.append(self.pending.result())
+            self.chunks.append(self.stream.compress(memoryview(self.data)[self.sent:]))
+            self.chunks.append(self.stream.flush())
+            packed=b"".join(self.chunks)
+        return dict(bytes=len(self.data),deflate=base64.b64encode(packed).decode("ascii"))
 
 
 def bind_matrix(m):
@@ -104,8 +127,50 @@ def repair_skin(out,geometry,bone_count):
     return count
 
 
+class PreviewMesh(MeshHandler):
+    """View interleaved float channels directly instead of building tuples
+    per vertex. Use UnityPy's decoder for packed or nonstandard channels."""
+    def read_vertex_data(self,channels,streams):
+        data=self.src.m_VertexData
+        count=data.m_VertexCount
+        if (not count or not isinstance(data.m_DataSize,(bytes,bytearray,memoryview)) or
+                not data.m_DataSize or self.endianess!="<" or self.src.m_MeshCompression or
+                any(c.dimension and c.format!=0 for c in channels)):
+            return super().read_vertex_data(channels,streams)
+        if not 0<count<=2000000:raise ValueError("顶点数量超限")
+        self.m_VertexCount=count
+        for i,c in enumerate(channels):
+            if not c.dimension:continue
+            stream=streams[c.stream]
+            if not (stream.channelMask>>i)&1:continue
+            dim=c.dimension&15
+            if not 1<=dim<=4 or c.offset+4*dim>stream.stride:raise ValueError("无效顶点通道")
+            values=np.ndarray((count,dim),dtype="<f4",buffer=data.m_DataSize,
+                              offset=stream.offset+c.offset,strides=(stream.stride,4))
+            self.assign_channel_vertex_data(i,values)
+
+    def decompress_compressed_mesh(self):
+        super().decompress_compressed_mesh()
+        # UnityPy resets the count from the packed stream even on meshes
+        # whose positions came entirely from the interleaved buffer.
+        if not self.m_VertexCount and isinstance(self.m_Vertices,np.ndarray):
+            self.m_VertexCount=len(self.m_Vertices)
+
+    def triangles(self):
+        parts=self.src.m_SubMeshes
+        if not all(p.topology==0 and p.indexCount%3==0 for p in parts):
+            yield from self.get_triangles()
+            return
+        width=2 if self.m_Use16BitIndices else 4
+        for p in parts:
+            first=p.firstByte//width
+            if first<0 or p.indexCount<0 or first+p.indexCount>len(self.m_IndexBuffer):
+                raise ValueError("三角面范围越界")
+            yield np.asarray(self.m_IndexBuffer[first:first+p.indexCount],dtype="<u4").reshape(-1,3)
+
+
 def mesh_data(mesh,out):
-    h=MeshHandler(mesh)
+    h=PreviewMesh(mesh)
     h.process()
     count=len(h.m_Vertices)
     if not 0<count<=2000000:raise ValueError("顶点数量超限")
@@ -133,8 +198,8 @@ def mesh_data(mesh,out):
     start=0
     groups=[]
     index_at=len(out.data)
-    for slot,triangles in enumerate(h.get_triangles()):
-        if not triangles:continue
+    for slot,triangles in enumerate(h.triangles()):
+        if not len(triangles):continue
         a=np.asarray(triangles,dtype="<u4")
         if a.max()>=count:raise ValueError("三角面索引越界")
         out.write(a[:,::-1],"<u4")
@@ -462,7 +527,8 @@ def export_part(rig,tree,part,spec,out,materials,face):
     if role=="accessory" and slot in rig.accessory_edits:
         apply_bones(tree,rig.accessory_edits[slot])
     if role=="hair":set_hair_length(tree,part["fields"].get("length"))
-    groups=Strands(tree,part,spec,root@offset,attachment)
+    groups=Strands(tree,part,spec,root@offset,attachment,
+                   body=rig.body if role in ("clothes","clothesPart") else None)
     targets=accessory_targets(tree) if role in ("accessory","hair") else None
     body_renderers=body_accessories(tree) if role=="accessory" and targets is not None else set()
     garment_groups=None

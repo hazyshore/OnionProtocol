@@ -78,6 +78,7 @@ public sealed partial class PreviewPlayer {
                 composite.SetTexture("_NearMap",maker?lowB:halfA);
                 composite.SetTexture("_FarMap",lowB);
             }
+            BindSelection(composite);
             Pass(enabled?scene:src,dest,5);
         }finally{
             composite.SetTexture("_NearMap",null);composite.SetTexture("_FarMap",null);

@@ -207,7 +207,7 @@
     img.alt = "";
     img.decoding = "async";
     img.hidden = true;
-    img.dataset.src = `/mods/thumb/${encodeURIComponent(item.id)}`;
+    img.dataset.src = `/mods/thumb/${encodeURIComponent(item.id)}?v=${unityRevision}`;
     img.addEventListener("load", () => { img.hidden = false; fallback.hidden = true; });
     img.addEventListener("error", () => {
       if (!unityPreviews.has(item.id)) {
@@ -713,5 +713,10 @@
     selected = undefined;
     clearUnityPreviews();
     if (!page.hidden) run(() => browse(0));
+  });
+  window.addEventListener("onion:mods-indexed", () => {
+    loaded = false;
+    clearUnityPreviews();
+    if (!page.hidden) run(() => browse(result.page));
   });
 })();

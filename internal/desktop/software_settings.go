@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,7 +51,10 @@ var softwarePathLabels = map[string]string{
 }
 
 var softwareToolNames = map[string]string{"winrar": "WinRAR.exe", "sevenzip": "7z.exe"}
-var settingsGameExecutables = map[string]string{"kk": "Koikatu.exe", "kks": "KoikatsuSunshine.exe"}
+var settingsGameExecutables = map[string][]string{
+	"kk":  {"Koikatu.exe", "Koikatsu Party.exe", "Koikatsu.exe"},
+	"kks": {"KoikatsuSunshine.exe"},
+}
 var settingsGameSubdirs = []struct{ key, path string }{
 	{"mods", "mods"}, {"bepinex", "BepInEx"}, {"female", "UserData/chara/female"}, {"male", "UserData/chara/male"},
 	{"coordinate", "UserData/coordinate"}, {"scene", "UserData/Studio/scene"},
@@ -255,6 +257,20 @@ func (a *App) SettingsSetPath(key, raw string) (string, error) {
 	if label == "" {
 		return "", errors.New("设置目录无效")
 	}
+	if key == "kk_root" || key == "kks_root" {
+		game := strings.TrimSuffix(key, "_root")
+		if raw == "" {
+			return "", a.setSoftwareGameRoot(game, "")
+		}
+		item, err := a.InspectGamePath(game, raw)
+		if err != nil {
+			return "", err
+		}
+		if item.Adjusted {
+			return "", fmt.Errorf("所选目录是游戏子目录，请确认根目录 %s", item.Path)
+		}
+		return item.Path, a.setSoftwareGameRoot(game, item.Path)
+	}
 	raw, err := normalizeSettingsPath(raw)
 	if err != nil {
 		return "", err
@@ -280,8 +296,6 @@ func (a *App) SettingsSetPath(key, raw string) (string, error) {
 		}
 	}
 	switch key {
-	case "kk_root", "kks_root":
-		return path, a.setSoftwareGameRoot(strings.TrimSuffix(key, "_root"), path)
 	case "out_unpack", "out_pack", "media_pool":
 		a.archive.mu.Lock()
 		defer a.archive.mu.Unlock()
@@ -335,18 +349,21 @@ func (a *App) setSoftwareGameRoot(game, path string) error {
 }
 
 func readableSettingsDirectory(path string) bool {
-	file, err := os.Open(path)
-	if err != nil {
-		return false
+	return path != "" && readGameDirectory(path) == nil
+}
+
+func gameExecutable(game, path string) string {
+	for _, name := range settingsGameExecutables[game] {
+		if info, err := os.Lstat(filepath.Join(path, name)); err == nil && info.Mode().IsRegular() {
+			return name
+		}
 	}
-	defer file.Close()
-	_, err = file.Readdirnames(1)
-	return err == nil || errors.Is(err, io.EOF)
+	return ""
 }
 
 func detectSoftwareGameRoot(path string) string {
 	for _, game := range []string{"kk", "kks"} {
-		if name := settingsGameExecutables[game]; validSoftwareTool(filepath.Join(path, name), name) {
+		if gameExecutable(game, path) != "" {
 			return game
 		}
 	}
@@ -364,40 +381,46 @@ func softwareGameAbove(path string) string {
 }
 
 func (a *App) checkSoftwareGameRoot(game, path string) error {
-	if !readableSettingsDirectory(path) {
-		return errors.New("游戏根目录不存在或无法读取")
+	if path == "" {
+		return errors.New("未设置游戏目录")
+	}
+	if err := readGameDirectory(path); err != nil {
+		return gameDirectoryError(path, err)
 	}
 	other := "kks"
 	if game == "kks" {
 		other = "kk"
 	}
-	name, otherName := settingsGameExecutables[game], settingsGameExecutables[other]
-	if !validSoftwareTool(filepath.Join(path, name), name) {
+	if gameExecutable(game, path) == "" {
 		if parent := softwareGameAbove(path); parent != "" {
 			return fmt.Errorf("所选目录是游戏子目录，请选择根目录 %s", parent)
 		}
-		if validSoftwareTool(filepath.Join(path, otherName), otherName) {
+		if gameExecutable(other, path) != "" {
 			return fmt.Errorf("此目录是 %s 游戏目录，请选择 %s 的根目录", strings.ToUpper(other), strings.ToUpper(game))
 		}
-		return fmt.Errorf("请选择包含 %s 的游戏根目录", name)
+		return fmt.Errorf("请选择包含 %s 的游戏根目录", strings.Join(settingsGameExecutables[game], " 或 "))
 	}
-	if validSoftwareTool(filepath.Join(path, otherName), otherName) || sameModPath(path, upgradeLongPath(a.repository.configuredPath(other+"_root"))) {
+	if gameExecutable(other, path) != "" || sameModPath(path, upgradeLongPath(a.repository.configuredPath(other+"_root"))) {
 		return errors.New("KK 和 KKS 需要使用独立的游戏目录")
 	}
 	var missing, unreadable []string
 	for _, dir := range []string{"UserData", "abdata", "BepInEx", "mods"} {
 		child := filepath.Join(path, dir)
-		if stat, err := os.Stat(child); err != nil || !stat.IsDir() {
+		if stat, err := os.Stat(child); errors.Is(err, os.ErrNotExist) || err == nil && !stat.IsDir() {
 			missing = append(missing, dir)
-		} else if !readableSettingsDirectory(child) {
+		} else if err != nil || !readableSettingsDirectory(child) {
 			unreadable = append(unreadable, dir)
 		}
 	}
+	var problems []string
 	if len(missing) > 0 {
-		return fmt.Errorf("游戏根目录缺少必需目录：%s", strings.Join(missing, "、"))
+		problems = append(problems, "缺少必需目录 "+strings.Join(missing, "、"))
 	}
 	if len(unreadable) > 0 {
-		return fmt.Errorf("无法读取游戏目录：%s", strings.Join(unreadable, "、"))
+		problems = append(problems, "无法读取子目录 "+strings.Join(unreadable, "、"))
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "。"))
 	}
 	return nil
 }
@@ -432,6 +455,9 @@ func (a *App) checkSoftwareRepository(key, path string) error {
 }
 
 func (a *App) SettingsChoosePath(key string) (string, error) {
+	if key == "kk_root" || key == "kks_root" {
+		return a.ChooseGamePath(strings.TrimSuffix(key, "_root"), false)
+	}
 	label := softwarePathLabels[key]
 	if label == "" {
 		return "", errors.New("设置目录无效")

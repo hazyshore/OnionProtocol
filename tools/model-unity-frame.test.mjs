@@ -106,6 +106,8 @@ test("direct Unity canvas never acquires a WebGL context or paints stale resized
   }};
   const output=unityCanvas(canvas);
   output.resize(4000,3000);
+  const viewport=output.viewport;
+  assert.deepEqual(viewport,{clientWidth:4000,clientHeight:3000});
   const [w,h]=output.requestSize(false);
   assert.ok(w*h<=3145728&&w*h>0);
   assert.equal(output.draw(new Uint32Array(0),12,12),false);
@@ -119,6 +121,7 @@ test("direct Unity canvas never acquires a WebGL context or paints stale resized
   assert.deepEqual([canvas.width,canvas.height],[6,4]);
   globalThis.devicePixelRatio=1.25;
   output.resize(803,602);
+  assert.deepEqual(viewport,{clientWidth:803,clientHeight:602},"CSS dimensions follow resizes independently of DPI");
   assert.deepEqual(output.requestSize(false),[1004,753],"match the current monitor, rounding fractional pixels");
   globalThis.devicePixelRatio=2;
   output.dispose();
@@ -165,9 +168,11 @@ test("playback presents one frame per refresh, skips stale bursts and cancels hi
   assert.deepEqual(shown,[1,2,4]);
   tick(35);
   assert.deepEqual(shown,[1,2,4,6]);
-  push(7);presenter.clear();tick(50);
+  time=37;push(7);tick(39);
+  assert.deepEqual(shown,[1,2,4,6,7],"a fresh frame can use the next high-refresh tick");
+  push(8);presenter.clear();tick(50);
   assert.equal(callbacks.size,0);
-  assert.deepEqual(shown,[1,2,4,6]);
+  assert.deepEqual(shown,[1,2,4,6,7]);
 });
 
 test("streamed playback keeps two ordered poses and falls back on disconnect",async t=>{

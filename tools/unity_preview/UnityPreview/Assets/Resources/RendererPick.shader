@@ -1,7 +1,7 @@
 Shader "Onion/RendererPick" {
  Properties {
   _MainTex ("Composited frame",2D)="black"{}
-  _Selection ("Visible selection",2D)="black"{}
+  _Selection ("Selection (R full, G visible)",2D)="black"{}
  }
  SubShader {
   Cull Off
@@ -33,7 +33,15 @@ Shader "Onion/RendererPick" {
    ENDCG
   }
   Pass {
-   ZWrite Off ZTest LEqual Blend Off
+   ZWrite Off ZTest LEqual Blend Off ColorMask RG
+   CGPROGRAM
+   #pragma vertex vert
+   #pragma fragment silhouette
+   ENDCG
+  }
+  Pass {
+   // Hidden triangles must not erase visible coverage from other triangles.
+   ZWrite Off ZTest Greater Blend Off ColorMask R
    CGPROGRAM
    #pragma vertex vert
    #pragma fragment silhouette
@@ -45,21 +53,10 @@ Shader "Onion/RendererPick" {
    #pragma target 3.0
    #pragma vertex vert_img
    #pragma fragment outline
-   sampler2D _MainTex,_Selection;
-   float4 _SelectionStep;
+   #include "SelectionOutline.cginc"
+   sampler2D _MainTex;
    float4 outline(v2f_img i):SV_Target{
-     float4 base=tex2D(_MainTex,i.uv);
-     float center=tex2D(_Selection,i.uv).r;
-     float around=0;
-     [unroll] for(int k=0;k<12;k++){
-       float2 d=float2(cos(k*.523598776),sin(k*.523598776))*_SelectionStep.xy;
-       around=max(around,tex2D(_Selection,i.uv+d).r);
-     }
-     // Outer edge only, in display space after grading and bloom.
-     float edge=saturate(around-center);
-     float a=edge+base.a*(1-edge);
-     float3 rgb=float3(1,.435,.035)*edge+base.rgb*base.a*(1-edge);
-     return edge>0?float4(rgb/max(a,.00001),a):base;
+     return selectionOutline(tex2D(_MainTex,i.uv),i.uv);
    }
    ENDCG
   }

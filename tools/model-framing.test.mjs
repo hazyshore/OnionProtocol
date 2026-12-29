@@ -36,6 +36,36 @@ test("duplicate layout events do not restart easing and dragging stays live",()=
   assert.equal(camera.moving,false);
 });
 
+test("a burst of drag events renders the last pose once without changing the fit",()=>{
+  const camera=createFraming();
+  camera.set(drawer,0);
+  for(let i=0;i<100;i++)camera.drag({yaw:i,pitch:i/100,lift:i/200});
+  assert.equal(camera.moving,true);
+  const final={...drawer,yaw:99,pitch:.99,lift:.495};
+  assert.deepEqual(camera.sample(16),final);
+  assert.equal(camera.moving,false);
+  assert.deepEqual(camera.sample(32),final);
+  camera.drag({yaw:1,pitch:.5,lift:0});
+  assert.deepEqual(camera.set(full,33,0),full);
+  assert.equal(camera.moving,false);
+  assert.deepEqual(camera.sample(48),full);
+});
+
+test("dragging during drawer animation preserves the transition and final angle",()=>{
+  const camera=createFraming();
+  camera.set(full,0);
+  camera.set(drawer,0,300);
+  frames(camera,0,122);
+  const drag={yaw:.45,pitch:-.37,lift:.15};
+  camera.drag(drag);
+  const middle=camera.sample(134);
+  assert.equal(middle.yaw,drag.yaw);
+  assert.equal(middle.pitch,drag.pitch);
+  assert.ok(middle.shift>0&&middle.shift<drawer.shift);
+  assert.deepEqual(frames(camera,134,310),{...drawer,...drag});
+  assert.equal(camera.moving,false);
+});
+
 test("presets take the short orbit, interpolate lens and allow an immediate reduced-motion reset",()=>{
   const camera=createFraming();
   camera.set({...full,yaw:Math.PI*2-.2},0);

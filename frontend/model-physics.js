@@ -121,6 +121,24 @@ function particle(bone, parent, driver, frame) {
   return node;
 }
 
+function sleeveFrame(profile,points,rig,force,gravity){
+  // A loose sleeve is authored hanging down in the bind pose. Its pivot
+  // follows the arm but gravity stays in character space when the arm lowers.
+  if(profile.role!=="clothes"||profile.version!==2||profile.axis||points.length<3)return;
+  const root=points[0],bind=rig.inverse.get(root.driver);
+  if(!bind||!/^cf_[js]_(?:arm|forearm|elbo|wrist|hand)/.test(root.driver.name)||
+     points.some((p,i)=>!profile.bones[i].localOffset||p.driver!==root.driver||p.children.length>1))return;
+  const down=force.clone().add(gravity).normalize();
+  const rest=bind.clone().invert();
+  const pivot=root.rest.clone().applyMatrix4(rest);
+  const tip=points.at(-1).rest.clone().applyMatrix4(rest);
+  const drop=tip.dot(down)-pivot.dot(down);
+  // Exclude cuffs and short decorations, and respect unforced chains.
+  if(down.y>=-.8||drop<=.18)return;
+  return {down,local:down.clone().transformDirection(bind),swing:new Quaternion(),outward:point(),
+    drop,side:Math.sign(pivot.x),reach:Math.abs(tip.x)};
+}
+
 function buildChain(profile, rig, anchor,hasGameRig) {
   const frame=profile.parent ? matrix(profile.parent) : new Matrix4();
   const points=[];
@@ -157,7 +175,9 @@ function buildChain(profile, rig, anchor,hasGameRig) {
   const skirt=profile.skirt || (profile.role==="clothes" &&
     (/^(?:cf[_-])?skirt(?:[_ .-]|\d|$)/i.test(profile.rootName||"")||
       profile.bones.some(b=>/^cf_j_sk_\d+_\d+$/.test(b.driver))));
+  const drapeFrame=skirt?null:sleeveFrame(profile,points,rig,force,gravity);
   return {points, force, gravity,localGravity:point(),collision:profile.bodyCollisions, skirt,role:profile.role,active:true,
+    drapeFrame,
     authored:profile.version===2,turnOnly:!!profile.turnOnly,
     rate:Number.isFinite(profile.rate)?Math.max(0,profile.rate):60,cycles:0,
     weight:profile.previewWeight??1,axis,nativeStrand};
@@ -493,12 +513,45 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
     }
   }
 
+  function orientSleeve(frame,root){
+    adjusted.copy(frame.local).transformDirection(root.driver.matrixWorld);
+    frame.swing.setFromUnitVectors(adjusted,frame.down);
+    frame.clearance=0;
+    const left=rig.names.get("cf_j_arm00_L"),right=rig.names.get("cf_j_arm00_R");
+    if(!left||!right)return;
+    base.setFromMatrixPosition(left.matrixWorld);
+    end.setFromMatrixPosition(right.matrixWorld);
+    const side=frame.outward.subVectors(base,end);
+    side.y=0;
+    if(side.lengthSq()<1e-6)return;
+    side.normalize().multiplyScalar(frame.side);
+    base.lerp(end,.5);
+    offset.copy(root.rest).applyMatrix4(root.driver.matrixWorld).sub(base);
+    frame.clearance=Math.max(0,frame.reach-offset.dot(side));
+  }
+
+  // Guide the upper fabric around the body as the elbows come in. Below
+  // that bend the free end hangs down, with the original segment lengths.
+  function hangSleeve(frame,p,parent,root){
+    along.subVectors(p.target,parent.target).applyQuaternion(frame.swing);
+    const length=along.length();
+    if(length<1e-6){p.goal.copy(parent.goal);return;}
+    const travelled=offset.subVectors(parent.goal,root.goal).dot(frame.outward);
+    const gap=clamp(frame.clearance-travelled,0,length*.7);
+    const drop=clamp(offset.dot(frame.down)/frame.drop,0,1);
+    along.normalize().lerp(frame.down,drop);
+    along.addScaledVector(frame.outward,Math.max(0,gap/length-along.dot(frame.outward)));
+    p.goal.copy(parent.goal).add(along.setLength(length));
+  }
+
   const accelerationStep=point(),restGravity=point(),frameRotation=new Quaternion();
   function advance(chain,t,reset,skip=false) {
     const skirt=chain.skirt && hasLegRig;
     const lift=skirt ? drape(chain.points) : 0;
     const wind=chain.turnOnly?0:breeze*(1-.70*Math.min(lift,1))*(.65+.25*Math.sin(3.2*t)+.1*Math.sin(7.1*t));
     const root=chain.points[0];
+    const frame=chain.drapeFrame;
+    if(frame)orientSleeve(frame,root);
     const strand=chain.role==="hair"||chain.role==="accessory"&&!chain.skirt;
     accelerationStep.copy(chain.force).add(chain.gravity);
     // Authored DynamicBone garments have the same rest-gravity frame as
@@ -520,6 +573,7 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
       p.previousTarget.copy(p.goal);
       p.target.copy(p.rest).applyMatrix4(p.driver.matrixWorld);
       p.goal.copy(p.target);
+      if(frame&&parent)hangSleeve(frame,p,parent,root);
       if(chain.follow)p.goal.applyMatrix4(chain.follow.delta);
       if (lift && parent) p.goal.sub(root.target).applyQuaternion(panelRotation).add(root.target);
       if (!parent || reset || !enabled || p.goal.distanceToSquared(p.previousTarget)>.09) {
@@ -625,11 +679,13 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
       if (p.rotate && p.children.length===1) {
         const child=p.children[0];
         direction.subVectors(child.target,p.target);
+        if(frame)direction.applyQuaternion(frame.swing);
         adjusted.subVectors(child.position,p.position);
         if (direction.lengthSq()>1e-10 && adjusted.lengthSq()>1e-10) {
           rotation.setFromUnitVectors(direction.normalize(),adjusted.normalize());
         }
       }
+      if(frame)rotation.multiply(frame.swing);
       p.delta.makeRotationFromQuaternion(rotation).setPosition(p.position)
         .multiply(origin.makeTranslation(-p.target.x,-p.target.y,-p.target.z));
     }

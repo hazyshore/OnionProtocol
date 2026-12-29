@@ -1,8 +1,10 @@
 """Orchestrate one independent preview request. Assets are read from local paths only."""
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import gc
 import json
+import os
 import re
 from pathlib import Path
 import sys
@@ -11,10 +13,10 @@ import traceback
 import zipfile
 
 from .dynamics import colliders,body_components,body_profile,accessory_roots
-from .assets import Assets,find
+from .assets import Assets,find,check_cancel,ReadCancelled
 from .face import Face,eye_sets
 from .geometry import Buffer,export_part,renderers
-from .materials import Materials
+from .materials import Materials,TextureFeed
 from .motion import catalog,source
 from .rig import Rig,Tree,right,sample_sculpt
 
@@ -210,8 +212,9 @@ def lighting_choices(mats,settings):
     return options,selected["texture"] if selected else lighting_ramp(mats,settings.get("rampId"))
 
 
-def character(root,ch):
+def character(root,ch,encoder=None,feed=None):
     begin=time.monotonic()
+    check_cancel()
     a=Assets(root)
     rows=select(a,ch)
     try:hp,hs=next((p,s) for p,s in rows if p["role"]=="head")
@@ -224,7 +227,7 @@ def character(root,ch):
     motion["source"]=source(root,"Stand_D_00",ch["sex"])
     bound=dict(motion["bindingTable"])
     motion["bindingNodes"]=[bound.get(v[0],-1) for v in motion["source"]["bindings"]]
-    mats=Materials(a,ch)
+    mats=Materials(a,ch,encoder,feed)
     for p,spec in rows:
         # Only the top or its inner shirt owns the body and bra masks.
         # Outer and decoration rows may carry copied, inactive columns.
@@ -237,6 +240,7 @@ def character(root,ch):
     meshes=[]
     for p,spec in rows:
         role=p["role"]
+        check_cancel()
         try:
             model=tree if role=="head" else tree_for(a,p,spec)[1]
             batch=list(export_part(rig,model,p,spec,out,mats,face))
@@ -251,9 +255,14 @@ def character(root,ch):
             parts.append(dict(role=role,index=p["index"],asset=spec["MainData"],meshes=len(batch),
                               name=spec.get("Name","")))
             meshes.extend(batch)
+            if encoder:out.seal_part(encoder)
         except (ValueError,LookupError,OSError,AttributeError,TypeError) as err:
             if role in ("body","head"):raise
             a.warnings.append(f'{role} [{p["index"]}] {spec["MainData"]} · {str(err)[:130]}')
+    check_cancel()
+    # The mesh buffer is immutable from this point. Deflate can run while
+    # the reader resolves expression maps, lights and the accessory list.
+    geometry=encoder.submit(out.packet) if encoder else None
     pivot=right(rig.pivot)[12:15]
     view=dict(id=ch["id"],coordinate=ch["coordinate"],kind="character",parts=parts,
               motion=motion,shape=rig.shape,orbitPivot=pivot,gaze=face.gaze,blink=face.blink,
@@ -276,42 +285,89 @@ def character(root,ch):
         view["sculptPose"]=rig.sculpt
         motion["sculptHead"]=True
     return dict(ok=True,type="character",reader="onion-core",schemaVersion=1,
-                characterPreview=view,meshes=meshes,materials=mats.records,textures=mats.textures,
+                characterPreview=view,meshes=meshes,materials=mats.records,textures=mats.finish_textures(),
                 cardMaterials=[],cardMaterialMap={},garmentNodes=[],globals=globals_,
                 dependencies=[dict(path=str(p),size=p.stat().st_size,modified=p.stat().st_mtime_ns) for p in sorted(a.dependencies)],
                 warnings=list(dict.fromkeys(a.warnings)),vertices=sum(m["vertices"] for m in meshes),
-                geometryPacket=out.packet(),timings=dict(total=round((time.monotonic()-begin)*1000)))
+                geometryPacket=geometry.result() if geometry else out.packet(),timings=dict(total=round((time.monotonic()-begin)*1000)))
 
 
-def request(data):
+def request(data,feed=None):
     if data["mode"]=="sculpt":
         return dict(ok=True,pose=sample_sculpt(data["recipe"],data["changes"]))
     root=Path(data["root"]).resolve(strict=True)
     if data["mode"]=="standing-motion":
         return dict(ok=True,source=source(root,data["state"],data.get("sex",1)))
     if data["mode"]!="character":raise ValueError("不支持的请求")
-    return character(root,data["character"])
+    with ThreadPoolExecutor(max_workers=3) as encoder:
+        return character(root,data["character"],encoder,feed)
 
 
-def main():
+def packet_bytes(packet):
+    """Avoid a wide Unicode copy of all PNGs when the title contains CJK.
+    Only reader-generated base64 takes the ASCII path."""
+    def encode(value):
+        return json.dumps(value,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
+    if packet.get("type")!="character":return encode(packet)
+    def binary_row(row,field):
+        data=row[field].encode("ascii")
+        if data.translate(None,b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="):
+            raise ValueError("Invalid base64 payload")
+        rest={k:v for k,v in row.items() if k!=field}
+        return [encode(rest)[:-1],b',"',field.encode("ascii"),b'":"',data,b'"}']
+    parts=[b'{']
+    for key,value in packet.items():
+        if len(parts)>1:parts.append(b',')
+        parts.extend((encode(key),b':'))
+        if key=="textures":
+            parts.append(b'[')
+            for i,row in enumerate(value):
+                if i:parts.append(b',')
+                parts.extend(binary_row(row,"image"))
+            parts.append(b']')
+        elif key=="geometryPacket":parts.extend(binary_row(value,"deflate"))
+        else:parts.append(encode(value))
+    parts.append(b'}')
+    return b''.join(parts)
+
+
+def main(restore_gc=False):
+    sized=os.getenv("ONION_REPLY_SIZE")=="1"
     while True:
         raw=sys.stdin.buffer.readline((64<<20)+1)
         if not raw:break
         if len(raw)>64<<20:raise ValueError("请求过大")
-        try:
-            response=request(json.loads(raw))
-            data=json.dumps(response,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
-            del response
-            if len(data)>256<<20:raise ValueError("模型数据超过预览内存上限")
-        except Exception as e:
-            traceback.print_exc(file=sys.stderr)
-            data=json.dumps(dict(ok=False,error=str(e)[:500] or type(e).__name__)).encode()
-        sys.stdout.buffer.write(data)
-        sys.stdout.buffer.write(b"\n")
-        sys.stdout.buffer.flush()
+        # The live prefab graph is reachable throughout assembly. Scan it
+        # once after the reply, not repeatedly as the object tables grow.
         light=b'"mode":"sculpt"' in raw[:64]
-        del data,raw
-        if not light:gc.collect()
+        defer_gc=restore_gc or (not light and gc.isenabled())
+        restore_gc=False
+        if defer_gc:gc.disable()
+        try:
+            try:
+                feed=TextureFeed.open()
+                try:
+                    payload=json.loads(raw)
+                    response=request(payload,feed) if feed else request(payload)
+                finally:
+                    if feed:feed.view.close()
+                check_cancel()
+                data=packet_bytes(response)
+                if len(data)>256<<20:raise ValueError("模型数据超过预览内存上限")
+            except ReadCancelled:
+                data=b'{"cancelled":true}'
+            except Exception as e:
+                traceback.print_exc(file=sys.stderr)
+                data=json.dumps(dict(ok=False,error=str(e)[:500] or type(e).__name__)).encode()
+            response=None
+            if sized:sys.stdout.buffer.write(b"ONION-SIZE %d\n"%len(data))
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.write(b"\n")
+            sys.stdout.buffer.flush()
+            del data,raw
+        finally:
+            if not light:gc.collect()
+            if defer_gc:gc.enable()
 
 
 if __name__=="__main__":main()

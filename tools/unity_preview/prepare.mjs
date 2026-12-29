@@ -1,4 +1,4 @@
-import {unityMaterial,liningSurface,alignedReason,nativeSurfacePlan} from "../../frontend/model-unity-material.js";
+import {unityMaterial,liningSurface,alignedReason,nativeSurfacePlan,resolveBodyCopyQueue} from "../../frontend/model-unity-material.js";
 import {azProfile} from "../../frontend/model-az-profiles.js";
 // Build a Unity-readable scene from the same card packet used by the V3 viewer.
 // This step runs under Node, without a browser or GPU. All offsets are bytes.
@@ -16,9 +16,21 @@ import {faceShapes,restoreEyeMaterials} from "../../frontend/model-expression.js
 import {planCharacter} from "../../frontend/model-character.js";
 import {applyObjImport} from "../../frontend/model-objimport.js";
 import {createPoseEffects} from "../../frontend/model-compat.js";
-import {deferredTopEdits,useTessellatedFabric} from "../../frontend/model-materials.js";
+import {deferredTopEdits,faceMaterial,useTessellatedFabric} from "../../frontend/model-materials.js";
 
-const dir=path.resolve(process.argv[2]), start=performance.now();
+const dir=path.resolve(process.argv[2]);
+// Cold launches can import the renderer while the card reader is running.
+// The host publishes this one-byte signal only after all inputs are closed.
+if(process.argv.includes("--await-input")){
+  const signal=path.join(dir,"input.ready");
+  const deadline=performance.now()+150000;
+  while(!fs.existsSync(signal)){
+    if(performance.now()>deadline)throw Error("Timed out waiting for scene inputs");
+    await new Promise(resolve=>setTimeout(resolve,8));
+  }
+  if(fs.readFileSync(signal,"utf8")==="0")process.exit(0);
+}
+const start=performance.now();
 const auditMaterials=process.env.ONION_PIPELINE_AUDIT==="1";
 const read=name=>fs.readFileSync(path.join(dir,name));
 const meta=JSON.parse(read("meta.json")), rawPacket=JSON.parse(read("packet.json"));
@@ -71,7 +83,11 @@ function write(array){
   chunks.push(b);offset+=b.length;
   return begin;
 }
+// Several material passes reference the same packet row. The packet and
+// staged files are immutable for this conversion.
+const resolvedTextures=new WeakMap();
 function textureSource(img) {
+  if(resolvedTextures.has(img))return resolvedTextures.get(img);
   const file=meta.assets[img.textureId];
   const bytes=img.image ? Buffer.from(img.image,"base64") : /^asset\d+\.bin$/.test(file)?read(file):null;
   if(!bytes)return null;
@@ -83,8 +99,10 @@ function textureSource(img) {
     unique.set(key,textures.length);
     textures.push({offset:write(bytes),size:bytes.length,width,height,sampler:img.sampler,authored:!!img.sampler,linearSource:!!img.linearSource});
   }
-  return {index:unique.get(key),width:img.width,height:img.height,
+  const result={index:unique.get(key),width:img.width,height:img.height,
     linear:!!img.textureId&&linearPng(bytes.subarray(0,65536))};
+  resolvedTextures.set(img,result);
+  return result;
 }
 const shading=createShading(images,info,packet.globals,options.materials,1,textureSource);
 const hierarchy=process.argv.includes("--hierarchy");
@@ -135,16 +153,14 @@ function materialOverride(item,source,portrait=false,plan=null) {
   }
   const keys=new Set([...(source.shaderDefaults||[]),...(source.edited||[])]);
   const face=portrait&&item.name==="cf_O_face"&&/^(?:Shader Forge\/main_skin|xukmi\/SkinPlus)/.test(source.shader);
-  if(face)for(const k of ["_overcolor1","_overcolor2","_overcolor3","_linetexon","_alpha_a","_alpha_b"])keys.add(k);
+  if(face)for(const k of ["_overcolor1","_overcolor3","_linetexon","_alpha_a","_alpha_b"])keys.add(k);
+  if(source.faceBlushRate!=null)keys.add("_overcolor2");
   if(portrait&&/hitomi/i.test(item.name))for(const name of ["_overcolor1","_overcolor2","_alphaTest","_shadowcolor","_rotation","_rotation1","_rotation2","_rotation3","_exppower"])keys.add(name);
   if(portrait)for(const name of ["_ShadowColor","_skinshadow","_shadowcolor","_refcolor","_ShadowExtend","_SpecularPower","_HairLength2","_rimV","_rimpower","_SpeclarHeight"])keys.add(name);
   for(const name of keys){
     if(!validProperty(name))continue;
     const color=source.colors?.[name],scalar=source.floats?.[name];
-    // Maker's neutral blush rate starts at zero. A saved ME override wins.
-    if(face&&name==="_overcolor2"&&color?.length===4&&!source.edited?.has(name))
-      props.push({name,color:[...color.slice(0,3),0]});
-    else if(Array.isArray(color)&&color.length===4&&color.every(Number.isFinite))props.push({name,color});
+    if(Array.isArray(color)&&color.length===4&&color.every(Number.isFinite))props.push({name,color});
     else if(Number.isFinite(scalar))props.push({name,scalar});
   }
   for(const t of source.textures){
@@ -177,6 +193,7 @@ function materialID(mat,item,source,repeated) {
   const key=mat.uuid+":"+eye+":"+Number(repeated);
   if(ids.has(key))return ids.get(key);
   const data=unityMaterial(mat,source,eye,m=>m?.image?.index??-1);
+  source=faceMaterial(source,item.previewPart,mat,info.blushRate);
   // The prefab's body mask contains raw values. A replacement PNG from
   // MaterialEditor is colour encoded unless it explicitly declares linear.
   const detail=mat.unityParameters?.opClothDetail?.value;
@@ -196,6 +213,8 @@ function materialID(mat,item,source,repeated) {
     defines:Object.keys(mat.defines||{}),forward:source.passState
   };
   data.portrait=!keepAligned&&(data.kind===1||eye||data.face&&item.name==="cf_O_face")?materialOverride(item,source,true,route):null;
+  if(data.portrait?.contour&&item.previewPart?.guid&&item.materials[item.geometry.groups[0]?.materialIndex]===source.id)
+    data.portrait.faceEdge=true;
   // KK head mods can supply both apertures as groups of a single face.
   // Koikano's camera mask still needs dedicated eye renderers.
   if(eye===1&&item.name==="cf_O_face"&&info.game!=="kk")data.portrait=null;
@@ -207,6 +226,14 @@ for await(const {mesh,item,mats} of renderers){
   for(const mat of mats)uses.set(mat,(uses.get(mat)||0)+1);
   const ids=mats.map((mat,i)=>materialID(mat,item,sources.get(item.materials[i]),uses.get(mat)>1));
   geometry.push({item,mesh,ids});
+}
+
+if(info.game==="kk"){
+  const body=geometry.find(({item})=>item.previewPart?.role==="body");
+  if(body)for(const {item,ids} of geometry){
+    if(item.previewPart?.role!=="clothes"||item.objImport)continue;
+    ids.forEach((id,i)=>resolveBodyCopyQueue(materials[body.ids[0]],materials[id],sources.get(item.materials[i])));
+  }
 }
 
 // Retain the neutral mesh. The player applies all lid and mouth deltas.
@@ -376,7 +403,9 @@ let particles=0;
 for(const [chain,refs] of strands){
   const p=chain.points,driver=p[0]?.driver;
   const garment=chain.role==="clothes";
-  if(garment&&(!hierarchy||!chain.authored))continue;
+  // The preview solver has already rotated hanging sleeves into the
+  // gravity frame. A second arm-local DynamicBone would undo that pose.
+  if(garment&&(!hierarchy||!chain.authored||chain.drapeFrame))continue;
   if(hierarchy&&(!garment&&!chain.nativeStrand||chain.follow||chain.turnOnly||chain.axis||
      chain.collision&&!contacts.length))continue;
   if(!driver||p.length<2||particles+p.length>4096||hairChains.length+garmentChains.length>=128||
@@ -454,7 +483,7 @@ const lighting={ramp:ramp?textureSource(ramp)?.index??-1:-1,ambient:globals._amb
   }),
   line:globals._LineColorG,width:globals._linewidthG,shaderType:info.graphics?.shaderType??-1};
 fs.writeFileSync(path.join(dir,"scene.bin"),Buffer.concat(chunks));
-const scene={format:2,heel:hierarchy?info.heel:undefined,rig:joints,driven,physicsSettings:meta.settings?.physicsSettings,game:info.game,outfit:info.outfit,outfitCount:info.outfits,hideGlints:!!info.hideEyeHighlight,sourceHash:packet.characterPreview.id,emblemBundle:meta.liveEmblem,emblemName:info.emblem,title:info.title,center:[center.x,center.y,-center.z],distance,frames,clip,duration,boneCount:bones.length,
+const scene={format:2,heel:hierarchy?info.heel:undefined,rig:joints,driven,physicsSettings:meta.settings?.physicsSettings,game:info.game,sourceGame:info.sourceGame,outfit:info.outfit,outfitCount:info.outfits,hideGlints:!!info.hideEyeHighlight,sourceHash:packet.characterPreview.id,emblemBundle:meta.liveEmblem,emblemName:info.emblem,title:info.title,center:[center.x,center.y,-center.z],distance,frames,clip,duration,boneCount:bones.length,
   bodyDynamics:hierarchy?packet.characterPreview.bodyDynamics:undefined,garmentChains,
   textures,materials,meshes,lighting,hairChains,contacts,recovery,expressions,bytes:offset,parseMs:meta.parseMs,stageMs:meta.stageMs,convertMs:Math.round(performance.now()-start),report};
 if(compat.garments)report.garmentLayers=[...shading.appliedGarments];

@@ -67,7 +67,8 @@ func (l *library) syncBrowserWatchersLocked() {
 
 func (l *library) runBrowserWatch(ctx context.Context, root string, watch *browserRootWatch) {
 	for ctx.Err() == nil {
-		err := readBrowserFolderNotifications(ctx, root, func(names []string) {
+		err := readFolderNotifications(ctx, root, func(data []byte) {
+			names := folderNotificationPaths(data, nil)
 			l.mu.Lock()
 			defer l.mu.Unlock()
 			if l.watchers[root] == watch && (len(names) == 0 || l.hasRelevantBrowserChange(root, names)) {
@@ -144,7 +145,9 @@ func (l *library) scheduleBrowserChangeLocked(root string, watch *browserRootWat
 	})
 }
 
-func readBrowserFolderNotifications(ctx context.Context, root string, notify func([]string)) error {
+// nil marks the first successful subscription. A non-nil empty buffer
+// means Windows lost individual events and the consumer must reconcile.
+func readFolderNotifications(ctx context.Context, root string, notify func([]byte)) error {
 	name, err := windows.UTF16PtrFromString(root)
 	if err != nil {
 		return err
@@ -205,12 +208,12 @@ func readBrowserFolderNotifications(ctx context.Context, root string, notify fun
 		if err := windows.GetOverlappedResult(handle, op, &count, false); err != nil {
 			return err
 		}
-		notify(browserNotificationPaths(buffer[:count]))
+		notify(buffer[:count])
 	}
 	return ctx.Err()
 }
 
-func browserNotificationPaths(data []byte) []string {
+func folderNotificationPaths(data []byte, accept func(uint32, string) bool) []string {
 	var paths []string
 	for len(data) >= 12 {
 		next, size := int(binary.LittleEndian.Uint32(data)), int(binary.LittleEndian.Uint32(data[8:]))
@@ -221,7 +224,10 @@ func browserNotificationPaths(data []byte) []string {
 		for i := range words {
 			words[i] = binary.LittleEndian.Uint16(data[12+2*i:])
 		}
-		paths = append(paths, string(utf16.Decode(words)))
+		name := string(utf16.Decode(words))
+		if accept == nil || accept(binary.LittleEndian.Uint32(data[4:]), name) {
+			paths = append(paths, name)
+		}
 		if next == 0 {
 			break
 		}

@@ -29,6 +29,7 @@
   <script src="shell.js" defer></script>
   <script src="motion.js" defer></script>
   <script src="settings.js" defer></script>
+  <script src="game-search.js" defer></script>
   <script src="settings-locale.js" defer></script>
   <script src="module-locale.js" defer></script>
   <script src="card-interaction.js" defer></script>
@@ -43,8 +44,10 @@
   <script src="model-axis.js" defer></script>
   <script src="model-mmd-player.js" defer></script>
   <script src="model-background.js" defer></script>
+  <script src="model-game-recovery.js" defer></script>
   <script src="model.js" defer></script>
   <script src="repository.js" defer></script>
+  <script src="mod-index-notice.js" defer></script>
   <script src="repository-workflows.js" defer></script>
   <script src="share.js" defer></script>
   <script src="share-workflows.js" defer></script>
@@ -1002,6 +1005,17 @@
           <h2 id="model-heading">拖入 PNG 角色卡</h2>
           <p id="model-hint">从软件设置中的 KK / KKS 目录读取模型和动作，仅在本机渲染。</p>
           <progress id="model-progress" aria-label="正在加载模型" hidden></progress>
+          <section id="model-root-repair" aria-labelledby="model-heading" hidden>
+            <div id="model-root-issues" data-onion-literal></div>
+            <div class="model-root-actions">
+              <button type="button" class="share-button share-primary" id="model-root-select">重新选择目录</button>
+              <button type="button" class="share-button" id="model-root-exe">选择 EXE</button>
+              <button type="button" class="share-button" id="model-root-find">自动查找游戏</button>
+              <button type="button" class="share-button" id="model-root-retry">重新检测</button>
+            </div>
+            <div id="model-root-result" role="status"></div>
+            <div class="game-search" id="model-root-finder" aria-label="查找可用的游戏目录" hidden></div>
+          </section>
           <button type="button" class="share-button share-primary" id="model-pick">选择角色卡</button>
           <button type="button" class="share-button" id="model-settings">软件设置</button>
           <button type="button" class="share-button" id="model-missing-repair" hidden>前往 Mod 缺失补全</button>
@@ -1217,9 +1231,34 @@
         </header>
         <div id="model-wear" class="model-pane" role="region" aria-labelledby="model-tab-wear" hidden>
           <div class="model-section-title"><h3>服装方案</h3><span id="model-count"></span></div>
-          <div class="model-trial" id="model-trial" hidden><p>正在试穿</p><strong id="model-trial-name" data-onion-literal></strong><label id="model-hair-choice"><input type="checkbox" id="model-hair">显示角色原发型</label><label id="model-headwear-choice" hidden><input type="checkbox" id="model-trial-headwear">显示服装卡头饰和面具</label><button type="button" id="model-restore" class="share-button">还原卡内衣装</button></div>
+          <div class="model-trial" id="model-trial" hidden>
+            <p>正在试穿</p><strong id="model-trial-name" data-onion-literal></strong>
+            <label id="model-hair-choice"><input type="checkbox" id="model-hair">显示角色原发型</label>
+            <label id="model-headwear-choice" hidden><input type="checkbox" id="model-trial-headwear">显示服装卡头饰和面具</label>
+            <div class="model-row">
+              <button type="button" id="model-restore" class="share-button">还原卡内衣装</button>
+              <button type="button" id="model-assemble-trial" class="share-button share-primary" title="继续编辑当前角色和试穿搭配">编辑这套</button>
+            </div>
+          </div>
           <div id="model-outfits" data-onion-literal></div>
           <label class="model-footwear" id="model-footwear" hidden>鞋类<select id="model-shoes" aria-label="鞋类"><option value="1">室外鞋</option><option value="0">室内鞋</option></select></label>
+          <details id="model-heels" hidden>
+            <summary>高跟鞋与脚踝</summary>
+            <div class="model-section-title">
+              <span id="model-heel-source"></span>
+              <button id="model-heel-view" type="button" class="share-button" aria-pressed="false">侧看脚部</button>
+            </div>
+            <div class="model-section-title" id="model-heel-options">
+              <button id="model-heel-auto" type="button" class="share-button" aria-pressed="false">自动适配</button>
+              <button id="model-heel-preset" type="button" class="share-button" aria-pressed="false" title="抬跟 25°，脚踝 10°，脚尖 −30°，抬高 4 cm">高跟预设</button>
+            </div>
+            <div id="model-heel-fields"></div>
+            <div class="model-section-title">
+              <label><input type="checkbox" id="model-heel-remember">本机记住这双鞋</label>
+              <button id="model-heel-reset" type="button" class="share-button">恢复默认</button>
+            </div>
+            <p id="model-heel-note" role="status"></p>
+          </details>
           <details id="model-accessories" hidden><summary>配件显示</summary><div id="model-parts"></div></details>
           <details id="model-selector" hidden>
             <summary>身体模型 · UncensorSelector</summary>
@@ -1362,6 +1401,48 @@
           <div class="model-shapes" id="model-mouth-grid"></div>
         </div>
         <div id="model-closet" class="model-pane" role="region" aria-labelledby="model-tab-closet" hidden>
+          <div class="as-bar">
+            <div class="as-tabs" role="group" aria-label="换装方式">
+              <button type="button" id="as-trial" aria-pressed="true">整套试穿</button>
+              <button type="button" id="as-compose" aria-pressed="false">编辑搭配</button>
+            </div>
+            <span id="as-outfit"></span>
+            <button type="button" id="as-undo" hidden>撤销</button>
+            <button type="button" id="as-redo" hidden>重做</button>
+          </div>
+          <div class="as-columns">
+            <section id="as-tree" aria-label="组装层级" hidden>
+              <div class="as-tabs" id="as-kinds" role="group" aria-label="部件分类">
+                <button type="button" data-kind="garment" aria-pressed="true">衣装</button>
+                <button type="button" data-kind="hair" aria-pressed="false">发型</button>
+                <button type="button" data-kind="accessory" aria-pressed="false">饰品</button>
+              </div>
+              <div id="as-targets"></div>
+              <div class="as-actions" id="as-actions">
+                <button type="button" id="as-clear">移除</button>
+                <button type="button" id="as-reset">还原</button>
+              </div>
+              <div id="as-parts" hidden></div>
+            </section>
+            <section class="as-sources">
+              <div id="as-switch" class="as-tabs" role="group" aria-label="部件来源" hidden>
+                <button type="button" id="as-cards" aria-pressed="true">服装卡</button>
+                <button type="button" id="as-mods" aria-pressed="false">本机 Mod</button>
+              </div>
+              <div id="as-catalog" hidden>
+                <form id="as-form"><input type="search" id="as-query" placeholder="包名或 GUID，留空浏览" aria-label="搜索已启用的 Mod" maxlength="120"><button type="submit" class="share-button">搜索</button></form>
+                <p id="as-result" role="status"></p>
+                <div id="as-items" data-onion-literal></div>
+                <button id="as-more" type="button" class="share-button" hidden>显示更多</button>
+                <div class="model-row" id="as-pages" hidden><button type="button" id="as-prev" class="share-button">上一批</button><button type="button" id="as-next" class="share-button">下一批</button></div>
+              </div>
+              <div id="as-donor" hidden>
+                <button type="button" class="share-button" id="as-open">选择来源卡</button>
+                <p id="as-name" data-onion-literal></p>
+                <select id="as-set" hidden aria-label="来源卡衣装方案"></select>
+                <div id="as-choices" data-onion-literal></div>
+              </div>
+              <div id="as-library">
           <div class="model-section-title"><h3>服装卡</h3><span id="model-wardrobe-count"></span></div>
           <div class="model-row">
             <button type="button" id="model-folder" class="share-button">选择目录</button>
@@ -1376,6 +1457,17 @@
           <p id="model-folder-name" data-onion-literal></p>
           <div id="model-grid" data-onion-literal></div>
           <div id="model-pages" hidden><button type="button" id="model-prev" class="share-button">上一页</button><span id="model-number"></span><button type="button" id="model-next" class="share-button">下一页</button></div>
+              </div>
+            </section>
+          </div>
+          <footer id="as-footer" hidden>
+            <p id="as-status" role="status"></p>
+            <div class="model-row">
+              <button type="button" class="share-button" id="as-apply">应用到预览</button>
+              <button type="button" class="share-button" id="as-export" title="用当前镜头作卡面，导出衣装和饰品，不含发型与捏脸数据">导出服装卡</button>
+              <button type="button" class="share-button share-primary" id="as-save">另存角色卡</button>
+            </div>
+          </footer>
         </div>
         <section id="model-mmd" class="model-pane" hidden aria-labelledby="model-tab-mmd">
             <button type="button" id="model-mmd-folder" class="share-button">
@@ -1429,13 +1521,30 @@
           <input id="model-motion-file" type="file" accept=".json,application/json" hidden>
         </div>
         <div id="model-material" class="model-pane" role="region" aria-labelledby="model-tab-material" hidden>
-          <div class="model-section-title"><h3>物体</h3><span id="me-count"></span></div>
-          <div id="me-objects">
-            <div class="me-toolbar"><button type="button" id="me-browse" aria-expanded="false" aria-controls="me-tree">物体列表</button><button type="button" id="me-hidden" aria-pressed="false">已隐藏 0</button><button type="button" id="me-clear">全部材质</button></div>
-            <div id="me-tree" hidden>
-              <input type="search" id="me-find" placeholder="搜索物体、部位或材质" aria-label="搜索物体">
-              <div id="me-rows" data-onion-literal></div>
+          <div id="me-nav" class="me-toolbar">
+            <button type="button" id="me-browse" aria-expanded="true" aria-controls="me-tree" title="显示或收起物体层级"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16M6 9h1m-1 4h1"/></svg>层级</button>
+            <button type="button" id="me-clear">全部材质</button>
+            <span id="me-count"></span>
+            <div id="me-history">
+              <button type="button" id="me-undo" title="撤销" aria-label="撤销"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5-6 6 6 6M3 11h10a7 7 0 0 1 7 7"/></svg></button>
+              <button type="button" id="me-redo" title="重做" aria-label="重做"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H11a7 7 0 0 0-7 7"/></svg></button>
+              <button type="button" id="me-compare" aria-pressed="false">对比原材质</button>
             </div>
+          </div>
+          <div id="me-workspace">
+          <div id="me-tree" role="region" aria-label="物体层级">
+            <div class="me-tree-head">
+              <button type="button" id="me-add-object" aria-haspopup="dialog" aria-controls="part-library" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>添加物体
+              </button>
+              <button type="button" id="me-hidden" aria-pressed="false">已隐藏 0</button><button type="button" id="me-tree-fold">收起</button>
+            </div>
+            <input type="search" id="me-find" placeholder="搜索物体、部位或材质" aria-label="搜索物体、部位或材质">
+            <div id="me-rows" data-onion-literal></div>
+          </div>
+          <div id="me-inspector">
+          <div id="me-scroll">
+          <div id="me-objects">
             <div id="sc-slots" hidden></div>
             <div id="me-choice">
               <div><small id="me-part"></small><strong id="me-object" data-onion-literal></strong></div>
@@ -1450,7 +1559,6 @@
               <small>显隐实时预览，其余渲染器属性另存后由游戏读取。</small>
             </details>
           </div>
-          <div class="me-toolbar" id="me-history"><button type="button" id="me-undo">撤销</button><button type="button" id="me-redo">重做</button><button type="button" id="me-compare" aria-pressed="false">对比原材质</button></div>
           <div id="me-tools">
             <input id="me-query" type="search" placeholder="搜索部位、材质或网格" aria-label="搜索材质">
             <select id="me-material" aria-label="编辑材质" data-onion-literal></select>
@@ -1482,8 +1590,14 @@
               <div id="me-settings" class="me-tab" hidden>
               <section>
                 <div><strong>Shader 与渲染队列</strong><button id="me-shader-reset" type="button">还原</button></div>
-                <input id="me-shader" list="me-shader-list" aria-label="Shader 名称" maxlength="256" spellcheck="false" data-onion-literal>
-                <datalist id="me-shader-list" data-onion-literal></datalist>
+                <select id="me-shader" aria-label="Shader 名称" data-onion-literal></select>
+                <details id="me-shader-manual">
+                  <summary>自定义着色器</summary>
+                  <div class="me-toolbar">
+                    <input id="me-shader-name" aria-label="自定义 Shader 名称" placeholder="输入完整的 Shader 名称" maxlength="256" spellcheck="false" data-onion-literal>
+                    <button id="me-shader-use" type="button">应用</button>
+                  </div>
+                </details>
                 <label class="me-range">渲染队列<input id="me-queue" type="number" min="-1" max="5000" step="1"></label>
                 <p>预览只模拟已支持的属性与 Shader。其他参数在游戏内生效取决于已安装的插件。</p>
               </section>
@@ -1508,7 +1622,7 @@
               <section>
                 <div><strong>颜色</strong><button id="me-color-reset" type="button">还原</button></div>
                 <select id="me-color" aria-label="颜色属性" data-onion-literal></select>
-                <div class="me-swatch"><input id="me-picker" type="color" aria-label="选择颜色"><input id="me-hex" aria-label="十六进制颜色" maxlength="7" spellcheck="false"></div>
+                <div class="me-swatch"><button id="me-picker" class="me-chip" type="button" aria-label="选择颜色" aria-haspopup="dialog"></button><input id="me-hex" aria-label="十六进制颜色" maxlength="7" spellcheck="false"></div>
                 <div id="me-rgba" class="me-values"></div>
               </section>
               <section>
@@ -1519,7 +1633,7 @@
               <section>
                 <div><strong>贴图</strong><button id="me-texture-reset" type="button">还原</button></div>
                 <select id="me-texture" aria-label="贴图属性" data-onion-literal></select>
-                <div class="me-map"><canvas id="me-preview" width="96" height="96" hidden></canvas><div>
+                <div class="me-map"><button id="me-view-map" type="button" aria-label="放大查看贴图" aria-haspopup="dialog" hidden><canvas id="me-preview" width="96" height="96"></canvas></button><div>
                   <button id="me-replace" type="button" class="share-button">替换 PNG</button>
                   <button id="me-export" type="button" class="share-button">导出 PNG</button>
                   <input type="file" id="me-file" accept=".png,image/png" hidden>
@@ -1533,6 +1647,7 @@
             </div>
           </div>
           <p id="me-info"></p>
+          </div>
           <footer id="me-footer">
             <p id="me-status" role="status" data-onion-literal></p>
             <p id="me-draft" role="status" hidden></p>
@@ -1540,11 +1655,56 @@
               <button type="button" id="me-apply" class="share-button" hidden>应用到预览</button>
               <button type="button" id="me-save" class="share-button share-primary">另存角色卡</button></div>
           </footer>
+          </div>
+          </div>
         </div>
       </aside>
     </section>
+    <dialog id="part-library" aria-labelledby="part-title">
+      <header>
+        <h2 id="part-title">添加物体</h2>
+        <span id="part-outfit"></span>
+        <button type="button" id="part-close" aria-label="关闭素材库"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div id="part-tools">
+        <div id="part-tabs" role="group" aria-label="素材分类">
+          <button type="button" data-kind="accessory">饰品</button>
+          <button type="button" data-kind="clothing">衣装</button>
+          <button type="button" data-kind="shoes">鞋子</button>
+          <button type="button" data-kind="hair">发型</button>
+        </div>
+        <form id="part-search">
+          <input type="search" id="part-query" placeholder="搜索本机 Mod 包名或 GUID" aria-label="搜索本机 Mod 包名或 GUID" maxlength="120" autofocus>
+          <button type="submit" class="secondary">搜索</button>
+        </form>
+      </div>
+      <div id="part-context">
+        <select id="part-filter" aria-label="筛选部位"></select>
+        <div id="part-shoes" role="group" aria-label="要更换的鞋子" hidden>
+          <button type="button" data-slot="7">室内鞋</button>
+          <button type="button" data-slot="8">室外鞋</button>
+        </div>
+        <span id="part-hint"></span>
+      </div>
+      <div id="part-grid" data-onion-literal></div>
+      <footer>
+        <span id="part-status" role="status"></span>
+        <button type="button" class="secondary" id="part-prev">上一页</button>
+        <button type="button" class="secondary" id="part-next">下一页</button>
+      </footer>
+    </dialog>
+    <dialog id="part-confirm" aria-labelledby="part-question" aria-describedby="part-replacement">
+      <form method="dialog">
+        <h2 id="part-question">替换现有部件？</h2>
+        <p id="part-replacement"></p>
+        <footer>
+          <button class="secondary" value="cancel" autofocus>取消</button>
+          <button class="primary" value="replace">替换并预览</button>
+        </footer>
+      </form>
+    </dialog>
     <dialog id="sc-confirm" aria-labelledby="sc-question">
-      <form method="dialog"><h2 id="sc-question">放弃未保存的捏人与饰品调整？</h2>
+      <form method="dialog"><h2 id="sc-question">放弃未保存的形态、发型、衣装和饰品调整？</h2>
         <div class="model-row"><button class="share-button" value="cancel" autofocus>继续编辑</button><button class="share-button" value="discard">放弃调整</button></div>
       </form>
     </dialog>
@@ -2046,7 +2206,8 @@
           <section class="settings-card" aria-labelledby="settings-paths-title">
             <div class="settings-card-copy">
               <h3 id="settings-paths-title">游戏根目录</h3>
-              <p class="share-hint">选择 KK / KKS 游戏根目录，软件会自动推导 Mods、角色卡、服装卡、场景卡和 BepInEx 目录。</p>
+              <p class="share-hint">选择游戏目录或主程序 EXE，软件会自动设置 Mods、角色卡、服装卡、场景卡和 BepInEx 目录。角色预览只需配置一个版本。</p>
+              <button type="button" id="settings-find-other-game" class="share-button" hidden>查找另一版本</button>
             </div>
             <div class="settings-controls">
               <div class="settings-game-roots" id="upgrade-game-settings">
@@ -2054,6 +2215,7 @@
                 <div data-settings-path="upgrade-kks-root" data-label="KKS 游戏根目录" data-game-root="kks" data-reset="清除"></div>
                 <p class="share-hint settings-feedback" id="upgrade-game-settings-status" role="status"></p>
               </div>
+              <section id="settings-search-games" class="game-search" aria-label="自动搜索游戏" hidden></section>
               <details id="settings-path-overview" class="settings-details" hidden>
                 <summary id="settings-path-overview-label">路径检测详情</summary>
                 <div class="settings-path-summary" id="settings-path-summary"></div>
@@ -3285,6 +3447,16 @@
       <button type="button" id="sk-reset" hidden>恢复默认键位</button>
       <button type="button" id="sk-cancel" hidden>取消</button>
     </footer>
+  </dialog>
+  <dialog id="unsaved-close" aria-labelledby="unsaved-title" aria-describedby="unsaved-description">
+    <form method="dialog">
+      <h2 id="unsaved-title">还有未保存的修改</h2>
+      <p id="unsaved-description"></p>
+      <footer>
+        <button type="submit" class="primary" value="cancel" autofocus>继续编辑</button>
+        <button type="submit" class="secondary" id="unsaved-discard" value="discard">放弃修改并退出</button>
+      </footer>
+    </form>
   </dialog>
   <div id="sk-tip" role="tooltip" popover="manual"></div>
 </body>

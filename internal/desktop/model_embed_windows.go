@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"io"
 	"math"
 	"net/http"
@@ -26,7 +27,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// One private mapping per player. The first int32 transfers ownership:
+// One private mapping per scene. The first int32 transfers ownership:
 // 0 idle, 1 pose ready, 2 reply ready, 3 pick request, -1 quit. Payload starts at byte 16.
 const unitySurfaceBytes = 16 + 3145728*4
 
@@ -34,15 +35,77 @@ const unitySurfaceBytes = 16 + 3145728*4
 // Two more let the GPU finish a playback frame during the next submission.
 const unityMappingBytes = 3 * unitySurfaceBytes
 
+// Keep card edits separate from the worker's stream. Either producer can
+// finish first. Unity only adopts a hint matching the final scene bytes.
+const cardFeedBytes = 16 << 20
+
+func publishCardTextures(view []byte, materials modelMaterialSet) {
+	end, pixels := 4, 0
+	// A fixed hint for a pinned shader. No path or shader name from the
+	// card crosses the stream.
+	if bytes.Contains(materials.edits, []byte(`"KKUTS"`)) {
+		binary.LittleEndian.PutUint32(view[end:], 1)
+		binary.LittleEndian.PutUint32(view[end+4:], 3)
+		view[end+8] = 1
+		end += 9
+	}
+	for _, t := range materials.textures {
+		if t.mime != "image/png" || len(t.data) > len(view)-end-8 {
+			continue
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(t.data))
+		if err != nil || cfg.Width > 2048 || cfg.Height > 2048 {
+			continue
+		}
+		n := cfg.Width * cfg.Height
+		if n < 256<<10 || pixels+n > 32<<20 {
+			continue
+		}
+		pixels += n
+		binary.LittleEndian.PutUint32(view[end:], uint32(len(t.data)))
+		binary.LittleEndian.PutUint32(view[end+4:], 1)
+		end += 8 + copy(view[end+8:], t.data)
+	}
+	atomic.StoreUint32((*uint32)(unsafe.Pointer(&view[0])), uint32(end))
+}
+
+func newCardFeed(id string) ([]byte, func()) {
+	name, _ := windows.UTF16PtrFromString("Local\\OnionCardTextures-" + id)
+	h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_READWRITE, 0, cardFeedBytes, name)
+	if err != nil {
+		if h != 0 {
+			windows.CloseHandle(h)
+		}
+		return nil, nil
+	}
+	addr, err := windows.MapViewOfFile(h, windows.FILE_MAP_WRITE, 0, 0, cardFeedBytes)
+	if err != nil {
+		windows.CloseHandle(h)
+		return nil, nil
+	}
+	return unsafe.Slice((*byte)(unsafe.Pointer(addr)), cardFeedBytes), func() {
+		windows.UnmapViewOfFile(addr)
+		windows.CloseHandle(h)
+	}
+}
+
 type unityHost struct {
 	sync.Mutex
+	pool   unityPool
+	scenes unitySceneCache
 	active *unitySession
+	last   <-chan struct{}
 }
 type unitySession struct {
 	packed                 []byte
 	id                     string
 	cancel                 context.CancelFunc
 	done                   chan struct{}
+	published              chan struct{}
+	previous               <-chan struct{}
+	opening                <-chan struct{}
+	park                   atomic.Bool
+	retained               bool
 	mu                     sync.Mutex
 	state, message, layout string
 	poseSize               int
@@ -56,6 +119,7 @@ type unitySession struct {
 	clipVersion            uint32
 }
 type unityLayout struct {
+	Bytes         int                 `json:"bytes,omitempty"`
 	AsyncFrames   bool                `json:"asyncFrames,omitempty"`
 	FrameStream   string              `json:"frameStream,omitempty"`
 	ClipSampling  bool                `json:"clipSampling,omitempty"`
@@ -140,6 +204,21 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 	if s == nil || r.URL.Query().Get("id") != s.id {
 		w.WriteHeader(410)
 		return
+	}
+	// The viewer starts fetching the layout while Unity is assembling the
+	// actor. Wake that request on publication without waiting a poll cycle.
+	if r.Method == "GET" && s.published != nil {
+		select {
+		case <-s.published:
+		default:
+			select {
+			case <-s.published:
+			case <-s.done:
+			case <-r.Context().Done():
+				return
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
 	}
 	s.mu.Lock()
 	state, msg, layout, size := s.state, s.message, s.layout, s.poseSize
@@ -268,17 +347,17 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const unityTrailerBytes = (5 + 14 + 1 + 4 + 5 + 3) * 4
+const unityTrailerBytes = (5 + 14 + 1 + 4 + 5 + 3 + 4) * 4
 
 func unityPoseDimensions(raw []byte, size int) (int, int) {
 	// Optional trailers: VMD camera, Unity compositing, brow rate, previous face selection and weights,
-	// then binocular UV offsets and shader time, toon ramp index and line controls.
+	// then binocular UV offsets and shader time, toon controls and the optional shoe pose.
 	const shotBytes, postBytes, browBytes, blendBytes, gazeBytes, toonBytes = 5 * 4, 14 * 4, 4, 4 * 4, 5 * 4, 3 * 4
 	if size < 48*4 || len(raw) < size {
 		return 0, 0
 	}
 	flags := math.Float32frombits(binary.LittleEndian.Uint32(raw[47*4:]))
-	if !(flags >= 0 && flags <= 63 && flags == float32(int(flags))) {
+	if !(flags >= 0 && flags <= 127 && flags == float32(int(flags))) {
 		return 0, 0
 	}
 	if int(flags)&1 != 0 {
@@ -298,6 +377,18 @@ func unityPoseDimensions(raw []byte, size int) (int, int) {
 	}
 	if int(flags)&32 != 0 {
 		size += toonBytes
+	}
+	if int(flags)&64 != 0 {
+		if len(raw) != size+4*4 {
+			return 0, 0
+		}
+		for i := 0; i < 4; i++ {
+			v := math.Float32frombits(binary.LittleEndian.Uint32(raw[size:]))
+			if i < 3 && (v < -90 || v > 90) || i == 3 && (v < -.1 || v > .5) {
+				return 0, 0
+			}
+			size += 4
+		}
 	}
 	if len(raw) != size {
 		return 0, 0
@@ -426,19 +517,37 @@ func (s *unitySession) status(state, msg string) {
 	s.message = msg
 	s.mu.Unlock()
 }
+
+// Only ordinary card and outfit changes request a handoff. Retry, plugin
+// reconfiguration and explicit close still terminate the active player.
+func (a *App) ModelUnityPark(id string) {
+	a.unity.Lock()
+	defer a.unity.Unlock()
+	if s := a.unity.active; s != nil && s.id == id && id != "" {
+		a.unity.active = nil
+		s.park.Store(true)
+		s.cancel()
+	}
+}
+
 func (a *App) ModelUnityStop(id string) {
 	a.unity.Lock()
-	s := a.unity.active
-	if s == nil || s.id != id && id != "" {
-		a.unity.Unlock()
-		return
+	if s := a.unity.active; s != nil && (id == "" || s.id == id) {
+		a.unity.active = nil
+		s.cancel()
 	}
-	a.unity.active = nil
+	done := a.unity.last
 	a.unity.Unlock()
-	s.cancel()
-	select {
-	case <-s.done:
-	case <-time.After(3500 * time.Millisecond):
+	// A switch can prepare its scene in a separate directory while the old
+	// player exits. Application shutdown waits even after a named stop.
+	if id == "" {
+		if done != nil {
+			select {
+			case <-done:
+			case <-time.After(3500 * time.Millisecond):
+			}
+		}
+		a.unity.pool.clear()
 	}
 }
 
@@ -453,29 +562,41 @@ func (a *App) ModelUnityOpen(id string, plugins UnityPluginChoices, settings map
 	}
 	a.model.Lock()
 	info, path := a.model.unityInfo, a.model.sourcePath
+	early := a.model.opening
+	if early != nil && early.id == id && a.model.pending == id {
+		info, path = ModelInfo{ID: id, Game: early.game}, early.path
+	} else {
+		early = nil
+	}
 	a.model.Unlock()
 	if id == "" || info.ID != id {
 		return "", errors.New("角色已变更，请重试")
 	}
 	game := info.Game
 	dir := a.repository.configuredPath(game + "_root")
+	if early != nil && !sameModPath(dir, early.root) {
+		return "", errors.New("游戏目录已变更，请重新加载角色")
+	}
 	if err := a.checkSoftwareGameRoot(game, dir); err != nil {
 		return "", err
 	}
 	if !a.ModelRuntimeReady() {
 		return "", errors.New("内置角色解析器不完整，请重新解压完整版本")
 	}
-	a.ModelUnityStop("")
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &unitySession{id: rand.Text(), cancel: cancel, done: make(chan struct{}), state: "starting"}
+	s := &unitySession{id: rand.Text(), cancel: cancel, done: make(chan struct{}), published: make(chan struct{}), state: "starting"}
+	if early != nil {
+		s.opening = early.done
+	}
 	a.unity.Lock()
 	if old := a.unity.active; old != nil {
 		old.cancel()
 	}
-	a.unity.active = s
+	s.previous = a.unity.last
+	a.unity.active, a.unity.last = s, s.done
 	a.unity.Unlock()
 	go func() {
-		defer close(s.done)
+		defer s.finish()
 		defer cancel()
 		if err := s.run(ctx, a, base, dir, game, path, id, plugins, settings); err != nil && ctx.Err() == nil {
 			s.status("error", err.Error())
@@ -485,6 +606,15 @@ func (a *App) ModelUnityOpen(id string, plugins UnityPluginChoices, settings map
 		}
 	}()
 	return s.id, nil
+}
+
+// A cancelled conversion may finish before its predecessor. Preserve the
+// ordering barrier for the next player without holding the host lock.
+func (s *unitySession) finish() {
+	if s.previous != nil {
+		<-s.previous
+	}
+	close(s.done)
 }
 
 func unityWatchJob(cmd *exec.Cmd, job windows.Handle) error {
@@ -518,61 +648,108 @@ func (repo *modRepository) previewShaderPackage(edition, root string) string {
 	defer file.Close()
 	return row.Path
 }
+func (s *unitySession) cleanWork() {
+	if s.retained {
+		// Only the process directory (log, plugin files and isolated config)
+		// must survive the first scene. Discard card data and draft snapshots.
+		os.RemoveAll(filepath.Join(s.work, "card1"))
+		for _, file := range []string{"request.json", "clip.bin", "stock.json", "draft.json"} {
+			os.Remove(filepath.Join(s.work, file))
+		}
+	} else {
+		os.RemoveAll(s.work)
+	}
+}
 func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path, id string, choices UnityPluginChoices, settings map[string]any) error {
 	plugins := choices.Enabled
 	work, err := os.MkdirTemp("", "OnionUnity-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer s.cleanWork()
 	s.work = work
 	release, err := s.openSurface()
 	if err != nil {
 		return err
 	}
-	defer release()
-	job, err := windows.CreateJobObject(nil, nil)
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	job, err := unityJob()
 	if err != nil {
 		return err
 	}
 	defer windows.CloseHandle(job)
-	limit := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	limit.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limit)), uint32(unsafe.Sizeof(limit))); err != nil {
-		return err
-	}
+	var shaders []string
 	args := []string{"-batchmode", "-lighting", "v3", "-force-d3d11", "-surface", "Local\\OnionPreview-" + s.id, "-nativeRoot", root, "-edition", strings.ToUpper(game), "-logFile", filepath.Join(work, "unity.log")}
 	args = append(args, "-results", work, "-unityComposite", "1", "-streamSlots", "2")
+	if s.opening != nil {
+		args = append(args, "-textureFeed", id)
+	}
 	if grade := modelGrade(root, game); grade != nil {
 		if err := os.WriteFile(filepath.Join(work, "grade.rgb"), grade, 0600); err != nil {
 			return err
 		}
 	}
-	builtin, extras, err := app.stageUnityPlugins(ctx, game, work, plugins)
-	if err != nil {
-		return err
+	var builtin []string
+	extras := slices.ContainsFunc(plugins, isLocalPluginKey)
+	var staged chan error
+	if extras && s.opening != nil && supportsLocalWait(base) {
+		staged = make(chan error, 1)
+		for _, plugin := range plugins {
+			if !isLocalPluginKey(plugin) {
+				builtin = append(builtin, plugin)
+			}
+		}
+		args = append(args, "-awaitLocal", "1")
+	} else {
+		builtin, extras, err = app.stageUnityPlugins(ctx, game, work, plugins, s.opening != nil)
+		if err != nil {
+			return err
+		}
 	}
 	if extras {
 		builtin = append(builtin, "local")
 	}
+	bepRoot := filepath.Join(root, "BepInEx")
 	if len(plugins) > 0 {
 		if len(choices.Trusted) > 0 {
 			args = append(args, "-previewTrust", strings.Join(choices.Trusted, ","))
 		}
 		if inv, e := app.pluginLocation(game); e == nil && sameModPath(root, inv.root) {
+			bepRoot = inv.BepInEx
 			args = append(args, "-previewBepRoot", inv.BepInEx)
 		}
 		args = append(args, "-plugins", "effects", "-previewPlugins", strings.Join(builtin, ","))
 	}
-	if slices.Contains(plugins, "material") {
-		if paths := app.azPackages(ctx, game, root); len(paths) > 0 {
-			data, _ := json.Marshal(map[string]any{"paths": paths})
+	stageAz := func(late bool) error {
+		paths := app.azPackages(ctx, game, root)
+		slices.Sort(paths)
+		shaders = append(shaders, paths...)
+		pack := app.repository.previewShaderPackage(game, root)
+		if pack != "" {
+			shaders = append(shaders, pack)
+		}
+		if len(paths) > 0 || pack != "" {
+			data, _ := json.Marshal(map[string]any{"paths": paths, "shaderPack": pack})
 			if err := os.WriteFile(filepath.Join(work, "az.json"), data, 0600); err != nil {
 				return err
 			}
 		}
-		if path := app.repository.previewShaderPackage(game, root); path != "" {
-			args = append(args, "-shaderPack", path)
+		if pack != "" && !late {
+			args = append(args, "-shaderPack", pack)
+		}
+		return nil
+	}
+	lateAz := false
+	if slices.Contains(plugins, "material") {
+		lateAz = s.opening != nil && supportsPlayerFlag(base, "-lateAz")
+		if lateAz {
+			args = append(args, "-lateAz", "1")
+		} else if err = stageAz(false); err != nil {
+			return err
 		}
 	}
 	if ctx.Err() != nil {
@@ -586,80 +763,232 @@ func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path
 	if err = os.Mkdir(stage, 0700); err != nil {
 		return err
 	}
-	if err = app.exportUnityData(id, stage, game, 0, time.Now(), settings); err != nil {
-		return err
-	}
 	node, script, err := sceneTools(base)
 	if err != nil {
 		return err
 	}
-	reader := upgradeHiddenCommand(ctx, node, script, stage, "--live", "--hierarchy")
-	reader.Dir = work
-	if err = reader.Start(); err != nil {
-		return err
-	}
-	readerDone := make(chan struct{})
-	go func() {
-		defer close(readerDone)
-		if err := reader.Wait(); ctx.Err() == nil {
-			if err != nil {
-				_ = os.WriteFile(filepath.Join(work, "failed.txt"), []byte("Unity 角色场景转换失败"), 0600)
-			} else {
-				_ = os.WriteFile(filepath.Join(work, "card1.ready"), []byte("ok"), 0600)
+	var entry unityScene
+	var generationScene uint64
+	var stopConversion func()
+	defer func() {
+		if stopConversion != nil {
+			stopConversion()
+		}
+	}()
+	startConverter := func(early bool) error {
+		params := []string{script, stage, "--live", "--hierarchy"}
+		if early {
+			params = append(params, "--await-input")
+		}
+		reader := upgradeHiddenCommand(ctx, node, params...)
+		reader.Dir = work
+		if err := reader.Start(); err != nil {
+			return err
+		}
+		readerDone := make(chan struct{})
+		go func() {
+			defer close(readerDone)
+			if err := reader.Wait(); ctx.Err() == nil {
+				if err != nil {
+					_ = os.WriteFile(filepath.Join(work, "failed.txt"), []byte("Unity 角色场景转换失败"), 0600)
+				} else {
+					_ = os.WriteFile(filepath.Join(work, "card1.ready"), []byte("ok"), 0600)
+				}
+			}
+		}()
+		stopConversion = func() {
+			select {
+			case <-readerDone:
+			default:
+				_ = reader.Process.Kill()
+				<-readerDone
 			}
 		}
-	}()
-	defer func() {
-		select {
-		case <-readerDone:
-		default:
-			_ = reader.Process.Kill()
-			<-readerDone
+		if err := unityWatchJob(reader, job); err != nil {
+			return err
 		}
-	}()
-	if err = unityWatchJob(reader, job); err != nil {
-		return err
+		return nil
 	}
-	args = append(args, "-stream", "yes")
+	primed := false
+	if s.opening != nil && !modelMemoryPressure() {
+		if src, e := os.ReadFile(script); e == nil && bytes.Contains(src, []byte("--await-input")) {
+			primed = true
+		}
+	}
+	// For switches, conversion overlaps retirement of the previous player.
+	// On the first card Unity can instead initialize while the reader works.
+	view := unityEditionView{session: s.id}
+	defer view.close()
+	prepareScene := func() error {
+		inputs, err := app.unityInputs(id, game)
+		if err != nil {
+			return err
+		}
+		if inputs.info.SourceGame != "" && slices.Contains(plugins, "api") {
+			inputs.editionView = &view
+		}
+		var hit bool
+		entry, generationScene, hit, err = app.unity.scenes.restore(&inputs, stage, node, script, settings)
+		if err != nil {
+			return err
+		}
+		if hit {
+			if err = os.WriteFile(filepath.Join(work, "card1.ready"), []byte("ok"), 0600); err != nil {
+				return err
+			}
+		} else {
+			if err = inputs.export(stage, true, 0, time.Now(), settings); err != nil {
+				return err
+			}
+			if !primed {
+				return startConverter(false)
+			}
+		}
+		if primed {
+			signal := []byte("1")
+			if hit {
+				signal[0] = '0'
+			}
+			tmp := filepath.Join(stage, "input.tmp")
+			if err := os.WriteFile(tmp, signal, 0600); err != nil {
+				return err
+			}
+			return os.Rename(tmp, filepath.Join(stage, "input.ready"))
+		}
+		return nil
+	}
+	if s.opening == nil {
+		if err = prepareScene(); err != nil {
+			return err
+		}
+	}
+	var key string
+	if staged == nil && !lateAz {
+		key = unityReuseKey(base, root, game, bepRoot, work, choices, shaders)
+	}
+	args = append(args, "-stream", "yes", "-reuse", "1")
 	args = append(args, "-sceneRoot", work, "-cards", "card1")
 	player := upgradeHiddenCommand(context.Background(), filepath.Join(base, "native", "Player", "OnionPreview.exe"), args...)
 	player.Dir = work
-	if err = player.Start(); err != nil {
-		return err
-	}
-	finished := make(chan struct{})
-	var exit error
-	go func() { exit = player.Wait(); close(finished) }()
-	defer func() {
-		s.frame.Lock()
-		atomic.StoreInt32((*int32)(unsafe.Pointer(&s.surface[0])), -1)
-		if s.wake != 0 {
-			windows.SetEvent(s.wake)
-		}
-		s.frame.Unlock()
+	// Do not run two Unity players (or their local plugins) concurrently.
+	if s.previous != nil {
 		select {
-		case <-finished:
-		case <-time.After(1200 * time.Millisecond):
-			_ = player.Process.Kill()
-			<-finished
+		case <-s.previous:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(3500 * time.Millisecond):
+			return errors.New("上一个预览播放器未能及时退出，请重试")
 		}
-	}()
-
-	if err = unityWatchJob(player, job); err != nil {
-		return err
 	}
-	ticker := time.NewTicker(80 * time.Millisecond)
-	defer ticker.Stop()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	p, generation := app.unity.pool.take()
+	if p != nil && !p.resume(ctx, s, key) {
+		p.close()
+		p = nil
+	}
+	if ctx.Err() != nil {
+		if p != nil {
+			s.detachPlayer(p, release)
+			release = nil
+			p.close()
+		}
+		return ctx.Err()
+	}
+	if p == nil {
+		p, err = startUnityPlayer(player, key)
+		if err != nil {
+			return err
+		}
+	}
 	ready := false
+	defer func() {
+		s.detachPlayer(p, release)
+		release = nil
+		if ready && s.park.Load() && key != "" && p.scenes < unityMaxScenes && !modelMemoryPressure() && regularPreviewFile(filepath.Join(work, "reuse.ready")) {
+			p.signal(-2)
+			p.parkedOnce = true
+			if app.unity.pool.put(p, generation) {
+				s.retained = p.origin == work
+				return
+			}
+		}
+		p.close()
+	}()
+	if primed {
+		if err = startConverter(true); err != nil {
+			return err
+		}
+	}
+	// The cold player reads az.json only after card1.ready. Let Unity
+	// initialize while the reader is still scanning the mod directories.
+	if lateAz {
+		if err = stageAz(true); err != nil {
+			return err
+		}
+	}
+	if staged != nil {
+		stageCtx, stop := context.WithCancel(ctx)
+		go func() {
+			defer close(staged)
+			_, _, e := app.stageUnityPlugins(stageCtx, game, work, plugins, true)
+			staged <- e
+		}()
+		defer func() {
+			stop()
+			for range staged {
+			}
+		}()
+		select {
+		case err = <-staged:
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-p.finished:
+			return errors.New("等待本机插件时播放器提前退出")
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	if staged != nil || lateAz {
+		key = unityReuseKey(base, root, game, bepRoot, work, choices, shaders)
+		p.key = key
+	}
+	if staged != nil {
+		if err = os.WriteFile(filepath.Join(work, "local.ready"), []byte("1"), 0600); err != nil {
+			return err
+		}
+	}
+	if s.opening != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-p.finished:
+			return errors.New("Unity 启动时提前退出")
+		case <-s.opening:
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err = prepareScene(); err != nil {
+			return err
+		}
+	}
+	ticker := time.NewTicker(8 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-finished:
-			if exit != nil {
-				return fmt.Errorf("Unity 提前退出：%w", exit)
+		case <-p.finished:
+			if p.exit != nil {
+				return fmt.Errorf("Unity 提前退出：%w", p.exit)
 			}
-			return nil
+			return errors.New("Unity 播放器已退出")
 		case <-ticker.C:
 			if msg, e := os.ReadFile(filepath.Join(work, "failed.txt")); e == nil {
 				return errors.New(string(msg))
@@ -673,6 +1002,7 @@ func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path
 			} else if string(version) != "4" && string(version) != "5" && string(version) != "6" {
 				return errors.New("请同步更新 Unity 预览播放器")
 			}
+			view.close() // Native card binding has finished before surface.ready.
 			raw, e := os.ReadFile(filepath.Join(work, "card1", "scene.json"))
 			if e != nil {
 				return e
@@ -733,6 +1063,8 @@ func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path
 			if layout.ClipSampling {
 				size += 3 * 4
 			}
+			sceneBytes := layout.Bytes
+			layout.Bytes = 0
 			layout.AsyncFrames = s.playbackSlotsReady()
 			layout.FrameStream = s.startFrameStream(ctx, size)
 			data, e := json.Marshal(layout)
@@ -747,7 +1079,10 @@ func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path
 			s.poseSize = size
 			s.state = "ready"
 			s.mu.Unlock()
+			close(s.published)
 			ready = true
+			app.unity.scenes.capture(ctx, stage, entry, generationScene, raw, sceneBytes)
+			ticker.Reset(500 * time.Millisecond)
 		}
 	}
 }

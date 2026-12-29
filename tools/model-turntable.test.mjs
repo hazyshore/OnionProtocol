@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {Bone, Box3, BufferGeometry, BufferAttribute, Matrix4, Mesh, Skeleton, SkinnedMesh, Vector3} from "../frontend/vendor/model/three.js";
-import {createTurntable,orbitCenter,poseBounds} from "../frontend/model-turntable.js";
+import {createTurntable,orbitCenter,poseBounds,shoePivot} from "../frontend/model-turntable.js";
 import {createShading} from "../frontend/model-shading.js";
 
 const near=(a,b)=>assert.ok(a.distanceTo(b)<1e-6,`${a.toArray()} != ${b.toArray()}`);
@@ -63,6 +63,11 @@ test("heel-aware pivot accounts for the posed lower leg without changing the rig
   near(orbitCenter({names},box,{leg:30}),new Vector3(0,1,0));
   near(orbitCenter({names},box),new Vector3(0,1,.18));
   for(const foot of feet)near(foot.getWorldPosition(new Vector3()),new Vector3(0,-.36,.18));
+  const pivot=shoePivot({names},box);
+  root.position.z+=.5;
+  root.updateMatrixWorld(true);
+  near(pivot(30),new Vector3(0,1,0));
+  near(pivot(0),new Vector3(0,1,.18));
 });
 
 test("incomplete rigs prefer a symmetric fallback over a lone foot",()=>{
