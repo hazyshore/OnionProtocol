@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http/httptest"
 	"net/rpc"
 	"os"
 	"path/filepath"
@@ -114,7 +115,7 @@ func TestCardWindowFocusIsolation(t *testing.T) {
 
 func TestCardWindowMinimalScripts(t *testing.T) {
 	html := browserWindowHTML()
-	for _, name := range []string{"app.js", "bridge.js", "shortcuts.js", "card-tabs.js", "card-tags.js", "card-interaction.js", "card-focus.js"} {
+	for _, name := range []string{"app.js", "bridge.js", "shortcuts.js", "card-tabs.js", "card-tags.js", "card-interaction.js", "card-focus.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js"} {
 		if !strings.Contains(html, "src=\""+name+"\"") {
 			t.Fatal("missing", name)
 		}
@@ -123,5 +124,45 @@ func TestCardWindowMinimalScripts(t *testing.T) {
 		if strings.Contains(html, "src=\""+name+"\"") {
 			t.Fatal("unnecessary module", name)
 		}
+	}
+}
+
+func TestCardWindowModComparison(t *testing.T) {
+	r, game, _, _ := modFixture(t)
+	app := &App{repository: r}
+	writeFixtureMod(t, filepath.Join(game, "test.zipmod"), "<manifest><guid>com.test.window</guid></manifest>", map[string][]byte{"abdata/test.unity3d": []byte("data")})
+	files := []ModDuplicateFile{{Source: "kk_mods", Path: filepath.Join(game, "test.zipmod")}}
+	main, err := app.ModRepositoryFingerprints(files)
+	if err != nil || len(main[0].Bundles) != 1 {
+		t.Fatalf("main: %+v %v", main, err)
+	}
+	defer app.ModRepositoryFinishDeepComparison()
+	peer := &browserPeer{owner: app}
+	defer peer.setDeepSession(nil)
+	server := rpc.NewServer()
+	if err := server.RegisterName("Browser", peer); err != nil {
+		t.Fatal(err)
+	}
+	a, b := net.Pipe()
+	go server.ServeConn(a)
+	window := CardWindow{client: rpc.NewClient(b)}
+	defer window.client.Close()
+	raw, err := window.Call("ModRepositoryFingerprints", rawModJSON([]any{files}))
+	var child []ModFingerprint
+	if err != nil || json.Unmarshal(raw, &child) != nil || len(child) != 1 || len(child[0].Bundles) != 1 {
+		t.Fatalf("child: %s %v", raw, err)
+	}
+	part := httptest.NewRecorder()
+	window.media(part, httptest.NewRequest("GET", child[0].Bundles[0].URL+"?chunk=0", nil))
+	if part.Code != 200 || part.Body.String() != "data" {
+		t.Fatalf("missing child bundle: %d %s", part.Code, part.Body.String())
+	}
+	if _, err := window.Call("ModRepositoryFinishDeepComparison", "[]"); err != nil || peer.deep.Load() != nil {
+		t.Fatalf("child cleanup: %v", err)
+	}
+	part = httptest.NewRecorder()
+	r.deepBundle(part, httptest.NewRequest("GET", main[0].Bundles[0].URL+"?chunk=0", nil))
+	if part.Code != 200 || part.Body.String() != "data" {
+		t.Fatal("child closed the main comparison")
 	}
 }

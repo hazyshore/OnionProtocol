@@ -17,6 +17,7 @@ type BrowserStrip struct {
 	Sizes    []int64             `json:"sizes"`
 	Modified []int64             `json:"modified"`
 	Tags     map[string][]string `json:"tags,omitempty"`
+	Ratings  map[string]int      `json:"ratings,omitempty"`
 }
 
 func (a *App) CardBrowserList(query, filter, sortBy, folder string, recursive bool) BrowsePage {
@@ -33,7 +34,8 @@ func (c *catalog) strip(result *browserMatches) *BrowserStrip {
 	s := &BrowserStrip{
 		IDs: make([]string, n), Names: make([]string, n), Dirs: make([]int, n),
 		Kinds: make([]string, n), Games: make([]string, n), Sizes: make([]int64, n), Modified: make([]int64, n),
-		Tags: map[string][]string{},
+		Tags:    map[string][]string{},
+		Ratings: map[string]int{},
 	}
 	for i, index := range result.indices {
 		card := c.byName[index]
@@ -46,8 +48,12 @@ func (c *catalog) strip(result *browserMatches) *BrowserStrip {
 		s.IDs[i], s.Names[i] = card.ID, path.Base(card.File)
 		s.Kinds[i], s.Games[i] = card.Kind, card.Game
 		s.Sizes[i], s.Modified[i] = card.Bytes, card.Modified.UnixMilli()
-		if len(result.tags) > 0 {
-			if tags := result.tags[cardBrowserPathKey(cardBrowserFullPath(card))]; len(tags) > 0 {
+		if len(result.tags)+len(result.ratings) > 0 {
+			key := cardBrowserPathKey(cardBrowserFullPath(card))
+			if rating := result.ratings[key]; rating > 0 {
+				s.Ratings[card.ID] = rating
+			}
+			if tags := result.tags[key]; len(tags) > 0 {
 				s.Tags[card.ID] = tags
 			}
 		}

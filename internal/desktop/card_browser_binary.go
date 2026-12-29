@@ -12,7 +12,7 @@ import (
 
 // JSON remains authoritative for older releases. A mismatched pair (e.g.
 // a crash between renames) is a cache miss. Never decode the sidecar alone.
-const browserBinaryMagic = "OPCB01"
+const browserBinaryMagic = "OPCB02"
 const browserBinaryMin = 1024
 
 var browserCRC = crc32.MakeTable(crc32.Castagnoli)
@@ -99,6 +99,7 @@ func encodeBrowserBinary(s indexSnapshot, checksum uint32) ([]byte, error) {
 		field(m.Version)
 		field(m.Title)
 		field(m.Nickname)
+		field(m.Gender)
 	}
 	return binary.LittleEndian.AppendUint32(b, crc32.Update(checksum, browserCRC, b)), nil
 }
@@ -167,7 +168,7 @@ func decodeBrowserTable(b []byte) (indexSnapshot, bool) {
 			file.Card = &cardMetadata{
 				PNGBytes: png, Width: int(number()), Height: int(number()),
 				Kind: string(field()), Game: string(field()), Version: string(field()),
-				Title: string(field()), Nickname: string(field()),
+				Title: string(field()), Nickname: string(field()), Gender: string(field()),
 			}
 		}
 		if !valid {

@@ -266,12 +266,16 @@ func (a *App) ModRepositoryRestore(batch string) (_ ModActionResult, logErr erro
 }
 
 func (a *App) ModRepositoryFingerprints(files []ModDuplicateFile) (_ []ModFingerprint, logErr error) {
+	return a.modFingerprintsFor(files, a.repository.setDeepSession)
+}
+
+func (a *App) modFingerprintsFor(files []ModDuplicateFile, setSession func(*modDeepSession)) (_ []ModFingerprint, logErr error) {
 	ctx, done, err := a.repository.beginJob("Mod 仓库", "计算 Mod 指纹", &logErr)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	return a.repository.fingerprints(ctx, files)
+	return a.repository.fingerprintsFor(ctx, files, setSession)
 }
 
 func (a *App) ModRepositoryArchiveDuplicate(guid, path string) (_ ModActionResult, logErr error) {

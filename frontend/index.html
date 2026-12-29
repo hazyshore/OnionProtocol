@@ -20,7 +20,9 @@
   <link rel="stylesheet" href="about.css">
   <link rel="stylesheet" href="card-browser.css">
   <link rel="stylesheet" href="card-focus.css">
+  <link rel="stylesheet" href="card-mod-comparison.css">
   <link rel="stylesheet" href="card-tags.css">
+  <link rel="stylesheet" href="card-ratings.css">
   <link rel="stylesheet" href="model.css">
   <link rel="stylesheet" href="model-sculpt.css">
   <link rel="stylesheet" href="shortcuts.css">
@@ -34,6 +36,9 @@
   <script src="module-locale.js" defer></script>
   <script src="card-interaction.js" defer></script>
   <script src="card-depth.js" defer></script>
+  <script src="card-ratings.js" defer></script>
+  <script src="mod-comparison.js" defer></script>
+  <script src="card-mod-comparison.js" defer></script>
   <script src="card-focus.js" defer></script>
   <script src="card-tabs.js" defer></script>
   <script src="card-tags.js" defer></script>
@@ -127,6 +132,8 @@
         <button type="button" aria-pressed="false" data-filter="scene">场景卡<span data-count="scene">0</span></button>
       </nav>
       <div class="rb-view-actions">
+        <button type="button" class="rb-icon-btn rb-disclosure" id="rb-gender-filter" popovertarget="rb-gender-menu" aria-label="按角色性别筛选" title="按角色性别筛选">性别</button>
+        <button type="button" class="rb-icon-btn" id="rb-rating-filter" popovertarget="rb-rating-menu" aria-label="按评分筛选" title="按评分筛选"><span aria-hidden="true">★</span><span id="rb-rating-label">评分</span></button>
         <button type="button" class="rb-icon-btn rb-disclosure" id="sort" popovertarget="rb-sort-menu" aria-label="排序方式"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M3 11h9M3 16h6M18 6v13m-4-4 4 4 4-4"/></svg><span id="rb-sort-mark">文件名</span><span id="rb-sort-direction">↑</span></button>
         <div class="rb-density" role="group" aria-label="缩略图大小">
           <button type="button" class="rb-icon-btn" id="rb-thumb-smaller" title="缩小缩略图" aria-label="缩小缩略图" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -138,7 +145,7 @@
         <button type="button" class="rb-icon-btn" id="refresh" title="刷新当前文件夹" aria-label="刷新当前文件夹" disabled><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 0 0-14-3l-2 3m0-6v6h6m-6 4a8 8 0 0 0 14 3l2-3m0 6v-6h-6"/></svg></button>
         <button type="button" class="rb-icon-btn" id="rb-multi" title="多选" aria-label="多选" aria-pressed="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 12l3 3 7-7"/></svg></button>
         <button type="button" class="rb-icon-btn" id="rb-cleanup" title="清理重复卡片" aria-label="清理重复卡片" popovertarget="rb-cleanup-menu"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l6-6 9 9-6 6H4l-2-2 2-7Zm8-4 7-5 3 3-5 7M4 11l9 9M6 17l-3 2"/></svg></button>
-        <button type="button" class="rb-icon-btn" id="rb-detail-toggle" title="卡片详情" aria-label="卡片详情" aria-controls="inspector" aria-expanded="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3.5h16a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1ZM15 4v16"/></svg></button>
+        <button type="button" class="rb-icon-btn" id="rb-detail-toggle" title="打开侧栏，单击查看详情，双击沉浸预览" aria-label="卡片详情侧栏" aria-controls="inspector" aria-expanded="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3.5h16a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1ZM15 4v16"/></svg></button>
         <button class="share-button share-primary" type="button" id="rb-import" aria-label="导入到游戏" title="导入到游戏" disabled><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12M7 10l5 5 5-5"/></svg><span>导入到游戏</span></button>
       </div>
     </header>
@@ -192,6 +199,13 @@
     </aside>
     <div class="rb-splitter" id="rb-splitter" role="separator" tabindex="0" aria-label="调整文件夹栏宽度" aria-orientation="vertical" aria-valuemin="180" aria-valuemax="560" aria-valuenow="246"></div>
     <section class="rb-browser" aria-label="卡片列表">
+      <div id="rb-gender-menu" class="rb-popover" popover aria-label="角色卡性别">
+        <button type="button" data-gender="">不限性别</button>
+        <button type="button" data-gender="female">女性角色卡</button>
+        <button type="button" data-gender="male">男性角色卡</button>
+        <button type="button" data-gender="unknown" title="卡内缺少有效的性别数据">性别未识别</button>
+      </div>
+      <div id="rb-rating-menu" class="rb-popover" popover aria-label="按评分筛选"></div>
       <div id="rb-sort-menu" class="rb-popover" popover aria-label="排序方式">
         <button type="button" data-rb-sort="modified">按修改时间</button>
         <button type="button" data-rb-sort="name">按文件名</button>
@@ -265,13 +279,20 @@
 
     <aside class="rb-inspector" id="inspector" aria-label="卡片详情">
       <header class="rb-inspector-header">
-        <h2>卡片详情</h2>
-        <button type="button" class="rb-icon-btn" id="rb-pin" title="固定详情栏" aria-label="固定详情栏" aria-pressed="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h10l-2 3v6l3 3H9l3-3V6zM15 15v6"/></svg></button>
+        <h2>侧栏详情</h2>
+        <button type="button" class="rb-icon-btn" id="rb-pin" title="启动时打开侧栏" aria-label="启动时打开侧栏" aria-pressed="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h10l-2 3v6l3 3H9l3-3V6zM15 15v6"/></svg></button>
         <button type="button" class="rb-icon-btn" id="close-detail" title="关闭卡片详情" aria-label="关闭卡片详情" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </header>
       <div class="rb-preview" id="preview-stage"><span id="preview-placeholder">选择资源</span><img id="preview" alt="" hidden></div>
       <div id="rb-palette" class="rb-palette" aria-label="卡片配色"></div>
-      <input id="detail-name" class="rb-detail-name" type="text" value="-" readonly aria-label="文件名">
+      <div id="rb-side-rating" hidden>
+        <span>评分</span><div id="rb-side-stars"></div>
+        <button type="button" id="rb-side-star" class="rb-icon-btn" title="收藏卡片" aria-label="收藏卡片" aria-pressed="false"><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"/></svg></button>
+      </div>
+      <div class="rb-side-file">
+        <input id="detail-name" class="rb-detail-name" type="text" value="-" readonly aria-label="文件名">
+        <button type="button" id="rb-side-rename" class="rb-icon-btn" title="重命名" aria-label="重命名" hidden><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 16 16 4a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1zM14 6l4 4"/></svg></button>
+      </div>
       <div class="rb-detail-actions">
         <button type="button" id="rb-model" class="share-button" hidden>3D 预览</button>
         <button type="button" id="rb-edit-card" class="share-button share-primary rb-detail-primary" hidden>角色卡编辑</button>
@@ -285,6 +306,10 @@
         <button type="button" id="send-card-to-editor" hidden>发送至编辑队列</button>
         <button type="button" id="rb-send-mods" hidden>发送至检查队列</button>
         <button type="button" id="send-card-to-plugins" hidden>发送到插件检查</button>
+      </div>
+      <div id="rb-detail-mods" class="rb-detail-section" hidden>
+        <div><h3>所需 MOD</h3><button type="button" id="rb-side-focus" title="进入沉浸预览，查看完整依赖">沉浸预览 ›</button></div>
+        <p id="rb-side-summary" role="status"></p>
       </div>
       <div id="rb-detail-tags" class="rb-detail-section" hidden>
         <h3>标签</h3><div class="rb-tags-inline"><span id="rb-current-tags">未添加标签</span><button type="button" id="rb-tag-card" aria-label="给选中卡片添加标签">＋</button></div>
@@ -332,10 +357,11 @@
         </div>
         <div class="cf-center">
           <div class="cf-fly">
-            <div id="rb-hero" role="group" aria-label="卡片预览" aria-description="将角色卡拖到游戏捏人界面读取，或拖到文件夹分类">
+            <div id="rb-hero" role="group" aria-label="卡片预览" aria-description="将卡片拖到游戏或工作室读取，或拖到文件夹分类">
               <span class="cf-face"><img id="cf-image" draggable="false" alt=""><canvas id="cf-depth-canvas" width="1" height="1" aria-hidden="true" hidden></canvas><span id="cf-error" hidden>预览不可用</span></span>
             </div>
           </div>
+          <div id="cf-compare-card" data-onion-literal hidden></div>
           <div class="cf-navigation">
             <button type="button" id="cf-prev" title="上一张" aria-label="上一张" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button><span id="cf-index"></span><button type="button" id="cf-next" title="下一张" aria-label="下一张" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
             <span id="cf-depth" role="status">
@@ -348,6 +374,7 @@
           <section class="cf-box cf-tools">
             <button type="button" id="cf-model" title="3D 角色预览" aria-label="3D 角色预览" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg><span>3D 角色预览</span></button>
             <div class="cf-actions"><button type="button" id="cf-edit" title="角色卡编辑" aria-label="角色卡编辑" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 16 12-12a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1zM14 6l4 4"/></svg><span>编辑</span></button><button type="button" id="cf-scene" title="场景卡工具" aria-label="场景卡工具" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 16l5-5 4 4 4-5 5 6M13 9h.1"/></svg><span>场景工具</span></button><button type="button" id="cf-import" title="导入到游戏" aria-label="导入到游戏" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12M7 10l5 5 5-5"/></svg><span>导入</span></button><button type="button" id="cf-delete" title="移入回收站" aria-label="移入回收站" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button></div>
+            <button type="button" id="cf-send" class="rb-disclosure" popovertarget="rb-send-menu">发送到队列</button>
           </section>
           <section class="cf-box cf-dependencies">
             <h3><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>所需 MOD <b id="cf-mod-count"></b><button type="button" id="cf-check" title="发送到 MOD 缺失补全" aria-label="发送到 MOD 缺失补全" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></h3>
@@ -356,10 +383,38 @@
           </section>
           <section class="cf-box cf-labels">
             <h3><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h9l9 9-9 9-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"/></svg>标签与收藏<button type="button" id="cf-star" title="收藏卡片" aria-label="收藏卡片" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"/></svg></button><button type="button" id="cf-tag" title="添加标签" aria-label="添加标签" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg></button></h3>
+            <div id="cf-rating"><span>评分</span><span id="cf-rating-stars"></span><small id="cf-rating-label" role="status"></small></div>
             <div id="cf-tags" data-onion-literal></div>
           </section>
         </div>
+        <section id="cf-compare" aria-labelledby="cf-compare-title" hidden>
+          <header>
+            <button type="button" id="cf-back">‹ 返回预览</button>
+            <h2 id="cf-compare-title">重复 Mod 对比</h2>
+            <button type="button" id="cf-group-prev" aria-label="上一组">‹</button>
+            <span id="cf-group-index"></span>
+            <button type="button" id="cf-group-next" aria-label="下一组">›</button>
+          </header>
+          <div id="cf-compare-guid" data-onion-literal></div>
+          <div id="cf-pair"></div>
+          <p id="cf-advice" role="status"></p>
+          <footer>
+            <button type="button" id="cf-repository">在 Mod 仓库中查看 ↗</button>
+            <button type="button" id="cf-more" aria-expanded="false" aria-controls="cf-pair">更多详情</button>
+            <button type="button" id="cf-deep">深度分析</button>
+            <button type="button" id="cf-recommended">归档推荐项</button>
+          </footer>
+        </section>
       </div>
+      <div id="cf-pack-menu" popover aria-label="Mod 文件操作"></div>
+      <div id="cf-feedback" role="status" hidden></div>
+      <dialog id="cf-confirm" aria-labelledby="cf-confirm-title">
+        <h3 id="cf-confirm-title">归档重复 Mod</h3>
+        <p id="cf-reason"></p>
+        <p id="cf-archive-path" data-onion-literal></p>
+        <p>文件将移出游戏目录，影响所有使用它的卡片。可在 Mod 仓库的重复 Mod 归档历史中恢复。</p>
+        <div class="cf-actions"><button type="button" id="cf-cancel" autofocus>取消</button><button type="button" id="cf-archive">确认归档</button></div>
+      </dialog>
     </dialog>
     <dialog class="rb-lightbox" id="rb-lightbox" aria-label="大图预览">
       <header><strong id="rb-lightbox-name" data-onion-literal></strong><span id="rb-lightbox-pos"></span><button type="button" id="rb-actual" class="share-button" aria-pressed="false">原始大小</button><button type="button" class="rb-icon-btn" id="rb-lightbox-close" title="关闭预览" aria-label="关闭预览" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>

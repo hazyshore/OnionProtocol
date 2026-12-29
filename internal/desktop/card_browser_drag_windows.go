@@ -17,6 +17,7 @@ const browserDropEffectMove = 2
 
 var (
 	browserDragActive    atomic.Bool
+	browserOLEActive     atomic.Bool
 	browserOLE           = windows.NewLazySystemDLL("ole32.dll")
 	browserShell         = windows.NewLazySystemDLL("shell32.dll")
 	browserOleInitialize = browserOLE.NewProc("OleInitialize")
@@ -48,10 +49,13 @@ type browserDropVTable struct {
 }
 
 type browserDropSource struct {
-	vtable  *browserDropVTable
-	refs    atomic.Uint32
-	target  browserGameTarget
-	started bool
+	vtable     *browserDropVTable
+	refs       atomic.Uint32
+	target     browserGameTarget
+	started    bool
+	cancelled  atomic.Bool
+	handedOff  atomic.Bool
+	stopWorker chan struct{}
 }
 
 var browserDropSourceMethods = browserDropVTable{
@@ -71,7 +75,7 @@ var browserDropSourceMethods = browserDropVTable{
 	Release: windows.NewCallback(func(obj *browserDropSource) uintptr { return uintptr(obj.refs.Add(^uint32(0))) }),
 	QueryContinueDrag: windows.NewCallback(func(source *browserDropSource, escape, keys uint32) uintptr {
 		source.started = true
-		if escape != 0 {
+		if escape != 0 || source.cancelled.Load() {
 			return 0x00040101 // DRAGDROP_S_CANCEL
 		}
 		if keys&1 == 0 {
@@ -81,6 +85,9 @@ var browserDropSourceMethods = browserDropVTable{
 			if source.target.window != 0 {
 				return 0x00040101
 			}
+			// Once another application owns the drop it may be copying
+			// files or waiting on a conflict dialog. Let it finish.
+			source.handedOff.Store(true)
 			return 0x00040100 // DRAGDROP_S_DROP
 		}
 		return 0
@@ -161,11 +168,46 @@ func (source *browserDropSource) needsGameRelease(result uintptr, effect uint32)
 	return uint32(result) == 0x80004005 && !source.started && effect == 0
 }
 
-// Follow only the original press. Resolve the game at release, since the
-// cursor may cross the desktop or several windows on the way there.
-func browserWaitGameRelease(owner uintptr) (browserGameTarget, bool) {
+type browserDragResult struct {
+	target browserGameTarget
+	err    error
+}
+
+// Only the gesture owner sends WM_DROPFILES. OLE can stall before its
+// first callback when crossing Explorer. Keep it off the release path,
+// and bound outstanding shell calls to one even across card windows.
+func browserStartFileDrag(paths []string, source *browserDropSource) <-chan browserDragResult {
+	done := make(chan browserDragResult, 1)
+	if !browserOLEActive.CompareAndSwap(false, true) {
+		done <- browserDragResult{err: errors.New("Windows 文件拖放尚未结束，请稍后再试")}
+		return done
+	}
+	source.stopWorker = make(chan struct{})
+	go func() {
+		result := browserRunDragWorker(paths, source.stopWorker)
+		browserOLEActive.Store(false)
+		done <- result
+	}()
+	return done
+}
+
+func browserTrackRelease(owner uintptr, source *browserDropSource, done <-chan browserDragResult) (browserGameTarget, error) {
+	defer source.cancelled.Store(true)
+	if source.stopWorker != nil {
+		defer close(source.stopWorker)
+	}
 	deadline := time.Now().Add(30 * time.Second)
+	var shellErr error
 	for owner != 0 && time.Now().Before(deadline) {
+		select {
+		case result := <-done:
+			if result.err == nil {
+				return result.target, nil
+			}
+			shellErr = result.err
+			done = nil
+		default:
+		}
 		active, _, _ := browserForeground.Call()
 		escape, _, _ := browserKeyState.Call(0x1b)
 		right, _, _ := browserKeyState.Call(2)
@@ -173,11 +215,28 @@ func browserWaitGameRelease(owner uintptr) (browserGameTarget, bool) {
 			break
 		}
 		if left, _, _ := browserKeyState.Call(1); left&0x8000 == 0 {
-			return browserGameUnderCursor(), true
+			target := browserGameUnderCursor()
+			if done != nil {
+				// Give a responsive OLE loop priority, including explicit
+				// cancellation. An overdue callback cannot send a second copy.
+				select {
+				case result := <-done:
+					if result.err == nil {
+						return result.target, nil
+					}
+					shellErr = result.err
+				case <-time.After(120 * time.Millisecond):
+					shellErr = errors.New("Windows 文件拖放未响应，请重试")
+				}
+			}
+			if target.window != 0 {
+				return target, nil
+			}
+			return browserGameTarget{}, shellErr
 		}
 		time.Sleep(8 * time.Millisecond)
 	}
-	return browserGameTarget{}, false
+	return browserGameTarget{}, nil
 }
 
 func (a *App) DragCardBrowserFiles(ids []string) (string, error) {
@@ -196,28 +255,36 @@ func (a *App) DragCardBrowserFiles(ids []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	source := &browserDropSource{vtable: &browserDropSourceMethods}
+	var done <-chan browserDragResult
+	if initial.window == 0 {
+		done = browserStartFileDrag(paths, source)
+	}
+	target, err := browserTrackRelease(owner, source, done)
+	if err != nil || target.window == 0 {
+		return "", err
+	}
+	if initial.window != 0 && (target.window != initial.window || target.pid != initial.pid) {
+		return "", nil
+	}
+	return target.drop(paths)
+}
+
+func browserRunFileDrag(paths []string, source *browserDropSource) browserDragResult {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if result, _, _ := browserOleInitialize.Call(0); int32(result) < 0 {
-		return "", fmt.Errorf("无法启动 Windows 文件拖放（%08x）", uint32(result))
+		return browserDragResult{err: fmt.Errorf("无法启动 Windows 文件拖放（%08x）", uint32(result))}
 	}
 	defer browserOleUninit.Call()
 	obj, err := browserFileDataObject(paths)
 	if err != nil {
-		return "", err
+		return browserDragResult{err: err}
 	}
 	defer obj.release()
-	if state, _, _ := browserKeyState.Call(1); state&0x8000 == 0 {
-		if key, _, _ := browserKeyState.Call(0x1b); key&0x8000 != 0 || initial.window == 0 {
-			return "", nil
-		}
-		target := browserGameUnderCursor()
-		if target.window != initial.window || target.pid != initial.pid {
-			return "", nil
-		}
-		return target.drop(paths)
+	if state, _, _ := browserKeyState.Call(1); source.cancelled.Load() || state&0x8000 == 0 {
+		return browserDragResult{err: errors.New("文件拖放已结束")}
 	}
-	source := &browserDropSource{vtable: &browserDropSourceMethods}
 	source.refs.Store(1)
 	var pin runtime.Pinner
 	pin.Pin(source)
@@ -226,22 +293,10 @@ func (a *App) DragCardBrowserFiles(ids []string) (string, error) {
 	result, _, _ := browserDoDragDrop.Call(uintptr(unsafe.Pointer(obj)), uintptr(unsafe.Pointer(source)),
 		browserDropEffectCopy|browserDropEffectMove, uintptr(unsafe.Pointer(&effect)))
 	if source.needsGameRelease(result, effect) {
-		target, released := browserWaitGameRelease(owner)
-		if !released {
-			return "", nil
-		}
-		if target.window != 0 {
-			return target.drop(paths)
-		}
-		if initial.window != 0 {
-			return "", nil
-		}
+		return browserDragResult{err: fmt.Errorf("Windows 文件拖放失败（%08x）", uint32(result))}
 	}
 	if int32(result) < 0 {
-		return "", fmt.Errorf("Windows 文件拖放失败（%08x）", uint32(result))
+		return browserDragResult{}
 	}
-	if source.target.window != 0 {
-		return source.target.drop(paths)
-	}
-	return "", nil
+	return browserDragResult{target: source.target}
 }

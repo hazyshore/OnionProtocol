@@ -56,6 +56,45 @@ func TestCardBrowserFocusLocalDependencies(t *testing.T) {
 		if row.State == "duplicate" && len(row.Packages) != 2 {
 			t.Fatal("duplicate packages lost")
 		}
+		if row.State != "duplicate" {
+			continue
+		}
+		for _, pack := range row.Packages {
+			if pack.Primary != row.GUID || pack.Candidate == nil || pack.Candidate.Path != filepath.Join(pack.Folder, pack.File) || pack.Candidate.Author != "Fixture" || pack.Candidate.Size <= 0 {
+				t.Fatalf("missing comparison metadata: %+v", pack)
+			}
+		}
+		left, right := *row.Packages[0].Candidate, *row.Packages[1].Candidate
+		advice, err := a.ModRepositoryRecommend(left, right)
+		if err != nil || advice.Side != "right" {
+			t.Fatalf("recommendation: %+v %v", advice, err)
+		}
+		archived, err := a.ModRepositoryArchiveRecommended(row.GUID, left, right, right.Path)
+		if err != nil || archived.Count != 1 {
+			t.Fatalf("archive: %+v %v", archived, err)
+		}
+		check := func(token int, state string) {
+			t.Helper()
+			report, err := a.CardBrowserFocus(card.ID, token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, dep := range report.Mods {
+				if dep.GUID == row.GUID && dep.State == state {
+					return
+				}
+			}
+			t.Fatalf("expected %s after refresh: %+v", state, report.Mods)
+		}
+		check(10, "installed")
+		history, err := a.ModRepositoryDuplicateHistory()
+		if err != nil || len(history) != 1 {
+			t.Fatalf("history: %+v %v", history, err)
+		}
+		if _, err = a.ModRepositoryRestoreDuplicate(history[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		check(11, "duplicate")
 	}
 	if err := os.WriteFile(path, []byte("replaced"), 0600); err != nil {
 		t.Fatal(err)

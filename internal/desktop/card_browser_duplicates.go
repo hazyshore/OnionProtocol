@@ -124,7 +124,7 @@ func (a *App) FindCardBrowserDuplicates(query CardBrowserQuery) (_ []CardBrowser
 	defer finish()
 	bySize := map[int64][]Card{}
 	seen := map[string]bool{}
-	tags := readBrowserManualTags(store.legacyResourceDatabase())
+	tags, ratings := browserAnnotations(store.legacyResourceDatabase())
 	root, folder, encoded := strings.Cut(query.Folder, "|")
 	if !encoded {
 		root, folder = "", query.Folder
@@ -133,7 +133,8 @@ func (a *App) FindCardBrowserDuplicates(query CardBrowserQuery) (_ []CardBrowser
 	filter := parseBrowserTagFilter(query.Filter)
 	for _, card := range catalog.byName {
 		key := cardBrowserPathKey(cardBrowserFullPath(card))
-		if seen[key] || card.Bytes <= 0 || !browserCardMatch(card, tags[key], query, root, folder, terms, filter) {
+		card.Rating = ratings[key]
+		if seen[key] || card.Bytes <= 0 || !filter.acceptsRating(card.Rating) || !browserCardMatch(card, tags[key], query, root, folder, terms, filter) {
 			continue
 		}
 		seen[key] = true

@@ -16,10 +16,12 @@ import (
 )
 
 func browserCharacterPayload() []byte {
-	// A length-prefixed KKS character with one MessagePack Parameter block.
-	param := []byte("\x81\xa8fullname\xa7Test A1")
+	return browserCharacterWithParameter("【KoiKatuCharaSun】", []byte("\x81\xa8fullname\xa7Test A1"))
+}
+
+func browserCharacterWithParameter(marker string, param []byte) []byte {
+	// A length-prefixed character with one MessagePack Parameter block.
 	index := append([]byte("\x81\xa7lstInfo\x91\x83\xa4name\xa9Parameter\xa3pos\x00\xa4size"), byte(len(param)))
-	marker := "【KoiKatuCharaSun】"
 	data := append([]byte{1, 0, 0, 0, byte(len(marker))}, marker...)
 	data = append(data, "\x051.0.0"...)
 	data = binary.LittleEndian.AppendUint32(data, 0)

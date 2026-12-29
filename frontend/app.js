@@ -10,6 +10,10 @@
   const prevPage = get("rb-page-up"), nextPage = get("rb-page-down");
   let pageMotion;
   const inspector = get("inspector");
+  const detailOpen=()=>inspector.classList.contains("is-open");
+  const pinKey="onion.cards.openDetailsOnStartup";
+  let pinned=false;
+  try { pinned=localStorage.getItem(pinKey)==="1"; } catch {}
   // Bulk selections store offsets in the current strip. Only materialize a
   // complete card when a command needs more than its ID or summary columns.
   const selected = new Map();
@@ -67,7 +71,14 @@
   let selectedTagGroup = "all";
   let tagUI, tagRule = {}, tagRefresh = 0, deferredTags = false;
   const hasRule = () => !!(tagRule.untagged || tagRule.include?.length || tagRule.exclude?.length);
-  const queryFilter = () => hasRule() ? "tags:"+JSON.stringify({...tagRule,base:filter}) : filter;
+  let ratingFilter = "";
+  let genderFilter = "";
+  const genders={female:"女性",male:"男性",unknown:"未识别"};
+  function queryFilter(){
+    if(!genderFilter && !ratingFilter && !hasRule())return filter;
+    const rule=filter.startsWith("tag:")?{base:"all",include:[filter.slice(4)]}:{...tagRule,base:filter};
+    return "tags:"+JSON.stringify({...rule,rating:ratingFilter,gender:genderFilter});
+  }
   let treeNodes = new Map();
   let springTimer;
   let undoMoveID;
@@ -158,7 +169,7 @@
     }
     const id = s.ids[i];
     const card = {id, name:name.slice(0, -4), file, root:dir.root || view.root,
-      kind:s.kinds[i], game:s.games[i], tags:s.tags?.[id], bytes:s.sizes[i], modified:s.modified[i],
+      kind:s.kinds[i], game:s.games[i], tags:s.tags?.[id], rating:s.ratings?.[id]||0, bytes:s.sizes[i], modified:s.modified[i],
       width:view.layout[lo*3+1], height:view.layout[lo*3+2]};
     view.positions.set(card, i);
     return card;
@@ -330,6 +341,7 @@
         const chunk = view.pages.get(Math.floor(index / view.size));
         if (!chunk || chunk[index % view.size].id !== card.id) continue;
         card.tags = chunk[index % view.size].tags;
+        card.rating = chunk[index % view.size].rating;
         chunk[index % view.size] = card;
         view.positions.set(card,index);
         const oldEntry = tile.parentElement;
@@ -745,7 +757,7 @@
     const total = selected.size;
     const card = total === 1 ? firstSelected() : null;
     let characters = false, bytes = 0;
-    const details = inspector.classList.contains("is-open");
+    const details = detailOpen();
     for (const value of selected.values()) {
       const indexed = typeof value === "number";
       if ((indexed ? viewport.strip.kinds[value] : value.kind) === "character") characters = true;
@@ -753,6 +765,7 @@
       else if (characters) break;
     }
     focusView.syncSelection(card);
+    focusView.sidebar(details && !page.hidden ? card : null);
     tagUI?.selectionChanged();
     const isFolder = !total && Boolean(folder);
     const tags = filter === "tags";
@@ -771,6 +784,7 @@
     get("rb-open-folder").disabled = !scan.root;
     get("rb-open-folder").hidden = tags;
     get("rb-detail-tags").hidden = !card;
+    get("rb-detail-mods").hidden=get("rb-side-rating").hidden=get("rb-side-rename").hidden=!card;
     get("details").hidden = !total && !isFolder && !tags;
     get("rb-detail-title").textContent = total > 1 ? "多选信息" : "基本信息";
     get("rb-card-info").hidden = !card || card.kind !== "character";
@@ -786,6 +800,11 @@
     get("preview-stage").dataset.landscape = String(card?.kind === "scene");
     if (!details) return;
     if (card) {
+      ratings.paint(sideStars,card);
+      const starred=!!card.tags?.includes("收藏");
+      const star=get("rb-side-star");
+      star.setAttribute("aria-pressed",String(starred));
+      star.ariaLabel=star.title=starred?"取消收藏":"收藏卡片";
       const source = media("preview", card);
       if (preview.getAttribute("src") !== source) {
         get("rb-palette").replaceChildren();
@@ -932,6 +951,8 @@
     button.append(art, name, meta);
     entry.append(button);
     const slot = entry.rbSlot = {button, art, name, meta, game, type, size, card:null};
+    slot.stars=ratings.create(()=>slot.card);
+    entry.append(slot.stars);
     cardDrag.bind(button, () => kinds[slot.card?.kind] ? slot.card : null);
     button.onclick = event => {
       const card = slot.card;
@@ -940,9 +961,13 @@
         viewport.clicked = card.id;
         art.textContent = "正在识别…";
         scheduleResolution(viewport);
-      } else if (kinds[card.kind] && event.detail < 2) {
+      } else if (kinds[card.kind] && event.detail<2) {
         void run(() => chooseCard(card, button, event));
       }
+    };
+    button.ondblclick=event=>{
+      if(!detailOpen() || multiple || event.ctrlKey || event.metaKey || event.shiftKey)return;
+      if(slot.card && selected.size===1 && selected.has(slot.card.id))openFocus(slot.card,button,event);
     };
     button.oncontextmenu = event => {
       const card = slot.card;
@@ -956,9 +981,12 @@
   function makeEntry(card, width, visible = true) {
     const entry = entryPool.pop() || createEntry();
     entry.rbSlot.card = card;
+    ratings.paint(entry.rbSlot.stars,card);
+    entry.rbSlot.stars.hidden=!kinds[card.kind];
     const {button, art, name, meta, game, type, size} = entry.rbSlot;
     entry.style.width = `${width}px`;
     entry.toggleAttribute("data-narrow", width < 145);
+    entry.toggleAttribute("data-small-rating", width < 86);
     button.className = "rb-tile";
     button.dataset.id = card.id;
     button.dataset.kind = card.kind;
@@ -1027,21 +1055,36 @@
     } : null
   });
 
+  const ratings=window.createCardRatings({get,save:saveRating,filter:value=>run(async()=>{
+    ratingFilter=value;
+    await selectFilter(filter==="tags"?"all":filter,folder,true);
+  })});
+  const sideStars=ratings.create(firstSelected,get("rb-side-stars"));
   const focusView = window.createCardFocus({
+    ratings,
+    openRepository:group=>moduleAction("mod-compare",group),
     get, api, media, formatBytes, cardPath, filename, kinds, drag:cardDrag, run, copy, tell, cardTile,
     position:card=>{
       const index=viewport?.positions.get(card);
       return index==null ? null : {index,total:viewport.total};
     },
-    step:delta=>stepImage(delta,true)
+    step:delta=>stepImage(delta,"focus")
   });
 
   async function chooseCard(card, button, event={}) {
     await selectCard(card,event);
     if (multiple || event.ctrlKey || event.metaKey || event.shiftKey || !selected.has(card.id)) return;
+    if(detailOpen() && event.detail!==0)return;
+    openFocus(card,button,event);
+  }
+  function openFocus(card,button,event){
     focusView.open(card,button,event);
     tagUI?.preview();
   }
+  get("rb-side-focus").onclick=()=>{
+    const card=firstSelected();
+    if(card && selected.size===1)openFocus(card,cardTile(card.id));
+  };
 
   function renderCounts() {
     for (const count of page.querySelectorAll("[data-count]")) {
@@ -1055,11 +1098,12 @@
   function renderEmpty() {
     const empty = get("rb-empty");
     const add = !scan.root && !scan.roots?.length;
-    const busy = scan.running && !listing.total;
+    const identifying=genderFilter && listing.genderPending;
+    const busy = (scan.running || identifying) && !listing.total;
     empty.hidden = filter === "tags" || Boolean(showingDuplicates ? listing.cards.length : listing.total);
     if (empty.hidden) return;
     const action = get("rb-empty-action");
-    get("rb-empty-title").textContent = busy ? "正在读取卡片" : add ? "添加卡片文件夹" : "没有匹配的卡片";
+    get("rb-empty-title").textContent = identifying ? "正在读取角色卡性别" : busy ? "正在读取卡片" : add ? "添加卡片文件夹" : "没有匹配的卡片";
     get("rb-empty-hint").textContent = busy ? "识别完成的卡片会自动显示" : add ? "将文件夹拖入此处，或从电脑中选择" :
       folder && !recursive ? "可以包含子文件夹，或更换筛选条件" : "试试其他关键词或分类";
     action.hidden = busy;
@@ -1074,6 +1118,13 @@
   }
 
   function renderListing(resetScroll, restore) {
+    ratings.renderFilter(ratingFilter);
+    const genderButton=get("rb-gender-filter");
+    genderButton.textContent=genders[genderFilter]||"性别";
+    genderButton.setAttribute("aria-pressed",String(!!genderFilter));
+    for(const choice of get("rb-gender-menu").children){
+      choice.setAttribute("aria-pressed",String(choice.dataset.gender===genderFilter));
+    }
     const tabs = get("rb-kinds");
     const previous = tabs.querySelector('[aria-pressed="true"]');
     renderCounts();
@@ -1094,6 +1145,8 @@
     location.textContent = showingDuplicates ? "重复卡片" : folder ? gameFolderLabels.get(folderPathKey(absolute(folder))) || folderName(folder) :
       kinds[filter] || ({all:"全部卡片",tags:"标签管理",kk:"恋活 · KK",kks:"恋活 Sunshine"})[filter] || filter.replace(/^tag:/,"");
     if (hasRule()) location.textContent += " · " + (tagRule.untagged ? "未打标签" : [...(tagRule.include||[]),...(tagRule.exclude||[]).map(t=>"−"+t)].join("、"));
+    if(ratingFilter && filter!=="tags")location.textContent+=" · "+ratings.label(ratingFilter);
+    if(genderFilter)location.textContent+=" · "+(genderFilter==="unknown"?"性别未识别":genders[genderFilter]+"角色");
     location.title = folder ? absolute(folder) : location.textContent;
     cardTabs?.sync({title:location.textContent,folder,search:get("search").value});
     get("rb-total").textContent = filter === "tags" ? `${Object.keys(tagSettings.counts).length} 个标签` :
@@ -1174,7 +1227,6 @@
       anchor = Number.isInteger(state.anchor) && state.anchor < viewport.total ? state.anchor : null;
       focusedCard = state.focused;
       get("rb-folders").scrollTop = state.treeTop || 0;
-      if (state.detail) { setDetail(true); setPin(!!state.pinned); }
     }
     if (autoSelect && !multiple && !restore && !selected.size && kinds[listing.cards[0]?.kind]) {
       const first = listing.cards[0];
@@ -1199,12 +1251,15 @@
   async function selectFilter(next, nextFolder = "", preserveTags = false) {
     deferredTags=false;
     tagUI?.hide();
-    if (!preserveTags) setTagRule({});
+    if (!preserveTags) {
+      setTagRule({});
+      if(next==="all")ratingFilter="";
+    }
+    if(["coordinate","scene","tags"].includes(next) || next==="all" && !preserveTags)genderFilter="";
     if (showingDuplicates) leaveDuplicates();
     filter = next;
     folder = nextFolder;
-    if (page.clientWidth <= 560) showTree(false);
-    if (!page.classList.contains("rb-pinned")) setDetail(false);
+    if (narrowTree()) showTree(false);
     clearSelection();
     tell("");
     await reload();
@@ -1240,6 +1295,8 @@
     if (changedRoot && switchingCollection) {
       clearSelection();
       filter = "all";
+      ratingFilter="";
+      genderFilter="";
       setTagRule({});
       folder = "";
       folders = [];
@@ -1278,7 +1335,7 @@
       } else await reload(changedRoot || !scan.running && !selected.size && filter === "all" && !folder && !multiple, !(changedRoot && switchingCollection));
       if (filter !== "tags" && !scan.candidates) void run(refreshTagSettings);
       filterRefreshAt = performance.now();
-    } else if (scan.candidates && filter !== "tags" && (filter !== "all" || hasRule() || search.value.trim()) &&
+    } else if (scan.candidates && filter !== "tags" && (filter !== "all" || genderFilter || ratingFilter || hasRule() || search.value.trim()) &&
                performance.now() - filterRefreshAt > 1500 && !selected.size) {
       filterRefreshAt = performance.now();
       await reload(false,true);
@@ -1293,6 +1350,7 @@
     stopPaging();
     if (detail === "cards") {
       schedulePaint();
+      if(detailOpen())repaintSelection();
       void run(updateScan);
       if (refreshGameLabels && api?.CardBrowserGameFolders) {
         refreshGameLabels = false;
@@ -1305,6 +1363,7 @@
       tagUI?.hide();
       if (detail === "settings") refreshGameLabels = true;
       cardDrag.stop();
+      focusView.sidebar(null);
       focusView.close();
       if (lightbox.open) lightbox.close();
       for (const menu of page.querySelectorAll(".rb-popover:popover-open")) menu.hidePopover();
@@ -1399,31 +1458,66 @@
     const button = event.target.closest("button");
     if (button) void run(() => selectFilter(button.dataset.filter || "all", folder, true));
   });
+  // The tree becomes a temporary drawer when both sidebars no longer fit.
+  let treeCollapsed=false, treeNarrow=false;
+  const narrowTree=()=>page.clientWidth <= (detailOpen()?680:560);
   function showTree(open) {
+    if(!narrowTree())treeCollapsed=!open;
     page.classList.toggle("rb-hide-tree",!open);
     get("rb-sidebar-toggle").setAttribute("aria-expanded", String(open));
   }
+  function fitTree(){
+    if(!page.clientWidth || treeNarrow===narrowTree())return;
+    treeNarrow=narrowTree();
+    showTree(!treeNarrow && !treeCollapsed);
+  }
+  new ResizeObserver(fitTree).observe(page);
   get("rb-sidebar-toggle").onclick = () => showTree(page.classList.contains("rb-hide-tree"));
   function setDetail(open) {
-    if (inspector.classList.contains("is-open") === open) return;
+    if (detailOpen() === open) return;
+    const id=selected.size===1 ? selected.keys().next().value : null;
+    const before=id && cardTile(id)?.getBoundingClientRect();
+    const region=results.getBoundingClientRect();
+    const visible=before && before.bottom>region.top && before.top<region.bottom;
     inspector.classList.toggle("is-open",open);
+    page.classList.toggle("rb-details",open);
+    fitTree();
     get("rb-detail-toggle").setAttribute("aria-expanded",String(open));
+    get("rb-detail-toggle").title=open?"关闭侧栏，单击卡片进入沉浸预览":"打开侧栏，单击查看详情，双击沉浸预览";
     if (!open) {
-      setPin(false);
+      focusView.sidebar(null);
       get("preview").removeAttribute("src");
       get("preview").hidden = true;
     } else {
-      if (page.clientWidth <= 560) showTree(false);
+      if (page.clientWidth <= 680) showTree(false);
       repaintSelection();
     }
+    // Recycle the old rows before another click can target a moved slot.
+    if(!page.hidden && viewport && !grid.hidden){
+      adjustDensity();
+      if(visible){
+        const index=viewport.positions.get(firstSelected());
+        if(index!=null && !cardTile(id)){
+          results.scrollTop=rowForIndex(viewport,index)*viewport.stride;
+          paintRows();
+        }
+        cardTile(id)?.scrollIntoView({block:"nearest"});
+      }
+    }
   }
-  function setPin(pinned) {
-    page.classList.toggle("rb-pinned",pinned);
+  function setPin(value) {
+    pinned=value;
     get("rb-pin").setAttribute("aria-pressed",String(pinned));
-    get("rb-pin").title = pinned ? "取消固定" : "固定详情栏";
+    get("rb-pin").ariaLabel=get("rb-pin").title=pinned?"取消启动时打开侧栏":"启动时打开侧栏";
   }
-  get("rb-detail-toggle").onclick = () => setDetail(!inspector.classList.contains("is-open"));
-  get("rb-pin").onclick = () => setPin(!page.classList.contains("rb-pinned"));
+  get("rb-detail-toggle").onclick = () => setDetail(!detailOpen());
+  get("rb-pin").onclick = () => {
+    try {localStorage.setItem(pinKey,pinned?"0":"1")}
+    catch {tell("无法保存侧栏偏好");return}
+    setPin(!pinned);
+    tell(pinned?"下次启动时自动打开侧栏":"已取消启动时打开侧栏");
+  };
+  window.addEventListener("storage",e=>{if(e.key===pinKey)setPin(e.newValue==="1")});
   useNative("pick", async () => { if (await api?.ChooseFolder?.()) await updateScan(); });
   useNative("refresh", async () => { tell(""); if (api?.RefreshCardBrowserRoot) await api.RefreshCardBrowserRoot(folder); else await api?.Refresh?.(); await updateScan(); });
   useNative("cancel", async () => { await api?.Cancel?.(); await updateScan(); });
@@ -1443,7 +1537,6 @@
     }
     const tile = cardTile(card.id);
     if (!tile) return;
-    if (!page.classList.contains("rb-pinned")) setDetail(false);
     tile.scrollIntoView({block:"nearest", inline:"nearest"});
     tile.focus({preventScroll:true});
   });
@@ -1470,6 +1563,7 @@
   useNative("rb-context-star", () => { closeContext(); return toggleStars(); });
   useNative("rb-fav-selected",toggleStars);
   get("cf-star").onclick = () => run(toggleStars);
+  get("rb-side-star").onclick = () => run(toggleStars);
   get("rb-rename-selected").onclick = () => get(selected.size>1 ? "rb-context-bulk-rename" : "rb-context-rename").click();
   function selectResults(invert) {
     const view = viewport;
@@ -1596,11 +1690,26 @@
     else return;
     await updateScan();
   }));
-  for (const [button, menuID] of [["sort", "rb-sort-menu"], ["rb-cleanup", "rb-cleanup-menu"], ["rb-send", "rb-send-menu"]]) {
+  for(const choice of get("rb-gender-menu").children){
+    choice.onclick=()=>run(async()=>{
+      get("rb-gender-menu").hidePopover();
+      genderFilter=choice.dataset.gender;
+      const base=genderFilter && ["scene","coordinate","tags"].includes(filter)?"all":filter;
+      await selectFilter(base,folder,true);
+    });
+  }
+  for (const [button, menuID] of [["sort", "rb-sort-menu"], ["rb-gender-filter","rb-gender-menu"], ["rb-rating-filter","rb-rating-menu"], ["rb-cleanup", "rb-cleanup-menu"], ["rb-send", "rb-send-menu"]]) {
     const menu = get(menuID);
     menu.addEventListener("toggle", event => {
       if (event.newState !== "open") return;
-      const origin = get(button).getBoundingClientRect();
+      const previewMenu=menuID==="rb-send-menu" && get("rb-focus").contains(menu);
+      if(previewMenu && CSS.supports("position-area","bottom")){
+        // Follow the trigger as the preview animates and its Mod list loads.
+        menu.style.left=menu.style.top=menu.style.width="";
+        return;
+      }
+      const origin = get(previewMenu?"cf-send":button).getBoundingClientRect();
+      if(menuID==="rb-send-menu")menu.style.width=previewMenu?origin.width+"px":"";
       const top = origin.bottom + menu.offsetHeight + 7 <= innerHeight ? origin.bottom + 3 : origin.top - menu.offsetHeight - 3;
       placeMenu(menu, origin.right - menu.offsetWidth, top);
     });
@@ -1966,6 +2075,7 @@
     if (result) await fileOperation("rename", {names:Object.fromEntries(cards.map((card, index) => [card.id, result[index]]))});
   }
   useNative("rb-context-rename", renameCards);
+  useNative("rb-side-rename", renameCards);
   useNative("rb-context-bulk-rename", async () => {
     closeContext();
     const values = await ask("批量重命名", "模板支持 {stem} 原名、{name} 原文件名、{n} 编号和 {number} 补零编号。", [
@@ -2406,6 +2516,10 @@
   async function moduleAction(name, items) {
     if (window.onionCardWindow) return api.CardWindowAction(name, JSON.stringify(items));
     switch (name) {
+      case "mod-compare":
+        navigate("repository");
+        await window.modRepositoryUI.actions.review(2,items);
+        break;
       case "settings":
         navigate("settings");
         get("settings-paths-title").scrollIntoView({block:"start"});
@@ -2460,8 +2574,10 @@
   useNative("rb-send-mods", sendToCompletion);
   const sendMenu = get("rb-send-menu");
   sendMenu.addEventListener("click", event => {
-    if (event.target.closest("button") && sendMenu.matches(":popover-open")) sendMenu.hidePopover();
-  });
+    if (!event.target.closest("button"))return;
+    if(sendMenu.matches(":popover-open"))sendMenu.hidePopover();
+    if(get("rb-focus").contains(sendMenu))focusView.close();
+  },true);
 
   function updateImagePosition() {
     get("rb-lightbox-pos").textContent = `${(imageIndex+1).toLocaleString()} / ${viewport.total.toLocaleString()}`;
@@ -2493,31 +2609,45 @@
     fullImage.src = media("preview",card);
     if (!lightbox.open) lightbox.showModal();
   }
-  async function stepImage(delta, focus = false) {
+  async function stepImage(delta, mode="image", vertical=false) {
     const view = viewport;
-    if (!view) return;
+    if (!view?.total) return;
+    const side=mode==="side", focus=mode==="focus";
     const token = ++imageRequest;
-    const currentIndex = focus ? view.positions.get(firstSelected()) : imageIndex;
-    for (let i = currentIndex + delta; i >= 0 && i < view.total; i += delta) {
+    const currentIndex = side || focus ? view.positions.get(firstSelected()) : imageIndex;
+    let start=currentIndex==null ? 0 : currentIndex+delta;
+    if(vertical && currentIndex!=null){
+      const row=rowForIndex(view,currentIndex), target=row+delta;
+      if(target<0 || target>=view.starts.length)return;
+      const column=currentIndex-view.starts[row];
+      start=Math.min(view.starts[target]+column,(view.starts[target+1]??view.total)-1);
+    }
+    for (let i = start; i >= 0 && i < view.total; i += delta) {
       const number = Math.floor(i / view.size);
       const chunk = view.pages.get(number);
       let card = chunk?.[i % view.size] || (view.strip ? stripCard(view,i) : (await loadCards(view,number))?.[i % view.size]);
       if (card?.kind === "pending" && api?.ResolveBrowserCards) {
         const batch = await api.ResolveBrowserCards(view.revision, [card.id]);
-        card = batch?.[0];
+        card = batch?.[0] && {...batch[0],tags:card.tags,rating:card.rating};
         if (card) view.positions.set(card,i);
       }
-      if (!card || token !== imageRequest || view !== viewport || !(focus ? get("rb-focus").open : lightbox.open)) return;
+      if (!card || token !== imageRequest || view !== viewport) return;
+      if(side ? !detailOpen() || document.querySelector("dialog[open]") : !(focus ? get("rb-focus").open : lightbox.open))return;
       if (card.kind === "pending") return;
       if (!kinds[card.kind]) continue;
-      if (focus) {
+      if (focus || side) {
         selected.clear();
         selected.set(card.id,card);
         focusedCard=card.id;
         anchor=i;
-        if (!cardTile(card.id)) results.scrollTop=rowForIndex(view,i)*view.stride;
-        else cardTile(card.id).scrollIntoView({block:"nearest"});
-        focusView.open(card,null,null,delta);
+        if (!cardTile(card.id)) {
+          results.scrollTop=rowForIndex(view,i)*view.stride;
+          paintRows();
+        }
+        const tile=cardTile(card.id);
+        tile?.scrollIntoView({block:"nearest"});
+        if(focus)focusView.open(card,null,null,delta);
+        else tile?.focus({preventScroll:true});
         repaintSelection();
       } else showImage(card,delta);
       return;
@@ -2554,6 +2684,10 @@
     setDetail(false);
     cardTile(focusedCard)?.focus();
   };
+  get("rb-focus").addEventListener("close",()=>{
+    if(!page.hidden && detailOpen() && !document.querySelector("dialog[open]") && selected.size===1)
+      cardTile(firstSelected().id)?.focus({preventScroll:true});
+  });
   document.addEventListener("keydown", event => {
     if (page.hidden || event.isComposing || event.defaultPrevented) return;
     const action = window.onionKeys.action(event,lightbox.open?"image":"cards");
@@ -2573,6 +2707,16 @@
       return;
     }
     if (document.querySelector("dialog[open]")) return;
+    if(detailOpen() && !grid.hidden && !multiple && selected.size<=1 &&
+       !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey &&
+       /^(ArrowLeft|ArrowRight|ArrowUp|ArrowDown)$/.test(event.key) && !action &&
+       !event.target.closest?.("input,textarea,select,[contenteditable],#rb-tabs,.rb-splitter,.rb-sidebar,#rt-panel") &&
+       !page.querySelector(":popover-open") && !page.classList.contains("rb-dragging")){
+      event.preventDefault();
+      const delta=event.key==="ArrowLeft"||event.key==="ArrowUp"?-1:1;
+      void run(()=>stepImage(delta,"side",event.key==="ArrowUp"||event.key==="ArrowDown"));
+      return;
+    }
     if ((action==="pageUp" || action==="pageDown") && !pager.hidden &&
         !event.target.closest?.("input, textarea, select, [contenteditable], .rb-inspector, .rb-popover") &&
         !page.querySelector(":popover-open") && !page.classList.contains("rb-dragging")) {
@@ -2622,11 +2766,11 @@
 
   function captureTab() {
     return {
-      title:get("rb-location").textContent, folder, filter, tagRule, recursive, sort, descending,
+      title:get("rb-location").textContent, folder, filter, tagRule, ratingFilter, genderFilter, recursive, sort, descending,
       search:search.value, density:density.value, multiple, ids:selectedIDs(), focused:focusedCard, anchor,
       position:capturePosition(), treeTop:get("rb-folders").scrollTop, expanded:[...expanded],
-      hideTree:page.classList.contains("rb-hide-tree"), sidebarWidth,
-      pinned:page.classList.contains("rb-pinned"), detail:inspector.classList.contains("is-open"),
+      hideTree:treeCollapsed, sidebarWidth,
+      detail:detailOpen(),
       tagGroup:selectedTagGroup, tagSearch:get("rb-tag-search").value
     };
   }
@@ -2634,6 +2778,8 @@
     deferredTags=false;
     tagUI.hide();
     setTagRule(state.tagRule);
+    ratingFilter=state.ratingFilter||"";
+    genderFilter=Object.hasOwn(genders,state.genderFilter)?state.genderFilter:"";
     clearTimeout(searchTimer);
     clearTimeout(springTimer);
     cardDrag.stop();
@@ -2642,7 +2788,6 @@
     for (const menu of page.querySelectorAll(".rb-popover:popover-open")) menu.hidePopover();
     if (showingDuplicates) leaveDuplicates();
     clearSelection();
-    setDetail(false);
     tell("");
     folder = state.folder || "";
     if (folder.includes("|") && !scan.roots?.some(root=>folderPathKey(root)===folderPathKey(folder.split("|")[0]))) folder="";
@@ -2657,7 +2802,9 @@
     get("rb-tag-search").value = state.tagSearch || "";
     density.value = state.density ?? density.value;
     resizeSidebar(state.sidebarWidth || sidebarWidth);
-    showTree(!state.hideTree);
+    treeCollapsed=!!state.hideTree;
+    setDetail(state.detail??pinned);
+    showTree(!treeCollapsed && !narrowTree());
     expanded.clear();
     for (const key of state.expanded || ["."]) expanded.add(key);
     if (!state.expanded) {
@@ -2746,6 +2893,36 @@
     repaintSelection();
     return counted;
   }
+  async function saveRating(card,value) {
+    const view=viewport;
+    const result=await api.SetCardBrowserRating(card.id,value);
+    if(!view || view!==viewport)return; // A newer view will pick up the revision through Status.
+    const id=card.id;
+    card.rating=value;
+    if(view.strip){
+      const map=view.strip.ratings ||= {};
+      if(value)map[id]=value;
+      else delete map[id];
+    }
+    const index=view.positions.get(card);
+    const cached=view.pages.get(Math.floor(index/view.size))?.[index%view.size];
+    if(cached?.id===id)cached.rating=value;
+    const slot=cardTile(id)?.parentElement.rbSlot;
+    if(slot){
+      slot.card.rating=value;
+      ratings.paint(slot.stars,slot.card);
+    }
+    const chosen=selected.get(id);
+    if(chosen && typeof chosen!=="number")chosen.rating=value;
+    if(get("rb-focus").open && selected.has(id))focusView.syncSelection(firstSelected());
+    if(detailOpen() && selected.size===1 && selected.has(id))ratings.paint(sideStars,firstSelected());
+    const local=!scan.running && result.before===scan.revision && result.revision===result.before+1;
+    if(local)scan.revision=view.revision=listing.revision=result.revision;
+    if(!local || ratingFilter){
+      if(get("rb-focus").open||tagUI.opened())deferredTags=true;
+      else await reload(false,true);
+    }
+  }
   async function commitTags(ids,names,add,token) {
     const view=viewport;
     let result;
@@ -2773,7 +2950,7 @@
     return result;
   }
   tagUI=window.createCardTags({
-    get,api,run,tell,ask,selection:tagSelection,write:commitTags,step:delta=>stepImage(delta,true),
+    get,api,run,tell,ask,selection:tagSelection,write:commitTags,step:delta=>stepImage(delta,"focus"),
     undo:token=>commitTags(null,null,false,token),
     async finish(){
       if(!deferredTags||get("rb-focus").open||tagUI.opened())return;
@@ -2821,7 +2998,9 @@
   };
   if (window.onionCardWindow) window.runtime.OnFileDrop(window.onionCardDrop, true);
   get("pick").disabled = !api?.ChooseFolder;
-  if (innerWidth < 630) showTree(false);
+  fitTree();
+  setPin(pinned);
+  if(pinned)setDetail(true);
   renderEmpty();
   if (api?.Status) void run(updateScan);
 })();

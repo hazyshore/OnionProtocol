@@ -40,6 +40,8 @@ func browserGameName(exe string) string {
 		return "KK"
 	case "koikatsusunshine.exe":
 		return "KKS"
+	case "charastudio.exe":
+		return "CharaStudio"
 	}
 	return ""
 }
@@ -95,7 +97,8 @@ func browserGameAt(hwnd windows.HWND, point browserPoint) browserGameTarget {
 // The game's Drag & Drop plugin receives WM_DROPFILES and owns the HDROP
 // after a successful post. No clipboard, game directory or card is modified.
 func (target browserGameTarget) drop(paths []string) (string, error) {
-	if len(paths) != 1 {
+	studio := target.game == "CharaStudio"
+	if !studio && len(paths) != 1 {
 		return "", errors.New("请一次拖一张卡片到捏人界面")
 	}
 	var pid uint32
@@ -122,6 +125,9 @@ func (target browserGameTarget) drop(paths []string) (string, error) {
 			return "", errors.New("Windows 拒绝拖放，请用相同权限运行游戏和洋葱协议")
 		}
 		return "", fmt.Errorf("发送卡片到游戏失败：%w", err)
+	}
+	if studio {
+		return "已发送到工作室，请在工作室中查看读取结果", nil
 	}
 	return "已发送到 " + target.game + "，请在游戏中查看读取结果", nil
 }

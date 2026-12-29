@@ -8,6 +8,8 @@ import (
 )
 
 type BrowserTagFilter struct {
+	Gender   string   `json:"gender,omitempty"`
+	Rating   string   `json:"rating,omitempty"`
 	Base     string   `json:"base,omitempty"`
 	Include  []string `json:"include"`
 	Exclude  []string `json:"exclude"`
@@ -29,6 +31,9 @@ func parseBrowserTagFilter(filter string) BrowserTagFilter {
 }
 
 func (q BrowserTagFilter) acceptsCard(c Card) bool {
+	if q.Gender != "" && (c.Kind != "character" || c.gender != q.Gender) {
+		return false
+	}
 	return q.Base == "" || q.Base == "all" || q.Base == c.Kind || q.Base == c.Game
 }
 func (q BrowserTagFilter) active() bool { return q.Untagged || len(q.Include)+len(q.Exclude) > 0 }

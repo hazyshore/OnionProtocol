@@ -39,10 +39,10 @@ window.createCardDrag = function({page, tree, select, selected, destination, tag
         if (scroller.scrollTop !== before) frame=requestAnimationFrame(paint);
       }
     }
-    const gameCard = external && gesture.ids.length===1 && gesture.card.kind!=="scene";
+    const gameCard = external && gesture.ids.length===1;
     const text = target?.dataset.tagDrop ? "为 "+gesture.ids.length+" 张添加「"+target.dataset.tagDrop+"」" :
       gesture.ids.length>transferLimit ? "仅可拖到标签 · "+gesture.ids.length+" 张" :
-      !target && gameCard ? "拖到游戏读取，拖到文件夹分类" :
+      !target && gameCard ? (gesture.card.kind==="scene" ? "拖到工作室读取" : "拖到游戏或工作室读取") + "，拖到文件夹分类" :
       (ctrlKey ? "复制 " : "移动 ") + gesture.ids.length + " 张" +
       (target ? "  ·  " + (target.querySelector(".rb-folder-name, [role=tab] span")?.textContent || target.firstChild.textContent) : "  ·  拖到文件夹");
     if (ghost.lastChild.textContent !== text) ghost.lastChild.textContent = text;
@@ -127,6 +127,12 @@ window.createCardDrag = function({page, tree, select, selected, destination, tag
     bind(node,cardForNode) {
       node.draggable=false;
       node.ondragstart=e=>e.preventDefault();
+      // A captured move outside the WebView can leave Wails' last resize
+      // edge set until the next mousemove. A press on a card belongs to
+      // the card, even if the pointer came straight back from the game.
+      node.onmousedown=e=>{
+        if(e.button===0 && gesture) e.stopPropagation();
+      };
       node.onpointerdown=e=>{
         if(!e.isPrimary || e.button!==0 || e.pointerType==="touch" || gesture) return;
         const card=cardForNode();

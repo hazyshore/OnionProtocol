@@ -469,12 +469,19 @@ func (a *App) syncCardBrowserTags(action, source, target string) error {
 	defer tx.Rollback()
 	oldKey, newKey := cardBrowserPathKey(source), cardBrowserPathKey(target)
 	if target != "" && oldKey != newKey {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO resource_card_ratings(path_key,path,rating)
+			SELECT ?,?,rating FROM resource_card_ratings WHERE path_key=?`, newKey, target, oldKey); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO resource_user_tags(path_key,path,tag,updated_at)
 			SELECT ?,?,tag,? FROM resource_user_tags WHERE path_key=?`, newKey, target, modTimestamp(), oldKey); err != nil {
 			return err
 		}
 	}
 	if action == "delete" || (action == "move" || action == "rename") && oldKey != newKey {
+		if _, err := tx.Exec(`DELETE FROM resource_card_ratings WHERE path_key=?`, oldKey); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM resource_user_tags WHERE path_key=?`, oldKey); err != nil {
 			return err
 		}

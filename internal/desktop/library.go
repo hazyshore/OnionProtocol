@@ -32,8 +32,10 @@ type Card struct {
 	Width    int       `json:"width"`
 	Height   int       `json:"height"`
 	Tags     []string  `json:"tags,omitempty"`
+	Rating   int       `json:"rating,omitempty"`
 
 	job      *browserJob
+	gender   string
 	pngBytes int64
 	search   string
 }
@@ -57,14 +59,15 @@ type ScanStatus struct {
 }
 
 type BrowsePage struct {
-	Cards    []Card          `json:"cards"`
-	Counts   map[string]int  `json:"counts"`
-	Total    int             `json:"total"`
-	First    int             `json:"first"`
-	Page     int             `json:"page"`
-	Pages    int             `json:"pages"`
-	Revision int             `json:"revision"`
-	Folders  []BrowserFolder `json:"folders,omitempty"`
+	GenderPending bool            `json:"genderPending,omitempty"`
+	Cards         []Card          `json:"cards"`
+	Counts        map[string]int  `json:"counts"`
+	Total         int             `json:"total"`
+	First         int             `json:"first"`
+	Page          int             `json:"page"`
+	Pages         int             `json:"pages"`
+	Revision      int             `json:"revision"`
+	Folders       []BrowserFolder `json:"folders,omitempty"`
 	// Layout runs are triples of exclusive end index, width and height.
 	Layout []int         `json:"layout,omitempty"`
 	Scenes int           `json:"scenes,omitempty"`
@@ -84,6 +87,7 @@ type indexedFile struct {
 }
 
 type cardMetadata struct {
+	Gender   string `json:"gender,omitempty"`
 	Kind     string `json:"kind"`
 	Game     string `json:"game,omitempty"`
 	Version  string `json:"version,omitempty"`
@@ -95,6 +99,7 @@ type cardMetadata struct {
 }
 
 type catalog struct {
+	needsGender  bool
 	queue        *browserScan
 	scan         *cardScanSummary
 	totalBytes   int64
@@ -428,6 +433,7 @@ func makeCard(root, name string, file indexedFile) Card {
 }
 
 func (card Card) withMetadata(metadata *cardMetadata) Card {
+	card.gender = metadata.Gender
 	card.Kind, card.Game, card.Version = metadata.Kind, metadata.Game, metadata.Version
 	card.Width, card.Height, card.pngBytes = metadata.Width, metadata.Height, metadata.PNGBytes
 	if metadata == waitingPNG {
@@ -466,6 +472,9 @@ func buildCatalogWithFolders(root string, files map[string]indexedFile, folders 
 			continue
 		}
 		card := makeCard(root, name, file)
+		if card.Kind == "character" && card.gender == "" {
+			c.needsGender = true
+		}
 		c.byName = append(c.byName, card)
 		c.totalBytes += card.Bytes
 		c.counts[card.Kind]++
@@ -556,6 +565,7 @@ type browserQuery struct {
 }
 
 type browserMatches struct {
+	ratings map[string]int
 	key     browserQuery
 	indices []int
 	tags    map[string][]string
@@ -576,10 +586,15 @@ func (l *library) browseFolder(query, filter, sortBy string, page int, folder st
 
 func (l *library) browseWindow(query, filter, sortBy string, page int, folder string, recursive, stream bool) BrowsePage {
 	l.mu.Lock()
+	genderPending := false
+	if parseBrowserTagFilter(filter).Gender != "" {
+		genderPending = l.ensureBrowserGenderLocked(folder)
+	}
 	c, revision, store := l.browserListingLocked(), l.state.Revision, l.store
 	result := l.browseCache
 	l.mu.Unlock()
 	response := BrowsePage{Cards: []Card{}, Counts: map[string]int{}, Page: 1, Pages: 1, Revision: revision}
+	response.GenderPending = genderPending
 	if c == nil {
 		return response
 	}
@@ -592,10 +607,11 @@ func (l *library) browseWindow(query, filter, sortBy string, page int, folder st
 	// tag edits, while jumps and scrolling slice the same immutable result.
 	if page == 1 || result == nil || result.key != key {
 		var tags map[string][]string
+		var ratings map[string]int
 		if store.dir != "" {
-			tags = readBrowserManualTags(db)
+			tags, ratings = browserAnnotations(db)
 		}
-		result = c.filterBrowserCards(key, tags)
+		result = c.filterBrowserCards(key, tags, ratings)
 		l.mu.Lock()
 		if revision == l.state.Revision {
 			l.browseCache = result
@@ -617,17 +633,19 @@ func (l *library) browseWindow(query, filter, sortBy string, page int, folder st
 	response.First = start + 1
 	for _, index := range result.indices[start:min(start+pageSize, response.Total)] {
 		card := c.byName[index].resolved()
-		if len(result.tags) > 0 {
-			card.Tags = result.tags[cardBrowserPathKey(cardBrowserFullPath(card))]
+		if len(result.tags)+len(result.ratings) > 0 {
+			pathKey := cardBrowserPathKey(cardBrowserFullPath(card))
+			card.Tags = result.tags[pathKey]
+			card.Rating = result.ratings[pathKey]
 		}
 		response.Cards = append(response.Cards, card)
 	}
 	return response
 }
 
-func (c *catalog) filterBrowserCards(key browserQuery, tags map[string][]string) *browserMatches {
+func (c *catalog) filterBrowserCards(key browserQuery, tags map[string][]string, ratings map[string]int) *browserMatches {
 	sortBy, filter := key.sortBy, key.filter
-	result := &browserMatches{key: key, tags: tags, indices: make([]int, 0, len(c.byName))}
+	result := &browserMatches{key: key, tags: tags, ratings: ratings, indices: make([]int, 0, len(c.byName))}
 	var ordered []int
 	if sortBy == "modified" || sortBy == "modified-asc" {
 		ordered = c.byDate()
@@ -667,8 +685,12 @@ func (c *catalog) filterBrowserCards(key browserQuery, tags map[string][]string)
 			}
 		}
 		var cardTags []string
-		if len(tags) != 0 && (isTag || len(terms) > 0) {
-			cardTags = tags[cardBrowserPathKey(cardBrowserFullPath(card))]
+		if tagFilter.Rating != "" || len(tags) != 0 && (isTag || len(terms) > 0) {
+			k := cardBrowserPathKey(cardBrowserFullPath(card))
+			if !tagFilter.acceptsRating(ratings[k]) {
+				continue
+			}
+			cardTags = tags[k]
 		}
 		if isTag && !tagFilter.matches(cardTags) {
 			continue

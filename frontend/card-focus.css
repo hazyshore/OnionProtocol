@@ -78,6 +78,17 @@
 #rb-focus #cf-model svg { width: 21px; height: 21px; }
 #rb-focus #cf-model:hover { background: var(--accent-hover); }
 .cf-tools:not(:has(#cf-model:not([hidden]))) .cf-actions { margin-top: 0; }
+#rb-focus #cf-send { width:100%; margin-top:8px; }
+#rb-focus:has(#rb-send-menu:popover-open) #cf-send::after { rotate:180deg; }
+#rb-focus #rb-send-menu {
+  position-area:bottom; position-try-fallbacks:flip-block;
+  width:anchor-size(width); margin-block:4px;
+}
+#rb-focus #rb-send-menu button {
+  justify-content:flex-start; border:0; padding-inline:12px; font-size:13px; font-weight:500;
+  color:var(--ink); background:transparent;
+}
+#rb-focus #rb-send-menu button:hover { color:var(--accent-dark); background:var(--accent-soft); }
 #rb-focus .cf-box h3 button { padding: 0; min-height: 27px; width: 27px; }
 #cf-check, #cf-star { margin-left: auto; }
 #rb-focus #cf-star[aria-pressed="true"] svg { fill: var(--accent); }

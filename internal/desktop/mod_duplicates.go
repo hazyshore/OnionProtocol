@@ -33,6 +33,10 @@ type ModDeepBundle struct {
 }
 
 func (r *modRepository) fingerprints(ctx context.Context, files []ModDuplicateFile) ([]ModFingerprint, error) {
+	return r.fingerprintsFor(ctx, files, r.setDeepSession)
+}
+
+func (r *modRepository) fingerprintsFor(ctx context.Context, files []ModDuplicateFile, setSession func(*modDeepSession)) ([]ModFingerprint, error) {
 	if len(files) > 40 {
 		return nil, errors.New("请减少对比文件数量")
 	}
@@ -130,7 +134,7 @@ func (r *modRepository) fingerprints(ctx context.Context, files []ModDuplicateFi
 			}
 		}
 	}
-	r.setDeepSession(newModDeepSession(r.profile, deep))
+	setSession(newModDeepSession(r.profile, deep))
 	return results, nil
 }
 

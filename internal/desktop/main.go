@@ -54,7 +54,12 @@ type App struct {
 func Run() {
 	folder := flag.String("folder", "", "打开指定的卡片文件夹")
 	cardWindow := flag.Bool("card-window", false, "内部卡片浏览器窗口")
+	cardDrag := flag.Bool("card-file-drag", false, "内部 Windows 文件拖放")
 	flag.Parse()
+	if *cardDrag {
+		runBrowserDragWorker()
+		return
+	}
 	if *cardWindow {
 		runCardWindow()
 		return

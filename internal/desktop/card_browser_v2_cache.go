@@ -7,7 +7,36 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
+
+// Old V3 snapshots are still useful immediately. Upgrade only the requested
+// roots, in the existing background scan queue, the first time gender is used.
+func (l *library) ensureBrowserGenderLocked(folder string) bool {
+	root, _, scoped := strings.Cut(folder, "|")
+	pending := false
+	check := func(name string, c *catalog) {
+		if c == nil || !c.needsGender || name == "" || scoped && !sameModPath(root, name) {
+			return
+		}
+		if l.state.Canceled || l.state.Error != "" && sameModPath(l.state.Root, name) {
+			return
+		}
+		pending = true
+		if l.refreshRoots[name] || l.state.Running && sameModPath(l.state.Root, name) {
+			return
+		}
+		l.queueBrowserRefreshLocked(name)
+	}
+	if l.managed {
+		for _, name := range l.roots {
+			check(name, l.rootCatalogs[name])
+		}
+	} else {
+		check(l.state.Root, l.current)
+	}
+	return pending
+}
 
 type v2BrowserEntry struct {
 	Size, Modified             int64
@@ -48,7 +77,8 @@ func (v v2BrowserEntry) matches(info fs.FileInfo) bool {
 
 func readBrowserMetadata(root *os.Root, name string, info fs.FileInfo, cached *cardMetadata, reused bool, legacy v2BrowserEntry) (*cardMetadata, error) {
 	hasLegacy := legacy.matches(info)
-	if reused {
+	backfill := reused && cached != nil && cached.Kind == "character" && cached.Gender == ""
+	if reused && !backfill {
 		// Published entries are immutable. Merge updated V2 names on a copy,
 		// and don't reopen unchanged characters whose name was already empty.
 		if !hasLegacy {
@@ -78,7 +108,10 @@ func readBrowserMetadata(root *os.Root, name string, info fs.FileInfo, cached *c
 		return nil, errors.New("卡片在扫描期间已更改")
 	}
 	var meta *cardMetadata
-	if !reused {
+	if backfill {
+		updated := *cached
+		meta = &updated
+	} else if !reused {
 		meta, err = inspectOpenCard(file, info.Size(), cardProbeBytes)
 		if err != nil {
 			return nil, err
@@ -93,8 +126,13 @@ func readBrowserMetadata(root *os.Root, name string, info fs.FileInfo, cached *c
 		if meta != nil {
 			meta.Title, meta.Nickname = legacy.Name, legacy.Nickname
 		}
-	} else if meta != nil && meta.Kind == "character" {
-		meta.Title = characterDisplayName(io.NewSectionReader(file, meta.PNGBytes, info.Size()-meta.PNGBytes))
+	}
+	if meta != nil && meta.Kind == "character" {
+		title, gender := characterNameAndGender(io.NewSectionReader(file, meta.PNGBytes, info.Size()-meta.PNGBytes))
+		meta.Gender = gender
+		if !hasLegacy && !backfill {
+			meta.Title = title
+		}
 	}
 	return meta, nil
 }

@@ -15,7 +15,9 @@ import (
 const browserTagSchema = `CREATE TABLE IF NOT EXISTS resource_user_tags (
 	path_key TEXT NOT NULL, path TEXT NOT NULL DEFAULT '', tag TEXT NOT NULL, updated_at REAL NOT NULL,
 	PRIMARY KEY(path_key, tag));
-	CREATE INDEX IF NOT EXISTS idx_resource_user_tags_tag ON resource_user_tags(tag);`
+	CREATE INDEX IF NOT EXISTS idx_resource_user_tags_tag ON resource_user_tags(tag);
+	CREATE TABLE IF NOT EXISTS resource_card_ratings (
+		path_key TEXT PRIMARY KEY, path TEXT NOT NULL, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5));`
 
 type BrowserTagGroup struct {
 	Name        string   `json:"name"`
@@ -55,12 +57,16 @@ func openBrowserTagDatabase(path string, readOnly bool) (*sql.DB, error) {
 }
 
 func readBrowserManualTags(database string) map[string][]string {
-	result := map[string][]string{}
 	db, err := openBrowserTagDatabase(database, true)
 	if err != nil {
-		return result
+		return map[string][]string{}
 	}
 	defer db.Close()
+	return browserTagsFromDB(db)
+}
+
+func browserTagsFromDB(db *sql.DB) map[string][]string {
+	result := map[string][]string{}
 	rows, err := db.Query(`SELECT path_key,tag FROM resource_user_tags ORDER BY tag COLLATE NOCASE`)
 	if err != nil {
 		return result
@@ -390,14 +396,19 @@ func (a *App) updateCardBrowserFolderTags(source, target string, keepSource bool
 	}
 	defer tx.Rollback()
 	prefix := cardBrowserPathKey(source) + "/"
-	rows, err := tx.Query(`SELECT path_key,path,tag FROM resource_user_tags WHERE substr(path_key,1,length(?))=?`, prefix, prefix)
+	rows, err := tx.Query(`SELECT path_key,path,tag,0 FROM resource_user_tags WHERE substr(path_key,1,length(?1))=?1
+		UNION ALL SELECT path_key,path,'',rating FROM resource_card_ratings WHERE substr(path_key,1,length(?1))=?1`, prefix)
 	if err != nil {
 		return err
 	}
-	var records []struct{ key, path, tag string }
+	type record struct {
+		key, path, tag string
+		rating         int
+	}
+	var records []record
 	for rows.Next() {
-		var item struct{ key, path, tag string }
-		if err := rows.Scan(&item.key, &item.path, &item.tag); err != nil {
+		var item record
+		if err := rows.Scan(&item.key, &item.path, &item.tag, &item.rating); err != nil {
 			rows.Close()
 			return err
 		}
@@ -409,7 +420,11 @@ func (a *App) updateCardBrowserFolderTags(source, target string, keepSource bool
 		return err
 	}
 	for _, item := range records {
-		if !keepSource {
+		if !keepSource && item.rating != 0 {
+			if _, err := tx.Exec(`DELETE FROM resource_card_ratings WHERE path_key=?`, item.key); err != nil {
+				return err
+			}
+		} else if !keepSource {
 			if _, err := tx.Exec(`DELETE FROM resource_user_tags WHERE path_key=? AND tag=?`, item.key, item.tag); err != nil {
 				return err
 			}
@@ -425,6 +440,12 @@ func (a *App) updateCardBrowserFolderTags(source, target string, keepSource bool
 			return errors.New("标签包含无效相对路径")
 		}
 		updated := filepath.Join(target, rel)
+		if item.rating != 0 {
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO resource_card_ratings(path_key,path,rating) VALUES(?,?,?)`, cardBrowserPathKey(updated), updated, item.rating); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO resource_user_tags(path_key,path,tag,updated_at) VALUES(?,?,?,?)`, cardBrowserPathKey(updated), updated, item.tag, modTimestamp()); err != nil {
 			return err
 		}

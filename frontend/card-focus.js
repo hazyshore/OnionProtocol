@@ -1,14 +1,38 @@
 // One preview instance for the entire library. No per-tile transformations
 // or dependency lookups are needed while the virtual grid scrolls.
-window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,kinds,drag,run,position,step,copy,tell,cardTile}) {
+window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,kinds,drag,run,position,step,copy,tell,cardTile,openRepository,ratings}) {
   const dialog=get("rb-focus"), hero=get("rb-hero"), fly=dialog.querySelector(".cf-fly");
   const image=get("cf-image");
   const depth=window.createCardDepth({get,image});
   const modList=get("cf-mod-list");
+  const sideSummary=get("rb-side-summary");
+  let sideCard=null, sidePending=false;
+  const sendMenu=get("rb-send-menu"), sendHome=sendMenu.previousElementSibling;
+  function hideSendMenu(){
+    if(dialog.contains(sendMenu) && sendMenu.matches(":popover-open"))sendMenu.hidePopover();
+  }
+  dialog.addEventListener("scroll",()=>{
+    if(!sendMenu.matches(":popover-open"))return;
+    const box=get("cf-send").getBoundingClientRect();
+    if(box.bottom<=0 || box.top>=innerHeight || !CSS.supports("position-area","bottom"))hideSendMenu();
+  });
+  window.addEventListener("resize",hideSendMenu);
+  const comparison=window.createCardModComparison({
+    get,api,formatBytes,copy,openRepository,resetTilt,
+    async refresh(){
+      stopReading();
+      const token=active=serial;
+      try {
+        const info=await api.CardBrowserFocus(current.id,token);
+        if(token===serial && dialog.open)drawDependencies(info);
+      } finally { if(active===token)active=0; }
+    }
+  });
   const states={duplicate:"重复 GUID",missing:"未匹配",disabled:"已禁用",repository:"仓库有",installed:"已安装",unknown:"待核对"};
   const priority=Object.keys(states);
   let current=null, serial=0, timer, active=0, motion=0, rotationX=0, rotationY=0, targetX=0, targetY=0;
   let originClick=null, lastFrame=0;
+  const stars=ratings.create(()=>current,get("cf-rating-stars"));
   const text=(id,value)=>{get("cf-"+id).textContent=value};
   function tick(now) {
     motion=0;
@@ -34,7 +58,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   }
   // The full-screen dialog includes the side panels, toolbar and backdrop.
   const axis=(value,size)=>Math.max(-1,Math.min(1,2*value/Math.max(1,size)-1));
-  const tracking=()=>dialog.open && !dialog.classList.contains("cf-dismissing");
+  const tracking=()=>dialog.open && !comparison.active() && !dialog.classList.contains("cf-dismissing");
   dialog.addEventListener("pointermove",e=>{
     if(e.pointerType==="touch" || e.buttons || !tracking())return;
     aim(axis(e.clientX,innerWidth),axis(e.clientY,innerHeight));
@@ -55,21 +79,33 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
       void api?.CancelCardBrowserFocus?.(previous)?.catch?.(()=>{});
     }
   }
+  function describeDependencies(info){
+    const rows=info.mods||[], counts={};
+    for(const row of rows)counts[row.state]=(counts[row.state]||0)+1;
+    const summary=priority.filter(k=>counts[k]).map(k=>states[k]+" "+counts[k]);
+    if(info.shaderCount)summary.push("着色器 "+info.shaderCount);
+    if(rows.length && !info.indexed)summary.push("游戏目录尚无索引");
+    return {rows,counts,summary};
+  }
+  function reportSide(info){
+    const {rows,summary}=describeDependencies(info);
+    sideSummary.textContent=rows.length?["共 "+rows.length+" 项",...summary].join(" · "):summary.join(" · ")||"未检测到 MOD 依赖";
+    sidePending=false;
+  }
   function drawDependencies(info){
+    if(sideCard?.id===current?.id)reportSide(info);
     if(info.title){
       text("name",info.title);
       get("cf-name").title=info.title;
       text("subtitle",[info.nickname,filename(current)].filter(Boolean).join(" · "));
     }
-    const rows=info.mods||[];
+    const {rows,counts,summary}=describeDependencies(info);
     text("mod-count",rows.length);
-    const counts={};
-    for(const row of rows)counts[row.state]=(counts[row.state]||0)+1;
     rows.sort((a,b)=>priority.indexOf(a.state)-priority.indexOf(b.state));
-    const summary=priority.filter(k=>counts[k]).map(k=>states[k]+" "+counts[k]);
-    if(info.shaderCount)summary.push("着色器 "+info.shaderCount);
-    if(rows.length && !info.indexed)summary.push("游戏目录尚无索引");
+    modList.replaceChildren();
+    comparison.setRows(rows);
     text("mod-summary",summary.join(" · ") || "未检测到 MOD 依赖");
+    if(counts.duplicate)comparison.summary(get("cf-mod-summary"),summary);
     let offset=0;
     function more(){
       const frag=document.createDocumentFragment();
@@ -82,7 +118,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
         name.dataset.onionLiteral="";
         name.title=row.guid;
         status.textContent=states[row.state]||"待核对";
-        head.append(name,status);
+        head.append(name,comparison.trigger(row) || status);
         const guid=document.createElement("p");
         guid.textContent=row.guid;
         detail.append(head,guid);
@@ -104,6 +140,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
           }
           btn.disabled=!api?.ShareOpenFolder;
           btn.onclick=()=>run(()=>api.ShareOpenFolder(pack.folder));
+          comparison.bindMenu(btn,row,pack);
           detail.append(btn);
         }
         frag.append(detail);
@@ -119,21 +156,39 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     }
     more();
   }
-  function read(card){
+  // Each window has one native dependency reader. While the full preview
+  // is open it supplies the sidebar too, including after a Mod archive.
+  function sidebar(card){
+    if(sideCard?.id===card?.id)return;
+    sideCard=card;
+    sidePending=!!card;
+    sideSummary.textContent=card?"正在读取依赖…":"";
+    if(!dialog.open){
+      stopReading();
+      if(card)read(card,true);
+    }
+  }
+  function read(card,side=false){
     const token=++serial;
+    const valid=()=>token===serial && (side?!dialog.open && sideCard?.id===card.id:dialog.open);
+    const fail=message=>{
+      if(!side)text("mod-summary",message);
+      if(sideCard?.id===card.id){sideSummary.textContent=message;sidePending=false}
+    };
     timer=setTimeout(async()=>{
-      if(token!==serial || !dialog.open)return;
-      if(!api?.CardBrowserFocus){text("mod-summary","可发送到 MOD 缺失补全检查");return}
+      if(!valid())return;
+      if(!api?.CardBrowserFocus){fail("可发送到 MOD 缺失补全检查");return}
       active=token;
       try {
         const report=await api.CardBrowserFocus(card.id,token);
-        if(token===serial && dialog.open)drawDependencies(report);
+        if(valid())side?reportSide(report):drawDependencies(report);
       }catch(err){
-        if(token===serial && dialog.open)text("mod-summary",err?.message||String(err));
+        if(valid())fail(err?.message||String(err));
       }finally{if(active===token)active=0}
-    },180);
+    },side?260:180);
   }
   function sync(card){
+    ratings.paint(stars,card);
     const pos=position(card);
     if(!pos)return;
     text("index",(pos.index+1).toLocaleString()+" / "+pos.total.toLocaleString());
@@ -157,6 +212,11 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     if(dialog.classList.contains("cf-dismissing"))return;
     const from=tile?.querySelector(".rb-tile-art")?.getBoundingClientRect();
     const entering=!dialog.open;
+    // The modal makes controls outside it inert. Bring the existing menu
+    // along so both entry points share visibility rules and queue handlers.
+    if(entering)get("cf-send").after(sendMenu);
+    else hideSendMenu();
+    comparison.reset();
     stopReading();
     resetTilt();
     current=card;
@@ -204,6 +264,9 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   }
   image.onerror=()=>{if(dialog.open && image.hasAttribute("src")){image.hidden=true;get("cf-error").hidden=false}};
   function close(){
+    hideSendMenu();
+    if(dialog.contains(sendMenu))sendHome.after(sendMenu);
+    comparison.reset();
     if(dialog.open)dialog.close();
     dialog.classList.remove("cf-dismissing");
     for(const animation of fly.getAnimations()){
@@ -216,10 +279,12 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     current=null;
     image.removeAttribute("src");
     modList.replaceChildren();
+    if(sideCard && sidePending && !get("cards-page").hidden)read(sideCard,true);
   }
   // Return to the current tile, not the tile that first opened the viewer.
   // Drag, navigation and file commands still use the immediate close path.
   function dismiss(){
+    if(comparison.active()){comparison.back();return}
     if(!current || !dialog.open){close();return}
     if(dialog.classList.contains("cf-dismissing"))return;
     const tile=cardTile(current.id)?.querySelector(".rb-tile-art")?.getBoundingClientRect();
@@ -240,14 +305,20 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   get("cf-prev").onclick=()=>run(()=>step(-1));
   get("cf-next").onclick=()=>run(()=>step(1));
   dialog.onclick=e=>{
-    if(e.target.closest("button, .cf-fly, .cf-box, .cf-navigation"))return;
+    if(e.target.closest("button, .cf-fly, .cf-box, .cf-navigation, #cf-compare, #cf-confirm, #cf-pack-menu"))return;
     // A second click can land on the backdrop while the card flies in.
     if(originClick && performance.now()-originClick.t<400 && Math.hypot(originClick.x-e.clientX,originClick.y-e.clientY)<8)return;
     dismiss();
   };
   dialog.onkeydown=e=>{
+    if(comparison.active()){e.stopPropagation();return}
     if(dialog.classList.contains("cf-dismissing")){e.preventDefault();return}
     if(e.target.closest("#rt-panel") || e.target.matches("input[type=range]"))return;
+    if(current && get("rt-panel").hidden && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && /^[1-5]$/.test(e.key)){
+      e.preventDefault();e.stopPropagation();
+      if(!e.repeat)ratings.rate(current,Number(e.key));
+      return;
+    }
     const action=window.onionKeys.action(e,"preview");
     if(action==="prevCard"||action==="nextCard"){
       e.preventDefault();
@@ -273,7 +344,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     close();tell("已复制卡片路径");
   });
   return {
-    open,close,
+    open,close,sidebar,
     syncSelection(card){
       if(!dialog.open)return;
       if(!card || current?.id!==card.id)close();

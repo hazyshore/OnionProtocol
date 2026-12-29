@@ -1,0 +1,49 @@
+.rb-entry { position:relative; }
+.rb-rating-stars {
+  display:flex; align-items:center; justify-content:center;
+  --empty:rgb(255 255 255 / 55%); --gold:#ffce58;
+}
+.rb-entry > .rb-rating-stars {
+  position:absolute; top:calc(var(--rb-thumb-height) - 30px); left:50%;
+  transform:translateX(-50%); width:min(calc(100% - 6px),112px);
+  padding:1px 3px; border-radius:9px; background:rgb(18 34 48 / 80%);
+  box-shadow:0 1px 4px rgb(0 0 0 / 12%); transition:opacity .14s;
+}
+@media (hover:hover) {
+  .rb-entry:not(:hover):not(:focus-within) > .rb-rating-stars[data-value="0"] { opacity:0; pointer-events:none; }
+}
+.rb-entry .rb-rating-stars button, :is(#rb-focus,#inspector) .rb-rating-stars button {
+  display:grid; place-items:center; flex:1; min-width:0; padding:0; margin:0; height:22px; min-height:0;
+  font:16px/1 "Segoe UI Symbol",sans-serif; color:var(--empty); background:transparent;
+  border:none; border-radius:4px; cursor:pointer; transition:color .1s,transform .12s;
+}
+:is(.rb-entry,#rb-focus,#inspector) .rb-rating-stars button.filled { color:var(--gold); }
+:is(.rb-entry,#rb-focus,#inspector) .rb-rating-stars:has(button:hover) button { color:var(--empty); }
+:is(.rb-entry,#rb-focus,#inspector) .rb-rating-stars button:is(:hover,:has(~ button:hover)) { color:var(--gold); }
+:is(#rb-focus,#inspector) .rb-rating-stars button:enabled:hover,.rb-entry .rb-rating-stars button:hover {
+  background:none; border:none; color:var(--gold); transform:scale(1.15);
+}
+.rb-entry[data-narrow] .rb-rating-stars button { font-size:14px; }
+.rb-entry[data-small-rating] .rb-rating-stars button { font-size:10px; }
+#cf-rating {
+  display:flex; align-items:center; gap:8px; margin-top:9px; padding-top:7px;
+  border-top:1px solid var(--line); font-size:12px; color:var(--muted); flex-wrap:wrap;
+}
+#cf-rating-stars,#rb-side-stars { --empty:var(--control-line); --gold:#de8a00; flex:1; max-width:145px; min-width:92px; }
+#rb-focus #cf-rating-stars button,#inspector #rb-side-stars button { font-size:20px; height:28px; }
+#cf-rating-label { margin-left:auto; font-size:12px; }
+#rb-rating-filter { gap:4px; padding-inline:7px; }
+#rb-rating-filter span:first-child { font:16px "Segoe UI Symbol",sans-serif; }
+#rb-rating-filter[aria-pressed=true] span:first-child { color:#c77d00; }
+#rb-rating-menu { width:232px; padding:7px; }
+#rb-rating-menu button[aria-pressed=true] { font-weight:700; color:var(--accent-dark); }
+.rb-rating-heading { margin:8px 4px 4px; color:var(--muted); font-size:11px; }
+.rb-rating-levels { display:flex; gap:3px; }
+.rb-rating-levels button { text-align:center; padding:4px 0; font-weight:600; }
+@container (max-width:1020px) {
+  #rb-rating-filter[aria-pressed=false] #rb-rating-label { display:none; }
+}
+@container (max-width:970px) {
+  #rb-rating-filter { padding-inline:4px; }
+  #rb-rating-label { display:none; }
+}

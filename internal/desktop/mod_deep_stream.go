@@ -164,6 +164,13 @@ func (s *modDeepSession) release(id string, index int) {
 }
 
 func (r *modRepository) deepBundle(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	session := r.deep
+	r.mu.Unlock()
+	session.serveBundle(w, req)
+}
+
+func (session *modDeepSession) serveBundle(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
 		http.NotFound(w, req)
 		return
@@ -176,9 +183,6 @@ func (r *modRepository) deepBundle(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	r.mu.Lock()
-	session := r.deep
-	r.mu.Unlock()
 	if session == nil {
 		http.NotFound(w, req)
 		return

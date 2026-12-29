@@ -286,10 +286,26 @@ func shareCharacterDisplayName(file shareInputFile, meta *cardMetadata) string {
 }
 
 func characterDisplayName(payload *io.SectionReader) string {
+	name, _ := characterNameAndGender(payload)
+	return name
+}
+
+// Read Parameter once for both browser fields. Never infer gender from a
+// filename or directory when filtering the library.
+func characterNameAndGender(payload *io.SectionReader) (string, string) {
 	data, _, err := readModCharacterBlock(payload, 0, false, "Parameter")
 	fields, ok := data.(map[string]any)
 	if err != nil || !ok {
-		return ""
+		return "", "unknown"
+	}
+	gender := "unknown"
+	if sex, ok := mpInt(fields["sex"]); ok {
+		switch sex {
+		case 0:
+			gender = "male"
+		case 1:
+			gender = "female"
+		}
 	}
 	text := func(names ...string) string {
 		value, _ := modMapValue(fields, names...)
@@ -297,9 +313,9 @@ func characterDisplayName(payload *io.SectionReader) string {
 		return strings.TrimSpace(str)
 	}
 	if name := text("fullname", "fullName"); name != "" {
-		return name
+		return name, gender
 	}
-	return strings.TrimSpace(text("lastname", "lastName", "familyName") + " " + text("firstname", "firstName", "givenName"))
+	return strings.TrimSpace(text("lastname", "lastName", "familyName") + " " + text("firstname", "firstName", "givenName")), gender
 }
 
 func shareContains(text string, items ...string) bool {

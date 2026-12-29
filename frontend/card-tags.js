@@ -299,6 +299,7 @@ window.createCardTags = function({get,api,run,tell,ask,selection,write,undo,pin,
   const revert=()=>history.length&&change([],false,null,history.at(-1));
   function hide(){
     if(panel.hidden)return;
+    if(dialog.open && panel.contains(document.activeElement))get("cf-close").focus({preventScroll:true});
     panel.hidden=true;
     setting=false;assign="";
     dialog.classList.remove("rt-editing");
@@ -340,9 +341,10 @@ window.createCardTags = function({get,api,run,tell,ask,selection,write,undo,pin,
     }
   };
   document.addEventListener("keydown",e=>{
-    if(page.hidden||e.isComposing||document.querySelector("dialog[open]:not(#rb-focus)")||page.classList.contains("rb-dragging"))return;
+    if(page.hidden||dialog.hasAttribute("data-comparing")||e.isComposing||document.querySelector("dialog[open]:not(#rb-focus)")||page.classList.contains("rb-dragging"))return;
     const typing=e.target.closest("input,textarea,select,[contenteditable]");
     const command=e.ctrlKey||e.metaKey||e.altKey;
+    if(dialog.open && panel.hidden && !command && !e.shiftKey && /^[1-5]$/.test(e.key))return;
     const binding=window.onionKeys.action(e,dialog.open?"preview":"cards");
     let action;
     if(e.key==="Escape"&&setting)action=()=>get("rt-keys").click();
@@ -352,7 +354,7 @@ window.createCardTags = function({get,api,run,tell,ask,selection,write,undo,pin,
     }
     else if(typing && (e.target!==input || input.value || !command))return;
     else if(binding==="tagUndo"&&history.length)action=revert;
-    else if(binding==="tag")action=()=>show(true);
+    else if(binding==="tag")action=()=>show(!dialog.open);
     else if(!command&&/^[1-9]$/.test(e.key)&&(dialog.open||!panel.hidden)){
       if(setting){
         if(assign){e.preventDefault();void bind(Number(e.key),assign)}

@@ -261,7 +261,7 @@
         const response = await fetch(`${route}?part=${index}`);
         if (!response.ok) continue;
         const bytes = await response.arrayBuffer();
-        const decoded = await askWorker(worker, {bytes,names:part.textures}, 6000);
+        const decoded = await window.modComparison.askWorker(worker, {bytes,names:part.textures}, 6000);
         if (revision !== unityRevision) return null;
         if (!decoded) continue;
         const content = new Uint8Array(await decoded.arrayBuffer());
@@ -271,23 +271,6 @@
       }
       return null;
     } finally { worker.terminate(); }
-  }
-
-  function askWorker(worker, data, seconds, signal) {
-    return new Promise((resolve, reject) => {
-      if (signal?.aborted) { reject(signal.reason); return; }
-      const abort = () => finish(reject, signal.reason);
-      const finish = (callback, value) => {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort",abort);
-        callback(value);
-      };
-      const timer = setTimeout(() => finish(reject,new Error("Unity 处理超时")), seconds);
-      signal?.addEventListener("abort",abort,{ once:true });
-      worker.onmessage = ({data}) => finish(resolve,data);
-      worker.onerror = () => finish(reject,new Error("Unity 处理失败"));
-      worker.postMessage(data,data.bytes ? [data.bytes] : []);
-    });
   }
 
   function fileStatus(item) {
@@ -642,7 +625,7 @@
       findButton("hideDetail").focus();
     },
   };
-  window.modRepositoryUI = { el, dom, api, words, button, dialog, closeButton, info, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker, workspace, startWorkspace, humanModBytes, factList, thumbnailPreview };
+  window.modRepositoryUI = { el, dom, api, words, button, dialog, closeButton, info, confirm, run, during, resultNotice, dataTable, paged, browse, actions, workspace, startWorkspace, humanModBytes, factList, thumbnailPreview };
 
   for (const target of page.querySelectorAll("[data-mod-icon]")) icon(target, target.dataset.modIcon);
   for (const control of page.querySelectorAll("[data-mod-action]")) control.addEventListener("click", () => run(actions[control.dataset.modAction]));

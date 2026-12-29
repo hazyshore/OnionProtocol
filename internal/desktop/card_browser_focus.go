@@ -12,12 +12,14 @@ import (
 )
 
 type CardFocusPackage struct {
-	Thumbnail string `json:"thumbnail,omitempty"`
-	Name      string `json:"name"`
-	Version   string `json:"version,omitempty"`
-	Folder    string `json:"folder"`
-	File      string `json:"file"`
-	Enabled   bool   `json:"enabled"`
+	Primary   string            `json:"primary,omitempty"`
+	Candidate *ModDuplicateFile `json:"candidate,omitempty"`
+	Thumbnail string            `json:"thumbnail,omitempty"`
+	Name      string            `json:"name"`
+	Version   string            `json:"version,omitempty"`
+	Folder    string            `json:"folder"`
+	File      string            `json:"file"`
+	Enabled   bool              `json:"enabled"`
 }
 
 type CardFocusDependency struct {
@@ -179,11 +181,21 @@ func (a *App) browserFocus(window int, id string, token int) (CardFocusInfo, err
 			if thumbnails {
 				thumbnail = modDuplicatePreviewID(hit.Source, hit.GUID, hit.Path)
 			}
-			row.Packages = append(row.Packages, CardFocusPackage{
+			pack := CardFocusPackage{
 				Thumbnail: thumbnail,
 				Name:      strings.TrimSpace(hit.Name), Version: hit.Version, File: filepath.Base(hit.Path),
 				Folder: filepath.Dir(hit.Path), Enabled: hit.Enabled,
-			})
+			}
+			if row.State == "duplicate" {
+				// Alias matches can have different manifest GUIDs. Only the
+				// primary GUID identifies a group in the repository review.
+				pack.Primary = hit.Primary
+				pack.Candidate = &ModDuplicateFile{
+					Source: hit.Source, Path: hit.Path, Relative: hit.Relative, Name: hit.Name,
+					Author: hit.Author, Version: hit.Version, Size: hit.Size, Game: hit.Game,
+				}
+			}
+			row.Packages = append(row.Packages, pack)
 		}
 		out.Mods = append(out.Mods, row)
 	}

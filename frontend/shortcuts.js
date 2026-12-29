@@ -27,6 +27,7 @@
   define("cards","pageUp","上一页","PageUp","#rb-page-up");
   define("cards","pageDown","下一页","PageDown","#rb-page-down");
   define("cards","image","打开大图","Space","#rb-context-preview","选中卡片后使用");
+  define("cards","sideMove","侧栏浏览时切换卡片","← / → / ↑ / ↓","","左右逐张切换，上下切换到相邻行",true);
   define("tabs","newTab","新建标签页","Ctrl+T","#rb-new-tab");
   define("tabs","closeTab","关闭标签页","Ctrl+W",".rb-tab-close,[data-tab-command=close]");
   define("tabs","restoreTab","重新打开关闭的标签页","Ctrl+Shift+T","[data-tab-command=restore]");
@@ -36,7 +37,8 @@
   define("tabs","tabNumber","跳到指定标签页","Ctrl+1–9","","9 跳到最后一个标签页",true);
   define("tags","tag","打标签","T","#rt-quick,#rb-tag-card,#rb-tag-selected,#cf-tag,#rt-context");
   define("tags","tagUndo","撤销打标签","Ctrl+Z","#rt-undo");
-  define("tags","tagNumber","切换数字标签","1–9","","在预览或快捷标签面板中使用，可在「键位」中指定标签",true);
+  define("tags","tagNumber","切换数字标签","1–9","","在快捷标签面板中使用，可在「键位」中指定标签",true);
+  define("preview","rateCard","给当前卡片评分","1–5","#cf-rating","关闭快捷标签面板后使用，点击当前星级可清除评分",true);
   define("preview","prevCard","上一张卡片","ArrowLeft","#cf-prev");
   define("preview","nextCard","下一张卡片","ArrowRight","#cf-next");
   define("preview","closePreview","关闭面板或预览","Escape","#cf-close,#rt-close","先关闭快捷标签面板",true);
@@ -72,9 +74,12 @@
     define(group,group+"Tabs","切换页签","← →","","聚焦页签时，Home / End 跳到首尾",true);
   }
   const mouse=[
+    ["cards","沉浸预览","侧栏关闭时单击卡片，开启时双击卡片"],
+    ["cards","查看侧栏详情","打开右侧详情栏后单击卡片"],
+    ["cards","启动时打开侧栏","单击侧栏右上角图钉"],
     ["cards","追加或取消选择","Ctrl + 单击"],["cards","连续选择","Shift + 单击"],["cards","框选卡片","在空白处拖动"],
     ["cards","新标签页打开文件夹","中键单击文件夹"],["cards","给卡片打标签","拖到左侧标签"],
-    ["cards","移动或复制卡片","拖到文件夹或文件夹标签页"],["cards","在游戏中读取卡片","拖到支持文件拖放的游戏画面"],
+    ["cards","移动或复制卡片","拖到文件夹或文件夹标签页"],["cards","在游戏或工作室读取卡片","拖到已启用 Drag & Drop 的游戏或工作室画面"],
     ["tabs","调整标签页顺序","左右拖动标签页"],["tabs","拆分或合并窗口","拖出标签栏或拖入另一窗口"],["tabs","关闭标签页","中键单击标签页"],
     ["preview","调整卡片倾斜","在窗口内移动鼠标"],["preview","退出预览","单击空白区域"],["preview","整理卡片","将预览图拖到文件夹或标签"],
     ["tags","指定数字键","右键单击快捷面板中的标签"],["tags","补齐部分已有的标签","单击虚线标签"],
@@ -193,17 +198,20 @@
         if(!get("rt-undo").disabled)add("tagUndo","撤销");
         items.push(["Escape","收起"]);
       }else if(!get("grid").hidden){
+        if(get("inspector").classList.contains("is-open") && get("rb-selection-tools").hidden)items.push(["← / →","切卡"]);
         if(get("scan-notice").hidden && get("rb-empty").hidden)add("all","全选");
         if(selected)add("tag","打标签");
         if(selected&&get("rb-selection-tools").hidden)add("image","大图");
         if(!selected)add("spot","全库搜索");
         add("newTab","新标签页");
       }
+    }else if(scope==="preview" && get("rb-focus").hasAttribute("data-comparing")){
+      items.push(["Escape","返回预览"]);
     }else if(scope==="preview"){
       if(!get("cf-prev").disabled)add("prevCard","上一张");
       if(!get("cf-next").disabled)add("nextCard","下一张");
       add("tag","打标签");
-      items.push(["1–9","数字标签"],["Escape",get("rt-panel").hidden?"关闭":"收起"]);
+      items.push(get("rt-panel").hidden?["1–5","评分"]:["1–9","数字标签"],["Escape",get("rt-panel").hidden?"关闭":"收起"]);
     }else if(scope==="image"){
       if(!get("rb-prev").disabled)add("imagePrev","上一张");
       if(!get("rb-next").disabled)add("imageNext","下一张");
@@ -233,10 +241,11 @@
     }));
   }
   const observed=new MutationObserver(updateHints);
+  observed.observe(get("inspector"),{attributes:true,attributeFilter:["class"]});
   for(const id of ["rb-focus","rb-lightbox","rb-prev","rb-next","cf-prev","cf-next","rt-panel","rt-undo","rb-selected-count",
       "grid","rb-selection-tools","scan-notice","rb-empty","model-focus","model-pause","model-batch","model-page","logs-task-dialog","editor-viewer-scroll"]){
     const el=get(id);
-    if(el)observed.observe(el,{attributes:true,attributeFilter:["hidden","open","disabled","data-clean"],childList:id==="model-pause"});
+    if(el)observed.observe(el,{attributes:true,attributeFilter:["hidden","open","disabled","data-clean","data-comparing"],childList:id==="model-pause"});
   }
   for(const id of ["logs-matches","logs-clear-query","editor-texture-dialog"]) {
     const el=get(id);

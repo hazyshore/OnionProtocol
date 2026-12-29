@@ -1,5 +1,5 @@
 (() => {
-  const { el, dom, api, words, button, dialog, closeButton, confirm, run, during, resultNotice, dataTable, paged, browse, actions, askWorker, workspace, startWorkspace, humanModBytes, factList, thumbnailPreview } = window.modRepositoryUI;
+  const { el, dom, api, words, button, dialog, closeButton, confirm, run, during, resultNotice, dataTable, paged, browse, actions, workspace, startWorkspace, humanModBytes, factList, thumbnailPreview } = window.modRepositoryUI;
   const stateName = {ok:"正常",warning:"存在兼容性警告",critical:"存在严重问题",unavailable:"不可用"};
   const issueName = {scan_unavailable:"无法判断",suspicious_path:"路径异常",invalid_zipmod:"索引/manifest 异常",game_mismatch:"游戏标记不匹配",mixed_content:"内容类型混合",studio_csv_invalid:"Studio CSV 格式异常",duplicate_guid:"重复 GUID"};
   const itemState = {movable:"可整理",unreferenced:"未发现引用",referenced:"已发现引用",protected:"受保护",unknown:"无法判断",index_error:"索引异常"};
@@ -54,43 +54,6 @@
       select.append(option);
     }
     return select;
-  }
-
-  async function compareUnity(files,signal) {
-    const records = await api.ModRepositoryFingerprints(files);
-    try {
-      for (const file of records) {
-        if (file.error) continue;
-        const results = (file.entries || []).map((entry)=>[entry.name,entry.kind,entry.digest]);
-        let objects = 0;
-        try {
-          for (const entry of file.bundles || []) {
-            if (!entry.url) throw new Error("资源包超过分析上限");
-            const worker = new Worker("vendor/modthumb/worker.js", {type:"module"});
-            try {
-              const timeout = 30_000 + Math.ceil(entry.size/(8*1024*1024))*1000;
-              const result = await askWorker(worker,{url:entry.url,size:entry.size,mode:"fingerprint"},timeout,signal);
-              if (!result?.digest) throw new Error(result?.error || `无法解析 ${entry.name}`);
-              results.push([entry.name,"unity",result.digest]);
-              objects += result.objects;
-            } finally {worker.terminate();}
-          }
-          results.sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-          const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(results)));
-          file.logical = Array.from(new Uint8Array(digest),(value) => value.toString(16).padStart(2,"0")).join("");
-          file.deep = file.logical;
-          file.objects = objects;
-          file.deepEntries=results;
-        } catch (error) {
-          if (signal.aborted) throw signal.reason;
-          file.deepError = String(error?.message || error);
-        }
-      }
-      if (records.length===2&&records.every((record)=>record.logical)) {
-        await api.ModRepositorySaveDeepComparison(files,records.map((record)=>({digest:record.logical,size:record.size,stamp:record.stamp,objects:record.objects,total:record.uncompressed})));
-      }
-      return records;
-    } finally { await api.ModRepositoryFinishDeepComparison(); }
   }
 
   function duplicateGroupPicker(groups, initial, onSelect) {
@@ -235,7 +198,13 @@
       container.replaceChildren(dom("p", "暂无重复 GUID。", "mod-hint"));
       return;
     }
-    const initial=Math.max(0,groups.findIndex(group=>group.guid===preferred?.guid && group.source===preferred?.source));
+    const requested=groups.findIndex(group=>group.guid===preferred?.guid &&
+      (preferred.fromCard ? group.files[0]?.source : group.source)===preferred.source);
+    if(preferred?.fromCard && requested<0){
+      container.replaceChildren(dom("p","此重复组已不在当前索引中，请重新打开卡片核对。","mod-hint"));
+      return;
+    }
+    const initial=Math.max(0,requested);
     const picker=duplicateGroupPicker(groups,initial,showGroup);
     const comparison = transparentBlock();
     container.replaceChildren(picker.row,comparison);
@@ -275,9 +244,7 @@
         const guidance=useAdvice?"当前比对建议归档此候选。":"你正在手动归档此候选。";
         confirm("重复 Mod 归档",`${guidance}\n${chosen.path}\n归档后可从历史恢复。`,async()=>{
           const result=await during("重复 Mod 归档",()=>{
-            if (!useAdvice) return api.ModRepositoryArchiveDuplicate(group.guid,chosen.path);
-            if (deepMatch) return api.ModRepositoryArchiveDeepMatch(group.guid,...pair,...deepMatch,chosen.path);
-            return api.ModRepositoryArchiveRecommended(group.guid,...pair,chosen.path);
+            return window.modComparison.archive(api,group.guid,pair,chosen,useAdvice,deepMatch);
           });
           await browse();
           await actions.review(2,group);
@@ -335,31 +302,19 @@
         if (id!==revision || !columns.isConnected) return;
         advice=value;
         paint();
-        const reason={identical_contents:"ZIP 条目一致",older_chalist_subset:"旧版本的 ChaList 条目被新版本包含",same_chalist_content_differs:"ChaList 相同，ZIP 内容有差异",different_chalist:"ChaList 条目有差异",content_unavailable:"无法读取候选内容",deep_logically_identical:"已缓存的深度指纹一致",deep_fingerprint_differs:"已缓存的深度指纹有差异"};
-        const text=reason[value.reason]||"证据不足";
-        recommendation.textContent=value.side?`${text}。建议归档${value.side==="left"?"左侧":"右侧"} Mod。`:`${text}，请手动核对。`;
+        recommendation.textContent=window.modComparison.describe(value);
         advised.disabled=!value.side;
       }
       const deep=button("深度分析",()=>run(async()=>{
         const id=revision;
-        const result=await during("重复 Mod 深度分析",(signal)=>compareUnity(files(),signal));
+        const result=await during("重复 Mod 深度分析",(signal)=>window.modComparison.compareUnity(api,files(),signal));
         if (!result||id!==revision||!columns.isConnected) return;
         paint(result);
-        if (result.every((entry)=>entry.logical)) {
-          const counts=deepEntrySummary(result[0].deepEntries,result[1].deepEntries);
-          if (result[0].logical!==result[1].logical) {
-            advice={leftList:advice.leftList,rightList:advice.rightList};
-            deepMatch=undefined;
-            advised.disabled=true;
-            recommendation.textContent=`深度指纹有差异，请手动核对。${counts}`;
-          } else {
-            const [left,right]=result;
-            advice.side=left.size>right.size||left.size===right.size&&left.uncompressed>right.uncompressed?"left":"right";
-            deepMatch=result.map((record)=>({digest:record.logical,size:record.size,stamp:record.stamp,objects:record.objects,total:record.uncompressed}));
-            advised.disabled=false;
-            recommendation.textContent=`深度指纹一致。建议归档${advice.side==="left"?"左侧":"右侧"} Mod。${counts}`;
-          }
-        }
+        const outcome=window.modComparison.deepAdvice(result,advice);
+        advice=outcome.advice;
+        deepMatch=outcome.matches;
+        advised.disabled=!advice.side;
+        recommendation.textContent=outcome.message;
       }));
       for (const select of selectors) select.addEventListener("change",()=>run(refreshAdvice));
       actionsRow.append(deep,button("打开左侧位置",()=>run(()=>api.ModRepositoryRevealFromSource(files()[0].source,files()[0].path))),leftArchive,next,rightArchive,button("打开右侧位置",()=>run(()=>api.ModRepositoryRevealFromSource(files()[1].source,files()[1].path))),button("重复 Mod 归档历史",()=>run(()=>history(true))),advised);
@@ -367,19 +322,6 @@
       run(refreshAdvice);
     }
     showGroup(initial);
-  }
-
-  function deepEntrySummary(left,right) {
-    const a=new Map(left.map(([name,kind,digest])=>[name,`${kind}:${digest}`]));
-    const b=new Map(right.map(([name,kind,digest])=>[name,`${kind}:${digest}`]));
-    let same=0,diff=0,onlyLeft=0,onlyRight=0;
-    for (const [name,value] of a) {
-      if (!b.has(name)) onlyLeft++;
-      else if (b.get(name)===value) same++;
-      else diff++;
-    }
-    for (const name of b.keys()) if (!a.has(name)) onlyRight++;
-    return ` 条目一致 ${same}，差异 ${diff}，左侧独有 ${onlyLeft}，右侧独有 ${onlyRight}。`;
   }
 
   function compatibilityIssues(reports) {

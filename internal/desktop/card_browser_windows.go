@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -39,6 +40,7 @@ type browserWindowHub struct {
 	peers  map[int]*browserPeer
 }
 type browserPeer struct {
+	deep     atomic.Pointer[modDeepSession]
 	owner    *App
 	pid      int
 	initial  string
@@ -46,6 +48,13 @@ type browserPeer struct {
 	once     sync.Once
 	done     chan struct{}
 	incoming chan string
+}
+
+// A worker may still be streaming bundles when another window starts a comparison.
+func (p *browserPeer) setDeepSession(next *modDeepSession) {
+	if previous := p.deep.Swap(next); previous != nil {
+		previous.close()
+	}
 }
 
 func (h *browserWindowHub) close() {
@@ -152,6 +161,7 @@ func (a *App) routeBrowserTab(source int, mode, state string) error {
 		}
 		h.mu.Unlock()
 		a.library.cancelBrowserFocus(peer.pid, -1)
+		peer.setDeepSession(nil)
 	}()
 	select {
 	case <-peer.ready:
@@ -218,6 +228,7 @@ func (p *browserPeer) Call(req BrowserWindowCall, reply *string) (err error) {
 		"UndoCardBrowserOperation": a.UndoCardBrowserOperation, "PreviewCardBrowserRetry": a.PreviewCardBrowserRetry,
 		"DragCardBrowserFiles": a.DragCardBrowserFiles, "RevealCardBrowserFile": a.RevealCardBrowserFile,
 		"CardBrowserTagTargets":     a.CardBrowserTagTargets,
+		"SetCardBrowserRating":      a.SetCardBrowserRating,
 		"SetCardBrowserTagShortcut": a.SetCardBrowserTagShortcut,
 		"ChangeCardBrowserTags":     a.ChangeCardBrowserTags, "UndoCardBrowserTags": a.UndoCardBrowserTags, "SaveCardBrowserTagFilter": a.SaveCardBrowserTagFilter,
 		"CardBrowserTags": a.CardBrowserTags, "SetCardBrowserTag": a.SetCardBrowserTag, "EditCardBrowserTag": a.EditCardBrowserTag,
@@ -227,8 +238,18 @@ func (p *browserPeer) Call(req BrowserWindowCall, reply *string) (err error) {
 		"ShareOpenFolder":                    a.ShareOpenFolder, "CompletionCheck": a.CompletionCheck, "CompletionReportPage": a.CompletionReportPage, "SettingsActiveLanguage": a.SettingsActiveLanguage,
 		"CardBrowserFocus":       func(id string, token int) (CardFocusInfo, error) { return a.browserFocus(p.pid, id, token) },
 		"CancelCardBrowserFocus": func(token int) { a.library.cancelBrowserFocus(p.pid, token) },
-		"CardWindowRoute":        func(mode, state string) error { return a.routeBrowserTab(p.pid, mode, state) },
-		"CardWindowAction":       func(action, state string) { a.showBrowserMain(action, state) },
+		"ModRepositoryRecommend": a.ModRepositoryRecommend,
+		"ModRepositoryFingerprints": func(files []ModDuplicateFile) ([]ModFingerprint, error) {
+			return a.modFingerprintsFor(files, p.setDeepSession)
+		},
+		"ModRepositoryFinishDeepComparison": func() { p.setDeepSession(nil) },
+		"ModRepositorySaveDeepComparison":   a.ModRepositorySaveDeepComparison,
+		"ModRepositoryArchiveDuplicate":     a.ModRepositoryArchiveDuplicate,
+		"ModRepositoryArchiveRecommended":   a.ModRepositoryArchiveRecommended,
+		"ModRepositoryArchiveDeepMatch":     a.ModRepositoryArchiveDeepMatch,
+		"ModRepositoryRevealFromSource":     a.ModRepositoryRevealFromSource,
+		"CardWindowRoute":                   func(mode, state string) error { return a.routeBrowserTab(p.pid, mode, state) },
+		"CardWindowAction":                  func(action, state string) { a.showBrowserMain(action, state) },
 	}
 	fn := reflect.ValueOf(methods[req.Method])
 	if !fn.IsValid() || len(req.Args) != fn.Type().NumIn() {
@@ -287,6 +308,8 @@ func (p *browserPeer) Media(path string, reply *BrowserWindowMedia) error {
 		handler = p.owner.library
 	case strings.HasPrefix(path, "/mods/thumb/"):
 		handler = p.owner.repository
+	case strings.HasPrefix(path, "/mods/deep/"):
+		handler = http.HandlerFunc(p.deep.Load().serveBundle)
 	default:
 		return errors.New("未知卡片资源")
 	}
@@ -350,7 +373,7 @@ func (w *CardWindow) listen() {
 }
 func (w *CardWindow) media(res http.ResponseWriter, r *http.Request) {
 	var reply BrowserWindowMedia
-	if r.Method != "GET" || w.client.Call("Browser.Media", r.URL.Path, &reply) != nil {
+	if r.Method != "GET" || w.client.Call("Browser.Media", r.URL.RequestURI(), &reply) != nil {
 		http.NotFound(res, r)
 		return
 	}
@@ -369,7 +392,7 @@ func browserWindowHTML() string {
 			continue
 		}
 		switch strings.Split(line, "\"")[1] {
-		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "module-locale.js", "card-interaction.js", "card-depth.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
+		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "module-locale.js", "card-interaction.js", "card-depth.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
 		default:
 			lines[i] = ""
 		}
