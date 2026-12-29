@@ -274,6 +274,8 @@ public sealed partial class PreviewPlayer {
         CloseMapping();
         ReleaseCoverage();
         ReleasePicking();
+        ReleaseSkinFinish();
+        ReleaseAdvancedLighting();
         CloseComposite();
         if(depthCamera){depthCamera.targetTexture=null;Destroy(depthCamera.gameObject);}
         if(eyeDepth){eyeDepth.Release();Destroy(eyeDepth);}
@@ -283,7 +285,7 @@ public sealed partial class PreviewPlayer {
     // exclusively to the handoff. Never use that mapping for another actor.
     unsafe void Park(){
         CompleteTransfer();
-        ReleaseCoverage();ReleasePicking();
+        ReleaseCoverage();ReleasePicking();ReleaseSkinFinish();ReleaseAdvancedLighting();
         plugins?.DetachCharacter();
         previousUploads=current?.DetachUploads();
         Clear();
@@ -354,7 +356,8 @@ public sealed partial class PreviewPlayer {
                 }
                 var picker=Resources.Load<Shader>("RendererPick");
                 if(picker&&picker.isSupported)pickMaterial=new Material(picker);
-                File.WriteAllText(Path.Combine(output,"render-status.json"),current.RenderStatus(pickMaterial!=null));
+                skinShader=Resources.Load<Shader>("SkinFinish");
+                File.WriteAllText(Path.Combine(output,"render-status.json"),current.RenderStatus(pickMaterial!=null,skinShader&&skinShader.isSupported));
             }
             if(reusable)File.WriteAllText(Path.Combine(output,"reuse.ready"),"1");
             File.WriteAllText(Path.Combine(output,"surface.ready"),controls>0?"6":composite?"4":details?"3":aligned?"2":"1");
@@ -436,7 +439,21 @@ public sealed partial class PreviewPlayer {
             trailer+=toonStyle.Length;
         }
         bool adjustShoes=(flags&64)!=0;
-        if(adjustShoes)Marshal.Copy(IntPtr.Add(input,16+4*trailer),shoePose,0,shoePose.Length);
+        if(adjustShoes){
+            Marshal.Copy(IntPtr.Add(input,16+4*trailer),shoePose,0,shoePose.Length);
+            trailer+=shoePose.Length;
+        }
+        skinActive=(flags&128)!=0;
+        if(skinActive){
+            Marshal.Copy(IntPtr.Add(input,16+4*trailer),skinValues,0,skinValues.Length);
+            trailer+=skinValues.Length;
+        }
+        if((flags&256)!=0){
+            Marshal.Copy(IntPtr.Add(input,16+4*trailer),advancedLight,0,advancedLight.Length);
+            trailer+=advancedLight.Length;
+        }
+        if((flags&512)!=0)Marshal.Copy(IntPtr.Add(input,16+4*trailer),skinScales,0,skinScales.Length);
+        else skinScales[0]=skinScales[1]=1;
         current.SetShoePose(adjustShoes?shoePose:null);
         Shader.SetGlobalVector("_OpGaze",gaze);
         Shader.SetGlobalFloat("_OpSeconds",(flags&2)!=0?eyeUV[4]:0);
@@ -536,6 +553,7 @@ public sealed partial class PreviewPlayer {
         }
         double rigEnd=Now;
         if(details)RenderDepth(w,h);
+        if(details)ConfigureAdvancedLighting((flags&256)!=0,projection);
         double depthEnd=Now;
         Render(false);
         double sceneEnd=Now,postEnd=0;

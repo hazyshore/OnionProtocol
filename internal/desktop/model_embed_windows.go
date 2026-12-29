@@ -301,6 +301,10 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"part":%d,"sub":%d}`, int(hit>>12)-1, hit&4095)
 		return
 	}
+	if r.URL.Query().Has("skin") {
+		s.importPreviewSkin(w, r)
+		return
+	}
 	if r.URL.Query().Has("clip") || r.URL.Query().Has("draft") {
 		// Changes are complete snapshots. Publish only after the whole body
 		// is written, and only between frames of this session.
@@ -347,17 +351,20 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const unityTrailerBytes = (5 + 14 + 1 + 4 + 5 + 3 + 4) * 4
+const unitySkinFloats = 13
+const unityLightingFloats = 8
+const unitySkinScaleFloats = 2
+const unityTrailerBytes = (5 + 14 + 1 + 4 + 5 + 3 + 4 + unitySkinFloats + unityLightingFloats + unitySkinScaleFloats) * 4
 
 func unityPoseDimensions(raw []byte, size int) (int, int) {
 	// Optional trailers: VMD camera, Unity compositing, brow rate, previous face selection and weights,
-	// then binocular UV offsets and shader time, toon controls and the optional shoe pose.
+	// then binocular UV offsets and shader time, toon controls, shoe pose, skin, lighting and skin scales.
 	const shotBytes, postBytes, browBytes, blendBytes, gazeBytes, toonBytes = 5 * 4, 14 * 4, 4, 4 * 4, 5 * 4, 3 * 4
 	if size < 48*4 || len(raw) < size {
 		return 0, 0
 	}
 	flags := math.Float32frombits(binary.LittleEndian.Uint32(raw[47*4:]))
-	if !(flags >= 0 && flags <= 127 && flags == float32(int(flags))) {
+	if !(flags >= 0 && flags <= 1023 && flags == float32(int(flags))) {
 		return 0, 0
 	}
 	if int(flags)&1 != 0 {
@@ -379,12 +386,40 @@ func unityPoseDimensions(raw []byte, size int) (int, int) {
 		size += toonBytes
 	}
 	if int(flags)&64 != 0 {
-		if len(raw) != size+4*4 {
+		if len(raw) < size+4*4 {
 			return 0, 0
 		}
 		for i := 0; i < 4; i++ {
 			v := math.Float32frombits(binary.LittleEndian.Uint32(raw[size:]))
 			if i < 3 && (v < -90 || v > 90) || i == 3 && (v < -.1 || v > .5) {
+				return 0, 0
+			}
+			size += 4
+		}
+	}
+	// Both optional effect blocks contain unit values and a final boolean.
+	for i, count := range [...]int{unitySkinFloats, unityLightingFloats} {
+		if int(flags)&(128<<i) == 0 {
+			continue
+		}
+		if len(raw) < size+count*4 {
+			return 0, 0
+		}
+		for j := 0; j < count; j++ {
+			value := math.Float32frombits(binary.LittleEndian.Uint32(raw[size:]))
+			if !(value >= 0 && value <= 1) || j == count-1 && value != 0 && value != 1 {
+				return 0, 0
+			}
+			size += 4
+		}
+	}
+	if int(flags)&512 != 0 {
+		if int(flags)&128 == 0 || len(raw) != size+unitySkinScaleFloats*4 {
+			return 0, 0
+		}
+		for i := 0; i < unitySkinScaleFloats; i++ {
+			v := math.Float32frombits(binary.LittleEndian.Uint32(raw[size:]))
+			if !(v >= .5 && v <= 2.5) {
 				return 0, 0
 			}
 			size += 4
@@ -653,7 +688,7 @@ func (s *unitySession) cleanWork() {
 		// Only the process directory (log, plugin files and isolated config)
 		// must survive the first scene. Discard card data and draft snapshots.
 		os.RemoveAll(filepath.Join(s.work, "card1"))
-		for _, file := range []string{"request.json", "clip.bin", "stock.json", "draft.json"} {
+		for _, file := range []string{"request.json", "clip.bin", "stock.json", "draft.json", "skin-maps.bin"} {
 			os.Remove(filepath.Join(s.work, file))
 		}
 	} else {

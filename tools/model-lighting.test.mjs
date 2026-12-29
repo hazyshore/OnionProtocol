@@ -1,6 +1,19 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {gameStyle,styleList} from "../frontend/model-lighting.js";
+import {gameStyle,styleList,advancedLightFrame} from "../frontend/model-lighting.js";
+
+test("advanced lighting bypasses the shader when disabled, comparing or all strengths zero",()=>{
+  const settings={enabled:true,ao:52,reach:48,shadow:42,size:35,lift:22,rim:42,width:3.2,high:false};
+  for(const patch of [{enabled:false},{compare:true},{ao:0,shadow:0,rim:0}]){
+    assert.equal(advancedLightFrame({...settings,...patch}),null);
+  }
+  const frame=advancedLightFrame(settings);
+  assert.deepEqual(frame.map(x=>+x.toFixed(4)),[.52,.4,.42,.35,.4,.42,.36,0]);
+  assert.deepEqual(advancedLightFrame({...settings,reach:111,lift:55,width:8,high:true}),
+    [.52,1,.42,.35,1,.42,1,1]);
+  assert.deepEqual(advancedLightFrame({...settings,ao:0,shadow:0,lift:0,reach:6,width:.5}),
+    [0,0,0,.35,0,.42,0,0]);
+});
 
 test("preview reads game line units without rounding 0.307 or losing explicit zero",()=>{
   const globals={values:{_ambientshadowG:[0,0,0,.78],_LineColorG:[.5,.5,.5,.04],_linewidthG:.307},

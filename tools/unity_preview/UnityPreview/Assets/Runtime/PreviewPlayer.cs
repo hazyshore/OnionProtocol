@@ -383,9 +383,11 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
         var aperture=details?current?.AzAperture():null;
         const UnityEngine.Rendering.CameraEvent beforeAlpha=UnityEngine.Rendering.CameraEvent.BeforeForwardAlpha;
         var coverage=details?OpaqueCoverage():null;
+        var finish=details?SkinFinish():null;
         var highlight=details?Highlight():null;
         try{
             if(outline!=null)cam.AddCommandBuffer(opaque,outline);
+            if(finish!=null)cam.AddCommandBuffer(beforeAlpha,finish);
             if(coverage!=null)cam.AddCommandBuffer(beforeAlpha,coverage);
             if(cloth!=null)cam.AddCommandBuffer(stage,cloth);
             if(eyes!=null)cam.AddCommandBuffer(stage,eyes);
@@ -396,6 +398,7 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
         }
         finally{
             if(outline!=null)cam.RemoveCommandBuffer(opaque,outline);
+            if(finish!=null)cam.RemoveCommandBuffer(beforeAlpha,finish);
             if(coverage!=null)cam.RemoveCommandBuffer(beforeAlpha,coverage);
             if(highlight!=null)cam.RemoveCommandBuffer(stage,highlight);
             if(eyes!=null)cam.RemoveCommandBuffer(stage,eyes);

@@ -20,6 +20,61 @@ export function styleList(ramps,saved){
   }
   return result.map(row=>({...row,available:ramps.some(r=>keyOf(r)===row.key)}));
 }
+// Trailer bit 256. The last word selects the high sample count and 2K shadow map.
+export function advancedLightFrame({enabled,compare,ao,reach,shadow,size,lift,rim,width,high}){
+  if(!enabled||compare||!(ao||shadow||rim))return null;
+  const unit=n=>Number.isFinite(n)?Math.max(0,Math.min(1,n)):0;
+  return [ao/100,(reach-6)/105,shadow/100,size/100,lift/55,rim/100,(width-.5)/7.5,Number(high)].map(unit);
+}
+
+export function advancedLightingPanel(get,refresh){
+  const toggle=get("advanced-enabled"),fields=get("advanced-fields"),quality=get("advanced-quality");
+  const compare=get("advanced-compare"),note=get("advanced-hint"),main=get("shadows");
+  const groups=["ao","pcss","rim"];
+  let supported=false,comparing=false;
+  const on=name=>get(name+"-enabled").checked&&(name!=="pcss"||main.checked);
+  function sync(){
+    toggle.disabled=!supported;
+    fields.disabled=compare.disabled=!supported||!toggle.checked;
+    compare.setAttribute("aria-pressed",String(comparing));
+    compare.textContent=comparing?"返回增强":"对比原效果";
+    get("pcss-enabled").disabled=!main.checked;
+    for(const name of groups){
+      const row=get(name+"-enabled").closest("div");
+      for(const slider of row.querySelectorAll("input[type=range]"))slider.disabled=!on(name);
+    }
+    note.textContent=!supported?"需要支持高级光影的 Unity 预览组件。":
+      toggle.checked&&!main.checked?"请先在「光照」中打开投影，才能使用 PCSS。":
+      "仅影响本次预览，不写入角色卡或游戏。";
+  }
+  function reset(){
+    toggle.checked=comparing=false;
+    quality.value="0";
+    for(const field of fields.querySelectorAll("input")){
+      if(field.type==="checkbox")field.checked=field.defaultChecked;
+      else field.value=field.defaultValue;
+    }
+    sync();
+  }
+  get("advanced-light").addEventListener("input",()=>{comparing=false;sync()});
+  main.addEventListener("input",sync);
+  compare.onclick=()=>{comparing=!comparing;sync();refresh()};
+  get("advanced-reset").onclick=()=>{reset();refresh()};
+  const val=id=>get(id).valueAsNumber;
+  const gain=name=>on(name)?val(name+"-strength"):0;
+  return {
+    sync,
+    attach(status){supported=!!status?.advancedLighting;sync()},
+    detach(keep){supported=false;if(!keep)reset();else sync()},
+    frame(){
+      if(!supported||!toggle.checked||comparing)return null;
+      return advancedLightFrame({enabled:true,ao:gain("ao"),reach:val("ao-range"),
+        shadow:gain("pcss"),size:val("pcss-size"),lift:val("pcss-lift"),
+        rim:gain("rim"),width:val("rim-width"),high:quality.value==="1"});
+    }
+  };
+}
+
 export function lightingPanel(get,refresh){
   const ramp=get("ramp"),preset=get("toon-preset"),note=get("toon-note"),name=get("toon-name"),remove=get("toon-delete");
   const fields={shadow:get("shadow-depth"),density:get("line-depth"),width:get("line")};

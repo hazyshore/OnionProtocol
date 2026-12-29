@@ -117,7 +117,7 @@ window.onionUnityController=({api,get,current,notice,beforeAttach,firstFrame,loa
         if(!valid())return;
         viewer.onTopEdits?.(layout.renderStatus.topEdits||[]);
       }
-      beforeAttach?.(viewer,layout.renderStatus);
+      beforeAttach?.(viewer,layout.renderStatus,url);
       viewer.attachSurface({url,layout,fps,waiting:page.hasAttribute("data-unity-pending"),onError:fail,onReady(){
         if(!valid())return;
         page.setAttribute("data-unity-frame","");

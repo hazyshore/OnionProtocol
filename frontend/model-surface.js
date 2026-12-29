@@ -73,7 +73,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
   const header=48;
   const simulation=layout.clipSampling?6:layout.rig?3:0;
   const poseSize=header+parts.length+10*bones.length+simulation;
-  const extended=new Float32Array(poseSize+5+14+1+4+5+3+4);
+  const extended=new Float32Array(poseSize+5+14+1+4+5+3+4+13+8+2);
   const pose=extended.subarray(0,poseSize);
   const pos=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3();
   function pack({camera,floor,hairUp,root,eyeShape,mouthShape,openness,lips,lightingOptions:fx,playing,physics},width,height) {
@@ -254,6 +254,24 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         extended[length++]=shoe.ankle;
         extended[length++]=shoe.toes;
         extended[length++]=shoe.height;
+      }
+      const finish=state.lightingOptions.skinFinish;
+      if(layout.renderStatus?.skinFinish&&finish?.length===13){
+        pose[47]+=128;
+        extended.set(finish,length);
+        length+=finish.length;
+      }
+      const advanced=state.lightingOptions.advancedLighting;
+      if(layout.renderStatus?.advancedLighting&&advanced?.length===8){
+        pose[47]+=256;
+        extended.set(advanced,length);
+        length+=advanced.length;
+      }
+      const scales=state.lightingOptions.skinScale;
+      if((pose[47]&128)&&layout.renderStatus?.skinScale&&scales?.length===2){
+        pose[47]+=512;
+        extended.set(scales,length);
+        length+=scales.length;
       }
       const [w,h]=pose;
       if(layout.clipSampling&&lastMotion!==state.motion)await changeClip(state.motion,state.poseEffects);

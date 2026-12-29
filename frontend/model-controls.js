@@ -99,7 +99,7 @@
       page.dataset.panel=name;
       panel.hidden=false;
     }
-    if (name) get("effects").open=false;
+    if (name) for(const drawer of get("utilities").querySelectorAll(".model-effects[open]"))drawer.open=false;
     // Keep one transport and clock for both the action library and MMD.
     if(name==="mmd")get("mmd").insertBefore(get("playback"),get("mmd").querySelector(".mmd-locked-note"));
     if(name==="actions")get("actions").insertBefore(get("playback"),get("search"));

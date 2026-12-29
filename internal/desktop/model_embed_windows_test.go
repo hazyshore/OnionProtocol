@@ -126,9 +126,9 @@ func TestUnityFrameTrailers(t *testing.T) {
 			t.Fatalf("flags %g with %d floats got %d, want %d", flags, floats, w.Code, want)
 		}
 	}
-	for flags := 0; flags < 128; flags++ {
+	for flags := 0; flags < 512; flags++ {
 		n := base
-		for bit, extra := range []int{5, 5, 4, 14, 1, 3, 4} {
+		for bit, extra := range []int{5, 5, 4, 14, 1, 3, 4, unitySkinFloats, unityLightingFloats} {
 			if flags&(1<<bit) != 0 {
 				n += extra
 			}
@@ -144,7 +144,40 @@ func TestUnityFrameTrailers(t *testing.T) {
 	check(64, base, false, 400)
 	check(64, base+4, true, 400)
 	check(128, base+4, false, 400)
+	check(128, base+unitySkinFloats, true, 400)
+	check(256, base, false, 400)
+	check(256, base+unityLightingFloats, true, 400)
+	check(512, base, false, 400)
 	check(8.5, base+14, false, 400)
+}
+
+func TestUnityAdvancedLightingTrailer(t *testing.T) {
+	const start = 48 + unitySkinFloats
+	raw := make([]byte, (start+unityLightingFloats)*4)
+	put := func(i int, value float32) { binary.LittleEndian.PutUint32(raw[4*i:], math.Float32bits(value)) }
+	put(0, 640)
+	put(1, 480)
+	put(47, 128+256)
+	put(start-1, 1)
+	for i, v := range []float32{.52, .4, .42, .35, .4, .42, .36, 1} {
+		put(start+i, v)
+	}
+	if w, h := unityPoseDimensions(raw, 48*4); w != 640 || h != 480 {
+		t.Fatal("combined preview controls rejected")
+	}
+	for i := 0; i < unityLightingFloats; i++ {
+		for _, invalid := range []float32{-.01, 1.01, float32(math.NaN()), float32(math.Inf(1))} {
+			put(start+i, invalid)
+			if w, _ := unityPoseDimensions(raw, 48*4); w != 0 {
+				t.Fatal("invalid lighting parameter", i, invalid)
+			}
+		}
+		put(start+i, 0)
+	}
+	put(start+unityLightingFloats-1, .5)
+	if w, _ := unityPoseDimensions(raw, 48*4); w != 0 {
+		t.Fatal("invalid sample quality accepted")
+	}
 }
 
 func TestUnityShoePoseLimits(t *testing.T) {

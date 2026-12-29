@@ -12,6 +12,7 @@ Shader "Onion/DisplaySurface" {
    #pragma vertex vert_img
    #pragma fragment frag
    #pragma target 4.0
+   #pragma multi_compile_local __ OP_ADVANCED_LIGHT
    #include "UnityCG.cginc"
    sampler2D _MainTex;
    sampler2D _EyeDepth;
@@ -28,6 +29,29 @@ Shader "Onion/DisplaySurface" {
    float distanceOf(float tagged){
     return tagged<-128?-tagged-128:abs(tagged);
    }
+   #if defined(OP_ADVANCED_LIGHT)
+   sampler2D _RelightFactors;
+   float4 _RelightAO;
+   // Filter the lighting, not the scene colour. Reject neighbouring skin,
+   // garment and silhouette depths so pigment and lashes remain sharp.
+   float3 relight(float3 rgb,float alpha,float2 uv,float4 center){
+    float3 sum=center.rgb*2;
+    float weight=2;
+    [unroll] for(int k=0;k<8;k++){
+      float2 delta=float2(cos(k*.78539816),sin(k*.78539816))*(k%2==0?1:1.414214);
+      float4 tap=tex2Dlod(_RelightFactors,float4(uv+delta*abs(_EyeDepth_TexelSize.xy),0,0));
+      float w=(1-smoothstep(.003,.024,abs(tap.a-center.a)))*(k%2==0?1:.65);
+      sum+=w*tap.rgb;
+      weight+=w;
+    }
+    float3 f=sum/weight;
+    float coverage=smoothstep(.28,.97,alpha);
+    float shade=1-(1-.85*f.x)*(1-.64*f.y);
+    float3 dark=rgb*(1-coverage*shade*(center.a<0?.62:1)*float3(.89,.97,1));
+    float3 bounce=lerp(float3(1,1,1),saturate(rgb),.28)*(.45+.55*_OpFill);
+    return dark+max(0,1-dark)*bounce*(coverage*lerp(f.z,center.z,.32)*.54);
+   }
+   #endif
    bool insideFace(float2 uv){
     // The contact buffer is single sampled. Leave MSAA silhouette pixels alone.
     float2 d=_EyeDepth_TexelSize.xy;
@@ -123,7 +147,16 @@ Shader "Onion/DisplaySurface" {
         // The painted shadow under the upper lid is already in the eye
         // atlas. A second contact shadow obscures the pupil and glints.
         float contactStrength=_MakerComposite>.5?_Footprint.w:1.45*_Footprint.w+.18*shadowGain;
-        if(tagged>=0||tagged<-128)c.rgb*=1-saturate(nearContact*.125*contactStrength*(1-_Step.z));
+        if(tagged>=0||tagged<-128){
+          #if defined(OP_ADVANCED_LIGHT)
+          float4 factors=tex2Dlod(_RelightFactors,float4(i.uv,0,0));
+          if(factors.a!=0&&c.a>.28){
+            contactStrength*=1-smoothstep(0,.25,_RelightAO.x);
+            c.rgb=relight(c.rgb,c.a,i.uv,factors);
+          }
+          #endif
+          c.rgb*=1-saturate(nearContact*.125*contactStrength*(1-_Step.z));
+        }
       }
       if(c.a<1&&shadowGain>0){
         float a=ground(i.uv)*(1-c.a)*shadowGain;
@@ -145,6 +178,16 @@ Shader "Onion/DisplaySurface" {
    #include "UnityCG.cginc"
    sampler2D _MainTex;
    float coverage(v2f_img i):SV_Target { return tex2D(_MainTex,i.uv).a; }
+   ENDCG
+  }
+  Pass {
+   Cull Off ZWrite Off ZTest Always
+   CGPROGRAM
+   #pragma vertex vert_img
+   #pragma fragment lightingFactors
+   #pragma target 4.0
+   #include "UnityCG.cginc"
+   #include "PreviewLighting.cginc"
    ENDCG
   }
  }

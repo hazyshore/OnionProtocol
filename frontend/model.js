@@ -2,8 +2,10 @@
   const api=window.onionDesktopApp;
   const get=id=>document.getElementById("model-"+id);
   const page=get("page"), canvas=get("image"), stage=get("stage");
-  const effects=get("effects");
-  let toon,heels;
+  const effects=get("effects"),lighting=get("lighting"),drawers=[lighting,effects];
+  const openDrawer=()=>drawers.find(d=>d.open);
+  function closeDrawers(){for(const d of drawers)d.open=false;}
+  let toon,heels,skin,advanced;
   const scenery=window.onionModelBackground(get);
   const wideDisplay=matchMedia("(color-gamut: p3)");
   const actions=get("list"), search=get("search"), controls=window.onionModelControls;
@@ -31,8 +33,9 @@
     get("plus").disabled=camera.zoom>=6;
     if (!viewer||page.hidden) return;
     const clean=page.hasAttribute("data-clean");
-    const drawer=effects.open ? effects.querySelector(".model-effects-panel") : !panel.hidden&&!panel.inert ? panel : null;
-    const right=clean||!drawer ? 0 : page.clientWidth-drawer.offsetLeft-(effects.open?get("utilities").offsetLeft+effects.offsetLeft:0);
+    const menu=openDrawer();
+    const drawer=menu ? menu.querySelector(".model-effects-panel") : !panel.hidden&&!panel.inert ? panel : null;
+    const right=clean||!drawer ? 0 : page.clientWidth-drawer.offsetLeft-(menu?get("utilities").offsetLeft:0);
     const left=clean||get("reference").hidden ? 0 : get("reference").offsetWidth+24;
     viewer.view(camera,{left,right,rail:clean?0:rail.offsetWidth+24,clean,duration,axis});
   }
@@ -145,7 +148,7 @@
     const label=on?"显示控件":"隐藏控件";
     focus.title=label;
     focus.setAttribute("aria-label",label);
-    if (on) effects.open=false;
+    if (on) closeDrawers();
     view(300);
   }
   focus.onclick=()=>cleanView(!page.hasAttribute("data-clean"));
@@ -158,7 +161,7 @@
     }
     if (e.key==="Escape") {
       if (page.hasAttribute("data-clean")) cleanView(false);
-      else if (effects.open) effects.open=false;
+      else if (openDrawer()) closeDrawers();
       else if (!panel.hidden&&!panel.inert) controls.closePanel(true);
       else if (!get("reference").hidden) compare(false);
       else return;
@@ -224,25 +227,37 @@
   viewportResize.observe(stage);
   document.getElementById("me-browse").addEventListener("click",()=>requestAnimationFrame(()=>view(220)));
   viewportResize.observe(canvas,{box:"device-pixel-content-box"});
-  effects.addEventListener("toggle",()=>{
-    if (effects.open) controls.closePanel();
+  for(const drawer of drawers)drawer.addEventListener("toggle",()=>{
+    if (drawer.open) {
+      for(const other of drawers)if(other!==drawer)other.open=false;
+      controls.closePanel();
+    }
     view(300);
   });
-  const panels=effects.querySelectorAll("[aria-controls]");
-  for (const tab of panels) tab.onclick=()=>{
-    for (const b of panels) {
-      b.setAttribute("aria-pressed",String(b===tab));
-      document.getElementById(b.getAttribute("aria-controls")).hidden=b!==tab;
-    }
-    effects.querySelector(".model-effects-panel").scrollTop=0;
-  };
-  const times=effects.querySelectorAll("[data-time]");
+  for(const drawer of drawers){
+    const panels=drawer.querySelectorAll(".model-effects-nav [aria-controls]");
+    for (const tab of panels) tab.onclick=()=>{
+      for (const b of panels) {
+        b.setAttribute("aria-pressed",String(b===tab));
+        document.getElementById(b.getAttribute("aria-controls")).hidden=b!==tab;
+      }
+      drawer.querySelector(".model-effects-panel").scrollTop=0;
+    };
+  }
+  const times=lighting.querySelectorAll("[data-time]");
   for (const b of times) b.onclick=()=>{get("time").value=b.dataset.time;applyEffects();};
-  const readings=[...effects.querySelectorAll('label input[type="range"]')].map(input=>{
+  const toonFold=get("toon-fold");
+  toonFold.addEventListener("toggle",()=>{
+    if(toonFold.open&&lighting.open){
+      const list=toonFold.closest(".model-effects-panel");
+      list.scrollTop=Math.min(toonFold.offsetTop,list.scrollHeight-list.clientHeight);
+    }
+  });
+  const readings=[...get("utilities").querySelectorAll('label input[type="range"]')].map(input=>{
     const readout=document.createElement("span");
     readout.setAttribute("aria-hidden","true");
     input.after(readout);
-    const unit=input===get("angle")?"°":input===get("exposure")?" EV":input===get("scene-blur")?" px":"%";
+    const unit=input.dataset.unit||(input===get("angle")?"°":input===get("exposure")?" EV":input===get("scene-blur")?" px":"%");
     return ()=>{
       const text=input.value+unit;
       if (readout.textContent!==text) readout.textContent=text;
@@ -351,6 +366,13 @@
     page.style.setProperty("--glass-lift",String(lift));
     for (const update of readings) update();
     for (const b of times) b.setAttribute("aria-pressed",String(time===b.dataset.time));
+    const phase=Number(time)/50,from=Math.floor(phase),mix=Math.round((phase-from)*100);
+    const phaseName=times[from].textContent.trim();
+    const timeLabel=mix?phaseName+" → "+times[from+1].textContent.trim()+" "+mix+"%":phaseName;
+    if(get("time").getAttribute("aria-valuetext")!==timeLabel){
+      get("light-time").textContent=timeLabel;
+      get("time").setAttribute("aria-valuetext",timeLabel);
+    }
     const physicsGroups={};
     for (const role of ["chest","hair","clothes","accessory"]) {
       const field=get("motion-"+role);
@@ -373,7 +395,8 @@
     get("adaptive").disabled=!viewer.direct;
     const activeGamut=viewer.configure({physics,torsoProfile,adaptive:get("adaptive").checked,gamut:gamut.value,wide:wideDisplay.matches,
       eyeShape:controls.face.eye,mouthShape:controls.face.mouth,
-      background,skinShadow:ratio("skin-shadow"),
+      background,skinShadow:ratio("skin-shadow"),skinFinish:skin?.frame(),advancedLighting:advanced?.frame(),
+      skinScale:skin?.scaleFrame(),
       shadowDepth:ratio("shadow-depth"),shadowTone:ratio("shadow-tone"),softness:ratio("softness"),post:postOptions(),
       timeOfDay:Number(time)/100,brightness:Number(get("brightness").value)/100,blink:get("blink").checked,
       inertia:Number(get("inertia").value)/100,physicsGroups,
@@ -392,26 +415,38 @@
     view();
   }
   wideDisplay.addEventListener("change",applyEffects);
-  effects.addEventListener("input",event=>{
-    if(event.target!==get("toon-name"))applyEffects();
-  });
-  get("defaults").onclick=()=>{
-    for(const field of effects.querySelectorAll("input")) {
+  function resetInputs(drawer){
+    for(const field of drawer.querySelectorAll("input")) {
       if (field.type==="checkbox") field.checked=field.defaultChecked;
       else field.value=field.defaultValue;
     }
+  }
+  get("light-defaults").onclick=()=>{
+    resetInputs(get("light-controls"));
+    advanced?.sync();
+    toon?.reset();
+    applyEffects();
+  };
+  get("defaults").onclick=()=>{
+    resetInputs(effects);
     ++importVersion;
     profileSelect.value="natural";showProfile();
     get("gamut").value="auto";
     get("background").value="auto";
-    toon?.reset();
     viewer?.parts.reset();
     applyEffects();
   };
-  page.addEventListener("pointerdown",e=>{if (e.target!==canvas&&!effects.contains(e.target)&&!e.target.closest("#model-engine")) effects.open=false;});
-  effects.addEventListener("keydown",e=>{
-    if (e.key==="Escape") { e.preventDefault();effects.open=false;effects.querySelector("summary").focus(); }
+  page.addEventListener("pointerdown",e=>{
+    if(e.target!==canvas&&!e.target.closest(".model-effects,#model-engine"))closeDrawers();
   });
+  for(const drawer of drawers){
+    drawer.addEventListener("input",event=>{
+      if(event.target!==get("toon-name")&&event.target.type!=="file")applyEffects();
+    });
+    drawer.addEventListener("keydown",e=>{
+      if (e.key==="Escape") { e.preventDefault();drawer.open=false;drawer.querySelector("summary").focus(); }
+    });
+  }
   function syncVisibility(){
     const show=!page.hidden&&!document.hidden;
     viewer?.visible(show);
@@ -460,10 +495,10 @@
   function display(busy=false,error="") {
     rootRepair.clear();
     unityController?.sync();
-    for (const id of ["image","views","tools","utilities","effects","focus","tabs"]) get(id).hidden=!viewer;
+    for (const id of ["image","views","tools","utilities","lighting","effects","focus","tabs"]) get(id).hidden=!viewer;
     get("cardbar").hidden=!viewer&&!busy;
     revealDocks();
-    if (!viewer) effects.open=false;
+    if (!viewer) closeDrawers();
     get("empty").hidden=!!viewer;
     get("progress").hidden=!busy;
     get("settings").hidden=get("pick").hidden=busy;
@@ -489,6 +524,8 @@
     }
   }
   function release(keep=false,switching=false) {
+    skin?.detach(keep);
+    advanced?.detach(keep);
     heels?.clear();
     if(!keep)scenery.clear();
     if(!keep){mmd.clear();beforeDance=null;lockDance(false);}
@@ -908,7 +945,10 @@
       sculpt??=(await import("./model-sculpt.js")).sculptPanel(api,sculptView,
         (changes,shoes=card.shoes)=>open(path,card.outfit,null,shoes,trialPath,null,changes),
         pose=>viewer?.sculptPose(pose),()=>materialEditor);
-      toon??=(await import("./model-lighting.js")).lightingPanel(get,applyEffects);
+      const lightingUI=await import("./model-lighting.js");
+      toon??=lightingUI.lightingPanel(get,applyEffects);
+      advanced??=lightingUI.advancedLightingPanel(get,applyEffects);
+      skin??=(await import("./model-skin.js")).skinPanel(get,applyEffects);
       heels??=(await import("./model-heels.js")).heelPanel(get,pose=>{
         if(viewer){viewer.setShoePose(pose);view(0);}
       },on=>detailView("heels",on));
@@ -923,6 +963,7 @@
       if (serial!==ticket) { result.dispose();return; }
       viewer=result;
       card=info;
+      if(!unityOnly)skin.attach(null,"");
       showMissingMods(info);
       pluginState=state;
       trialPath=coordinate;
@@ -1079,11 +1120,13 @@
   get("prev-card").onclick=()=>stepCard(-1);
   get("next-card").onclick=()=>stepCard(1);
   const unityController=window.onionUnityController?.({
-    beforeAttach:(current,status)=>{
+    beforeAttach:(current,status,url)=>{
+      advanced?.attach(status);
+      skin?.attach(status,url);
       if(pluginState.heels!==false)heels?.load(current,status);
     },
     firstFrame:()=>controls.preload(card),
-    loadError:()=>{if(card&&!card.trialName)controls.outfitStage(card.outfit,-2);},
+    loadError:()=>{advanced?.detach(true);skin?.detach(true);if(card&&!card.trialName)controls.outfitStage(card.outfit,-2);},
     api,get,notice:controls.notice,current:()=>({viewer,id:card?.id,game:card?.game,settings:pluginState})
   });
   const diagnosis=get("diagnosis-section"),feedback=get("diagnosis-status"),save=get("diagnosis-save");

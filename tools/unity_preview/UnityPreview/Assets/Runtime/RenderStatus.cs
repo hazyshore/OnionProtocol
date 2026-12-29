@@ -5,7 +5,7 @@ using UnityEngine;
 // Count renderer slots after automatic material selection and before live edits.
 internal sealed partial class Actor {
     [Serializable] sealed class Status {
-        public bool liveLighting=true;
+        public bool liveLighting=true,skinFinish,advancedLighting=true,skinScale=true;
         public int shoeSlot;
         public int contours,alphaRepairs,cutouts,maskDyes;
         public int total,bound,requested,matched,properties,recovered,irisChannels,irisProfiles;
@@ -13,8 +13,8 @@ internal sealed partial class Actor {
         public bool picking,identity,file,reload,coordinate,extended;
         public List<string> shaders=new List<string>(), fallback=new List<string>(), alignedReasons=new List<string>();
     }
-    public string RenderStatus(bool picking=false){
-        var report=new Status{shoeSlot=ShoeSlot,picking=picking,identity=identity!=null,file=fileBound,reload=reloadConfirmed,
+    public string RenderStatus(bool picking=false,bool skinFinish=false){
+        var report=new Status{shoeSlot=ShoeSlot,picking=picking,skinFinish=skinFinish,identity=identity!=null,file=fileBound,reload=reloadConfirmed,
             coordinate=coordinateConfirmed,extended=extensions!=null,
             properties=wardrobe?.Properties??0,recovered=wardrobe?.RecoveredCount??0};
         if(report.recovered>0)report.topEdits.AddRange(wardrobe.AppliedTopEdits);
