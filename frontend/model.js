@@ -196,9 +196,12 @@
     if(!editor||!owner||page.hasAttribute("data-clean")||page.hasAttribute("data-unity-pending")||
        (!panel.inert&&!panel.hidden&&page.dataset.panel!=="material"&&!e.ctrlKey))return;
     const rect=canvas.getBoundingClientRect();
+    const uvPicker=editor.uvPicker;
     try{
       const hit=await owner.pick((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height);
       if(serial!==pickTicket||owner!==viewer||editor!==materialEditor||page.hidden)return;
+      if(uvPicker!==editor.uvPicker)return;
+      if(uvPicker)return uvPicker(hit);
       if(hit&&editor.pick(hit))controls.inspect();
       else if(!hit&&page.dataset.panel==="material")editor.hideOutline();
     }catch(error){if(owner===viewer)controls.notice(String(error));}

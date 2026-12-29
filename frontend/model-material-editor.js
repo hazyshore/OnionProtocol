@@ -69,7 +69,10 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     session.outline(!disposed&&!outlineHidden&&!comparing&&visible&&!page.hidden&&!page.hasAttribute("data-clean")&&
       object&&!object.dormant&&!object.hidden?object:null);
   }
-  const watch=new MutationObserver(outline);
+  const watch=new MutationObserver(()=>{
+    if(page.hidden||panel.hidden||page.dataset.panel!=="material")popup?.close();
+    outline();
+  });
   watch.observe(page,{attributes:true,attributeFilter:["data-panel","data-clean","hidden"]});
   watch.observe(panel,{attributes:true,attributeFilter:["hidden"]});
   const inspector=objectInspector(session,readonly,{
@@ -104,7 +107,15 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   }
   function viewTexture(anchor,key,label){
     const file=delta("texture",key)?.file,id=textureBase(key)?.texture;
-    trackPopup(textureDialog(anchor,label,async()=>file||(await session.texture(id))?.original()));
+    const uv={bindings:active.bindings,meshes:object?.meshes,transform:textureValues(key),
+      save:async blob=>api.ModelExportMaterialUV(info.id,await encode(blob))};
+    if(viewer.uvPicking)uv.locate=(point,w,h)=>viewer.markUV(uv,point,w,h);
+    trackPopup(textureDialog(anchor,label,async()=>{
+      if(file)return file;
+      const header=await session.texture(id);
+      uv.wrapU=header?.wrapU;uv.wrapV=header?.wrapV;
+      return header?.original();
+    },uv));
   }
   const details=inspectorPanel({
     pickColor,viewTexture,paintChip,
@@ -730,6 +741,7 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
       return snapshot;
     },
     hasDrafts:()=>drafts.size>0,pick:hit=>!disposed&&!locked()&&inspector.pick(hit),
+    get uvPicker(){return popup?.open?popup.uvPicker:null;},
     // A background click dismisses the overlay only. Keep it dismissed
     // through edits, compare and redraws until another explicit pick.
     hideOutline(){

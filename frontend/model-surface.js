@@ -73,7 +73,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
   const header=48;
   const simulation=layout.clipSampling?6:layout.rig?3:0;
   const poseSize=header+parts.length+10*bones.length+simulation;
-  const extended=new Float32Array(poseSize+5+14+1+4+5+3+4+13+8+2);
+  const extended=new Float32Array(poseSize+5+14+1+4+5+3+4+13+8+2+11+256);
   const pose=extended.subarray(0,poseSize);
   const pos=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3();
   function pack({camera,floor,hairUp,root,eyeShape,mouthShape,openness,lips,lightingOptions:fx,playing,physics},width,height) {
@@ -110,14 +110,36 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     if(simulation)pose.set(layout.clipSampling?physics:physics.slice(0,3),at);
   }
   const meshIndex=new Map(parts.map((m,i)=>[m,i]));
+  let marker=null;
+  function markUV(source,point,width,height){
+    marker=null;
+    if(!point)return;
+    const ids=new Set();
+    for(const {mesh,index} of source.bindings){
+      if(source.meshes&&!source.meshes.includes(mesh))continue;
+      const part=meshIndex.get(mesh);
+      if(part==null||part>=4095)continue;
+      // A split lining may have its own draw but the same source slot.
+      layout.meshes[part].slots?.forEach((slot,sub)=>{
+        if(slot===index&&sub<4096)ids.add((part+1)*4096+sub);
+      });
+    }
+    if(!ids.size)throw Error("当前网格未绑定到 Unity 预览");
+    if(ids.size>256)throw Error("材质槽过多，请先选中单个物体");
+    const longest=Math.max(width,height);
+    const values=new Float32Array([...point,...source.transform,+!!source.wrapU,+!!source.wrapV,
+      width/longest,height/longest,ids.size,...ids]);
+    if(!values.every(Number.isFinite))throw Error("UV 坐标超出范围");
+    marker=values;
+  }
   async function pick(x,y){
     if(!layout.renderStatus?.picking||closed||!api.ready)return;
     const word=v=>Math.max(0,Math.min(65535,Math.floor(v*65536)));
     const response=await fetch(url+"&pick",{method:"POST",body:new Uint16Array([word(x),word(y)]),cache:"no-store"});
     if(!response.ok)throw Error("Unity 物体选取失败");
-    const {part,sub}=await response.json();
+    const {part,sub,uv}=await response.json();
     if(closed||!parts[part])return null;
-    return {mesh:parts[part],index:layout.meshes[part].slots?.[sub]??sub};
+    return {mesh:parts[part],index:layout.meshes[part].slots?.[sub]??sub,uv};
   }
   let sent=-1,lastMotion=null;
   async function changeClip(motion,effects){
@@ -273,6 +295,11 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         extended.set(scales,length);
         length+=scales.length;
       }
+      if(marker){
+        pose[47]+=1024;
+        extended.set(marker,length);
+        length+=marker.length;
+      }
       const [w,h]=pose;
       if(layout.clipSampling&&lastMotion!==state.motion)await changeClip(state.motion,state.poseEffects);
       if(stale())return;
@@ -313,6 +340,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     }
   }
   const api={ready:false,waiting,request,visible,pick,
+    markUV:layout.renderStatus?.uvPicking?markUV:null,
     get smoothMotion(){return layout.clipSampling&&stream?.ready;},
     get canSample(){return busy<limit;},
     dispose(){

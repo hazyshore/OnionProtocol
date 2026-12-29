@@ -452,8 +452,12 @@ public sealed partial class PreviewPlayer {
             Marshal.Copy(IntPtr.Add(input,16+4*trailer),advancedLight,0,advancedLight.Length);
             trailer+=advancedLight.Length;
         }
-        if((flags&512)!=0)Marshal.Copy(IntPtr.Add(input,16+4*trailer),skinScales,0,skinScales.Length);
+        if((flags&512)!=0){
+            Marshal.Copy(IntPtr.Add(input,16+4*trailer),skinScales,0,skinScales.Length);
+            trailer+=skinScales.Length;
+        }
         else skinScales[0]=skinScales[1]=1;
+        ReadUVMarker(input,trailer,(flags&1024)!=0);
         current.SetShoePose(adjustShoes?shoePose:null);
         Shader.SetGlobalVector("_OpGaze",gaze);
         Shader.SetGlobalFloat("_OpSeconds",(flags&2)!=0?eyeUV[4]:0);

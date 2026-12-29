@@ -151,6 +151,37 @@ func TestUnityFrameTrailers(t *testing.T) {
 	check(8.5, base+14, false, 400)
 }
 
+func TestUnityUVMarkerTrailer(t *testing.T) {
+	const start = 48 + unitySkinFloats + unityLightingFloats + unitySkinScaleFloats
+	raw := make([]byte, (start+unityUVHeader+2)*4)
+	put := func(i int, value float32) { binary.LittleEndian.PutUint32(raw[4*i:], math.Float32bits(value)) }
+	put(0, 960)
+	put(1, 720)
+	put(47, 128+256+512+1024)
+	put(start-2, 1)
+	put(start-1, 1)
+	header := []float32{.5, .25, -.5, 1, 1, 0, 1, 0, 1, .5, 2, 4096, 4097}
+	for i, v := range header {
+		put(start+i, v)
+	}
+	if w, h := unityPoseDimensions(raw, 48*4); w != 960 || h != 720 {
+		t.Fatal("valid marker with skin scales rejected")
+	}
+	for _, tc := range []struct {
+		i int
+		v float32
+	}{{0, -1}, {1, 1.2}, {2, float32(math.NaN())}, {6, .5}, {8, 0}, {10, 257}, {10, 1}, {11, 0}, {12, 4096.5}} {
+		put(start+tc.i, tc.v)
+		if w, _ := unityPoseDimensions(raw, 48*4); w != 0 {
+			t.Fatalf("accepted invalid marker field %d = %v", tc.i, tc.v)
+		}
+		put(start+tc.i, header[tc.i])
+	}
+	if w, _ := unityPoseDimensions(raw[:len(raw)-4], 48*4); w != 0 {
+		t.Fatal("accepted truncated slot list")
+	}
+}
+
 func TestUnityAdvancedLightingTrailer(t *testing.T) {
 	const start = 48 + unitySkinFloats
 	raw := make([]byte, (start+unityLightingFloats)*4)

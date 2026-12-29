@@ -29,7 +29,7 @@ export function unityTextureHeaders(id){
     const width=view.getUint32(16),height=view.getUint32(20);
     if(!width||!height||width*height>33554432)return null;
     const ratio=Math.min(1,96/Math.max(width,height));
-    return {width,height,linear:!!img.textureId&&linearPng(new Uint8Array(header)),
+    return {width,height,wrapU:img.wrapU,wrapV:img.wrapV,linear:!!img.textureId&&linearPng(new Uint8Array(header)),
       original:()=>load(false),
       async thumbnail(){
         return createImageBitmap(await load(false),{imageOrientation:"flipY",premultiplyAlpha:"none",

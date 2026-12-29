@@ -1102,14 +1102,59 @@
 .me-level input[type=range]::-webkit-slider-thumb {
  appearance:none;width:7px;height:21px;border-radius:3px;background:var(--ink);border:2px solid white;box-shadow:0 0 0 1px #192e4255
 }
-.me-image {width:min(460px,85vw)}
+.me-image {width:min(510px,94vw);z-index:1000}
+.me-image.me-linked {width:min(510px,max(336px,45vw),94vw)}
+.me-linked .me-image-stage {height:min(475px,calc(100dvh - 254px),86vw);cursor:crosshair}
+#model-image.me-uv-picking {cursor:crosshair}
+#model-image.me-uv-picking:active {cursor:grabbing}
+.me-uv-link {display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
+.me-uv-link strong {color:var(--accent-dark);font-size:13px}
+.me-uv-link output {flex:1;font-variant-numeric:tabular-nums}
+.me-uv-link button {height:24px}
+.me-uv-link button:disabled {opacity:.48}
+.me-uv-pin {position:absolute;pointer-events:none;transform:translate(-50%,-50%);border-radius:50%;width:18px;height:18px;
+ border:3px solid #ff295f;background:#ff295f42;box-shadow:0 0 0 1.5px white,0 0 0 3px #47061a99,0 1px 5px #19324340}
+.me-uv-pin::after {content:"";position:absolute;inset:50% auto auto 50%;translate:-50% -50%;border-radius:50%;
+ width:4px;height:4px;background:white;box-shadow:0 0 0 1px #811032}
 .me-image-stage {position:relative;display:grid;place-items:center;overflow:hidden;touch-action:none;user-select:none;
- height:min(430px,60vh,78vw);background:var(--tiles);border-radius:7px;isolation:isolate}
+ height:min(475px,calc(100dvh - 216px),86vw);min-height:120px;background:var(--tiles);border-radius:7px;isolation:isolate}
 .me-image-stage img {position:absolute;left:50%;top:50%;translate:-50% -50%;max-width:none;max-height:none;pointer-events:none}
 .me-image-stage span {padding:5px 10px;border-radius:6px;background:var(--paper)}
 .me-image-stage[data-pan] {cursor:grab}
 .me-image-stage[data-pan]:active {cursor:grabbing}
-.me-image-tools {flex-wrap:wrap}
+.me-image-tools {flex-wrap:wrap;gap:6px}
+.me-image-zoom {display:flex;gap:5px;align-items:center;margin-left:auto}
 .me-image-tools small {margin-right:auto;color:var(--muted)}
 .me-image-tools output {min-width:56px;text-align:center}
 .me-image-tools button {min-width:30px}
+.me-image-tools button[aria-pressed=true],.me-image-tools button[aria-expanded=true] {
+ background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-dark)
+}
+.me-uv-overlay {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.me-image-stage .me-uv-notice {position:absolute;bottom:10px;max-width:95%;box-shadow:0 2px 10px #162d491e;color:var(--ink)}
+.me-uv-settings,.me-uv-export {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.me-uv-settings {color:var(--muted);border-top:1px solid var(--line);padding-top:9px;justify-content:space-between}
+.me-uv-settings label {display:flex;align-items:center;gap:6px}
+.me-uv-settings input {accent-color:var(--accent);margin:0;cursor:pointer}
+.me-uv-settings input[type=checkbox] {width:15px;height:15px}
+.me-uv-settings input[type=color] {width:38px;height:24px;padding:2px}
+.me-uv-settings input[type=color]::-webkit-color-swatch-wrapper {padding:0}
+.me-uv-settings input[type=color]::-webkit-color-swatch {border:0;border-radius:4px}
+.me-uv-settings input[type=range] {width:clamp(75px,16vw,130px)}
+.me-uv-settings output {font:13px Consolas,monospace;width:4ch;text-align:right}
+.me-uv-export select {min-width:0;flex:auto;height:30px;border:1px solid var(--line);border-radius:6px;background:var(--white);color:var(--ink);font:inherit;padding:0 6px}
+.me-uv-export button,.me-uv-export button:enabled:hover {background:var(--accent-dark);color:white;padding:0 12px;height:30px}
+.me-uv-export button:enabled:hover {background:var(--accent)}
+@media(max-width:980px){
+ .me-linked .me-image-stage {height:min(410px,calc(100dvh - 306px))}
+ .me-linked .me-image-zoom {justify-content:center;width:100%}
+ .me-linked .me-uv-settings {gap:4px;font-size:12px}
+ .me-linked .me-uv-settings input[type=range] {width:68px}
+ .me-linked .me-uv-export {gap:5px}
+ .me-linked .me-uv-export select {padding:0 2px;font-size:12px}
+ .me-linked .me-uv-export button {padding:0 5px}
+}
+@media(max-width:480px){
+ .me-image-stage {height:min(78vw,calc(100dvh - 292px))}
+ .me-image-zoom {justify-content:center;width:100%}
+}

@@ -923,6 +923,12 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     })().catch(e=>{stockRequest=null;throw e;});
   }
   return {sculptPose,setShoePose,stock,renderInputs,pick,direct:!!display,hasMakerLookup:makerGrade,attachSurface,view,play,seekDance,advance,visible,dispose,configure,materialSession,materialReport,objStats,compatStats,hairSlots:shading.hairSlots.size,chains:dynamics.count,hasEyelids:faceController.hasEyelids,
+    get uvPicking(){return !!surface?.markUV;},
+    markUV(...args){
+      if(disposed||!surface?.markUV)return;
+      surface.markUV(...args);
+      draw();
+    },
     faceOptions:faceController.list,initialEye:faceController.initialEye,accessories,hairMeshes,trialHeadwear,parts,physicsRoles:dynamics.roles,
     supportsMotion(source){
       const hashes=new Set(rigData.bindingTable.map(b=>b[0]));

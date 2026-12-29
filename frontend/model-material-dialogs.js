@@ -1,3 +1,5 @@
+import {uvPath,paintUV,uvSize,uvPNG,containsUV,texturePoint} from "./model-uv.js";
+
 const clamp=(v,min=0,max=1)=>Math.max(min,Math.min(max,v));
 const degrees=angle=>(angle%360+360)%360;
 const round=v=>Number(v.toFixed(5));
@@ -66,8 +68,9 @@ function panel(anchor,label,cls){
   head.append(make("strong","",label),close);
   dialog.append(head,body);
   document.body.append(dialog);
-  function show(){
-    dialog.showModal();
+  function show(interactive=false){
+    if(interactive)dialog.show();
+    else dialog.showModal();
     const rect=anchor.getBoundingClientRect();
     const left=anchor.closest("#me-scroll")?.getBoundingClientRect().left??rect.left;
     let dx,dy;
@@ -81,8 +84,25 @@ function panel(anchor,label,cls){
       dx=e.clientX-dialog.offsetLeft;dy=e.clientY-dialog.offsetTop;
     },e=>position(e.clientX-dx,e.clientY-dy));
     const resize=()=>position(dialog.offsetLeft,dialog.offsetTop);
+    function outside(e){
+      if(dialog.contains(e.target)||dialog.uvPicker&&e.target.id==="model-image")return;
+      dialog.close();
+    }
+    function escape(e){
+      if(e.key!=="Escape"||!dialog.open||document.querySelector("dialog:modal"))return;
+      e.preventDefault();e.stopPropagation();dialog.close();
+    }
+    if(interactive){
+      window.addEventListener("pointerdown",outside,true);
+      window.addEventListener("keydown",escape,true);
+    }
+    const bounds=new ResizeObserver(resize);
+    bounds.observe(dialog);
     window.addEventListener("resize",resize);
     dialog.addEventListener("close",()=>{
+      bounds.disconnect();
+      window.removeEventListener("pointerdown",outside,true);
+      window.removeEventListener("keydown",escape,true);
       window.removeEventListener("resize",resize);
       dialog.remove();
     },{once:true});
@@ -183,11 +203,158 @@ export function colorDialog(anchor,label,initial,hex,apply){
   return show();
 }
 
-export function textureDialog(anchor,label,load){
+export function textureDialog(anchor,label,load,uv){
   const {dialog,body,show}=panel(anchor,label+" · 贴图预览","me-image");
   const stage=make("div","me-image-stage"),image=make("img"),status=make("span","","读取中…");
   const tools=make("div","me-image-tools"),size=make("small"),ratio=make("output");
-  let url,scale=1,x=0,y=0,dx,dy;
+  let url,scale=1,x=0,y=0,dx,dy,fitMode=true;
+  let path,frame,timeout;
+  const overlay=make("canvas","me-uv-overlay"),notice=make("span","me-uv-notice");
+  const settings=make("div","me-uv-settings"),exports=make("div","me-uv-export");
+  const link=make("div","me-uv-link"),pin=make("i","me-uv-pin"),coords=make("output");
+  const clear=action("清除",()=>locate(null),"清除定位");
+  let point,press,face;
+  const canLink=!!uv?.locate;
+  link.hidden=pin.hidden=true;
+  link.append(make("strong","","双向定位"),coords,clear);
+  coords.setAttribute("aria-live","polite");
+  function positionPin(){
+    if(!point)return;
+    pin.style.left="calc(50% + "+(x+(point[0]-.5)*image.naturalWidth*scale)+"px)";
+    pin.style.top="calc(50% + "+(y+(.5-point[1])*image.naturalHeight*scale)+"px)";
+  }
+  function locate(next,center=false){
+    message("");
+    const w=image.naturalWidth,h=image.naturalHeight;
+    let triangle;
+    if(next&&!containsUV(uv,next,vertices=>triangle=vertices)&&!center){
+      message("这里没有当前材质的 UV，请点击线框内部");
+      next=null;
+    }
+    try{
+      if(point||next)uv.locate(next,w,h);
+    }catch(error){message(error.message);return;}
+    point=next;face=triangle;
+    if(!overlay.hidden)redraw();
+    clear.disabled=pin.hidden=!next;
+    coords.value="点击模型或贴图定位";
+    if(!point)return;
+    const px=Math.min(w-1,Math.floor(point[0]*w)),py=Math.min(h-1,Math.floor((1-point[1])*h));
+    coords.value="X "+px+"　Y "+py+" px";
+    if(center){
+      x=(.5-point[0])*w*scale;y=(point[1]-.5)*h*scale;
+      draw();
+    }else positionPin();
+  }
+  function pickModel(hit){
+    const next=texturePoint(uv,hit);
+    if(!hit)locate(null);
+    else if(!next)message("请点击当前材质对应的模型部位");
+    else locate(next,true);
+  }
+  const toggle=action("显示 UV",()=>setUV(overlay.hidden),"显示 UV");
+  const exportButton=action("导出 UV",()=>{
+    if(overlay.hidden&&!setUV(true))return;
+    exports.hidden=!exports.hidden;
+    exportButton.setAttribute("aria-expanded",String(!exports.hidden));
+  });
+  const color=input("color","UV 线条颜色"),opacity=input("range","UV 透明度");
+  const percent=make("output"),under=input("checkbox","显示贴图");
+  const mode=make("select"),resolution=make("select");
+  const save=action("保存 PNG",saveUV);
+  function message(text){
+    clearTimeout(timeout);
+    notice.textContent=text;notice.hidden=!text;
+    if(text)timeout=setTimeout(()=>notice.hidden=true,3600);
+  }
+  const style=()=>({color:color.value,opacity:opacity.valueAsNumber/100});
+  function paint(){
+    frame=0;
+    if(!dialog.open||overlay.hidden)return;
+    const w=stage.clientWidth,h=stage.clientHeight;
+    if(!w||!h)return;
+    const dpr=window.devicePixelRatio||1;
+    const pixelsX=Math.round(w*dpr),pixelsY=Math.round(h*dpr);
+    if(overlay.width!==pixelsX)overlay.width=pixelsX;
+    if(overlay.height!==pixelsY)overlay.height=pixelsY;
+    const ctx=overlay.getContext("2d");
+    if(!ctx){setUV(false);message("无法创建 UV 预览画布");return;}
+    const width=image.naturalWidth*scale,height=image.naturalHeight*scale;
+    ctx.setTransform(pixelsX/w,0,0,pixelsY/h,0,0);
+    ctx.clearRect(0,0,w,h);
+    ctx.translate((w-width)/2+x,(h-height)/2+y);
+    paintUV(ctx,path,image,style(),width,height,1);
+    // Selection feedback is not part of the exportable wireframe.
+    if(face){
+      ctx.save();
+      ctx.beginPath();ctx.rect(0,0,width,height);ctx.clip();
+      ctx.beginPath();
+      for(const [u,v] of face)ctx.lineTo(u*width,v*height);
+      ctx.closePath();
+      ctx.fillStyle="#ff295f55";ctx.fill();
+      ctx.strokeStyle="#ff295f";ctx.lineWidth=1.5;ctx.stroke();
+      ctx.restore();
+    }
+  }
+  function redraw(){
+    percent.value=opacity.value+"%";
+    image.style.visibility=overlay.hidden||under.checked?"":"hidden";
+    if(!overlay.hidden&&!frame)frame=requestAnimationFrame(paint);
+  }
+  function setUV(on){
+    message("");
+    if(on&&!path){
+      try{path=uvPath(uv,image.naturalWidth,image.naturalHeight);}
+      catch(error){message(error.message);return false;}
+    }
+    overlay.hidden=settings.hidden=!on;
+    toggle.setAttribute("aria-pressed",String(on));
+    if(canLink){
+      dialog.uvPicker=on?pickModel:null;
+      link.hidden=!on;
+      dialog.classList.toggle("me-linked",on);
+      document.getElementById("model-image")?.classList.toggle("me-uv-picking",on);
+      locate(null);
+      if(on){
+        // Leave the model exposed, covering the inspector instead.
+        const panel=document.getElementById("model-panel");
+        const right=panel?.getBoundingClientRect().right||innerWidth-8;
+        dialog.style.left=Math.max(8,right-dialog.offsetWidth)+"px";
+      }
+    }
+    if(!on){
+      exports.hidden=true;
+      exportButton.setAttribute("aria-expanded","false");
+    }
+    redraw();
+    return true;
+  }
+  async function saveUV(){
+    save.disabled=true;save.textContent="导出中…";
+    try{
+      const blob=await uvPNG(path,image,style(),Number(resolution.value),mode.value==="both");
+      if(!dialog.open)return;
+      const saved=await uv.save(blob);
+      if(saved&&dialog.open)message("已导出 UV 图片");
+    }catch(error){if(dialog.open)message(error.message||String(error));}
+    finally{save.disabled=false;save.textContent="保存 PNG";}
+  }
+  overlay.hidden=settings.hidden=exports.hidden=notice.hidden=true;
+  notice.setAttribute("role","status");
+  toggle.setAttribute("aria-pressed","false");
+  toggle.title="显示当前材质的 UV0 网格，应用贴图缩放和偏移";
+  exportButton.setAttribute("aria-expanded","false");
+  color.value="#0878cb";color.title="UV 线条颜色";
+  opacity.min=1;opacity.max=100;opacity.value=85;
+  under.checked=true;
+  color.oninput=opacity.oninput=under.onchange=redraw;
+  const base=make("label"),tint=make("label"),alpha=make("label");
+  base.append(under,"显示贴图");tint.append("线色",color);alpha.append("透明度",opacity,percent);
+  settings.append(base,tint,alpha);
+  mode.setAttribute("aria-label","导出内容");
+  mode.add(new Option("透明线框","lines"));mode.add(new Option("贴图 + 线框","both"));
+  resolution.setAttribute("aria-label","导出分辨率");
+  exports.append(mode,resolution,save);
   image.draggable=false;image.alt=label;image.hidden=true;
   const fit=()=>Math.min(stage.clientWidth/image.naturalWidth,stage.clientHeight/image.naturalHeight,1);
   function draw(){
@@ -198,15 +365,22 @@ export function textureDialog(anchor,label,load){
     ratio.value=Number((scale*100).toFixed(1))+"%";
     minus.disabled=scale<=fit();plus.disabled=scale>=16;
     stage.toggleAttribute("data-pan",!!(limitX||limitY));
+    if(!overlay.hidden)redraw();
+    positionPin();
   }
   function zoom(next,cx=0,cy=0){
     const prev=scale;
     scale=clamp(next,fit(),16);
+    fitMode=scale===fit();
     x=cx+(x-cx)*scale/prev;y=cy+(y-cy)*scale/prev;
     draw();
   }
   const minus=action("−",()=>zoom(scale/1.4),"缩小"),plus=action("+",()=>zoom(scale*1.4),"放大");
-  tools.append(size,minus,ratio,plus,action("1:1",()=>zoom(1),"原始尺寸"),action("适应",()=>zoom(fit()),"适应窗口"));
+  tools.append(size);
+  if(uv)tools.append(toggle,exportButton);
+  const zoomTools=make("div","me-image-zoom");
+  zoomTools.append(minus,ratio,plus,action("1:1",()=>zoom(1),"原始尺寸"),action("适应",()=>zoom(fit()),"适应窗口"));
+  tools.append(zoomTools);
   stage.title="滚轮缩放，拖动查看细节";
   stage.onwheel=e=>{
     e.preventDefault();
@@ -216,16 +390,38 @@ export function textureDialog(anchor,label,load){
   };
   drag(stage,e=>{
     if(image.hidden)return false;
+    press=dialog.uvPicker?{x:e.clientX,y:e.clientY,id:e.pointerId}:null;
     dx=e.clientX-x;dy=e.clientY-y;
-  },e=>{x=e.clientX-dx;y=e.clientY-dy;draw();});
+  },e=>{
+    if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)<=4)return;
+    press=null;x=e.clientX-dx;y=e.clientY-dy;draw();
+  });
+  stage.onpointerup=e=>{
+    if(!press||e.pointerId!==press.id||!dialog.uvPicker)return;
+    press=null;
+    const r=image.getBoundingClientRect();
+    const u=(e.clientX-r.left)/r.width,v=1-(e.clientY-r.top)/r.height;
+    if(u<0||v<0||u>1||v>1){
+      locate(null);message("这里没有当前材质的 UV，请点击线框内部");return;
+    }
+    locate([u,v]);
+  };
+  stage.onpointercancel=()=>{press=null;};
   tools.style.visibility="hidden";
-  stage.append(image,status);body.append(stage,tools);
-  show();
+  stage.append(image,overlay,pin,status,notice);body.append(stage,tools,link,settings,exports);
+  show(canLink);
   const observer=new ResizeObserver(()=>{
-    if(dialog.open&&!image.hidden)zoom(scale);
+    if(dialog.open&&!image.hidden)zoom(fitMode?fit():scale);
   });
   dialog.addEventListener("close",()=>{
     observer.disconnect();
+    if(canLink){
+      if(point)uv.locate(null);
+      dialog.uvPicker=null;
+      document.getElementById("model-image")?.classList.remove("me-uv-picking");
+    }
+    cancelAnimationFrame(frame);clearTimeout(timeout);
+    overlay.width=overlay.height=0;path=null;
     image.removeAttribute("src");
     if(url)URL.revokeObjectURL(url);
   },{once:true});
@@ -239,6 +435,10 @@ export function textureDialog(anchor,label,load){
       if(!dialog.open)return;
       status.remove();image.hidden=false;tools.style.visibility="";
       size.textContent=image.naturalWidth+" × "+image.naturalHeight;
+      for(const edge of [0,1024,2048,4096]){
+        const dims=uvSize(image.naturalWidth,image.naturalHeight,edge).join(" × ");
+        resolution.add(new Option(edge?dims:"原图 · "+dims,String(edge)));
+      }
       zoom(fit());observer.observe(stage);
     }catch{status.textContent="无法读取贴图原图。";}
   }

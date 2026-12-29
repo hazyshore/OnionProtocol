@@ -279,6 +279,10 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		copy(s.surface[16:20], raw)
+		// Older players return just the ID. Do not read stale frame bytes
+		// as UVs when a player has no floating-point pick target.
+		binary.LittleEndian.PutUint32(s.surface[20:], 0x7fc00000)
+		binary.LittleEndian.PutUint32(s.surface[24:], 0x7fc00000)
 		atomic.StoreInt32(flag, 3)
 		if s.wake != 0 {
 			windows.SetEvent(s.wake)
@@ -292,12 +296,18 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(time.Millisecond)
 		}
 		hit := binary.LittleEndian.Uint32(s.surface[16:20])
+		u := binary.LittleEndian.Uint32(s.surface[20:])
+		v := binary.LittleEndian.Uint32(s.surface[24:])
 		atomic.StoreInt32(flag, 0)
 		if hit > 0xffffff {
 			w.WriteHeader(500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if hit != 0 && u&0x7f800000 != 0x7f800000 && v&0x7f800000 != 0x7f800000 {
+			fmt.Fprintf(w, `{"part":%d,"sub":%d,"uv":[%g,%g]}`, int(hit>>12)-1, hit&4095, math.Float32frombits(u), math.Float32frombits(v))
+			return
+		}
 		fmt.Fprintf(w, `{"part":%d,"sub":%d}`, int(hit>>12)-1, hit&4095)
 		return
 	}
@@ -354,7 +364,9 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 const unitySkinFloats = 13
 const unityLightingFloats = 8
 const unitySkinScaleFloats = 2
-const unityTrailerBytes = (5 + 14 + 1 + 4 + 5 + 3 + 4 + unitySkinFloats + unityLightingFloats + unitySkinScaleFloats) * 4
+const unityUVHeader = 11
+const unityUVSlots = 256
+const unityTrailerBytes = (5 + 14 + 1 + 4 + 5 + 3 + 4 + unitySkinFloats + unityLightingFloats + unitySkinScaleFloats + unityUVHeader + unityUVSlots) * 4
 
 func unityPoseDimensions(raw []byte, size int) (int, int) {
 	// Optional trailers: VMD camera, Unity compositing, brow rate, previous face selection and weights,
@@ -364,7 +376,7 @@ func unityPoseDimensions(raw []byte, size int) (int, int) {
 		return 0, 0
 	}
 	flags := math.Float32frombits(binary.LittleEndian.Uint32(raw[47*4:]))
-	if !(flags >= 0 && flags <= 1023 && flags == float32(int(flags))) {
+	if !(flags >= 0 && flags <= 2047 && flags == float32(int(flags))) {
 		return 0, 0
 	}
 	if int(flags)&1 != 0 {
@@ -414,7 +426,7 @@ func unityPoseDimensions(raw []byte, size int) (int, int) {
 		}
 	}
 	if int(flags)&512 != 0 {
-		if int(flags)&128 == 0 || len(raw) != size+unitySkinScaleFloats*4 {
+		if int(flags)&128 == 0 || len(raw) < size+unitySkinScaleFloats*4 {
 			return 0, 0
 		}
 		for i := 0; i < unitySkinScaleFloats; i++ {
@@ -424,6 +436,29 @@ func unityPoseDimensions(raw []byte, size int) (int, int) {
 			}
 			size += 4
 		}
+	}
+	if int(flags)&1024 != 0 {
+		// UV point, map ST, clamp flags, aspect, count, packed renderer IDs.
+		if len(raw) < size+unityUVHeader*4 {
+			return 0, 0
+		}
+		at := func(i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(raw[size+4*i:])) }
+		count := len(raw) - size - unityUVHeader*4
+		if count < 4 || count > unityUVSlots*4 || count%4 != 0 || at(10) != float32(count/4) {
+			return 0, 0
+		}
+		for i := 0; i < 2; i++ {
+			if at(i) < 0 || at(i) > 1 || at(6+i) != 0 && at(6+i) != 1 || at(8+i) <= 0 || at(8+i) > 1 {
+				return 0, 0
+			}
+		}
+		for i := 0; i < count/4; i++ {
+			slot := at(unityUVHeader + i)
+			if slot < 4096 || slot > 0xffffff || float32(int(slot)) != slot {
+				return 0, 0
+			}
+		}
+		size += unityUVHeader*4 + count
 	}
 	if len(raw) != size {
 		return 0, 0

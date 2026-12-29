@@ -1,8 +1,10 @@
 package desktop
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,18 +16,49 @@ import (
 
 // Only a complete image may leave the preview. Never use a material name
 // or a path supplied by a card as the save destination.
-func (a *App) ModelExportMaterialPNG(id string, png []byte) (bool, error) {
+func (a *App) ModelExportMaterialPNG(id string, data []byte) (bool, error) {
+	return a.exportMaterialImage(id, data, false)
+}
+
+func (a *App) ModelExportMaterialUV(id string, data []byte) (bool, error) {
+	return a.exportMaterialImage(id, data, true)
+}
+
+// The texture viewer accepts up to 32 Mi pixels. Even a 4096-square UV
+// exceeds the card editor's image limit. Keep that limit on card imports.
+func validMaterialUV(data []byte) error {
+	if len(data) > 132<<20 {
+		return errors.New("UV 图片过大，请降低导出分辨率")
+	}
+	if end, err := editorPNGSize(data); err != nil || end != len(data) {
+		return errors.New("UV 导出需要完整的 PNG 图片")
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > (32<<20)/cfg.Height {
+		return errors.New("UV 图片尺寸超出可处理范围")
+	}
+	_, err = png.Decode(bytes.NewReader(data))
+	return err
+}
+
+func (a *App) exportMaterialImage(id string, data []byte, uv bool) (bool, error) {
 	a.model.Lock()
 	active := a.model.id
 	a.model.Unlock()
 	if id == "" || id != active {
 		return false, errors.New("预览已切换，请重新选择贴图")
 	}
-	if err := editorValidImage(png, true); err != nil {
+	title, filename := "导出原尺寸贴图", "texture.png"
+	if uv {
+		title, filename = "导出 UV", "UV.png"
+		if err := validMaterialUV(data); err != nil {
+			return false, err
+		}
+	} else if err := editorValidImage(data, true); err != nil {
 		return false, err
 	}
 	<-a.ready
-	path, err := a.saveFileDialog(runtime.SaveDialogOptions{Title: "导出原尺寸贴图", DefaultFilename: "texture.png",
+	path, err := a.saveFileDialog(runtime.SaveDialogOptions{Title: title, DefaultFilename: filename,
 		Filters: []runtime.FileFilter{{DisplayName: "PNG 贴图", Pattern: "*.png"}}})
 	if err != nil || path == "" {
 		return false, err
@@ -33,7 +66,7 @@ func (a *App) ModelExportMaterialPNG(id string, png []byte) (bool, error) {
 	if !strings.EqualFold(filepath.Ext(path), ".png") {
 		path += ".png"
 	}
-	err = shareWriteNew(path, func(f *os.File) error { _, e := f.Write(png); return e })
+	err = shareWriteNew(path, func(f *os.File) error { _, e := f.Write(data); return e })
 	return err == nil, err
 }
 
