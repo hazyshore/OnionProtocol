@@ -393,13 +393,27 @@ func (r *modRepository) storePlan(plan modPlan) ModPlan {
 
 func modPlanFromManifest(m modManifest, s ModSource) ModPlanItem {
 	item := ModPlanItem{Source: s.Label, SourceKey: s.Key, Name: m.Name, GUID: m.GUID, Author: m.Author, Relative: m.Relative, Path: m.Path, Size: m.Size, sourceRoot: s, manifest: m}
-	if file, err := modOpenIndexed(ModRow{Root: s.Root, Path: m.Path}); err == nil {
-		if info, err := file.Stat(); err == nil && info.Mode().IsRegular() {
-			item.Size = info.Size()
-			item.mtime = info.ModTime().UnixNano()
-		}
+	file, err := modOpenIndexed(ModRow{Root: s.Root, Path: m.Path})
+	var info os.FileInfo
+	if err == nil {
+		info, err = file.Stat()
 		_ = file.Close()
 	}
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		item.Reason = "原路径下找不到文件，可能已移动、改名或删除"
+	case errors.Is(err, os.ErrPermission):
+		item.Reason = "无法访问文件，请检查读取权限或文件占用"
+	case err != nil:
+		item.Reason = "无法读取文件，请检查来源目录和文件路径"
+	case !info.Mode().IsRegular():
+		item.Reason = "原路径指向的不是普通文件"
+	default:
+		item.Size = info.Size()
+		item.mtime = info.ModTime().UnixNano()
+		return item
+	}
+	item.Status = "index_error"
 	return item
 }
 
@@ -426,12 +440,13 @@ func authorProtection(rules ModRules, source ModSource, relative string) string 
 
 func authorPlanItem(m modManifest, s ModSource, rules ModRules) ModPlanItem {
 	item := modPlanFromManifest(m, s)
-	partition, _ := authorPartition(m.Relative, s.Key)
 	item.Category = authorCategory(m)
+	if item.Status == "index_error" {
+		return item
+	}
+	partition, _ := authorPartition(m.Relative, s.Key)
 	item.Status = "movable"
 	switch protection := authorProtection(rules, s, m.Relative); {
-	case item.mtime == 0:
-		item.Status, item.Reason = "index_error", "索引中的文件不存在或不可读取"
 	case protection != "":
 		item.Status, item.Reason = "protected", protection
 	case item.Category == "protected":

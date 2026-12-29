@@ -2,7 +2,7 @@
   const { el, dom, api, words, button, dialog, closeButton, confirm, run, during, resultNotice, dataTable, paged, browse, actions, workspace, startWorkspace, humanModBytes, factList, thumbnailPreview } = window.modRepositoryUI;
   const stateName = {ok:"正常",warning:"存在兼容性警告",critical:"存在严重问题",unavailable:"不可用"};
   const issueName = {scan_unavailable:"无法判断",suspicious_path:"路径异常",invalid_zipmod:"索引/manifest 异常",game_mismatch:"游戏标记不匹配",mixed_content:"内容类型混合",studio_csv_invalid:"Studio CSV 格式异常",duplicate_guid:"重复 GUID"};
-  const itemState = {movable:"可整理",unreferenced:"未发现引用",referenced:"已发现引用",protected:"受保护",unknown:"无法判断",index_error:"索引异常"};
+  const itemState = {movable:"可整理",unreferenced:"未发现引用",referenced:"已发现引用",protected:"受保护",unknown:"无法判断",index_error:"文件不可用"};
   const categories = {Characters:"角色",Maps:"地图",Studio:"场景",Animations:"动画 / 姿势",Shaders:"Shader",protected:"受保护",mixed:"混合资源",unknown:"未知"};
   const archiveState = {complete:"已归档",partial:"部分归档",cancelled:"已取消",restored:"已恢复",restore_partial:"部分恢复",restore_cancelled:"恢复已取消",pending:"未完成"};
   const date = new Intl.DateTimeFormat("zh-CN", { dateStyle:"short", timeStyle:"medium" });
@@ -681,6 +681,16 @@
     const pending = dom("p", "", "mod-hint");
     pending.setAttribute("role", "status");
     const notes = dom("p", "", "mod-hint mod-dialog-footer-text");
+    const unavailable = dom("div", undefined, "mod-plan-unavailable");
+    const unavailableText = dom("p");
+    const rebuild = button(author ? "重建索引并刷新预览" : "重建索引并重新扫描", () => run(async () => {
+      invalidatePlanPreviews();
+      const total = await during("重新建立全局索引", () => api.ModRepositoryBuild());
+      if (total === undefined) return;
+      await browse(0);
+      scan.click();
+    }));
+    unavailable.append(unavailableText, rebuild);
     const search = input("search", "搜索名称、GUID、作者或路径");
     search.setAttribute("aria-label", "搜索预览结果");
     const results = transparentBlock();
@@ -704,8 +714,14 @@
         ? api.ModRepositoryPlanFolder(folder, rules)
         : api.ModRepositoryPlan(kind, rules, extra));
       if (!plan) return;
+      feedback.textContent = "";
       tools.hidden = false;
       renderStatusFilters();
+      const skipped = plan.counts.index_error || 0;
+      unavailable.hidden = skipped === 0;
+      rebuild.hidden = folderMode;
+      unavailableText.textContent = `已跳过 ${planCount.format(skipped)} 个文件。原路径下找不到或无法读取文件，请核对位置和读取权限。` +
+        (folderMode ? "检查后刷新预览。" : "如果移动、改名或删除过文件，请重建索引。");
       notes.textContent = (plan.warnings || []).slice(0, 6).join("\n");
       notes.hidden = !notes.textContent;
       pending.hidden = true;
@@ -726,7 +742,10 @@
       const selectedIDs = [...checked];
       const scope = folderMode ? `仅整理以下文件夹及其子目录，结果保存在该文件夹内。\n${folder}\n\n` :
         author ? "整理范围为全部已索引来源。\n\n" : "";
-      confirm(title, `${scope}即将${author ? "整理" : "归档"} ${amount} 个 Mod。确认后会移动文件。${author ? "目标目录已有完全相同的文件时，原重复件会送入回收站。" : ""}`, async () => {
+      const operation = author
+        ? `将处理全部 ${planCount.format(amount)} 个「可整理」的 Mod，包括被搜索或筛选隐藏的项目。其他状态的文件会跳过。\n\n确认后会移动文件。目标目录已有完全相同的文件时，原重复件会送入回收站。`
+        : `即将归档 ${amount} 个 Mod。确认后会移动文件。`;
+      confirm(title, scope + operation, async () => {
         let result;
         try {
           result = await during(title, () => api.ModRepositoryApply(planID, selectedIDs));
@@ -746,19 +765,20 @@
       dialog("mod-notice", item.name || item.guid || "Mod 整理详情", [factList([
         ["状态", itemState[item.status]], ["来源", item.source], ["GUID", item.guid], ["作者", item.author],
         ["资源类别", categories[item.category] || item.category], ["相对路径", item.relative],
-        ["目标路径", item.destination], ["说明", item.reason],
+        ["原文件", item.path], ["目标路径", item.destination], ["说明", item.reason],
       ])], [closeButton("mod-notice")]);
     });
 
     function selectPlanRow(item) {
       selectedRow = item;
-      reveal.disabled = !item?.path;
+      reveal.disabled = !item?.path || item.status === "index_error";
       details.disabled = !item;
     }
 
     function invalidate() {
       plan = undefined;
       tools.hidden = author;
+      unavailable.hidden = true;
       selectPlanRow();
       checked.clear();
       updateApply();
@@ -814,7 +834,7 @@
 
     function updateApply() {
       const amount = author ? plan?.counts.movable || 0 : checked.size;
-      const label = author ? t["author_organize.start"] : "归档选中 Mod";
+      const label = author ? (amount ? "整理全部可整理项" : t["author_organize.start"]) : "归档选中 Mod";
       apply.disabled = !amount;
       apply.textContent = amount ? `${label}（${planCount.format(amount)}）` : label;
       if (unusedView) {
@@ -888,43 +908,94 @@
     }
     controls.append(option(author ? t["author_organize.protect_sideloader"] : "保护 Sideloader Modpack 目录", "sideloader"));
     if (author) controls.append(option(t["author_organize.protect_compatibility"], "compatibility"));
-    const src = selectBox([["all", "全部来源"], ...sources.filter((s) => s.root).map((s) => [s.key, s.label])], "保护规则的来源");
-    const rulePath = input("text", "来源目录中的相对路径");
-    const ruleList = dom("div", undefined, "mod-dialog-toolbar");
-    const ruleBar = dom("div", undefined, "mod-dialog-toolbar");
-    const showRules = () => ruleList.replaceChildren(...rules.protected.map((rule, index) => button(`${rule.path} ×`, () => {
-      rules.protected.splice(index, 1);
-      showRules();
-      invalidate();
-    })));
-    ruleBar.append(src, rulePath, button("浏览目录", () => run(async () => {
-      const sourceRoot = folderMode ? folder : sources.find((s) => s.key === src.value)?.root;
-      if (!sourceRoot) throw new Error(folderMode ? "请先选择要整理的文件夹" : "请先选择来源");
-      const path = await api.ModRepositoryChooseFolder();
-      if (!path) return;
-      const root = sourceRoot.replace(/[\\/]+$/, "");
-      if (!path.toLowerCase().startsWith(`${root.toLowerCase()}\\`)) throw new Error("目录必须在所选来源内");
-      rulePath.value = path.slice(root.length + 1);
-    })), button("新增 / 更新规则", () => {
-      const path = rulePath.value.trim();
-      if (!path) return;
-      if (!rules.protected.some((rule) => rule.path === path && rule.source_key === src.value)) rules.protected.push({source_key:src.value, path});
+    const configured = sources.filter((s) => s.root);
+    const src = selectBox([["all", "全部来源"], ...configured.map((s) => [s.key, s.label])], "保护规则的来源");
+    const advanced = dom("details");
+    const ruleTitle = dom("summary");
+    const ruleHint = dom("p", "", "mod-hint");
+    const rulePath = input("text", "例如 私人收藏/服装");
+    rulePath.setAttribute("aria-label", "要保护的相对路径");
+    const ruleList = dom("div", undefined, "mod-dialog-toolbar mod-protected-list");
+    const ruleBar = dom("div", undefined, "mod-dialog-toolbar mod-protected-tools");
+    const feedback = dom("p", "", "mod-hint mod-rule-feedback");
+    feedback.setAttribute("role", "status");
+    const normalizePath = (path) => path.trim().replace(/[\\/]+/g, "/").replace(/\/$/, "");
+    const showRules = (message = "") => {
+      feedback.textContent = message;
+      ruleTitle.textContent = (author ? "保护文件夹" : "保护文件夹与扫描设置") +
+        (rules.protected.length ? "（" + rules.protected.length + "）" : "");
+      ruleHint.textContent = folderMode
+        ? "所选文件夹内，受保护的目录及子目录会跳过。本次修改不影响全局设置。"
+        : "受保护的目录及子目录会跳过。选择文件夹会自动识别来源，也可手动输入相对路径。" +
+          (author ? "刷新预览时保存规则。" : "开始扫描时保存规则。");
+      ruleList.replaceChildren(...rules.protected.map((rule, index) => {
+        const source = sources.find((s) => s.key === rule.source_key);
+        const label = source?.label || (rule.game && rule.game !== "both" ? rule.game.toUpperCase() :
+          folderMode ? "当前文件夹" : "全部来源");
+        const text = label + " · " + rule.path;
+        const remove = button(text + " ×", () => {
+          rules.protected.splice(index, 1);
+          showRules("已移除保护，文件保留在原位置。");
+          invalidate();
+        });
+        remove.title = "移除保护 · " + text;
+        remove.setAttribute("aria-label", remove.title);
+        return remove;
+      }));
+    };
+    const addProtection = (value, key) => {
+      const path = normalizePath(value);
+      if (!path || path.startsWith("/") || path.includes(":") || path.split("/").some((part) => part === "." || part === "..")) {
+        feedback.textContent = "请填写来源内的相对路径，例如 私人收藏/服装，或直接选择文件夹。";
+        rulePath.focus();
+        return;
+      }
+      if (rules.protected.some((rule) => normalizePath(rule.path).toLowerCase() === path.toLowerCase() &&
+        (rule.source_key || "all") === key && (!rule.game || rule.game === "both"))) {
+        feedback.textContent = "这个路径已在保护列表中。";
+        return;
+      }
+      rules.protected.push({source_key:key, path});
       rulePath.value = "";
-      showRules();
+      showRules(author ? "已添加保护，请刷新预览查看结果。" : "已添加保护，请开始扫描查看结果。");
       invalidate();
+    };
+    const pickProtection = button("选择并保护文件夹", () => run(async () => {
+      if (folderMode && !folder) {
+        feedback.textContent = "请先在上方选择要整理的文件夹。";
+        return;
+      }
+      const picked = await api.ModRepositoryChooseFolder();
+      if (!picked) return;
+      const path = normalizePath(picked);
+      const candidates = folderMode ? [{key:"all",root:folder}] :
+        configured.filter((s) => src.value === "all" || src.value === s.key);
+      const match = candidates.filter((s) => path.toLowerCase().startsWith(normalizePath(s.root).toLowerCase() + "/"))
+        .sort((a,b) => b.root.length - a.root.length)[0];
+      if (!match) {
+        feedback.textContent = folderMode ? "请选择整理范围内的子文件夹。" : "请选择对应 Mod 来源目录内的子文件夹。";
+        return;
+      }
+      addProtection(path.slice(normalizePath(match.root).length + 1), match.key);
     }));
-    if (author) ruleBar.append(button(t["author_organize.import_archive"], () => run(async () => {
+    ruleBar.append(src, pickProtection, rulePath, button("添加保护", () => addProtection(rulePath.value, src.value)));
+    rulePath.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        addProtection(rulePath.value, src.value);
+      }
+    });
+    if (author) ruleBar.append(button("导入未引用归档保护规则", () => run(async () => {
+      const count = rules.protected.length;
       rules.protected = await api.ModRepositoryImportArchiveRules(rules.protected);
-      showRules();
-      invalidate();
+      showRules("已新增 " + (rules.protected.length - count) + " 条保护规则。");
+      if (count !== rules.protected.length) invalidate();
     })));
     showRules();
     search.addEventListener("input", render);
     toolbar.classList.add("mod-plan-toolbar");
-    toolbar.append(search);
-    toolbar.append(details, reveal);
-    const advanced = dom("details");
-    advanced.append(dom("summary", "高级规则"), ruleBar, ruleList);
+    toolbar.append(search, details, reveal);
+    advanced.append(ruleTitle, ruleHint, ruleBar, ruleList, feedback);
     const roots = dom("details");
     roots.append(dom("summary", "查看来源目录"), dom("p", sources.filter((s) => s.root).map((s) => `${s.label}：${s.root}`).join("\n") || "尚未配置来源目录。", "mod-dialog-footer-text"));
     const settings = dom("div", undefined, "mod-plan-settings");
@@ -1006,7 +1077,7 @@
       pending.className = "";
       empty.append(pending, dom("p", "选择卡片范围后开始扫描。结果会按引用状态分组，勾选未发现引用的 Mod 后即可归档。", "mod-hint"));
       const resultPanel = dom("section", undefined, "mod-unused-results");
-      resultPanel.append(dom("h3", "扫描结果"), tools, notes, results);
+      resultPanel.append(dom("h3", "扫描结果"), tools, unavailable, notes, results);
       unusedView = {setup, results:resultPanel, selection, selected, selectAll, clear, empty};
       footer.splice(1, 0, selection);
       main.append(setupPanel, empty, resultPanel);
@@ -1023,8 +1094,6 @@
       modes.append(single, all);
       const path = dom("strong", "", "mod-author-path");
       const hint = dom("p", "", "mod-hint");
-      const ruleHint = dom("p", "已沿用作者整理的保护规则。在这里修改规则只影响本次指定文件夹整理。", "mod-hint");
-      advanced.insertBefore(ruleHint, ruleBar);
       const choose = button("选择文件夹", () => run(async () => {
         const picked = await api.ModRepositoryChooseFolder();
         if (!picked) return;
@@ -1036,11 +1105,9 @@
         folderMode = singleFolder;
         rules = folderMode ? folderRules : globalRules;
         for (const box of controls.querySelectorAll("[data-rule]")) box.checked = rules[box.dataset.rule];
-        ruleHint.hidden = !folderMode;
         src.hidden = folderMode;
         src.value = "all";
         rulePath.value = "";
-        rulePath.placeholder = folderMode ? "所选文件夹中的相对路径" : "来源目录中的相对路径";
         showRules();
         single.setAttribute("aria-pressed", String(folderMode));
         all.setAttribute("aria-pressed", String(!folderMode));
@@ -1060,7 +1127,7 @@
       }
       row.append(dom("strong", "整理范围"), modes, choose, open, scan);
       scope.append(row, path, hint);
-      main.append(scope, settings, tools, pending, notes, results);
+      main.append(scope, settings, tools, unavailable, pending, notes, results);
       setScope(true);
     }
     invalidate();

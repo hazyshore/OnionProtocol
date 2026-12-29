@@ -193,8 +193,8 @@ func classifyUnused(item *ModPlanItem, rules ModRules, used map[string]bool, com
 	_, top := authorPartition(m.Relative, item.sourceRoot.Key)
 	item.Category = authorCategory(m)
 	switch {
-	case item.mtime == 0:
-		item.Status, item.Reason = "index_error", "索引中的文件不存在或不可读取"
+	case item.Status == "index_error":
+		return
 	case blockedByRule(rules, item.sourceRoot, m.Relative) != "":
 		item.Status, item.Reason = "protected", "命中自定义保护路径"
 	case rules.Sideloader && (top == "sideloader modpack" || strings.HasPrefix(top, "sideloader modpack - ")):

@@ -38,7 +38,8 @@
 .mod-table tbody tr:hover { background: var(--paper); }
 .mod-table tbody tr[aria-selected="true"] { background: var(--accent-soft); }
 .mod-dialog { width: min(1280px, calc(100vw - 36px)); height: min(780px, calc(100dvh - 36px)); max-width: none; max-height: none; padding: 0; border: 1px solid var(--mod-border); border-radius: 12px; color: var(--ink); background: var(--mod-surface); }
-.mod-dialog[open] { display: flex; flex-direction: column; }
+.mod-dialog { flex-direction: column; }
+.mod-dialog[open] { display: flex; }
 .mod-dialog::backdrop { background: rgb(22 32 42 / 10%); }
 .mod-dialog-small { width: min(510px, calc(100vw - 36px)); height: auto; max-height: min(510px,calc(100dvh - 36px)); }
 .mod-dialog-help { width: min(680px, calc(100vw - 36px)); height: min(520px, calc(100dvh - 36px)); }
@@ -75,8 +76,12 @@
 .mod-dialog-tabs button { padding: 7px 16px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); }
 .mod-dialog-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--ink); font-weight: 650; }
 .mod-dialog pre { margin: 0; padding: 8px 10px; border: 1px solid var(--mod-border); border-radius: 8px; overflow: auto; background: var(--mod-tint); color: var(--mod-blue); white-space: pre-wrap; font: inherit; }
-.mod-dialog .mod-help-flow { text-align: center; color: var(--mod-blue); white-space: pre-line; }
-.mod-dialog .mod-help-text { flex: 1; }
+.mod-dialog-help .mod-dialog-body { gap: 0; font-size: 13px; line-height: 1.65; }
+.mod-help-intro { padding: 10px 12px; background: var(--paper); border-radius: 8px; margin-bottom: 6px; }
+.mod-help-question { border-bottom: 1px solid var(--line); }
+.mod-help-question summary { padding: 10px 2px; cursor: pointer; font-weight: 650; }
+.mod-help-question[open] summary { color: var(--accent-dark); }
+.mod-help-question p { padding: 0 8px 10px 18px; overflow-wrap: anywhere; }
 #mod-progress { height: fit-content; }
 #mod-progress-file { min-block-size: 1.5em; }
 
@@ -168,6 +173,12 @@
 .mod-detail-preview .mod-art { width: 100%; }
 .mod-detail-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; }
 .mod-detail-meta h3 { font-size: 15px; overflow-wrap: anywhere; }
+.mod-status-action, .mod-plan-unavailable {
+  display: flex; align-items: center; gap: 8px; justify-content: space-between;
+  padding: 7px 9px; border-radius: 8px; background: var(--paper); line-height: 1.5;
+}
+.mod-plan-unavailable { background: var(--warning-soft); flex-wrap: wrap; }
+.mod-plan-unavailable p { flex: 1 1 320px; }
 .mod-detail-data { border-top: 1px solid var(--line); }
 .mod-detail-data div { display: grid; grid-template-columns: 52px minmax(0,1fr); gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .mod-detail-data dt { color: var(--muted); }
@@ -252,6 +263,10 @@
 .mod-plan-settings details { max-width: 100%; padding: 4px 8px; }
 .mod-plan-settings details[open] { flex: 1 0 100%; padding: 8px 10px; }
 .mod-plan-settings details p { overflow-wrap: anywhere; }
+.mod-plan-settings details > .mod-hint { margin-top: 6px; }
+.mod-rule-feedback:empty, .mod-protected-list:empty { display: none; }
+.mod-protected-tools input { flex: 1 1 160px; min-width: 0; }
+.mod-protected-list .mod-button { white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .mod-plan-tools { justify-content: space-between; }
 .mod-plan-filters { gap: 5px; }
 .mod-plan-filters .mod-button { min-height: 29px; padding: 3px 8px; border-radius: 7px; font-variant-numeric: tabular-nums; }

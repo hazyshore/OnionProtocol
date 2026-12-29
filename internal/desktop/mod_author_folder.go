@@ -127,7 +127,7 @@ func (a *App) ModRepositoryPlanFolder(path string, rules ModRules) (_ ModPlan, l
 		if err != nil {
 			return ModPlan{}, err
 		}
-		if reason := authorProtection(rules, folder.source, relative); reason != "" {
+		if reason := authorProtection(rules, folder.source, relative); item.Status != "index_error" && reason != "" {
 			item.Status, item.Reason, item.Destination = "protected", reason, ""
 		}
 		plan.append(item)

@@ -20,16 +20,33 @@ def check(browser, url, indexed):
         destination:path+"/OnionProtocol Modpack/Characters/示例作者/a.zipmod"}]};
     };
     const folder = "D:/下载/"+"新文件夹/".repeat(12)+"本次补全";
-    const picks = ["",folder,""];
+    const picks = ["",folder,"","D:/game/Mods/私人收藏/服装"];
+    let enabled = true, rebuilt = false;
     window.go={desktop:{App:{
       Status:async()=>({revision:1,root:"D:/demo",found:0}),
       CardBrowserList:async()=>({cards:[],counts:{all:0},total:0,page:1,pages:1,revision:1}),
-      ModRepositoryBrowsePage:async()=>({sources:[],rows:[],total:0,page:0,limit:200,indexed}),
+      ModRepositoryBrowsePage:async()=>{
+        const file = enabled ? "a.zipmod" : "a.zi_mod";
+        const row = {file,id:"test",name:"衣服",guid:"test.a",source:"KK Mods",sourceKey:"kk_mods",
+          enabled,relative:file,path:"D:/game/Mods/"+file,toggleFile:enabled?"a.zi_mod":"a.zipmod"};
+        return {sources:[],rows:indexed?[row]:[],total:indexed?1:0,page:0,limit:200,indexed};
+      },
+      ModRepositorySetEnabled:async(id,path,value)=>{calls.push([id,path,value]);enabled=value;return "kk"},
+      ModRepositoryBuild:async()=>{rebuilt=true;return indexed},
       ModRepositorySources:async()=>indexed?[{key:"kk_mods",root:"D:/game/Mods",valid:indexed,label:"KK Mods"}]:[],
       ModRepositoryRules:async()=>({protected:[],sideloader:true,compatibility:true}),
       ModRepositoryChooseFolder:async()=>picks.shift(),
       ModRepositoryPlanFolder:async(path)=>plan(path===folder?"folder":"wrong",path),
-      ModRepositoryPlan:async()=>plan("global","D:/game/Mods"),
+      ModRepositoryPlan:async(kind,rules)=>{
+        window.saved=structuredClone(rules);
+        const p=plan("global","D:/game/Mods");
+        if (!rebuilt) {
+          p.counts.index_error=1;
+          p.items.push({id:1,name:"旧文件",relative:"old.zipmod",path:"D:/game/Mods/old.zipmod",
+            status:"index_error",reason:"原路径下找不到文件"});
+        }
+        return p;
+      },
       ModRepositoryRevealPlanItem:async(id,index)=>calls.push("reveal "+id+" "+index),
       ModRepositoryApply:async(id)=>{calls.push("apply "+id);return {count:1}}
     }}};
@@ -38,6 +55,24 @@ def check(browser, url, indexed):
     page.set_default_timeout(4000)
     loc = page.locator
     loc('[data-module="repository"]').click()
+    if indexed:
+        loc('[data-mod-action="help"]').click()
+        loc(".mod-help-question summary").filter(has_text="怎么切换").click()
+        expect(loc("#mod-dialog-body")).to_contain_text(".zi_mod")
+        loc("#mod-dialog-footer button").click()
+        toggle = loc(".mod-status-action button")
+        toggle.click()
+        expect(loc("#mod-notice-body")).to_contain_text("a.zi_mod")
+        loc("#mod-notice-footer").get_by_text("取消").click()
+        assert page.evaluate("calls") == []
+        for state, label in [(False, "禁用"), (True, "启用")]:
+            toggle.click()
+            loc("#mod-notice-footer").get_by_text("确认" + label).click()
+            expect(loc("#mod-notice-title")).to_have_text("已" + label + " Mod")
+            loc("#mod-notice-footer").get_by_text("确定").click()
+            expect(toggle).to_have_text("禁用" if state else "启用")
+        assert page.evaluate("calls.splice(0)") == [
+            ["test", "D:/game/Mods/a.zipmod", False], ["test", "D:/game/Mods/a.zi_mod", True]]
     loc('[data-mod-action="author"]').click()
     scope = loc(".mod-author-scope")
     choose = scope.get_by_text("选择文件夹", exact=True)
@@ -62,6 +97,27 @@ def check(browser, url, indexed):
         expect(loc(".mod-author-path")).to_be_hidden()
         expect(loc(".mod-plan-frame")).to_contain_text("D:/game/Mods")
         assert page.evaluate("calls.at(-1)") == "global"
+        expect(loc(".mod-plan-unavailable")).to_contain_text("已跳过 1 个文件")
+        loc(".mod-plan-filters [data-status=index_error]").click()
+        loc(".mod-plan-frame tbody tr").first.click()
+        expect(loc(".mod-plan-toolbar").get_by_text("在文件夹中显示")).to_be_disabled()
+        loc(".mod-plan-unavailable button").click()
+        expect(loc(".mod-plan-unavailable")).to_be_hidden()
+        loc(".mod-plan-settings summary").filter(has_text="保护文件夹").click()
+        loc(".mod-protected-tools").get_by_text("选择并保护文件夹").click()
+        expect(loc(".mod-protected-list")).to_contain_text("KK Mods · 私人收藏/服装")
+        expect(apply).to_be_disabled()
+        rule = loc(".mod-protected-tools input")
+        rule.fill("../outside")
+        rule.press("Enter")
+        expect(loc(".mod-rule-feedback")).to_contain_text("相对路径")
+        rule.fill("我的收藏")
+        rule.press("Enter")
+        scope.get_by_text("刷新预览").click()
+        expect(apply).to_be_enabled()
+        assert page.evaluate("saved.protected") == [
+            {"source_key": "kk_mods", "path": "私人收藏/服装"},
+            {"source_key": "all", "path": "我的收藏"}]
         scope.get_by_text("指定文件夹", exact=True).click()
         expect(loc(".mod-plan-settings input[type=checkbox]").first).not_to_be_checked()
         expect(loc(".mod-plan-frame")).to_contain_text("本次补全")

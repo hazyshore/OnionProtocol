@@ -42,20 +42,22 @@ type ModSource struct {
 }
 
 type ModRow struct {
-	ID       string `json:"id"`
-	Source   string `json:"source"`
-	Name     string `json:"name"`
-	GUID     string `json:"guid"`
-	Primary  string `json:"primary"`
-	Version  string `json:"version"`
-	Author   string `json:"author"`
-	Enabled  bool   `json:"enabled"`
-	File     string `json:"file"`
-	Relative string `json:"relative"`
-	Path     string `json:"path"`
-	Size     int64  `json:"size"`
-	Issue    string `json:"issue,omitempty"`
-	Root     string `json:"-"`
+	ID         string `json:"id"`
+	SourceKey  string `json:"sourceKey"`
+	ToggleFile string `json:"toggleFile,omitempty"`
+	Source     string `json:"source"`
+	Name       string `json:"name"`
+	GUID       string `json:"guid"`
+	Primary    string `json:"primary"`
+	Version    string `json:"version"`
+	Author     string `json:"author"`
+	Enabled    bool   `json:"enabled"`
+	File       string `json:"file"`
+	Relative   string `json:"relative"`
+	Path       string `json:"path"`
+	Size       int64  `json:"size"`
+	Issue      string `json:"issue,omitempty"`
+	Root       string `json:"-"`
 }
 
 type ModPreview struct {
@@ -382,6 +384,8 @@ func readModRows(rows *sql.Rows) ([]ModRow, error) {
 		if key == "kk_mods" || key == "kks_mods" {
 			row.Source += "（游戏目录）"
 		}
+		row.SourceKey = key
+		row.ToggleFile = modToggleFile(row)
 		row.ID = base64.RawURLEncoding.EncodeToString([]byte(key + "\x00" + row.GUID))
 		result = append(result, row)
 	}
@@ -402,7 +406,8 @@ func (r *modRepository) find(ctx context.Context, id string) (ModRow, error) {
 	if err != nil {
 		return row, err
 	}
-	err = db.QueryRowContext(ctx, `SELECT path,source_root,relative_path,file_name,guid,primary_guid,enabled FROM zipmod_global_index WHERE source_key=? AND guid=?`, source, guid).Scan(&row.Path, &row.Root, &row.Relative, &row.File, &row.GUID, &row.Primary, &row.Enabled)
+	row.SourceKey = source
+	err = db.QueryRowContext(ctx, `SELECT path,source_root,relative_path,file_name,guid,primary_guid,enabled,file_size FROM zipmod_global_index WHERE source_key=? AND guid=?`, source, guid).Scan(&row.Path, &row.Root, &row.Relative, &row.File, &row.GUID, &row.Primary, &row.Enabled, &row.Size)
 	return row, err
 }
 

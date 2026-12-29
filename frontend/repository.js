@@ -276,7 +276,20 @@
   function fileStatus(item) {
     const badge = icon(dom("span", item.enabled ? "已启用" : "已禁用", "mod-file-state"), item.enabled ? "check" : "disabled");
     badge.toggleAttribute("data-enabled", item.enabled);
+    badge.title = "按文件后缀判断。选中 Mod 可在详情里切换，外部仓库文件不会被游戏直接加载。";
     return badge;
+  }
+
+  function changeEnabled(item, gameSource) {
+    const action = item.enabled ? "禁用" : "启用";
+    const note = gameSource ? "请先关闭游戏和工作室。下次启动时，游戏会按新后缀扫描文件。"
+      : "文件仍在外部仓库，游戏不会直接加载。";
+    confirm(`${action} Mod`, `仅修改这一份文件的后缀，不会删除文件。\n\n原文件\n${item.path}\n\n新文件名\n${item.toggleFile}\n\n${note}`, async () => {
+      const game = await during(`${action} Mod`, () => api.ModRepositorySetEnabled(item.id, item.path, !item.enabled));
+      if (game === undefined) return;
+      window.dispatchEvent(new CustomEvent("onion:mods-indexed", {detail:{game, replaced:1}}));
+      info(`已${action} Mod`, `文件名已改为 ${item.toggleFile}。${gameSource ? "" : "\n文件仍在外部仓库，未安装到游戏。"}`);
+    }, `确认${action}`);
   }
 
   function issueStatus(item) {
@@ -384,6 +397,15 @@
         if (selected?.id === item.id && el("mod-copy-status")) el("mod-copy-status").textContent = "已复制 GUID";
       })), "copy"));
     body.append(heading, dom("p", item.author || "作者未填写", "mod-hint"));
+    const gameSource = item.sourceKey === "kk_mods" || item.sourceKey === "kks_mods";
+    const state = dom("div", undefined, "mod-status-action");
+    state.append(dom("span", gameSource ? "状态由文件后缀决定，重启游戏后生效。" : "状态由文件后缀决定，外部仓库文件不会被游戏直接加载。", "mod-hint"));
+    if (item.toggleFile) {
+      state.append(button(item.enabled ? "禁用" : "启用", () => changeEnabled(item, gameSource)));
+    } else {
+      state.append(dom("span", "归档文件或不支持的后缀无法切换。", "mod-hint"));
+    }
+    body.append(state);
     if (item.issue) body.append(dom("p", issueStatus(item).title, "mod-hint"));
     const feedback = dom("p", "", "mod-copy-status");
     feedback.id = "mod-copy-status";
@@ -578,9 +600,16 @@
     },
     help: async () => {
       const t = await words;
-      dialog("mod-dialog", t["help.title"], [dom("p", t["help.intro"]), dom("p", t["help.flow"], "mod-help-flow"),
-        dom("pre", ["tutorial", "actions", "preview_guide", "body"].map((key) => t[`help.${key}`]).join("\n\n"), "mod-help-text"),
-      ], [closeButton("mod-dialog", t["help.close"])], "help");
+      const questions = t["help.questions"].map(([question, answer], index) => {
+        const entry = dom("details", undefined, "mod-help-question");
+        entry.name = "mod-repository-help";
+        entry.open = index === 0;
+        entry.append(dom("summary", question), dom("p", answer));
+        return entry;
+      });
+      dialog("mod-dialog", t["help.title"], [dom("p", t["help.intro"], "mod-help-intro"), ...questions],
+        [closeButton("mod-dialog", t["help.close"])], "help");
+      el("mod-dialog-body").scrollTop = 0;
     },
     clear: () => confirm("清空索引数据", "清空本地 Mod 索引、Manifest、兼容性分析与缩略图缓存？V2 与 V3 共用索引时，两个版本都会受到影响。", async () => {
       const total = await during("清空索引数据", () => api.ModRepositoryClear());
