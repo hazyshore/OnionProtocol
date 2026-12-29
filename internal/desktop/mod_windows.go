@@ -63,7 +63,31 @@ func recycleModFile(path string) error {
 	return nil
 }
 
+var modGameProcesses = []string{
+	"charastudio.exe", "koikatu.exe", "koikatsu.exe", "koikatsu party.exe",
+	"koikatsu party vr.exe", "koikatsusunshine.exe", "koikatuvr.exe",
+}
+
 func ensureModGamesClosed() error {
+	return ensureGameProcessesClosed("", modGameProcesses)
+}
+
+func processOutsideGame(pid uint32, root string) bool {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(process)
+	var path [32768]uint16
+	length := uint32(len(path))
+	if windows.QueryFullProcessImageName(process, 0, &path[0], &length) != nil {
+		return false
+	}
+	dir := filepath.Dir(windows.UTF16ToString(path[:length]))
+	return !sameModPath(upgradeLongPath(dir), upgradeLongPath(root))
+}
+
+func ensureGameProcessesClosed(root string, names []string) error {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return fmt.Errorf("无法确认游戏进程状态：%w", err)
@@ -71,10 +95,12 @@ func ensureModGamesClosed() error {
 	defer windows.CloseHandle(snapshot)
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
-	names := []string{"charastudio.exe", "koikatu.exe", "koikatsu.exe", "koikatsu party.exe", "koikatsu party vr.exe", "koikatsusunshine.exe", "koikatuvr.exe"}
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
 		name := windows.UTF16ToString(entry.ExeFile[:])
 		if slices.Contains(names, strings.ToLower(name)) {
+			if root != "" && processOutsideGame(entry.ProcessID, root) {
+				continue
+			}
 			return fmt.Errorf("请先关闭游戏或工作室：%s", name)
 		}
 	}

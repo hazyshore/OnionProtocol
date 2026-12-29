@@ -1,0 +1,118 @@
+/* Keep movement local to the launcher. The banner has its own pause control. */
+@media (prefers-reduced-motion: no-preference) {
+  #launcher-page {
+    --gl-ease: cubic-bezier(.18,.78,.22,1);
+    --gl-snap: cubic-bezier(.22,.8,.32,1.28);
+
+    & > .gl-bar:first-child { animation: gl-arrive 210ms var(--gl-ease); }
+    & .gl-start, & #gl-form, & #gl-overview, & .gl-filters,
+    & .gl-detail > section, & #gl-search-games {
+      animation: gl-arrive 275ms var(--gl-ease) backwards;
+    }
+    & #gl-form { animation-delay: 38ms; }
+    & #gl-overview { animation-delay: 76ms; }
+    & .gl-detail > section:first-child { animation-delay: 70ms; }
+    & .gl-detail > section:last-child { animation-delay: 105ms; }
+    & #gl-custom, & .game-search-match, & #gl-error:not(:empty) {
+      animation: gl-arrive 180ms var(--gl-ease);
+    }
+
+    & button {
+      transition: background-color 145ms, border-color 145ms, color 145ms, box-shadow 165ms,
+        opacity 140ms, translate 165ms var(--gl-ease), scale 155ms var(--gl-ease);
+    }
+    & button:enabled:active { scale: .975; transition-duration: 55ms; }
+    & .gl-switch::before { transition: translate 225ms var(--gl-ease); }
+    & .gl-switch button:enabled:active { scale: .95; }
+    & :is(.gl-primary, #gl-overview, #gl-targets button):enabled:is(:hover,:focus-visible):not(:active) {
+      translate: 0 -2px;
+      box-shadow: 0 4px 11px rgb(20 82 125 / 13%);
+    }
+    & #gl-targets button b, & #gl-overview > span:last-child {
+      transition: translate 200ms var(--gl-ease);
+    }
+    & #gl-targets button:enabled:is(:hover,:focus-visible) b,
+    & #gl-overview:is(:hover,:focus-visible) > span:last-child { translate: 4px 0; }
+    & #gl-targets .gl-primary b::before { display: inline-block; transition: scale 195ms var(--gl-snap); }
+    & #gl-targets .gl-primary:enabled:is(:hover,:focus-visible) b::before { scale: 1.18; }
+    & #gl-overview:is(:hover,:focus-visible) kbd { animation: gl-press 275ms var(--gl-ease) var(--key-delay,0ms); }
+    & #gl-overview kbd:nth-child(2) { --key-delay: 65ms; }
+    & #gl-overview kbd:nth-child(3) { --key-delay: 130ms; }
+
+    & #gl-fields label { transition: color 150ms; }
+    & #gl-save:enabled { animation: gl-ready 280ms var(--gl-snap); }
+    & button[aria-busy=true], & #gl-commit, & .game-search-header button { position: relative; overflow: hidden; }
+    & button[aria-busy=true]::after,
+    & #gl-editor[aria-busy=true] #gl-commit::after,
+    & .game-search-header button:last-child:not([hidden])::after {
+      content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 48%;
+      background: currentColor; animation: gl-progress 900ms ease-in-out 160ms infinite both;
+    }
+
+    /* Reveal keyboard sections as units. Filtering never animates hundreds of rows. */
+    & .gl-board-slot {
+      transition: grid-template-rows 230ms var(--gl-ease), margin 230ms var(--gl-ease),
+        opacity 170ms, visibility 0s;
+    }
+    & .gl-list .gl-board-slot {
+      opacity: 0;
+      transition-delay: 0s, 0s, 0s, 230ms;
+    }
+    & #gl-shortcuts:not(.gl-list) #gl-keyboard > div { animation: gl-keybank 255ms var(--gl-ease) backwards; }
+    & #gl-shortcuts:not(.gl-list) #gl-keyboard .gl-nav { animation-delay: 40ms; }
+    & #gl-shortcuts:not(.gl-list) #gl-keyboard .gl-pad { animation-delay: 75ms; }
+    & #gl-keyboard button:enabled:is(:hover,:focus-visible):not(:active) {
+      translate: 0 -2px; box-shadow: 0 3px 4px rgb(17 74 111 / 15%);
+    }
+    & #gl-keyboard button:active { translate: 0 1px; scale: .94; }
+    & #gl-keyboard button:is([aria-pressed=true],.gl-chord) span,
+    & #gl-modifiers button[aria-pressed=true] { animation: gl-press 225ms var(--gl-ease); }
+    & .gl-row { transition: background-color 135ms; }
+    & .gl-row:is(:hover,:focus-within) { background: var(--paper); }
+    & .gl-row kbd, & #gl-duplicates button b { transition: translate 170ms var(--gl-ease); }
+    & .gl-row:is(:hover,:focus-within) kbd { translate: -3px 0; }
+    & #gl-duplicates button:is(:hover,:focus-visible,[aria-pressed=true]) b { translate: 3px 0; }
+
+    & #gl-editor { --overlay-offset: 9px; }
+    & #gl-editor[open] { animation: gl-dialog 205ms var(--gl-ease); }
+    & #gl-record[aria-pressed=true]::before { animation: gl-listen 1.25s ease-in-out infinite alternate; }
+    & #gl-commit:enabled:hover { translate: 0 -1px; }
+  }
+}
+
+@keyframes gl-arrive {
+  from { opacity: 0; transform: translateY(9px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes gl-keybank {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes gl-ready {
+  from { scale: .94; }
+  to { scale: 1; }
+}
+@keyframes gl-press {
+  0%, 100% { transform: none; }
+  35% { transform: translateY(2px) scale(.93); }
+  72% { transform: translateY(-1px); }
+}
+@keyframes gl-dialog {
+  from { transform: scale(.975); }
+  to { transform: none; }
+}
+@keyframes gl-listen {
+  from { box-shadow: 0 0 0 0 transparent; }
+  to { box-shadow: 0 0 0 5px color-mix(in srgb, var(--danger) 18%, transparent); }
+}
+@keyframes gl-progress {
+  from { transform: translateX(-105%); }
+  to { transform: translateX(212%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app-shell #launcher-page, #launcher-page *, #launcher-page ::before, #launcher-page ::after, #gl-editor::backdrop {
+    animation: none !important;
+    transition: none !important;
+  }
+}

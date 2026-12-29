@@ -1,0 +1,275 @@
+(() => {
+  const get = id => document.getElementById("gl-" + id);
+  const api = window.onionDesktopApp;
+  const page = document.getElementById("launcher-page");
+  const game = get("game");
+  const finder = window.onionGameSearch(get("search-games"), "launcher", async selected => {
+    game.value = selected;
+    switchView(false);
+    await reload(selected.toUpperCase() + " 游戏目录已设置。");
+  });
+  const banner = get("banner");
+  const scenery = get("scenery");
+  const motion = get("motion");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let bannerRequest = 0;
+
+  // Use negative delays so the lights are already scattered on first paint.
+  for (let i = 0; i < 15; i++) {
+    const light = document.createElement("i");
+    light.style.left = (8 + (i * 37) % 89) + "%";
+    light.style.top = (15 + (i * 53) % 80) + "%";
+    light.style.animationDelay = -(i * 1.73) + "s";
+    light.style.animationDuration = (5 + i % 5) + "s";
+    get("lights").append(light);
+  }
+  function centerBanner() {
+    banner.style.removeProperty("--look-x");
+    banner.style.removeProperty("--look-y");
+  }
+  banner.onpointermove = event => {
+    if (!banner.dataset.scene || reduced.matches || banner.classList.contains("is-paused") || event.pointerType === "touch") return;
+    const rect = banner.getBoundingClientRect();
+    banner.style.setProperty("--look-x", (0.5 - (event.clientX - rect.left) / rect.width) * 2 + "%");
+    banner.style.setProperty("--look-y", (0.5 - (event.clientY - rect.top) / rect.height) * 4 + "%");
+  };
+  banner.onpointerleave = centerBanner;
+  reduced.addEventListener("change", centerBanner);
+  motion.onclick = () => {
+    const paused = banner.classList.toggle("is-paused");
+    motion.ariaLabel = motion.title = paused ? "播放横幅动效" : "暂停横幅动效";
+    centerBanner();
+  };
+
+  async function showBanner(url, scene) {
+    const request = ++bannerRequest;
+    const previous = scenery.lastElementChild;
+    if (url && previous?.getAttribute("src") === url) return;
+    const photo = new Image();
+    photo.alt = "";
+    photo.dataset.game = scene;
+    if (url) {
+      photo.src = url;
+      try { await photo.decode(); } catch { url = ""; }
+    }
+    // The user can change games or directories while the PNG is decoding.
+    if (request !== bannerRequest) return;
+    if (!url) {
+      scenery.replaceChildren();
+      delete banner.dataset.scene;
+      motion.hidden = true;
+      return;
+    }
+    banner.dataset.scene = scene;
+    motion.hidden = false;
+    scenery.append(photo);
+    if (previous && !reduced.matches && !banner.classList.contains("is-paused") && banner.getClientRects().length) {
+      const fade = photo.animate([{opacity:0},{opacity:1}], {duration:460, easing:"ease-in-out"});
+      await fade.finished.catch(() => {});
+    }
+    previous?.remove();
+  }
+  const presets = ["1280x720","1366x768","1600x900","1920x1080","1920x1200","2560x1440","2560x1600","3440x1440","3840x2160"];
+  let menu, loading = false, current = "kk", dirty = false;
+  // Only replay a transition on the content that changed. Quick successive
+  // selections replace the previous animation instead of queuing effects.
+  const reveals = new WeakMap();
+  function reveal(element, offset = "0 5px") {
+    if (reduced.matches || page.hidden || !element.getClientRects().length) return;
+    reveals.get(element)?.cancel();
+    reveals.set(element, element.animate([
+      {opacity: .55, translate: offset}, {opacity: 1, translate: "0 0"}
+    ], {duration: 205, easing: "cubic-bezier(.2,.75,.25,1)"}));
+  }
+  const shortcuts = window.onionGameShortcuts(get, saveShortcut, reveal);
+  const reason = error => String(error?.message || error);
+  const message = (value = "", problem = false) => {
+    const changed = get("message").textContent !== value;
+    get("message").textContent = value;
+    get("message").parentElement.hidden = !value;
+    get("message").parentElement.classList.toggle("gl-alert", problem);
+    get("path").hidden = !!menu;
+    if (changed && value) reveal(get("message"), "0 -4px");
+  };
+  function lock(value, action = get("refresh")) {
+    loading = value;
+    get("content").setAttribute("aria-busy", value);
+    if (value) action.setAttribute("aria-busy", "true");
+    else page.querySelector("button[aria-busy=true]")?.removeAttribute("aria-busy");
+    get("content").inert = value;
+    game.disabled = get("refresh").disabled = value;
+  }
+  function switchView(keys) {
+    get("home").setAttribute("aria-pressed", !keys);
+    get("keys").setAttribute("aria-pressed", keys);
+    get("launch").hidden = keys;
+    get("shortcuts").hidden = !keys;
+    page.scrollTop = 0;
+  }
+  get("home").onclick = () => switchView(false);
+  get("keys").onclick = get("overview").onclick = () => switchView(true);
+  get("path").onclick = () => document.querySelector('[data-module="settings"]').click();
+  get("folder").onclick = () => api.ShareOpenFolder(menu.root).catch(e => message(reason(e), true));
+  get("backups").onclick = () => api.ShareOpenFolder(menu.backups).catch(e => message(reason(e), true));
+
+  function populate(d, monitors) {
+    get("problem").hidden = !!d;
+    get("problem").textContent = menu.problem;
+    get("fields").hidden = !d;
+    if (d) {
+      get("width").value = d.width;
+      get("height").value = d.height;
+      const size = d.width + "x" + d.height;
+      get("resolution").replaceChildren(...presets.map(v => new Option(v.replace("x", " × "), v)), new Option("自定义", ""));
+      get("resolution").value = presets.includes(size) ? size : "";
+      get("custom").hidden = !!get("resolution").value;
+      get("mode").value = Number(d.fullScreen);
+      get("quality").value = d.quality;
+      get("monitor").replaceChildren(...Array.from({length: Math.max(1, monitors, d.display + 1)},
+        (_, i) => new Option("显示器 " + (i + 1), i)));
+      get("monitor").value = d.display;
+    }
+    updateDraft();
+  }
+  function readDraft() {
+    return {width: +get("width").value, height: +get("height").value,
+      quality: +get("quality").value, display: +get("monitor").value,
+      fullScreen: get("mode").value === "1", revision: menu.settings.revision};
+  }
+  function updateDraft() {
+    const draft = menu.settings && readDraft();
+    const changed = key => !!draft && draft[key] !== menu.settings[key];
+    dirty = !!draft && Object.keys(draft).some(changed);
+    get("resolution").closest("label").classList.toggle("gl-changed", changed("width") || changed("height"));
+    get("mode").closest("label").classList.toggle("gl-changed", changed("fullScreen"));
+    get("quality").closest("label").classList.toggle("gl-changed", changed("quality"));
+    get("monitor").closest("label").classList.toggle("gl-changed", changed("display"));
+    get("reset").disabled = get("save").disabled = !dirty;
+    for (const btn of get("targets").children) {
+      btn.querySelector("b").textContent = (dirty && ["main","studio"].includes(btn.dataset.target) ? "保存并" : "") + btn.dataset.name;
+    }
+  }
+  get("resolution").onchange = () => {
+    const size = get("resolution").value;
+    get("custom").hidden = !!size;
+    if (size) [get("width").value, get("height").value] = size.split("x");
+    updateDraft();
+  };
+  get("form").oninput = updateDraft;
+  get("reset").onclick = () => {
+    populate(menu.settings, get("monitor").length);
+    reveal(get("fields"));
+  };
+  get("form").onsubmit = event => {
+    event.preventDefault();
+    void saveOrLaunch();
+  };
+  function renderLaunch(monitors) {
+    void showBanner(menu.banner, current);
+    get("title").textContent = current === "kk" ? "恋活" : "恋活 Sunshine";
+    get("folder").textContent = menu.root;
+    get("backups").hidden = !menu.backups;
+    get("targets").replaceChildren();
+    const labels = {main:"启动游戏",studio:"启动工作室",vr:"启动 VR",theater:"VR 剧场",init:"打开原启动器"};
+    for (const [id, name] of Object.entries(labels)) {
+      const exe = menu.targets[id];
+      if (!exe && ["vr","theater"].includes(id)) continue;
+      const btn = document.createElement("button");
+      btn.dataset.target = id;
+      btn.dataset.name = name;
+      btn.disabled = !exe;
+      btn.classList.toggle("gl-primary", id === "main");
+      btn.append(document.createElement("b"), document.createElement("small"));
+      btn.lastChild.textContent = exe || "未找到程序";
+      btn.onclick = () => saveOrLaunch(id);
+      get("targets").append(btn);
+    }
+    populate(menu.settings, monitors);
+  }
+
+  async function reload(notice = "") {
+    if (loading) return;
+    finder.hide();
+    lock(true);
+    const changed = game.value !== current;
+    current = game.value;
+    if (!menu) message("正在读取游戏配置…");
+    try {
+      if (!api?.GameMenu) throw new Error("请使用洋葱协议桌面端读取游戏配置");
+      const [next, screens, bindings] = await Promise.all([
+        api.GameMenu(current), window.runtime?.ScreenGetAll?.().catch(() => []),
+        api.GameShortcuts(current).catch(e => ({rows:[], problem:reason(e)})),
+      ]);
+      menu = next;
+      renderLaunch(screens?.length || 1);
+      shortcuts.load(bindings, changed);
+      get("content").hidden = false;
+      if (!menu.targets.main) finder.show();
+      const busy = menu.busy && "修改配置前，" + menu.busy;
+      message([notice, busy].filter(Boolean).join("　"), !!busy);
+      if (changed) {
+        const offset = current === "kk" ? "-9px 0" : "9px 0";
+        const areas = get("launch").hidden ? ["keyboard","rows","duplicates"] : ["title","folder","targets","fields","stats"];
+        for (const id of areas) reveal(get(id), offset);
+      }
+    } catch (error) {
+      void showBanner("", current);
+      menu = null;
+      dirty = false;
+      get("content").hidden = get("backups").hidden = true;
+      message(reason(error), true);
+      finder.show();
+    } finally { lock(false); }
+  }
+  async function saveOrLaunch(target) {
+    if (loading) return;
+    const save = dirty && (!target || target === "main" || target === "studio");
+    if (save && !get("form").reportValidity()) return;
+    lock(true, target ? get("targets").querySelector(`[data-target="${target}"]`) : get("save"));
+    let notice = "";
+    try {
+      if (save) {
+        await api.SaveGameDisplay(current, readDraft());
+        notice = "设置已保存，原文件已备份。";
+        dirty = false;
+      }
+      if (target) {
+        await api.LaunchGame(current, menu.root, target);
+        notice += "已启动 " + menu.targets[target];
+      }
+    } catch (e) {
+      if (!notice) return message(reason(e), true);
+      notice += "启动失败，" + reason(e);
+    } finally { lock(false); }
+    if (!dirty) await reload(notice);
+    else message(notice + "。当前显示设置尚未保存。");
+  }
+  async function saveShortcut(row, value) {
+    await api.SaveGameShortcut(current, row.file, row.revision, row.line, value);
+    // Editing shortcuts must not discard pending display changes.
+    if (!dirty) return reload("快捷键已保存，原文件已备份。");
+    try {
+      const [data, refreshed] = await Promise.all([api.GameShortcuts(current), api.GameMenu(current)]);
+      shortcuts.load(data, false);
+      menu.backups = refreshed.backups;
+      get("backups").hidden = !menu.backups;
+      message("快捷键已保存，原文件已备份。");
+    } catch (e) {
+      message("快捷键已保存，重新读取失败。" + reason(e), true);
+    }
+  }
+  function requestReload() {
+    if (dirty && !window.confirm("放弃尚未保存的显示设置并重新读取？")) {
+      game.value = current;
+      return;
+    }
+    void reload();
+  }
+  game.onchange = get("refresh").onclick = requestReload;
+  window.addEventListener("onion:page", ({detail}) => {
+    if (detail === "launcher" && !dirty) void reload();
+  });
+  window.runtime?.EventsOn?.("onion:plugin-startup-scan", id => {
+    if (!page.hidden && id === current && !dirty && !get("editor").open) void reload();
+  });
+})();

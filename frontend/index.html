@@ -12,6 +12,8 @@
   <link rel="stylesheet" href="completion.css">
   <link rel="stylesheet" href="upgrade.css">
   <link rel="stylesheet" href="plugins.css">
+  <link rel="stylesheet" href="launcher.css">
+  <link rel="stylesheet" href="launcher-motion.css">
   <link rel="stylesheet" href="scene.css">
   <link rel="stylesheet" href="logs.css">
   <link rel="stylesheet" href="archive.css">
@@ -65,6 +67,8 @@
   <script src="upgrade-native.js" defer></script>
   <script src="plugins.js" defer></script>
   <script src="plugins-native.js" defer></script>
+  <script src="game-shortcuts.js" defer></script>
+  <script src="launcher.js" defer></script>
   <script src="scene.js" defer></script>
   <script src="logs.js" defer></script>
   <script src="archive.js" defer></script>
@@ -117,6 +121,111 @@
       <nav id="module-navigation" aria-label="功能导航"></nav>
     </aside>
     <main class="app-content" id="app-content">
+      <section id="launcher-page" aria-labelledby="page-title" hidden>
+        <div class="gl-bar">
+          <div class="gl-switch">
+            <button id="gl-home" aria-pressed="true">启动与设置</button>
+            <button id="gl-keys" aria-pressed="false">游戏快捷键</button>
+          </div>
+          <select id="gl-game" aria-label="游戏版本"><option value="kk">KK · 恋活</option><option value="kks">KKS · 恋活 Sunshine</option></select>
+          <button id="gl-backups" hidden>打开备份</button>
+          <button id="gl-refresh">重新读取</button>
+        </div>
+        <div class="gl-bar gl-message" hidden><span id="gl-message" role="status"></span><button id="gl-path">手动设置目录</button></div>
+        <section id="gl-search-games" class="game-search" aria-label="自动搜索游戏" hidden></section>
+        <div id="gl-content" hidden>
+          <div id="gl-launch">
+            <div class="gl-columns">
+              <section class="surface gl-start">
+                <div class="gl-banner" id="gl-banner">
+                  <div id="gl-scenery" aria-hidden="true"></div>
+                  <div id="gl-lights" aria-hidden="true"></div>
+                  <svg viewBox="0 0 240 144" aria-hidden="true">
+                    <g fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M17 65h190M53 76h176M85 87h126" stroke-dasharray="28 7 8 5" opacity=".36"/>
+                      <path d="M40 32v16m-8-8h16m140 63v20m-10-10h20M201 19l10 10m0-10-10 10" stroke-linecap="round"/>
+                      <circle cx="32" cy="108" r="5"/><circle cx="179" cy="27" r="3"/>
+                      <g transform="rotate(-12 120 72)" stroke-width="3.5" stroke-linejoin="round">
+                        <path d="M97 42Q71 27 62 64L51 104Q48 136 75 120L96 99H144L165 120Q192 136 189 104L178 64Q169 27 143 42Z" fill="currentColor"/>
+                        <path d="M97 35Q71 20 62 57L51 97Q48 129 75 113L96 92H144L165 113Q192 129 189 97L178 57Q169 20 143 35Z" fill="var(--white)"/>
+                        <path d="M82 48h9v9h9v9h-9v9h-9v-9h-9v-9h9Z" fill="var(--accent-soft)" stroke-width="2.5"/>
+                        <circle cx="145" cy="66" r="6" fill="var(--accent-line)"/><circle cx="160" cy="54" r="6" fill="var(--accent)"/>
+                        <path d="M113 79h14" stroke-linecap="round"/>
+                      </g>
+                    </g>
+                  </svg>
+                  <h2 id="gl-title"></h2>
+                  <button id="gl-folder" title="打开游戏目录" data-onion-literal></button>
+                  <button id="gl-motion" type="button" aria-label="暂停横幅动效" title="暂停横幅动效" hidden></button>
+                </div>
+                <div id="gl-targets"></div>
+              </section>
+              <form class="surface gl-display" id="gl-form">
+                <div class="gl-bar"><h2>显示设置</h2><small>UserData / setup.xml</small></div>
+                <p id="gl-problem" hidden></p>
+                <fieldset id="gl-fields">
+                  <label>分辨率<select id="gl-resolution"></select></label>
+                  <div id="gl-custom" class="gl-bar" hidden>
+                    <input id="gl-width" type="number" aria-label="宽度" min="640" max="16384" required> ×
+                    <input id="gl-height" type="number" aria-label="高度" min="360" max="16384" required>
+                  </div>
+                  <label>显示模式<select id="gl-mode"><option value="0">窗口</option><option value="1">全屏</option></select></label>
+                  <label>画质<select id="gl-quality"><option value="0">性能优先</option><option value="1">标准</option><option value="2">画质优先</option></select></label>
+                  <label>显示器<select id="gl-monitor"></select></label>
+                </fieldset>
+                <p>保存前自动备份。下次启动主游戏或工作室时应用。</p>
+                <div class="gl-bar"><button type="button" id="gl-reset">撤销更改</button><button type="submit" class="gl-primary" id="gl-save">保存设置</button></div>
+              </form>
+            </div>
+            <button id="gl-overview" class="surface">
+              <span class="gl-sample" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>1</kbd></span>
+              <span><b>游戏快捷键</b><span id="gl-stats"></span></span><span>查看键盘图 →</span>
+            </button>
+          </div>
+          <div id="gl-shortcuts" hidden>
+            <div class="gl-bar gl-filters">
+              <div class="gl-switch"><button id="gl-map" aria-pressed="true">键盘图</button><button id="gl-list" aria-pressed="false">列表</button></div>
+              <select id="gl-plugin" aria-label="按插件筛选" data-onion-literal></select>
+              <input id="gl-search" type="search" placeholder="搜索功能、插件或组合键" aria-label="搜索快捷键">
+              <label><input id="gl-conflict" type="checkbox">只看冲突</label>
+              <label><input id="gl-disabled" type="checkbox">显示停用插件</label>
+            </div>
+            <div class="gl-board-slot">
+              <div class="gl-board-clip">
+                <div id="gl-board" class="surface">
+                  <div class="gl-bar"><span>点击按键筛选 · 数字为绑定数</span><span class="gl-legend">! 可能冲突</span>
+                    <select id="gl-extra" aria-label="其他按键"></select>
+                  </div>
+                  <div class="gl-scroll"><div id="gl-keyboard" data-onion-literal></div></div>
+                </div>
+              </div>
+            </div>
+            <div class="gl-detail">
+              <section class="surface">
+                <div class="gl-bar"><h3 id="gl-count"></h3><button id="gl-clear">清除筛选</button></div>
+                <div id="gl-rows"></div>
+              </section>
+              <section class="surface">
+                <div class="gl-bar"><h3 id="gl-groups"></h3></div>
+                <p>按完整组合比对。插件生效场景可能不同。</p>
+                <div id="gl-duplicates"></div>
+              </section>
+            </div>
+            <p id="gl-note"></p>
+          </div>
+        </div>
+        <dialog id="gl-editor" aria-labelledby="gl-edit-title">
+          <h2 id="gl-edit-title">编辑快捷键</h2>
+          <strong id="gl-action" data-onion-literal></strong>
+          <p id="gl-file" data-onion-literal></p>
+          <button id="gl-record" type="button"></button>
+          <div class="gl-bar"><label for="gl-primary">主键</label><select id="gl-primary"></select><button id="gl-unbind">解除绑定</button></div>
+          <div id="gl-modifiers"></div>
+          <div id="gl-warning" role="status"></div>
+          <p id="gl-error" role="alert"></p>
+          <div class="gl-bar"><button id="gl-default">恢复默认</button><button id="gl-cancel">取消</button><button class="gl-primary" id="gl-commit">保存快捷键</button></div>
+        </dialog>
+      </section>
   <section class="card-browser" id="cards-page" aria-label="卡片浏览器">
     <header class="rb-toolbar" id="rb-toolbar">
       <button type="button" class="rb-icon-btn" id="rb-sidebar-toggle" title="显示或隐藏分类栏" aria-label="显示或隐藏分类栏" aria-controls="rb-sidebar" aria-expanded="true"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3.5h16a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1ZM9 4v16"/></svg></button>

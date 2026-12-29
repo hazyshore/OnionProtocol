@@ -78,30 +78,40 @@ h1, h2, h3, p, dl { margin: 0; }
       overflow: auto;
       overscroll-behavior: contain;
       position-try-order: normal;
-      border: 1px solid var(--accent-line);
-      border-radius: 10px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
       background: var(--white);
-      box-shadow: 0 8px 22px rgb(25 46 66 / 15%);
+      box-shadow: 0 3px 10px rgb(25 46 66 / 12%);
       color: var(--ink);
       font: inherit;
     }
     select:not([multiple], [size]) option {
+      position: relative;
       min-block-size: 30px;
-      padding: 5px 10px;
+      padding-block: 5px;
+      padding-inline: 8px 32px;
       overflow-wrap: anywhere;
       white-space: normal;
-      border-radius: 6px;
+      border-radius: 3px;
+      background: transparent;
     }
-    select:not([multiple], [size]) option::checkmark { content: none; }
-    select:not([multiple], [size]) option:enabled:hover { background: var(--stage); }
-    select:not([multiple], [size]) option:checked {
-      background: var(--accent-soft);
-      box-shadow: inset 2px 0 var(--accent);
+    select:not([multiple], [size]) option::checkmark {
+      content: "";
+      position: absolute;
+      inset-inline-end: 10px;
+      top: 50%;
+      width: 5px;
+      height: 10px;
+      border: solid currentColor;
+      border-width: 0 2px 2px 0;
+      transform: translateY(-62%) rotate(45deg);
       color: var(--accent-dark);
     }
+    select:not([multiple], [size]) option:enabled:hover { background: var(--stage); }
     select:not([multiple], [size]) option:focus-visible {
-      outline: 2px solid var(--accent);
-      outline-offset: -2px;
+      background: var(--stage);
+      outline: 1px solid var(--control-line);
+      outline-offset: -1px;
     }
     select:not([multiple], [size]) option:disabled { color: var(--muted); opacity: .7; }
   }
@@ -162,7 +172,7 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 .titlebar { grid-column: 1 / -1; display: flex; align-items: stretch; border-bottom: 1px solid var(--line); background: var(--white); user-select: none; }
 .drag-region { --wails-draggable: drag; }
 .product { display: flex; flex: none; align-items: center; gap: 12px; width: var(--brand-width); min-width: 0; overflow: hidden; padding-inline: 12px; transition: width var(--navigation-motion) var(--motion-out-cubic); }
-.product-icon { width: 43px; height: 43px; flex: none; padding: 2px; border: 2px solid var(--accent-line); border-radius: 50%; object-fit: contain; pointer-events: none; }
+.product-icon { width: 43px; height: 43px; flex: none; object-fit: contain; pointer-events: none; }
 .product div, .product strong, .product span, .page-heading h1, .page-heading p { pointer-events: none; }
 .product strong, .product span { display: block; white-space: nowrap; }
 .product strong { font-size: 15px; font-weight: 750; }

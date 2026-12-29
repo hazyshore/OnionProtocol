@@ -83,6 +83,7 @@ func Run() {
 	app.library.configureScan(preferences.BrowserCache, preferences.ScanWorkers)
 	mux := http.NewServeMux()
 	mux.Handle("/media/", app.library)
+	mux.HandleFunc("/launcher/banner/", app.serveGameBanner)
 	mux.Handle("/mods/thumb/", app.repository)
 	mux.HandleFunc("/mods/unity/", app.repository.unityThumbnail)
 	mux.HandleFunc("/mods/deep/", app.repository.deepBundle)
