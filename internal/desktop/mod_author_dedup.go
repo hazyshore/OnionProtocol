@@ -10,13 +10,13 @@ import (
 	"path/filepath"
 )
 
-func (r *modRepository) recycleOrganizedDuplicate(ctx context.Context, db *sql.DB, item ModPlanItem) (bool, error) {
+func (r *modRepository) recycleOrganizedDuplicate(ctx context.Context, db *sql.DB, item ModPlanItem, scope string) (bool, error) {
 	destination := filepath.Dir(item.Destination)
-	rel, err := modRelative(item.sourceRoot.Root, destination)
+	rel, err := modRelative(scope, destination)
 	if err != nil {
 		return false, err
 	}
-	root, err := os.OpenRoot(item.sourceRoot.Root)
+	root, err := os.OpenRoot(scope)
 	if err != nil {
 		return false, err
 	}
@@ -36,7 +36,7 @@ func (r *modRepository) recycleOrganizedDuplicate(ctx context.Context, db *sql.D
 		if entry.IsDir() || entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 || !isModArchive(path) {
 			return nil
 		}
-		absolute := filepath.Join(item.sourceRoot.Root, filepath.FromSlash(path))
+		absolute := filepath.Join(scope, filepath.FromSlash(path))
 		if sameModPath(absolute, item.Path) {
 			return nil
 		}
@@ -48,12 +48,12 @@ func (r *modRepository) recycleOrganizedDuplicate(ctx context.Context, db *sql.D
 			return nil
 		}
 		if hash == "" {
-			hash, err = modDigest(ctx, item.Path, item.sourceRoot.Root)
+			hash, err = modDigest(ctx, item.Path, scope)
 			if err != nil {
 				return err
 			}
 		}
-		digest, err := modDigest(ctx, absolute, item.sourceRoot.Root)
+		digest, err := modDigest(ctx, absolute, scope)
 		if err != nil {
 			return err
 		}
@@ -81,14 +81,14 @@ func (r *modRepository) recycleOrganizedDuplicate(ctx context.Context, db *sql.D
 		if err != nil {
 			return false, err
 		}
-		rootPath, err := filepath.EvalSymlinks(item.sourceRoot.Root)
+		rootPath, err := filepath.EvalSymlinks(scope)
 		if err != nil {
 			return false, err
 		}
 		if _, err := modRelative(rootPath, resolved); err != nil {
 			return false, err
 		}
-		if digest, err := modDigest(ctx, name, item.sourceRoot.Root); err != nil || digest != hash {
+		if digest, err := modDigest(ctx, name, scope); err != nil || digest != hash {
 			return false, errors.New("重复文件自校验以来已改变")
 		}
 	}

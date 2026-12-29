@@ -459,14 +459,12 @@
         ? `索引就绪，${countText.format(data.indexed)} 个 Mod` : "尚未建立全局索引";
       el("mod-index-dot").toggleAttribute("data-ready", Boolean(data.updated || data.indexed));
       el("mod-index-time").textContent = data.updated ? `更新于 ${dateText.format(new Date(data.updated * 1000))}` : "";
-      findButton("author").disabled = !data.indexed;
       frame.scrollTop = 0;
       renderResults();
     } catch (error) {
       if (id !== request) return;
       browseError = String(error?.message || error);
       loaded = false;
-      findButton("author").disabled = true;
       el("mod-index-status").textContent = "读取索引失败";
       el("mod-index-dot").removeAttribute("data-ready");
       el("mod-index-time").textContent = "";

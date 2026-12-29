@@ -1,0 +1,97 @@
+"""Exercise the two author organization scopes with an isolated desktop bridge."""
+from http.server import ThreadingHTTPServer
+from threading import Thread
+
+from playwright.sync_api import expect, sync_playwright
+from shortcuts import Assets
+
+
+def check(browser, url, indexed):
+    page = browser.new_page(viewport={"width": 1180, "height": 760})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script(r"""
+    const indexed = INDEX_COUNT;
+    window.calls = [];
+    const plan = (id, path) => {
+      calls.push(id);
+      return {id,counts:{movable:1},items:[{id:0,name:"衣服",guid:"test.a",author:"示例作者",
+        category:"Characters",status:"movable",source:"指定文件夹",relative:"a.zipmod",path,
+        destination:path+"/OnionProtocol Modpack/Characters/示例作者/a.zipmod"}]};
+    };
+    const folder = "D:/下载/"+"新文件夹/".repeat(12)+"本次补全";
+    const picks = ["",folder,""];
+    window.go={desktop:{App:{
+      Status:async()=>({revision:1,root:"D:/demo",found:0}),
+      CardBrowserList:async()=>({cards:[],counts:{all:0},total:0,page:1,pages:1,revision:1}),
+      ModRepositoryBrowsePage:async()=>({sources:[],rows:[],total:0,page:0,limit:200,indexed}),
+      ModRepositorySources:async()=>indexed?[{key:"kk_mods",root:"D:/game/Mods",valid:indexed,label:"KK Mods"}]:[],
+      ModRepositoryRules:async()=>({protected:[],sideloader:true,compatibility:true}),
+      ModRepositoryChooseFolder:async()=>picks.shift(),
+      ModRepositoryPlanFolder:async(path)=>plan(path===folder?"folder":"wrong",path),
+      ModRepositoryPlan:async()=>plan("global","D:/game/Mods"),
+      ModRepositoryRevealPlanItem:async(id,index)=>calls.push("reveal "+id+" "+index),
+      ModRepositoryApply:async(id)=>{calls.push("apply "+id);return {count:1}}
+    }}};
+    """.replace("INDEX_COUNT", str(indexed)))
+    page.goto(url, wait_until="networkidle")
+    page.set_default_timeout(4000)
+    loc = page.locator
+    loc('[data-module="repository"]').click()
+    loc('[data-mod-action="author"]').click()
+    scope = loc(".mod-author-scope")
+    choose = scope.get_by_text("选择文件夹", exact=True)
+    all_sources = scope.get_by_text("全部已索引来源", exact=True)
+    apply = loc("#mod-workspace-footer .mod-primary")
+    expect(apply).to_be_disabled()
+    choose.click()
+    assert page.evaluate("calls") == []
+    choose.click()
+    expect(apply).to_be_enabled()
+    expect(loc(".mod-author-path")).to_contain_text("本次补全")
+    scope.get_by_text("更换文件夹").click()
+    expect(apply).to_be_enabled()
+    assert page.evaluate("calls") == ["folder"]
+    loc(".mod-plan-frame tbody tr").first.click()
+    loc(".mod-plan-toolbar").get_by_text("在文件夹中显示").click()
+    assert page.evaluate("calls.at(-1)") == "reveal folder 0"
+    if indexed:
+        loc(".mod-plan-settings input[type=checkbox]").first.uncheck()
+        all_sources.click()
+        expect(loc(".mod-plan-settings input[type=checkbox]").first).to_be_checked()
+        expect(loc(".mod-author-path")).to_be_hidden()
+        expect(loc(".mod-plan-frame")).to_contain_text("D:/game/Mods")
+        assert page.evaluate("calls.at(-1)") == "global"
+        scope.get_by_text("指定文件夹", exact=True).click()
+        expect(loc(".mod-plan-settings input[type=checkbox]").first).not_to_be_checked()
+        expect(loc(".mod-plan-frame")).to_contain_text("本次补全")
+    else:
+        expect(all_sources).to_be_disabled()
+    loc(".mod-plan-settings input[type=checkbox]").first.click()
+    expect(apply).to_be_disabled()
+    scope.get_by_text("刷新预览").click()
+    expect(apply).to_be_enabled()
+    for width in [1180, 760, 570]:
+        page.set_viewport_size({"width": width, "height": 730})
+        assert scope.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    apply.click()
+    expect(loc("#mod-notice-body")).to_contain_text("本次补全")
+    loc("#mod-notice-footer").get_by_text("开始整理").click()
+    expect(loc("#mod-notice-body")).to_contain_text("已处理 1 个 Mod")
+    assert page.evaluate("calls.at(-1)") == "apply folder"
+    expect(apply).to_be_disabled()
+    assert not errors, errors
+    page.close()
+
+
+if __name__ == "__main__":
+    with ThreadingHTTPServer(("127.0.0.1", 0), Assets) as server, sync_playwright() as pw:
+        Thread(target=server.serve_forever, daemon=True).start()
+        browser = pw.chromium.launch(headless=True)
+        try:
+            for count in [0, 10]:
+                check(browser, f"http://127.0.0.1:{server.server_port}/", count)
+            print("Mod author folder checks passed")
+        finally:
+            browser.close()
+            server.shutdown()

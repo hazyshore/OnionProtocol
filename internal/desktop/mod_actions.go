@@ -108,6 +108,7 @@ type ModPlan struct {
 
 type modPlan struct {
 	ModPlan
+	folder     *modAuthorFolder
 	roots      []string
 	repository string
 	cards      []ModCardRoot
@@ -171,11 +172,18 @@ func (r *modRepository) setSoftwareWorkerCount(group string, count int, limits [
 	return nil
 }
 
-func (r *modRepository) saveRules(kind string, rules ModRules) error {
+func validateModRules(rules ModRules) error {
 	for _, rule := range rules.Protected {
 		if rule.Path == "" || !filepath.IsLocal(filepath.FromSlash(rule.Path)) || strings.Contains(rule.Path, ":") || filepath.Clean(rule.Path) == "." {
 			return errors.New("保护路径应为来源目录内的相对路径")
 		}
+	}
+	return nil
+}
+
+func (r *modRepository) saveRules(kind string, rules ModRules) error {
+	if err := validateModRules(rules); err != nil {
+		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -395,6 +403,53 @@ func modPlanFromManifest(m modManifest, s ModSource) ModPlanItem {
 	return item
 }
 
+func inManagedModFolder(path string) bool {
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(path), "/"), func(part string) bool {
+		return strings.EqualFold(part, "_DuplicateArchive") || strings.EqualFold(part, "_UnusedArchive") || strings.EqualFold(part, "OnionProtocol Modpack")
+	})
+}
+
+func authorProtection(rules ModRules, source ModSource, relative string) string {
+	_, top := authorPartition(relative, source.Key)
+	switch {
+	case inManagedModFolder(relative):
+		return "已在归档或整理目录"
+	case rules.Sideloader && (top == "sideloader modpack" || strings.HasPrefix(top, "sideloader modpack - ")):
+		return "保留 Sideloader Modpack 目录"
+	case rules.Compatibility && slices.Contains([]string{"additionalposes", "basisandshaders", "kk_-exclusivesanduncensors", "kk_-extramaps", "betterpenetration", "darkness", "forcharactersloading", "forstudioscenesloading"}, top):
+		return "保留兼容目录"
+	case blockedByRule(rules, source, relative) != "":
+		return "命中自定义保护路径"
+	}
+	return ""
+}
+
+func authorPlanItem(m modManifest, s ModSource, rules ModRules) ModPlanItem {
+	item := modPlanFromManifest(m, s)
+	partition, _ := authorPartition(m.Relative, s.Key)
+	item.Category = authorCategory(m)
+	item.Status = "movable"
+	switch protection := authorProtection(rules, s, m.Relative); {
+	case item.mtime == 0:
+		item.Status, item.Reason = "index_error", "索引中的文件不存在或不可读取"
+	case protection != "":
+		item.Status, item.Reason = "protected", protection
+	case item.Category == "protected":
+		item.Status, item.Reason = "protected", "兼容性资源"
+	case item.Category == "mixed" || item.Category == "unknown":
+		item.Status, item.Reason = "unknown", "混合资源或无法确定类别"
+	case !m.Enabled:
+		item.Status, item.Reason = "protected", "保留禁用的 Mod"
+	default:
+		file := cleanModName(m.File, "mod.zipmod", 140)
+		if !strings.EqualFold(filepath.Ext(file), ".zipmod") {
+			file = strings.TrimSuffix(file, filepath.Ext(file)) + ".zipmod"
+		}
+		item.Destination = filepath.Join(s.Root, partition, "OnionProtocol Modpack", item.Category, cleanModName(m.Author, "Unknown", 80), file)
+	}
+	return item
+}
+
 func (r *modRepository) makeAuthorPlan(ctx context.Context, rules ModRules) (ModPlan, error) {
 	plan := newModPlan("author")
 	db, err := r.connection()
@@ -425,35 +480,7 @@ func (r *modRepository) makeAuthorPlan(ctx context.Context, rules ModRules) (Mod
 			if i%25 == 0 {
 				r.report("正在生成整理预览", i+1, len(mods), m.File)
 			}
-			item := modPlanFromManifest(m, s)
-			partition, top := authorPartition(m.Relative, s.Key)
-			item.Category = authorCategory(m)
-			item.Status = "movable"
-			switch {
-			case item.mtime == 0:
-				item.Status, item.Reason = "index_error", "索引中的文件不存在或不可读取"
-			case slices.Contains([]string{"_duplicatearchive", "_unusedarchive", "onionprotocol modpack"}, top):
-				item.Status, item.Reason = "protected", "已在归档或整理目录"
-			case rules.Sideloader && (top == "sideloader modpack" || strings.HasPrefix(top, "sideloader modpack - ")):
-				item.Status, item.Reason = "protected", "保留 Sideloader Modpack 目录"
-			case rules.Compatibility && slices.Contains([]string{"additionalposes", "basisandshaders", "kk_-exclusivesanduncensors", "kk_-extramaps", "betterpenetration", "darkness", "forcharactersloading", "forstudioscenesloading"}, top):
-				item.Status, item.Reason = "protected", "保留兼容目录"
-			case blockedByRule(rules, s, m.Relative) != "":
-				item.Status, item.Reason = "protected", "命中自定义保护路径"
-			case item.Category == "protected":
-				item.Status, item.Reason = "protected", "兼容性资源"
-			case item.Category == "mixed" || item.Category == "unknown":
-				item.Status, item.Reason = "unknown", "混合资源或无法确定类别"
-			case !m.Enabled:
-				item.Status, item.Reason = "protected", "保留禁用的 Mod"
-			default:
-				file := cleanModName(m.File, "mod.zipmod", 140)
-				if !strings.EqualFold(filepath.Ext(file), ".zipmod") {
-					file = strings.TrimSuffix(file, filepath.Ext(file)) + ".zipmod"
-				}
-				item.Destination = filepath.Join(s.Root, partition, "OnionProtocol Modpack", item.Category, cleanModName(m.Author, "Unknown", 80), file)
-			}
-			plan.append(item)
+			plan.append(authorPlanItem(m, s, rules))
 		}
 	}
 	if len(plan.Items) == 0 {

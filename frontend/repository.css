@@ -48,7 +48,7 @@
 .mod-dialog-x:hover { background: var(--accent-soft); }
 .mod-dialog-body { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 14px 17px; overflow: auto; }
 .mod-dialog footer { display: flex; flex: none; justify-content: flex-end; gap: 8px; padding: 8px 17px 14px; }
-.mod-dialog-footer-text { white-space: pre-wrap; }
+.mod-dialog-footer-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mod-dialog .mod-table tbody tr { height: 30px; }
 .mod-dialog .mod-table th { padding: 4px 8px; }
 .mod-dialog .mod-table td { max-width: 57ch; }
@@ -242,6 +242,12 @@
   position: sticky; z-index: 2; bottom: 0; padding-block: 7px; background: var(--white); border-radius: 0 0 12px 12px;
 }
 .mod-plan-main { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 0; }
+.mod-author-scope {
+  display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--paper); font-size: 13px;
+}
+.mod-author-scope .mod-filter-tabs { padding: 2px; background: var(--white); border-radius: 9px; }
+.mod-author-path { color: var(--accent-dark); overflow-wrap: anywhere; user-select: text; }
 .mod-plan-settings, .mod-plan-tools, .mod-plan-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
 .mod-plan-settings details { max-width: 100%; padding: 4px 8px; }
 .mod-plan-settings details[open] { flex: 1 0 100%; padding: 8px 10px; }

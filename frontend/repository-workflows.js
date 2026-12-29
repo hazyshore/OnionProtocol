@@ -667,8 +667,10 @@
     const author = kind === "author";
     const title = author ? t["author_organize.title"] : "扫描未引用 Mod";
     const sources = await api.ModRepositorySources();
-    const rules = await api.ModRepositoryRules(kind);
+    let rules = await api.ModRepositoryRules(kind);
     rules.protected ||= [];
+    const globalRules = rules;
+    const folderRules = author ? structuredClone(rules) : null;
     const extra = [];
     const checked = new Set();
     const controls = dom("div", undefined, "mod-dialog-toolbar");
@@ -692,11 +694,17 @@
     let selectedRow;
     let status = "all";
     let unusedView;
+    let folderMode = author;
+    let folder = "";
 
     const scan = button(author ? t["author_organize.refresh_preview"] : "开始扫描", () => run(async () => {
+      if (folderMode && !folder) return;
       invalidate();
-      plan = await during(title, () => api.ModRepositoryPlan(kind, rules, extra));
+      plan = await during(title, () => folderMode
+        ? api.ModRepositoryPlanFolder(folder, rules)
+        : api.ModRepositoryPlan(kind, rules, extra));
       if (!plan) return;
+      tools.hidden = false;
       renderStatusFilters();
       notes.textContent = (plan.warnings || []).slice(0, 6).join("\n");
       notes.hidden = !notes.textContent;
@@ -716,7 +724,9 @@
       const amount = author ? plan.counts.movable : checked.size;
       const planID = plan.id;
       const selectedIDs = [...checked];
-      confirm(title, `即将${author ? "整理" : "归档"} ${amount} 个 Mod。确认后会移动文件。${author ? "目标目录已有完全相同的文件时，原重复件会送入回收站。" : ""}`, async () => {
+      const scope = folderMode ? `仅整理以下文件夹及其子目录，结果保存在该文件夹内。\n${folder}\n\n` :
+        author ? "整理范围为全部已索引来源。\n\n" : "";
+      confirm(title, `${scope}即将${author ? "整理" : "归档"} ${amount} 个 Mod。确认后会移动文件。${author ? "目标目录已有完全相同的文件时，原重复件会送入回收站。" : ""}`, async () => {
         let result;
         try {
           result = await during(title, () => api.ModRepositoryApply(planID, selectedIDs));
@@ -728,7 +738,7 @@
       }, author ? "开始整理" : "归档");
     }, true);
     const reveal = button("在文件夹中显示", () => run(async () => {
-      if (selectedRow) await api.ModRepositoryRevealFromSource(selectedRow.sourceKey, selectedRow.path);
+      if (selectedRow) await api.ModRepositoryRevealPlanItem(plan.id, selectedRow.id);
     }));
     const details = button("查看详情", () => {
       const item = selectedRow;
@@ -748,13 +758,16 @@
 
     function invalidate() {
       plan = undefined;
+      tools.hidden = author;
       selectPlanRow();
       checked.clear();
       updateApply();
       summary.replaceChildren();
       summary.hidden = true;
       pending.hidden = false;
-      pending.textContent = author ? t["author_organize.preview_pending"] : "等待扫描";
+      pending.textContent = !author ? "等待扫描" : folderMode && !folder
+        ? "选择文件夹后自动生成预览，无需建立全局索引。"
+        : "请刷新预览，核对文件去向后再开始整理。";
       if (unusedView) {
         unusedView.results.hidden = true;
         unusedView.selection.hidden = true;
@@ -867,6 +880,7 @@
     function option(label, key) {
       const wrap = dom("label");
       const box = input("checkbox");
+      box.dataset.rule = key;
       box.checked = rules[key];
       box.addEventListener("change", () => { rules[key] = box.checked; invalidate(); });
       wrap.append(box, dom("span", label));
@@ -884,11 +898,11 @@
       invalidate();
     })));
     ruleBar.append(src, rulePath, button("浏览目录", () => run(async () => {
-      const source = sources.find((s) => s.key === src.value);
-      if (!source) throw new Error("请先选择来源");
+      const sourceRoot = folderMode ? folder : sources.find((s) => s.key === src.value)?.root;
+      if (!sourceRoot) throw new Error(folderMode ? "请先选择要整理的文件夹" : "请先选择来源");
       const path = await api.ModRepositoryChooseFolder();
       if (!path) return;
-      const root = source.root.replace(/[\\/]+$/, "");
+      const root = sourceRoot.replace(/[\\/]+$/, "");
       if (!path.toLowerCase().startsWith(`${root.toLowerCase()}\\`)) throw new Error("目录必须在所选来源内");
       rulePath.value = path.slice(root.length + 1);
     })), button("新增 / 更新规则", () => {
@@ -908,7 +922,6 @@
     search.addEventListener("input", render);
     toolbar.classList.add("mod-plan-toolbar");
     toolbar.append(search);
-    if (author) toolbar.append(scan);
     toolbar.append(details, reveal);
     const advanced = dom("details");
     advanced.append(dom("summary", "高级规则"), ruleBar, ruleList);
@@ -998,13 +1011,62 @@
       footer.splice(1, 0, selection);
       main.append(setupPanel, empty, resultPanel);
     } else {
-      main.append(settings, tools, pending, notes, results);
+      const scope = dom("section", undefined, "mod-author-scope");
+      const row = dom("div", undefined, "mod-dialog-toolbar");
+      const modes = dom("div", undefined, "mod-filter-tabs");
+      modes.setAttribute("role", "group");
+      modes.setAttribute("aria-label", "整理范围");
+      const single = button("指定文件夹", () => setScope(true));
+      const all = button("全部已索引来源", () => setScope(false));
+      all.disabled = !sources.some((source) => source.root && source.valid);
+      if (all.disabled) all.title = "请先建立全局索引";
+      modes.append(single, all);
+      const path = dom("strong", "", "mod-author-path");
+      const hint = dom("p", "", "mod-hint");
+      const ruleHint = dom("p", "已沿用作者整理的保护规则。在这里修改规则只影响本次指定文件夹整理。", "mod-hint");
+      advanced.insertBefore(ruleHint, ruleBar);
+      const choose = button("选择文件夹", () => run(async () => {
+        const picked = await api.ModRepositoryChooseFolder();
+        if (!picked) return;
+        folder = picked;
+        setScope(true);
+      }), true);
+      const open = button("打开文件夹", () => run(() => api.ShareOpenFolder(folder)));
+      function setScope(singleFolder) {
+        folderMode = singleFolder;
+        rules = folderMode ? folderRules : globalRules;
+        for (const box of controls.querySelectorAll("[data-rule]")) box.checked = rules[box.dataset.rule];
+        ruleHint.hidden = !folderMode;
+        src.hidden = folderMode;
+        src.value = "all";
+        rulePath.value = "";
+        rulePath.placeholder = folderMode ? "所选文件夹中的相对路径" : "来源目录中的相对路径";
+        showRules();
+        single.setAttribute("aria-pressed", String(folderMode));
+        all.setAttribute("aria-pressed", String(!folderMode));
+        choose.hidden = !folderMode;
+        choose.textContent = folder ? "更换文件夹" : "选择文件夹";
+        open.hidden = path.hidden = !folderMode || !folder;
+        path.textContent = folder;
+        roots.hidden = folderMode;
+        scan.hidden = folderMode && !folder;
+        hint.textContent = folderMode
+          ? "仅扫描所选文件夹及子目录，整理到该文件夹内的 OnionProtocol Modpack / 分类 / 作者名。"
+          : "按全局索引预览，在各来源内分别整理到 OnionProtocol Modpack / 分类 / 作者名。";
+        status = "all";
+        search.value = "";
+        invalidate();
+        if (!scan.hidden) scan.click();
+      }
+      row.append(dom("strong", "整理范围"), modes, choose, open, scan);
+      scope.append(row, path, hint);
+      main.append(scope, settings, tools, pending, notes, results);
+      setScope(true);
     }
     invalidate();
     const content = [manageNavigation(kind), main];
     if (revision !== planTabsRevision || !workspace(ticket, "整理与归档", content, footer)) return;
     planTabs.set(kind, {content, footer, invalidate});
-    if (author) scan.click();
   }
 
   actions.author = () => configurePlan("author");

@@ -229,7 +229,14 @@ func (r *modRepository) applyPlan(ctx context.Context, id string, ids []int) (Mo
 	if err != nil {
 		return result, err
 	}
-	if err := operationSources(sources); err != nil {
+	if plan.folder != nil {
+		folder, err := r.resolveAuthorFolder(plan.folder.root, sources)
+		if err != nil || !sameModPath(folder.root, plan.folder.root) || !os.SameFile(folder.info, plan.folder.info) || folder.source.Key != plan.folder.source.Key ||
+			!sameModPath(folder.source.Root, plan.folder.source.Root) {
+			return result, errors.New("所选文件夹或来源已变更，请重新生成预览")
+		}
+		sources = []ModSource{folder.source}
+	} else if err := operationSources(sources); err != nil {
 		return result, err
 	}
 	var items []ModPlanItem
@@ -274,7 +281,11 @@ func (r *modRepository) applyPlan(ctx context.Context, id string, ids []int) (Mo
 			return result, ctx.Err()
 		}
 		r.report("按作者名整理 Mod", i+1, len(items), item.manifest.File)
-		recycled, err := r.recycleOrganizedDuplicate(ctx, db, item)
+		scope := item.sourceRoot.Root
+		if plan.folder != nil {
+			scope = plan.folder.root
+		}
+		recycled, err := r.recycleOrganizedDuplicate(ctx, db, item, scope)
 		if recycled {
 			result.Recycled++
 		}
@@ -404,6 +415,10 @@ func moveIndexedMod(ctx context.Context, db *sql.DB, item ModPlanItem, from, to 
 }
 
 func updateModPath(db *sql.DB, manifest modManifest, from, to ModSource, source, target, relative string) error {
+	if from.Key == "" && to.Key == "" {
+		// A standalone author folder is never added to the shared index.
+		return nil
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
