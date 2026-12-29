@@ -485,6 +485,7 @@ func extractSceneCharacterCards(ctx context.Context, info *sceneAnalysis, cards 
 	}
 	payload := io.NewSectionReader(file, info.PNGSize, info.ExtraSize)
 	stem := strings.TrimSuffix(info.FileName, filepath.Ext(info.FileName))
+	numbered := 0
 	for _, item := range cards {
 		target, err := writeSceneCharacter(ctx, info.input, file, payload, item, folder, stem)
 		if err != nil {
@@ -492,9 +493,15 @@ func extractSceneCharacterCards(ctx context.Context, info *sceneAnalysis, cards 
 				return out, err
 			}
 			out.Warning = fmt.Sprintf("提取在第 %d 张角色卡停止：%s", item.Index+1, err)
-			return out, nil
+			break
 		}
 		out.Files = append(out.Files, target)
+		if item.coverSize == 0 {
+			numbered++
+		}
+	}
+	if numbered > 0 {
+		out.Warning = strings.TrimSpace(out.Warning + fmt.Sprintf(" %d 张角色卡缺少可用头像，已使用编号封面，原始角色数据已保留。", numbered))
 	}
 	return out, nil
 }
@@ -517,10 +524,12 @@ func writeSceneCharacter(ctx context.Context, input shareInputFile, source *os.F
 			return "", err
 		}
 		err := shareWriteNew(target, func(out *os.File) error {
-			// The Studio record already holds a complete character payload
-			// and a small PNG. Prefix that original PNG to form a playable card.
+			cover, err := item.cover(payload)
+			if err != nil {
+				return err
+			}
 			composite := io.MultiReader(
-				io.NewSectionReader(payload, layout.faceStart, layout.faceSize),
+				cover,
 				io.NewSectionReader(payload, layout.start, layout.end-layout.start),
 			)
 			if _, err := io.Copy(out, shareReader{ctx, composite}); err != nil {

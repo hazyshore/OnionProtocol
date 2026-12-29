@@ -344,6 +344,69 @@ func TestSceneWorkbenchPreviewsAndSelectedExtraction(t *testing.T) {
 	}
 }
 
+func TestSceneExtractNumberedCoverAndPaddedPortrait(t *testing.T) {
+	dir := t.TempDir()
+	original, _ := makeEditorFixture(t, filepath.Join(dir, "original.png"))
+	card, err := parseEditorCard(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card.tail = nil
+	tiny := makeEditorPNG(t, 1, 1, color.RGBA{})
+	padded := append(bytes.Clone(card.face), []byte("extra")...)
+	scene := append(bytes.Clone(card.preview), []byte("\x051.0.0\x00\x00\x00\x00")...)
+	var records [][]byte
+	for _, face := range [][]byte{tiny, padded, tiny} {
+		card.face = face
+		raw, err := card.build(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := raw[len(card.preview):]
+		records = append(records, record)
+		scene = append(scene, record...)
+	}
+	path := filepath.Join(dir, "scene.png")
+	if err := os.WriteFile(path, scene, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{}
+	view, err := app.SceneAnalyze(path)
+	if err != nil || len(view.Details.Characters) != 3 {
+		t.Fatalf("characters = %d, %v", view.CharacterCount, err)
+	}
+	out, err := app.SceneExtract(view.ID, dir)
+	if err != nil || len(out.Files) != 3 || !strings.Contains(out.Warning, "2 张") {
+		t.Fatalf("extraction = %+v, %v", out, err)
+	}
+	var first []byte
+	for i, file := range out.Files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := parseEditorCard(raw)
+		if err != nil || !bytes.Equal(raw[len(got.preview):], records[i]) {
+			t.Fatalf("record %d changed or unreadable: %v", i, err)
+		}
+		w := httptest.NewRecorder()
+		app.scenePreview(w, httptest.NewRequest(http.MethodGet, view.Details.Characters[i].PreviewURL, nil))
+		if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), got.preview) {
+			t.Fatalf("preview %d differs from extracted cover", i)
+		}
+		if i == 1 {
+			if !bytes.Equal(got.preview, card.preview) {
+				t.Fatal("outer PNG contains trailing bytes")
+			}
+		} else {
+			if got.width != 252 || got.height != 352 || bytes.Equal(first, got.preview) {
+				t.Fatal("expected distinct numbered covers")
+			}
+			first = got.preview
+		}
+	}
+}
+
 func TestSceneV2FixtureExtraction(t *testing.T) {
 	fixture := os.Getenv("ONION_TEST_SCENE_V2_RESULTS")
 	if fixture == "" {

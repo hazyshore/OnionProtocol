@@ -58,6 +58,7 @@ type sceneEmbeddedCharacter struct {
 	Mods          []string `json:"required_mod_guids"`
 	ParseError    string   `json:"parse_error"`
 	layout        modCharacterLayout
+	coverSize     int64 // Outer PNG only. Zero requests a numbered cover.
 }
 
 func (c sceneEmbeddedCharacter) name() string {
@@ -321,6 +322,7 @@ func readSceneCharacter(payload *io.SectionReader, layout modCharacterLayout, in
 		Header: layout.header, Version: layout.version, FaceImageSize: layout.faceSize, layout: layout,
 		BlockNames: []string{}, Mods: []string{},
 	}
+	out.coverSize = scenePortraitSize(io.NewSectionReader(payload, layout.faceStart, layout.faceSize))
 	list, err := readModCharacterIndex(payload, layout)
 	if err != nil {
 		return out

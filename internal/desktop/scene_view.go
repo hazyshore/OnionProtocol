@@ -145,9 +145,7 @@ func (info *sceneAnalysis) details() sceneDetails {
 	guids := make(map[string]struct{})
 	for _, card := range info.EmbeddedCharacters {
 		entry := sceneCharacterView{Name: card.name(), Version: card.Version, Header: card.Header, ModCount: card.ModCount}
-		if card.FaceImageSize > 0 && card.FaceImageSize <= maxPreviewSize {
-			entry.PreviewURL = scenePreviewPrefix + info.id + "/" + strconv.Itoa(card.Index)
-		}
+		entry.PreviewURL = scenePreviewPrefix + info.id + "/" + strconv.Itoa(card.Index)
 		view.Characters = append(view.Characters, entry)
 		for _, guid := range card.Mods {
 			guids[guid] = struct{}{}
@@ -198,12 +196,13 @@ func (a *App) scenePreview(w http.ResponseWriter, request *http.Request) {
 	id, index, portrait := strings.Cut(strings.TrimPrefix(request.URL.Path, scenePreviewPrefix), "/")
 	var input shareInputFile
 	var offset, size int64
+	var card *sceneEmbeddedCharacter
 	if portrait {
 		info, err := a.sceneResult(id)
 		at, indexErr := strconv.Atoi(index)
 		if err == nil && indexErr == nil && at >= 0 && at < len(info.EmbeddedCharacters) {
-			card := info.EmbeddedCharacters[at]
-			input, offset, size = info.input, info.PNGSize+card.layout.faceStart, card.layout.faceSize
+			card = &info.EmbeddedCharacters[at]
+			input, offset, size = info.input, info.PNGSize, info.ExtraSize
 		}
 	} else {
 		a.scene.mu.Lock()
@@ -213,7 +212,7 @@ func (a *App) scenePreview(w http.ResponseWriter, request *http.Request) {
 			input, size = source.input, source.pngSize
 		}
 	}
-	if size <= 0 || size > maxPreviewSize {
+	if size <= 0 || (card == nil && size > maxPreviewSize) {
 		http.NotFound(w, request)
 		return
 	}
@@ -223,7 +222,15 @@ func (a *App) scenePreview(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	defer file.Close()
-	preview := io.NewSectionReader(file, offset, size)
+	section := io.NewSectionReader(file, offset, size)
+	var preview io.ReadSeeker = section
+	if card != nil {
+		preview, err = card.cover(section)
+		if err != nil {
+			http.NotFound(w, request)
+			return
+		}
+	}
 	config, err := png.DecodeConfig(preview)
 	if err != nil || config.Width < 1 || config.Height < 1 ||
 		int64(config.Width) > maxImagePixels/int64(config.Height) || checkSceneInput(input, file) != nil {
