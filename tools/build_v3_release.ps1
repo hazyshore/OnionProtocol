@@ -10,6 +10,7 @@ param(
     [ValidateRange(0,65535)][int]$PreviewNumber = 0,
     [string]$GoWinRes = 'go-winres',
     [string]$LocalOutput = '',
+    [switch]$PortableOnly,
     [string]$ManifestUrl = '',
     [string]$DownloadUrl = '',
     [string[]]$Notes = @(),
@@ -23,6 +24,9 @@ $stage = Join-Path $repo 'dist\onionprotocol-v3-native'
 $installer = Join-Path $repo 'installer'
 $setupDir = $installer
 $compilerOptions = @()
+if ($PortableOnly -and !$PreviewNumber) {
+    throw '仅构建免安装包需要指定编号预览版'
+}
 if ($PreviewNumber -and (!$LocalOutput -or !$PreviewRuntime -or $Channel -ne 'dev')) {
     throw '编号预览版需要本地独立输出目录及完整的预览组件'
 }
@@ -51,7 +55,7 @@ foreach ($url in @($ManifestUrl, $DownloadUrl)) {
 }
 if ($ManifestUrl -and $Channel -ne 'dev' -and !$DownloadUrl) { throw '自定义更新清单需要指定安装包的 HTTPS 下载地址（-DownloadUrl）' }
 
-if (!$InnoCompiler) {
+if (!$PortableOnly -and !$InnoCompiler) {
     $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue
     if ($compiler) { $InnoCompiler = $compiler.Source }
     else {
@@ -61,7 +65,7 @@ if (!$InnoCompiler) {
         ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
     }
 }
-if (!$InnoCompiler -or !(Test-Path -LiteralPath $InnoCompiler -PathType Leaf)) {
+if (!$PortableOnly -and (!$InnoCompiler -or !(Test-Path -LiteralPath $InnoCompiler -PathType Leaf))) {
     throw '未找到 Inno Setup 编译器，请使用 -InnoCompiler 指定 ISCC.exe'
 }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -93,27 +97,35 @@ $monoFiles | ForEach-Object {
 $previousCGO = $env:CGO_ENABLED
 $previousGOOS = $env:GOOS
 $previousGOARCH = $env:GOARCH
-$generatedResource = $null
+$definition = $null
 Push-Location -LiteralPath $repo
 try {
     $env:CGO_ENABLED = '0'
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
-    if ($PreviewNumber) {
-        $generatedResource = Join-Path $repo ("op_preview_" + [guid]::NewGuid().ToString('N') + "_windows_amd64.syso")
-        & $GoWinRes simply --arch amd64 --no-suffix --out $generatedResource --icon icon.ico --manifest gui --product-name 'OnionProtocol V3' --file-description "洋葱协议 V3 · Pre $PreviewNumber" --file-version $fileVersion --product-version $display --copyright 'Copyright (c) 2026 hazyshore' --original-filename 'OnionProtocol.V3.exe'
-        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $generatedResource -PathType Leaf)) { throw '生成 Windows 版本资源失败' }
-    }
     $about = 'onionprotocol-desktop/internal/desktop'
     $link = "-s -w -H windowsgui -X $about.aboutBuildVersion=$display -X $about.aboutBuildDate=$date -X $about.aboutBuildChannel=$Channel"
     if ($ManifestUrl) { $link += " -X $about.aboutBuildManifestURL=$ManifestUrl" }
     if ($StampBuild) { $link += " -X $about.aboutDistributionID=$distributionID" }
     & $Go build -tags 'production,wv2runtime.embed' -trimpath -buildvcs=false -ldflags $link -o (Join-Path $stage 'OnionProtocol.V3.exe') .
     if ($LASTEXITCODE -ne 0) { throw "Go 编译失败（$LASTEXITCODE）" }
+    if ($PreviewNumber) {
+        # Update the staged executable only. Keep the default resource available
+        # to go run and ordinary builds, which cannot link two .rsrc sections.
+        $definition = Join-Path $repo ("op_preview_" + [guid]::NewGuid().ToString('N') + ".json")
+        $resources = Get-Content -LiteralPath 'winres.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+        $resources.RT_VERSION.'#1'.'0409'.info.'0409'.FileDescription = "洋葱协议 V3 · Pre $PreviewNumber"
+        $resources | Add-Member -NotePropertyName RT_MANIFEST -NotePropertyValue @{
+            '#1' = @{ '0409' = @{ 'dpi-awareness' = 'per monitor v2'; 'use-common-controls-v6' = $true } }
+        }
+        [IO.File]::WriteAllText($definition, ($resources | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+        & $GoWinRes patch --in $definition --delete --no-backup --file-version $fileVersion --product-version $display (Join-Path $stage 'OnionProtocol.V3.exe')
+        if ($LASTEXITCODE -ne 0) { throw '写入 Windows 版本资源失败' }
+    }
 }
 finally {
-    if ($generatedResource -and (Test-Path -LiteralPath $generatedResource -PathType Leaf)) {
-        Remove-Item -LiteralPath $generatedResource
+    if ($definition -and (Test-Path -LiteralPath $definition -PathType Leaf)) {
+        Remove-Item -LiteralPath $definition
     }
     $env:CGO_ENABLED = $previousCGO
     $env:GOOS = $previousGOOS
@@ -137,6 +149,11 @@ if ($PreviewRuntime) {
         $previewArgs += '/DIncludePreviewGuide'
     }
     $previewArgs += "/DPreviewRuntime=$PreviewRuntime"
+}
+if ($PortableOnly) {
+    & python -X utf8 "$PSScriptRoot/unity_preview/offline/review_package.py" $setupDir --portable-version $display
+    if ($LASTEXITCODE -ne 0) { throw '免安装 ZIP 打包或校验失败' }
+    return
 }
 & $InnoCompiler @compilerOptions @previewArgs "/DReleaseVersion=$fileVersion" "/DDisplayVersion=$display" "/DStageDir=$stage" (Join-Path $installer 'OnionProtocol.V3.iss')
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败（$LASTEXITCODE）" }

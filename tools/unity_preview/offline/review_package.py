@@ -14,16 +14,23 @@ def require(ok,msg):
     if not ok:raise ValueError(msg)
 
 
-def package(base,compile_log):
+def package(base,compile_log=None,portable_version=None):
+    require(bool(compile_log) != bool(portable_version),"provide either installer log or portable version")
     stage=base/"OnionProtocol.V3"
     verify(stage/"unity-preview")
     files=sorted(p for p in stage.rglob("*") if p.is_file())
     for f in files:allowed(f)
     paths={str(p.resolve()).casefold() for p in files}
-    compiled={line.split("Compressing: ",1)[1].strip().casefold()
-              for line in compile_log.read_text("utf-8-sig",errors="replace").splitlines() if "Compressing: " in line}
-    require(compiled==paths,"setup input set differs from staged files")
-    setup,=base.glob("OnionProtocol.V3.Setup-*.exe")
+    compiled=set()
+    outputs=[]
+    version=portable_version
+    if compile_log:
+        compiled={line.split("Compressing: ",1)[1].strip().casefold()
+                  for line in compile_log.read_text("utf-8-sig",errors="replace").splitlines() if "Compressing: " in line}
+        require(compiled==paths,"setup input set differs from staged files")
+        setup,=base.glob("OnionProtocol.V3.Setup-*.exe")
+        version=setup.stem.removeprefix("OnionProtocol.V3.Setup-")
+        outputs.append(setup)
     player=stage/"unity-preview/native/Player/OnionPreview_Data/Managed/Onion.Preview.dll"
     require(b"LiveRigProbe" not in player.read_bytes(),"instrumented test player")
     for name in ("OnionProtocol.V3.exe","unity-preview/OnionBindings/OnionBindings.exe"):
@@ -32,7 +39,6 @@ def package(base,compile_log):
             require(forbidden not in raw,"legacy reference "+name)
     require((stage/"unity-preview/OnionBindings/character-core.version").read_text("ascii").strip()=="1","core")
     guide=stage/"预览说明.txt"
-    version=setup.stem.removeprefix("OnionProtocol.V3.Setup-")
     require(re.fullmatch(r"3\.\d+\.\d+-pre\.\d+",version) and
             ("V"+version+" ") in guide.read_text("utf-8-sig").splitlines()[0],
             "preview version mismatch in guide")
@@ -45,7 +51,7 @@ def package(base,compile_log):
         for name in z.namelist():
             with z.open(name) as stream:
                 require(hashlib.file_digest(stream,"sha256").hexdigest()==digest(assets[name]),name)
-    outputs=[setup,zip_path,stage/"OnionProtocol.V3.exe",stage/"unity-preview/files.json"]
+    outputs.extend([zip_path,stage/"OnionProtocol.V3.exe",stage/"unity-preview/files.json"])
     result={p.relative_to(base).as_posix():digest(p) for p in outputs}
     (base/"SHA256SUMS.txt").write_text("".join(f"{h}  {p}\n" for p,h in result.items()),"utf8")
     print(json.dumps(dict(staged=len(paths),installerInputs=len(compiled),zipFiles=len(assets),hashes=result),indent=2))
@@ -54,6 +60,7 @@ def package(base,compile_log):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("base",type=Path)
-    parser.add_argument("compile_log",type=Path)
+    parser.add_argument("compile_log",type=Path,nargs="?")
+    parser.add_argument("--portable-version")
     args=parser.parse_args()
-    package(args.base,args.compile_log)
+    package(args.base,args.compile_log,args.portable_version)

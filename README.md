@@ -208,6 +208,8 @@ go build -tags production -trimpath -ldflags '-s -w -H windowsgui' -o .\dist\oni
 
 双击 `dist/onionprotocol-v3-native/OnionProtocol.V3.exe` 启动。默认进入「卡片浏览器」。可以用 `-folder 'D:\卡片仓库'` 在启动时打开指定卡片目录。此命令仅编译桌面程序，完整预览版还需下方的构建步骤。
 
+Windows x64 的 `go run` 和 `go build` 自动链接仓库中的 `appicon_windows_amd64.syso`。更换 `icon.ico` 或修改 `winres.json` 后，用 `go-winres` v0.3.3 在仓库根目录运行 `go generate .`，同步提交生成的资源。图标组 3 和 32512 分别供 Wails 窗口和 Windows 窗口类使用。
+
 ### 仓库目录
 
 | 目录或文件 | 内容 |

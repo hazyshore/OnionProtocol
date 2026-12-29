@@ -1,0 +1,20 @@
+{
+  "RT_GROUP_ICON": {
+    "#3": { "0000": "icon.ico" },
+    "#32512": { "0000": "icon.ico" }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0409": {
+        "info": {
+          "0409": {
+            "FileDescription": "洋葱协议 V3",
+            "ProductName": "OnionProtocol V3",
+            "OriginalFilename": "OnionProtocol.V3.exe",
+            "LegalCopyright": "Copyright (c) 2026 hazyshore"
+          }
+        }
+      }
+    }
+  }
+}
