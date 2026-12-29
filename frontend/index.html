@@ -621,6 +621,7 @@
             <h2 id="completion-results-title">补齐缺失 Mod</h2>
             <p class="completion-note" id="completion-results-summary" aria-live="polite">等待检查卡片</p>
           </div>
+          <button type="button" class="completion-button" id="completion-history-open" hidden>下载记录</button>
           <div class="completion-actions" id="completion-result-actions" hidden>
             <button type="button" class="completion-button completion-primary" id="completion-next" hidden></button>
             <button type="button" class="completion-button completion-quiet completion-menu-button" id="completion-more" popovertarget="completion-action-menu">更多操作</button>
@@ -3396,6 +3397,30 @@
       </footer>
     </form>
   </dialog>
+  <dialog class="completion-dialog" id="completion-history" aria-labelledby="completion-history-title">
+    <header class="completion-row">
+      <h2 class="completion-grow" id="completion-history-title">Mod 下载记录</h2>
+      <button type="button" class="completion-button completion-quiet" id="completion-history-close">关闭</button>
+    </header>
+    <div class="completion-row completion-history-tools">
+      <select id="completion-history-range" aria-label="下载范围">
+        <option value="all">全部记录</option>
+        <option value="latest">最近一次下载</option>
+      </select>
+      <input type="search" class="completion-grow" id="completion-history-query" placeholder="搜索文件名、路径、GUID 或 Shader" aria-label="搜索下载记录" autofocus>
+    </div>
+    <p class="completion-error" id="completion-history-error" role="alert" hidden></p>
+    <div id="completion-history-list" tabindex="0" aria-label="下载文件"></div>
+    <details id="completion-history-folders">
+      <summary>查找旧版下载 · 打开游戏 Mods 或外部仓库</summary>
+      <div></div>
+    </details>
+    <footer class="completion-row">
+      <p class="completion-note completion-grow" id="completion-history-count" role="status"></p>
+      <button type="button" class="completion-button" id="completion-history-prev">上一页</button>
+      <button type="button" class="completion-button" id="completion-history-next">下一页</button>
+    </footer>
+  </dialog>
   <dialog class="completion-dialog" id="completion-action" aria-labelledby="completion-action-title">
     <form method="dialog">
       <header><h2 id="completion-action-title">确认补齐</h2></header>
@@ -3418,6 +3443,7 @@
         <li><strong>加入卡片</strong><p>可以选择 PNG、添加文件夹，或从菜单选择 KK / KKS 的角色卡、服装卡和场景卡目录。</p></li>
         <li><strong>开始检查</strong><p>依赖结果会显示在表格中。「仓库可补」代表外部仓库已有对应 Mod。</p></li>
         <li><strong>补齐缺失 Mod</strong><p>可选择全部可补项或仅处理选中行。从外部仓库复制到游戏 Mods，也可先检查云端再下载可补项。</p></li>
+        <li><strong>查找下载文件</strong><p>云端下载优先保存到对应游戏的 Mods 根目录，其次是外部仓库。点击「下载记录」可按文件名、GUID 或 Shader 查找文件并在资源管理器中选中。</p></li>
         <li><strong>复查或导出</strong><p>补齐后重新检查卡片，并可导出仍缺失的清单。</p></li>
       </ol>
     </div>

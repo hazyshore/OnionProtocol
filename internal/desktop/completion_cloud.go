@@ -1034,6 +1034,8 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 			}
 		}()
 	}
+	var saved []CompletionDownloadRecord
+	batch := shareID()
 	for range jobs {
 		file := <-finished
 		job := jobs[file.job]
@@ -1050,6 +1052,13 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 			continue
 		}
 		result.Count++
+		// Record the actual reserved filename once per physical file. Several
+		// candidates can satisfy one row, and several rows can share a job.
+		saved = append(saved, completionDownloadRecord(batch, file, job, report))
+		dir := filepath.Dir(file.path)
+		if !slices.Contains(result.SavedFolders, dir) {
+			result.SavedFolders = append(result.SavedFolders, dir)
+		}
 		if job.dest.Key != "" {
 			if err := completionRegistered(a.repository, context.Background(), job.dest, file.path, file.manifest); err != nil {
 				result.Warnings = append(result.Warnings, filepath.Base(file.path)+" · "+err.Error())
@@ -1077,5 +1086,11 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 	}
 	if ctx.Err() != nil {
 		result.Canceled = true
+	}
+	if len(saved) > 0 {
+		slices.Sort(result.SavedFolders)
+		if err := a.saveCompletionDownloads(saved); err != nil {
+			result.Warnings = append(result.Warnings, "文件已保存，但下载记录未能写入磁盘。请在退出前查看本次下载。")
+		}
 	}
 }

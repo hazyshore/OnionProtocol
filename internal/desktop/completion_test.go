@@ -476,6 +476,9 @@ func TestCompletionDownloadGroupsCloudErrors(t *testing.T) {
 	if err != nil || result.Count != 0 || len(result.Warnings) != 0 || len(result.CloudIssues) != 1 {
 		t.Fatalf("download failures = %+v %v, %v", result.CloudIssues, result.Warnings, err)
 	}
+	if history, err := app.CompletionDownloadHistory("", false, 0); err != nil || history.Total != 0 || len(result.SavedFolders) != 0 {
+		t.Fatalf("failed downloads recorded: %+v %v", history, err)
+	}
 	issue := result.CloudIssues[0]
 	slices.Sort(issue.Dependencies)
 	if issue.Kind != "device_limit" || issue.Count != 2 || !slices.Equal(issue.Dependencies, []string{"one", "two"}) {
@@ -587,14 +590,62 @@ func TestCompletionCloudPreservesSlotsAndDownloadsMultipleShaders(t *testing.T) 
 	if err != nil || result.Count != 2 || len(result.Warnings) != 0 || result.Report.Rows[2].Local != "downloaded" {
 		t.Fatalf("multiple downloads = %+v %v", result, err)
 	}
+	if !slices.Equal(result.SavedFolders, []string{game}) {
+		t.Fatalf("wrong download folders: %+v", result.SavedFolders)
+	}
+	reopened := &App{repository: r}
+	history, err := reopened.CompletionDownloadHistory(strings.ToUpper(shaderName), true, 0)
+	if err != nil || history.Total != 2 || len(history.Files) != 2 || history.Files[0].ID == history.Files[1].ID {
+		t.Fatalf("saved shader files = %+v %v", history, err)
+	}
 	for _, name := range []string{"Shared Shader.zipmod", "Shared Shader (1).zipmod"} {
-		if !completionFileExists(filepath.Join(game, name)) {
+		path := filepath.Join(game, name)
+		if !completionFileExists(path) || !slices.ContainsFunc(history.Files, func(record CompletionDownloadRecord) bool {
+			return record.Path == path && record.GUID == provider && record.Source == "kk_mods"
+		}) {
 			t.Errorf("missing %s", name)
 		}
+	}
+	if contents, err := os.ReadFile(app.completionDownloadFile()); err != nil || bytes.Contains(contents, []byte("fixture-key")) || bytes.Contains(contents, []byte(server.URL)) {
+		t.Fatal("invalid download history or private cloud data persisted")
 	}
 	index, err := app.CompletionIndex()
 	if err != nil || !index.Ready {
 		t.Fatalf("download did not create the V2 source index = %+v %v", index, err)
+	}
+}
+
+func TestCompletionDownloadHistory(t *testing.T) {
+	r, game, repo, _ := modFixture(t)
+	app := &App{repository: r}
+	older := make([]CompletionDownloadRecord, completionDownloadPageSize+1)
+	for i := range older {
+		older[i] = CompletionDownloadRecord{ID: fmt.Sprint(i), Batch: "earlier", GUID: "test.earlier", Path: filepath.Join(game, fmt.Sprintf("Old %d.zipmod", i))}
+	}
+	if err := app.saveCompletionDownloads(older); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.saveCompletionDownloads([]CompletionDownloadRecord{
+		{ID: "repo", Batch: "new", Source: "mod_repository", Path: filepath.Join(repo, "New.zipmod")},
+		{ID: "custom", Batch: "new", Path: filepath.Join(t.TempDir(), "Moved.zipmod")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app = &App{repository: r}
+	last, err := app.CompletionDownloadHistory("", true, 0)
+	if err != nil || last.Total != 2 || last.Files[0].ID != "custom" || last.Files[1].ID != "repo" {
+		t.Fatalf("batch: %+v %v", last, err)
+	}
+	next, err := app.CompletionDownloadHistory("TEST.EARLIER", false, completionDownloadPageSize)
+	if err != nil || next.Total != len(older) || len(next.Files) != 1 || next.Files[0].ID != "0" {
+		t.Fatalf("next page: %+v %v", next, err)
+	}
+	filtered, err := app.CompletionDownloadHistory("new.zipmod", false, 0)
+	if err != nil || filtered.Total != 1 || filtered.Files[0].ID != "repo" {
+		t.Fatalf("name: %+v %v", filtered, err)
+	}
+	if app.CompletionRevealDownload("custom") == nil || app.CompletionRevealDownload("absent") == nil {
+		t.Fatal("accepted a missing file or unknown record")
 	}
 }
 

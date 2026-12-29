@@ -72,18 +72,20 @@ type CompletionReport struct {
 	CloudCheck *CompletionCloudCheck `json:"cloudCheck,omitempty"`
 }
 type CompletionResult struct {
-	Report      CompletionReport       `json:"report"`
-	Count       int                    `json:"count"`
-	Skipped     int                    `json:"skipped"`
-	Warnings    []string               `json:"warnings"`
-	CloudIssues []CompletionCloudIssue `json:"cloudIssues,omitempty"`
-	Canceled    bool                   `json:"canceled,omitempty"`
+	Report       CompletionReport       `json:"report"`
+	Count        int                    `json:"count"`
+	Skipped      int                    `json:"skipped"`
+	Warnings     []string               `json:"warnings"`
+	CloudIssues  []CompletionCloudIssue `json:"cloudIssues,omitempty"`
+	SavedFolders []string               `json:"savedFolders,omitempty"`
+	Canceled     bool                   `json:"canceled,omitempty"`
 }
 type completionState struct {
 	mu        sync.Mutex
 	configMu  sync.Mutex
 	report    CompletionReport
 	cloudHTTP *http.Client
+	downloads []CompletionDownloadRecord
 }
 
 func (a *App) CompletionIndex() (CompletionIndexState, error) {

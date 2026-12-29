@@ -142,6 +142,80 @@ def check_cloud_feedback(browser, url):
     page.close()
 
 
+def check_downloads(browser, url):
+    page = browser.new_page(viewport={"width": 1180, "height": 800})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""
+    const card={name:"示例.png",path:"D:/game/示例.png",kind:"character",game:"kk"};
+    const row={id:"1",card:card.name,cardPath:card.path,guid:"example.test",name:"Example",
+      local:"not_found",cloud:"available",candidates:[{id:"a",name:"Example"}],game:"kk"};
+    const folders=["D:/Example/Game/mods","E:/外部仓库"];
+    const records=["KKUTS.zipmod","KKUTS (1).zipmod","KKUTS (2).zipmod"].map((name,i)=>({
+      id:String(i),source:i===2?"mod_repository":"kk_mods",guid:"example.kkuts",dependencies:["KKUTS/Hair"],
+      version:"1."+i,path:folders[i===2?1:0]+"/"+name,savedAt:1798531200000
+    }));
+    window.go={desktop:{App:{
+      CompletionIndex:async()=>({ready:true,count:100,configured:true,cloudReady:true}),
+      CompletionChooseCards:async()=>[card.path],
+      CompletionQueuePaths:async()=>({cards:[card]}),
+      CompletionCheck:async()=>({id:"example",rows:[row]}),
+      CompletionPrepareDownloads:async()=>({"1":folders[0]}),
+      CompletionDownloadSelection:async()=>{
+        window.downloaded=true;
+        return {count:3,report:{id:"example",rows:[{...row,local:"downloaded",cloud:"downloaded"}]},savedFolders:folders};
+      },
+      CompletionDownloadHistory:async(query,latest,offset)=>{
+        window.historyRange=latest;
+        const files=window.downloaded?records.filter(record=>record.path.includes(query)):[];
+        return {files:files.slice(offset,offset+2),total:files.length};
+      },
+      ModRepositorySources:async()=>[{key:"kk_mods",root:folders[0]}],
+      ShareOpenFolder:async path=>window.openedFolder=path,
+      CompletionRevealDownload:async id=>{if(id==="2")throw new Error("文件已移动");window.revealed=id;},
+      ModRepositoryProgress:async()=>({})
+    }}};
+    """)
+    page.goto(url, wait_until="networkidle")
+    loc = page.locator
+    loc('[data-module="completion"]').click()
+    loc("#completion-history-open").click()
+    expect(loc("#completion-history-list")).to_contain_text("暂无下载记录")
+    expect(loc("#completion-history-folders")).to_contain_text("D:/Example/Game/mods")
+    loc("#completion-history-close").click()
+    loc("#completion-add-files").click()
+    loc("#completion-check").click()
+    loc("#completion-next").click()
+    loc('#completion-action [value="apply"]').click()
+    feedback = loc("#completion-result-feedback")
+    expect(feedback).to_contain_text("D:/Example/Game/mods")
+    expect(feedback).to_contain_text("E:/外部仓库")
+    feedback.get_by_text("打开文件夹").last.click()
+    assert page.evaluate("openedFolder") == "E:/外部仓库"
+    feedback.get_by_text("查看本次下载").click()
+    expect(loc("#completion-history-list")).to_contain_text("KKUTS (1).zipmod")
+    assert page.evaluate("historyRange")
+    loc(".completion-history-file button").last.click()
+    assert page.evaluate("revealed") == "1"
+    loc("#completion-history-next").click()
+    expect(loc("#completion-history-list")).to_contain_text("KKUTS (2).zipmod")
+    loc(".completion-history-file button").click()
+    expect(loc("#completion-history-error")).to_contain_text("文件已移动")
+    loc("#completion-history-prev").click()
+    loc("#completion-history-query").fill("(1)")
+    expect(loc(".completion-history-file")).to_have_count(1)
+    expect(loc("#completion-history-list")).to_contain_text("KKUTS (1).zipmod")
+    loc("#completion-history-close").click()
+    loc("#completion-clear").click()
+    loc('#completion-clear-dialog [value="clear"]').click()
+    expect(loc("#completion-count")).to_have_text("0")
+    loc("#completion-history-open").click()
+    expect(loc(".completion-history-file")).to_have_count(2)
+    assert not page.evaluate("historyRange")
+    assert not errors, errors
+    page.close()
+
+
 if __name__ == "__main__":
     assets = partial(SimpleHTTPRequestHandler, directory=str(Path(__file__).resolve().parents[1]))
     with ThreadingHTTPServer(("127.0.0.1", 0), assets) as server, sync_playwright() as pw:
@@ -149,6 +223,7 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(headless=True)
         try:
             url = f"http://127.0.0.1:{server.server_port}/"
+            check_downloads(browser, url)
             check_cloud_feedback(browser, url)
             check(browser, url)
             print("Completion checks passed")

@@ -91,7 +91,7 @@
     unknown:"云端请求失败。请稍后重试，若仍然失败可将详情发给管理员。"
   };
   const settingsIssues=new Set(["disabled","missing_key","invalid_key","inactive_key","device_limit","access_denied","quota","endpoint","response"]);
-  function showOutcome(title,stats,{issues=[],warnings=[],canceled=false}={}) {
+  function showOutcome(title,stats,{issues=[],warnings=[],canceled=false,savedFolders=[]}={}) {
     const panel=get("completion-result-feedback");
     note("");
     const heading=element("div",null,"completion-outcome");
@@ -109,7 +109,14 @@
       });
       heading.append(button);
     }
+    if (savedFolders.length) {
+      const recent=element("button","查看本次下载","completion-button");
+      recent.type="button";
+      recent.onclick=()=>openHistory(true);
+      heading.append(recent);
+    }
     panel.append(heading);
+    for (const dir of savedFolders) panel.append(folderLink("保存至",dir));
     const advice=issue=>cloudAdvice[issue.kind] || cloudAdvice.unknown;
     const primary=issues.find(issue=>settingsIssues.has(issue.kind)) || issues[0];
     if (primary) panel.append(element("p",advice(primary),"completion-advice"));
@@ -197,6 +204,7 @@
     const current=!index?.ready?"index":report?"results":"queue";
     for (const name of ["index","queue","results"]) get("completion-"+name+"-step").dataset.currentStep=String(current===name);
     const active=index?.ready && !busy;
+    get("completion-history-open").disabled=busy;
     get("completion-build").disabled=busy || !index?.configured;
     get("completion-build").classList.toggle("completion-primary",Boolean(!index?.ready && index?.configured && !busy));
     get("completion-settings").classList.toggle("completion-primary",Boolean(index && !index.configured && !busy));
@@ -685,15 +693,118 @@
       action.showModal();
     });
   }
+  const historyDialog=get("completion-history");
+  const historyQuery=get("completion-history-query");
+  const historyRange=get("completion-history-range");
+  const historyList=get("completion-history-list");
+  const historyError=get("completion-history-error");
+  const historyFolders=get("completion-history-folders");
+  const historyPrev=get("completion-history-prev");
+  const historyNext=get("completion-history-next");
+  const historySources={kk_mods:"KK Mods",kks_mods:"KKS Mods",mod_repository:"Mod 仓库",mod_repository_2:"Mod 仓库 2"};
+  let historyRequest=0;
+  const historyOffsets=[0];
+  let nextOffset=0;
+  function historyMessage(message) {
+    historyError.textContent=message;
+    historyError.hidden=!message;
+  }
+  function folderLink(label,dir) {
+    const line=element("div",null,"completion-saved");
+    const path=element("span",label+" · "+dir);
+    path.dataset.onionLiteral="";
+    const open=element("button","打开文件夹","completion-button");
+    open.type="button";
+    open.title=dir;
+    open.onclick=async()=>{
+      const error=element("p",null,"completion-error");
+      line.querySelector(".completion-error")?.remove();
+      try {await api.ShareOpenFolder(dir);}
+      catch (e) {error.textContent=String(e?.message || e);line.append(error);}
+    };
+    line.append(path,open);
+    return line;
+  }
+  function historyFile(file) {
+    const row=element("div",null,"completion-history-file");
+    const desc=element("div");
+    desc.dataset.onionLiteral="";
+    const name=file.path.split(/[\\/]/).pop();
+    const meta=[new Date(file.savedAt).toLocaleString(),historySources[file.source] || "自选目录",
+      file.version,file.guid,...(file.dependencies || [])].filter(Boolean);
+    desc.append(element("strong",name),element("p",meta.join(" · "),"completion-note"),element("p",file.path));
+    const reveal=element("button","定位文件","completion-button");
+    reveal.type="button";
+    reveal.setAttribute("aria-label","定位文件 "+name);
+    reveal.onclick=async()=>{
+      historyMessage("");
+      try {await api.CompletionRevealDownload(file.id);}
+      catch (e) {historyMessage(name+" · "+String(e?.message || e));}
+    };
+    row.append(desc,reveal);
+    return row;
+  }
+  async function loadHistory(reset=false) {
+    if (reset) historyOffsets.length=1;
+    const request=++historyRequest;
+    const offset=historyOffsets.at(-1);
+    const query=historyQuery.value.trim();
+    const latest=historyRange.value==="latest";
+    historyMessage("");
+    historyPrev.disabled=historyNext.disabled=true;
+    try {
+      const {files,total}=await api.CompletionDownloadHistory(query,latest,offset);
+      if (request!==historyRequest || !historyDialog.open) return;
+      historyList.replaceChildren(...files.map(historyFile));
+      historyList.scrollTop=0;
+      if (!total) {
+        historyList.append(element("p",query?"没有符合条件的下载记录。":"暂无下载记录。旧版下载可从下方的目录查找。","completion-empty"));
+        if (!query) historyFolders.open=true;
+      }
+      nextOffset=offset+files.length;
+      historyPrev.disabled=!offset;
+      historyNext.disabled=nextOffset>=total;
+      get("completion-history-count").textContent=(total?number.format(offset+1)+"–"+number.format(nextOffset)+" / ":"")+number.format(total)+" 个文件";
+    } catch (e) {
+      if (request!==historyRequest) return;
+      historyMessage(String(e?.message || e));
+      historyList.replaceChildren();
+      get("completion-history-count").textContent="";
+    }
+  }
+  async function openHistory(latest) {
+    historyRange.value=latest?"latest":"all";
+    historyQuery.value="";
+    historyFolders.open=false;
+    const folders=historyFolders.querySelector("div");
+    folders.replaceChildren();
+    historyList.replaceChildren();
+    historyDialog.showModal();
+    void loadHistory(true);
+    try {
+      const sources=await api.ModRepositorySources();
+      for (const source of sources) {
+        if (source.root && historySources[source.key]) folders.append(folderLink(historySources[source.key],source.root));
+      }
+      if (!folders.childElementCount) folders.textContent="尚未配置游戏 Mods 目录或外部仓库。";
+    } catch (e) {folders.textContent=String(e?.message || e);}
+  }
+  get("completion-history-open").hidden=!api.CompletionDownloadHistory;
+  on("completion-history-open",()=>openHistory(false));
+  on("completion-history-close",()=>historyDialog.close());
+  historyQuery.oninput=historyRange.onchange=()=>loadHistory(true);
+  historyPrev.onclick=()=>{historyOffsets.pop();void loadHistory();};
+  historyNext.onclick=()=>{historyOffsets.push(nextOffset);void loadHistory();};
+
   function summarize(result,label) {
     setReport(result.report);
-    const {count,skipped,warnings=[],cloudIssues:issues=[],canceled}=result;
+    const {count,skipped,warnings=[],cloudIssues:issues=[],canceled,savedFolders=[]}=result;
     const stats=number.format(count)+" 个 Mod"+(skipped?" · 跳过 "+number.format(skipped)+" 个":"");
     const failures=issues.reduce((sum,item)=>sum+item.count,0);
-    if (!failures && !warnings.length && !canceled) return note(label+"完成 · "+stats);
-    const state=canceled?"已取消":failures?(count?"部分完成":"失败"):"有提示";
+    if (!failures && !warnings.length && !canceled && !savedFolders.length) return note(label+"完成 · "+stats);
+    const state=canceled?"已取消":failures?(count?"部分完成":"失败"):warnings.length?"有提示":"完成";
     showOutcome(label+state,stats+(failures?" · "+number.format(failures)+" 个文件下载失败":"")+
-      (warnings.length?" · "+number.format(warnings.length)+" 条提示":""),{issues,warnings,canceled});
+      (warnings.length?" · "+number.format(warnings.length)+" 条提示":""),{issues,warnings,canceled,savedFolders});
   }
   function confirmReport(snapshot) {
     if (report===snapshot) return true;
