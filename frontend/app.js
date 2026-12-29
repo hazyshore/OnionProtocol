@@ -12,6 +12,8 @@
   const inspector = get("inspector");
   const detailOpen=()=>inspector.classList.contains("is-open");
   const pinKey="onion.cards.openDetailsOnStartup";
+  const viewKey="onion.cards.lastView.v1";
+  let savedView, pendingFolder="";
   let pinned=false;
   try { pinned=localStorage.getItem(pinKey)==="1"; } catch {}
   // Bulk selections store offsets in the current strip. Only materialize a
@@ -102,6 +104,45 @@
   const cardTile = id => grid.querySelector(`[data-id="${CSS.escape(id || "")}"]`);
   const registeredRoot = key => key === "." || key.endsWith("|.");
   const folderPathKey = path => path.replaceAll("\\", "/").toLowerCase();
+  const folderPrefix = row => scan.roots?.length ? (row.root || scan.roots[0])+"|" : "";
+
+  // Persist just the active main-window query, never a tab's selected IDs,
+  // search text or virtual grid. Keep the root even for single-root views.
+  function rememberView() {
+    if (window.onionCardWindow || scan.revision < 0 || showingDuplicates || filter === "tags") return;
+    const key = folder && !folder.includes("|") ? scan.root+"|"+folder : folder;
+    const raw = JSON.stringify({folder:key,filter,genderFilter,ratingFilter,tagRule,recursive,sort,descending});
+    if (raw === savedView) return;
+    try { localStorage.setItem(viewKey, raw); savedView = raw; } catch {}
+  }
+
+  function restoreLastView() {
+    let state;
+    try {
+      savedView = localStorage.getItem(viewKey);
+      state = JSON.parse(savedView);
+    } catch { return; }
+    if (!state || typeof state !== "object") return;
+    const key = typeof state.folder === "string" ? state.folder : "";
+    const [base,relative,extra] = key.split("|");
+    const roots = scan.roots?.length ? scan.roots : [scan.root];
+    const root = roots.find(path => path && folderPathKey(path) === folderPathKey(base));
+    if (root && relative && extra === undefined && !relative.includes("\\") &&
+        (relative === "." || relative.split("/").every(name => name && name !== "." && name !== ".."))) {
+      pendingFolder = scan.roots?.length ? root+"|"+relative : relative;
+    }
+    const rule = state.tagRule || {};
+    const tags = names => Array.isArray(names) ? names.filter(name => typeof name === "string" && name) : [];
+    applyView({
+      folder:pendingFolder,
+      filter:typeof state.filter === "string" && (Object.hasOwn(kinds,state.filter) ||
+        ["kk","kks"].includes(state.filter) || /^tag:.+/.test(state.filter)) ? state.filter : "all",
+      genderFilter:typeof state.genderFilter === "string" ? state.genderFilter : "",
+      ratingFilter:typeof state.ratingFilter === "string" && /^(?:[0-5]|[1-4]\+)$/.test(state.ratingFilter) ? state.ratingFilter : "",
+      tagRule:{include:tags(rule.include),exclude:tags(rule.exclude),any:rule.any===true,untagged:rule.untagged===true},
+      recursive:state.recursive===true,sort:typeof state.sort === "string" ? state.sort : "name",descending:state.descending===true
+    });
+  }
   const favoriteFolders = () => Object.values(folderPreferences.marks).filter(mark => mark.favorite).map(mark => mark.path).slice(0, 12);
   const parentFolderKey = card => scan.roots?.length ? `${card.root || scan.root}|${parentOf(card.file)}` : parentOf(card.file);
 
@@ -626,6 +667,16 @@
     return node;
   }
 
+  function revealRememberedFolder() {
+    if (!pendingFolder || pendingFolder !== folder) return;
+    const tree = get("rb-folders");
+    const row = tree.querySelector(".rb-tree-row.active");
+    if (!row || !tree.clientHeight) return;
+    row.scrollIntoView({block:"nearest"});
+    // Tags load separately and shrink the folder pane on first display.
+    if (!api?.CardBrowserTags || !get("rt-sidebar").hidden) pendingFolder = "";
+  }
+
   function renderFolders() {
     const actualRoots = scan.roots?.length ? scan.roots : scan.root ? [scan.root] : [];
     const multipleRoots = Boolean(scan.roots?.length);
@@ -639,7 +690,7 @@
       return top;
     });
     for (const entry of folders) {
-      const prefix = multipleRoots ? `${entry.root || actualRoots[0]}|` : "";
+      const prefix = folderPrefix(entry);
       const key = prefix + entry.path;
       if (entry.path === ".") {
         if (nodes.has(key)) nodes.get(key).count = entry.count;
@@ -654,12 +705,16 @@
     }
     roots.forEach(countTree);
     treeNodes = nodes;
+    if (pendingFolder && pendingFolder === folder) {
+      for (let node=nodes.get(folder); node?.parent; node=nodes.get(node.parent)) expanded.add(node.parent);
+    }
     renderPath();
     get("rb-folder-count").textContent = `文件夹 (${nodes.size})`;
     const tree = get("rb-folders");
     const active = document.activeElement;
     const focused = tree.contains(active) && active.closest("[data-folder-id]")?.dataset.folderId;
     tree.replaceChildren(...roots.map(makeFolder));
+    revealRememberedFolder();
     if (focused) {
       const selector = active.classList.contains("rb-folder-arrow") ? ".rb-folder-arrow" : ".rb-tree-row";
       tree.querySelector(`[data-folder-id="${CSS.escape(focused)}"] ${selector}`)?.focus({preventScroll:true});
@@ -1174,6 +1229,8 @@
 
   async function reload(autoSelect = false, background = false, state = null) {
     const revision = ++request;
+    if (pendingFolder !== folder) pendingFolder = "";
+    rememberView();
     if (filter === "tags") {
       await refreshTagSettings();
       if (revision !== request) return;
@@ -1184,6 +1241,13 @@
     const query = {search:get("search").value, filter:queryFilter(), sort:sortArgument(), folder, recursive};
     const response = await fetchPage(1, query);
     if (!response || revision !== request || response.revision < scan.revision) return;
+    // An empty filtered result can still be a valid folder. Only the full
+    // folder table of a completed scan can tell us it no longer exists.
+    if (pendingFolder && !registeredRoot(folder) && !scan.running && !scan.error && !scan.canceled &&
+        response.revision === scan.revision && !response.folders?.some(row => folderPrefix(row)+row.path === folder)) {
+      folder = pendingFolder = "";
+      return reload(autoSelect,background,state);
+    }
     const restore = state ? state.position : background ? capturePosition() : null;
     const oldView = viewport;
     const retained = state ? new Set(state.ids || []) : new Map(selected);
@@ -1272,7 +1336,7 @@
   }
 
   async function openBrowserFolder(key) {
-    await selectFilter("all", key, true);
+    await selectFilter(Object.hasOwn(kinds,filter) ? filter : "all", key, true);
     await api?.RememberCardBrowserFolder?.(key);
     await reloadFolderPreferences();
     renderFolders();
@@ -1288,6 +1352,7 @@
     }
     const response = await api.Status();
     if (response.revision < scan.revision) return;
+    const firstScan = scan.revision < 0;
     const changedRoot = response.root !== scan.root;
     const switchingCollection = !response.roots?.length && !scan.roots?.length;
     const changedRevision = response.revision !== scan.revision;
@@ -1306,6 +1371,7 @@
       get("search").value = "";
       tell("");
     }
+    if (firstScan && !window.onionCardWindow) restoreLastView();
     const status = get("card-browser-title-status");
     status.textContent = scan.running ? "正在扫描" : scan.error ? "扫描失败" : "卡片浏览器";
     status.dataset.state = scan.running ? "busy" : scan.error ? "error" : "idle";
@@ -1349,6 +1415,7 @@
     clearTimeout(pollTimer);
     stopPaging();
     if (detail === "cards") {
+      revealRememberedFolder();
       schedulePaint();
       if(detailOpen())repaintSelection();
       void run(updateScan);
@@ -1465,6 +1532,7 @@
     if(!narrowTree())treeCollapsed=!open;
     page.classList.toggle("rb-hide-tree",!open);
     get("rb-sidebar-toggle").setAttribute("aria-expanded", String(open));
+    if (open) revealRememberedFolder();
   }
   function fitTree(){
     if(!page.clientWidth || treeNarrow===narrowTree())return;
@@ -1658,7 +1726,7 @@
     recursive = !recursive;
     get("rb-recursive").setAttribute("aria-pressed", String(recursive));
     if (folder) { clearSelection(); await reload(); }
-    else renderFolders();
+    else { rememberView(); renderFolders(); }
   });
   page.addEventListener("onion:card-browser-drop", ({detail}) => run(async () => {
     const paths = Array.isArray(detail) ? detail : detail?.paths;
@@ -2415,6 +2483,7 @@
       tagSettings = {counts:state.counts || {}, groups:state.groups || [], favorites:state.favorites || [],
         tagged:state.tagged || 0, recent:state.recent || [], shortcuts:state.shortcuts || [], filters:state.filters || {}};
       tagUI?.settings(tagSettings,listing.counts.all||0);
+      revealRememberedFolder();
     }
     get("rb-tag-count").textContent = Object.keys(tagSettings.counts).length;
     if (filter==="tags") renderTagItems();
@@ -2774,12 +2843,22 @@
       tagGroup:selectedTagGroup, tagSearch:get("rb-tag-search").value
     };
   }
-  async function restoreTab(state) {
-    deferredTags=false;
-    tagUI.hide();
+  function applyView(state) {
     setTagRule(state.tagRule);
     ratingFilter=state.ratingFilter||"";
     genderFilter=Object.hasOwn(genders,state.genderFilter)?state.genderFilter:"";
+    folder = state.folder || "";
+    if (folder.includes("|") && !scan.roots?.some(root=>folderPathKey(root)===folderPathKey(folder.split("|")[0]))) folder="";
+    filter = state.filter || "all";
+    recursive = !!state.recursive;
+    get("rb-recursive").setAttribute("aria-pressed",String(recursive));
+    sort = Object.hasOwn(sortNames,state.sort) ? state.sort : "name";
+    descending = !!state.descending;
+    renderSort();
+  }
+  async function restoreTab(state) {
+    deferredTags=false;
+    tagUI.hide();
     clearTimeout(searchTimer);
     clearTimeout(springTimer);
     cardDrag.stop();
@@ -2789,15 +2868,8 @@
     if (showingDuplicates) leaveDuplicates();
     clearSelection();
     tell("");
-    folder = state.folder || "";
-    if (folder.includes("|") && !scan.roots?.some(root=>folderPathKey(root)===folderPathKey(folder.split("|")[0]))) folder="";
-    filter = state.filter || "all";
+    applyView(state);
     search.value = state.search || "";
-    recursive = !!state.recursive;
-    get("rb-recursive").setAttribute("aria-pressed",String(recursive));
-    sort = state.sort || "name";
-    descending = !!state.descending;
-    renderSort();
     selectedTagGroup = state.tagGroup || "all";
     get("rb-tag-search").value = state.tagSearch || "";
     density.value = state.density ?? density.value;
