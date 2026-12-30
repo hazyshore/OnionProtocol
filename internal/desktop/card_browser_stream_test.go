@@ -14,6 +14,21 @@ import (
 	"testing"
 )
 
+func TestBrowserResolveAfterRatingScan(t *testing.T) {
+	c := buildCatalog(t.TempDir(), map[string]indexedFile{
+		"ready.png": {Card: &cardMetadata{Kind: "character", Game: "kk"}},
+	})
+	app := &App{library: &library{current: c, state: ScanStatus{Revision: 9}}}
+	id := c.byName[0].ID
+	if app.ResolveBrowserCards(8, []string{id}) != nil {
+		t.Fatal("stale revision accepted")
+	}
+	cards := app.ResolveBrowserCards(9, []string{"gone", id})
+	if len(cards) != 1 || cards[0].ID != id || cards[0].Kind != "character" {
+		t.Fatalf("remaining preview cards: %+v", cards)
+	}
+}
+
 func TestBrowserCompletionBeyondDragLimit(t *testing.T) {
 	const count = browserTransferLimit + 73
 	files := make(map[string]indexedFile, count)

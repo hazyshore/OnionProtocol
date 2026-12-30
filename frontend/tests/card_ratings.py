@@ -13,17 +13,22 @@ def check(browser, url):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""
     let revision=1;
+    window.rescan=()=>++revision;
     window.scores={};
     const cards=Array.from({length:240},(_,i)=>({id:"c"+i,name:"角色 "+i,file:"demo-"+i+".png",
       kind:"character",game:"kk",width:252,height:352,bytes:1000,modified:Date.now()}));
     window.go={desktop:{App:{
-      Status:async()=>({revision,root:"D:/demo",found:cards.length}),
+      Status:async()=>({revision,root:"D:/demo",found:cards.length,running:!!window.scanning}),
       CardBrowserTags:async()=>({shortcuts:["","","","精选"],counts:{"精选":1}}),
       ChangeCardBrowserTags:async(ids,names,add)=>{
         window.lastTag=names[0];
         return {before:revision,revision:++revision,changed:1,added:add,delta:[{id:ids[0],tag:names[0]}]};
       },
       CardBrowserList:async(q,filter)=>{
+        if(window.delayList){
+          window.delayList=false;
+          await new Promise(resolve=>window.resumeList=resolve);
+        }
         const rule=filter.startsWith("tags:")?JSON.parse(filter.slice(5)):{};
         const rating=rule.rating;
         const matches=cards.filter((_,i)=>!rule.gender || ["female","male","unknown"][i%3]===rule.gender)
@@ -33,15 +38,24 @@ def check(browser, url):
           counts:{all:cards.length,character:cards.length,kk:cards.length},
           folders:[{path:".",root:"D:/demo",count:cards.length,total:cards.length}],page:1,pages:Math.ceil(matches.length/48),
           total:matches.length,layout:matches.length?[matches.length,252,352]:[]};
+        if(window.scanning)page.cards.find(c=>c.id==="c5").kind="pending";
         if(matches.length>48)page.strip={ids:matches.map(c=>c.id),names:matches.map(c=>c.file),
           kinds:matches.map(c=>c.kind),games:matches.map(c=>c.game),dirs:matches.map(()=>0),
           sizes:matches.map(c=>c.bytes),modified:matches.map(c=>c.modified),ratings:{...scores}};
         return page;
       },
+      ResolveBrowserCards:async(rev,ids)=>{
+        if(rev!==revision)return null;
+        if(window.scanning)return [];
+        window.resolvedAfterScan=ids;
+        return cards.filter(c=>ids.includes(c.id));
+      },
       SetCardBrowserRating:async(id,value)=>{
         await new Promise(resolve=>setTimeout(resolve,30));
         scores[id]=value;
-        return {before:revision,revision:++revision};
+        const result={before:revision,revision:++revision};
+        if(window.delaySave)await new Promise(resolve=>window.resumeSave=resolve);
+        return result;
       }
     }}};
     """)
@@ -123,6 +137,47 @@ def check(browser, url):
         assert loc("#rb-toolbar").evaluate("node=>node.scrollWidth<=node.clientWidth+1"), width
     gender("")
     expect(loc("#rb-rating-label")).to_have_text("未评分")
+    # A list query started before preview can return after the rating
+    # has already removed the current card from the backend's results.
+    page.set_viewport_size({"width":1280,"height":800})
+    # Let ResizeObserver finish recycling the old narrow-window tiles.
+    page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))")
+    expect(loc(".rb-tile").first).to_have_attribute("data-id","c2")
+    page.evaluate("window.delayList=true;rescan()")
+    page.wait_for_function("()=>!!window.resumeList")
+    loc('.rb-tile[data-id="c2"]').click()
+    expect(loc("#cf-index")).to_have_text("1 / 238")
+    press("5")
+    expect(loc("#cf-rating-label")).to_have_text("5 星")
+    page.evaluate("resumeList()")
+    page.wait_for_timeout(300)
+    expect(loc("#rb-focus")).to_be_visible()
+    expect(loc("#cf-index")).to_have_text("1 / 238")
+    press("ArrowRight")
+    expect(loc("#cf-name")).to_have_text("角色 3")
+    press("4")
+    expect(loc("#cf-rating-label")).to_have_text("4 星")
+    press("ArrowLeft")
+    expect(loc("#cf-rating-label")).to_have_text("5 星")
+    press("Escape")
+    expect(loc(".rb-tile").first).to_have_attribute("data-id","c4")
+    # A status poll sees the committed revision before the save reply.
+    page.evaluate("window.scanning=true;window.delaySave=true;rescan()")
+    expect(loc("#scan-notice")).to_be_visible()
+    expect(loc('[data-id="c5"]')).to_have_attribute("data-kind","pending")
+    loc('.rb-tile[data-id="c4"]').click()
+    loc("#cf-rating-stars button").nth(2).click()
+    page.wait_for_function("()=>!!window.resumeSave")
+    page.wait_for_timeout(350)
+    page.evaluate("window.scanning=false;window.delaySave=false;resumeSave();rescan()")
+    expect(loc("#cf-rating-label")).to_have_text("3 星")
+    expect(loc("#scan-notice")).to_be_hidden()
+    expect(loc("#rb-focus")).to_be_visible()
+    press("ArrowRight")
+    expect(loc("#cf-name")).to_have_text("角色 5")
+    assert "c5" in page.evaluate("window.resolvedAfterScan")
+    press("Escape")
+    expect(loc(".rb-tile").first).to_have_attribute("data-id","c5")
     gender("female")
     loc("#rb-kinds [data-filter=scene]").click()
     expect(loc("#rb-gender-filter")).to_have_text("性别")

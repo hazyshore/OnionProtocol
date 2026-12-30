@@ -69,7 +69,9 @@ func (a *App) ResolveBrowserCards(revision int, ids []string) []Card {
 	c := l.browserListingLocked()
 	current := l.state.Revision
 	l.mu.Unlock()
-	if current != revision || c == nil || c.queue == nil || len(ids) > 256 {
+	// An open rating preview may still contain pending IDs after the scan
+	// has published its final catalog. Resolve those IDs against that catalog.
+	if current != revision || c == nil || len(ids) > 256 {
 		return nil
 	}
 	cards := make([]Card, 0, len(ids))
@@ -85,7 +87,7 @@ func (a *App) ResolveBrowserCards(revision int, ids []string) []Card {
 			jobs = append(jobs, card.job)
 		}
 	}
-	if len(jobs) > 0 {
+	if c.queue != nil && len(jobs) > 0 {
 		c.queue.prioritize(jobs)
 		deadline := time.Now().Add(70 * time.Millisecond)
 		for _, job := range jobs {

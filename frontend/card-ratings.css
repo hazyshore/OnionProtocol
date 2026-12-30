@@ -25,6 +25,10 @@
 }
 .rb-entry[data-narrow] .rb-rating-stars button { font-size:14px; }
 .rb-entry[data-small-rating] .rb-rating-stars button { font-size:10px; }
+.rb-grid[data-compact] .rb-entry > .rb-rating-stars {
+  top:calc(var(--rb-thumb-height) - 22px); width:min(calc(100% - 4px),92px); padding:0 1px; border-radius:5px;
+}
+.rb-grid[data-compact] .rb-rating-stars button { height:19px; }
 #cf-rating {
   display:flex; align-items:center; gap:8px; margin-top:9px; padding-top:7px;
   border-top:1px solid var(--line); font-size:12px; color:var(--muted); flex-wrap:wrap;

@@ -246,7 +246,8 @@
         <button type="button" class="rb-icon-btn rb-disclosure" id="sort" popovertarget="rb-sort-menu" aria-label="排序方式"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M3 11h9M3 16h6M18 6v13m-4-4 4 4 4-4"/></svg><span id="rb-sort-mark">文件名</span><span id="rb-sort-direction">↑</span></button>
         <div class="rb-density" role="group" aria-label="缩略图大小">
           <button type="button" class="rb-icon-btn" id="rb-thumb-smaller" title="缩小缩略图" aria-label="缩小缩略图" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-          <input id="rb-density" type="range" min="0" max="4" step="1" value="2" aria-label="缩略图大小">
+          <input id="rb-density" type="range" min="0" max="12" step="1" value="6" aria-label="缩略图大小">
+          <output id="rb-density-value" for="rb-density" hidden></output>
           <button type="button" class="rb-icon-btn" id="rb-thumb-larger" title="放大缩略图" aria-label="放大缩略图" ><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7v14"/></svg></button>
         </div>
       </div>

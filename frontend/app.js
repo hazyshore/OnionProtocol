@@ -30,8 +30,9 @@
   const expanded = new Set(["."]);
   const kinds = {character:"角色卡", coordinate:"服装卡", scene:"场景卡"};
   const sortNames = {name:"按文件名", modified:"按修改时间", size:"按文件大小"};
-  const densities = [7, 6, 5, 4, 3];
-  const mixedHeights = [112, 128, 144, 168, 196];
+  const density = get("rb-density");
+  const sizeHint = get("rb-density-value");
+  let densityFrame=0, hintTimer, zoomAnchor;
   let scan = {root:"", revision:-1};
   let listing = {cards:[], counts:{}, page:1, pages:1, total:0};
   let folders = [];
@@ -71,7 +72,7 @@
   let previousListing;
   let tagSettings = {counts:{}, groups:[], favorites:[], tagged:0};
   let selectedTagGroup = "all";
-  let tagUI, tagRule = {}, tagRefresh = 0, deferredTags = false;
+  let tagUI, tagRule = {}, tagRefresh = 0, deferredRefresh = false;
   const hasRule = () => !!(tagRule.untagged || tagRule.include?.length || tagRule.exclude?.length);
   let ratingFilter = "";
   let genderFilter = "";
@@ -111,7 +112,7 @@
   function rememberView() {
     if (window.onionCardWindow || scan.revision < 0 || showingDuplicates || filter === "tags") return;
     const key = folder && !folder.includes("|") ? scan.root+"|"+folder : folder;
-    const raw = JSON.stringify({folder:key,filter,genderFilter,ratingFilter,tagRule,recursive,sort,descending});
+    const raw = JSON.stringify({folder:key,filter,genderFilter,ratingFilter,tagRule,recursive,sort,descending,density:density.valueAsNumber});
     if (raw === savedView) return;
     try { localStorage.setItem(viewKey, raw); savedView = raw; } catch {}
   }
@@ -123,6 +124,7 @@
       state = JSON.parse(savedView);
     } catch { return; }
     if (!state || typeof state !== "object") return;
+    if(Number.isInteger(state.density) && state.density>=0 && state.density<=Number(density.max))density.valueAsNumber=state.density;
     const key = typeof state.folder === "string" ? state.folder : "";
     const [base,relative,extra] = key.split("|");
     const roots = scan.roots?.length ? scan.roots : [scan.root];
@@ -227,11 +229,12 @@
   function capturePosition() {
     const view = viewport;
     if (!view?.stride || !view.total || !results.scrollTop) return;
-    const row = Math.floor(Math.max(0, results.scrollTop - 12) / view.stride);
+    const top=galleryTop(view);
+    const row = Math.floor(Math.max(0, top - 12) / view.stride);
     const index = view.starts[row];
     if (index == null) return;
     const id = view.strip?.ids[index] || view.pages.get(Math.floor(index / view.size))?.[index % view.size]?.id;
-    return {index, id, fraction:(results.scrollTop - 12) / view.stride - row};
+    return {index, id, fraction:(top - 12) / view.stride - row};
   }
 
   function rowForIndex(view, index) {
@@ -251,7 +254,7 @@
     const tiles = new Map();
     for (const tile of grid.querySelectorAll(".rb-tile")) {
       const box = tile.getBoundingClientRect();
-      if (box.bottom > bounds.top && box.top < bounds.bottom) tiles.set(tile.dataset.id, {tile,box});
+      if (box.bottom > bounds.top && box.top < bounds.bottom) tiles.set(tile.dataset.id, {tile:tile.parentElement,box});
     }
     return tiles;
   }
@@ -272,29 +275,51 @@
     if (!view || grid.hidden) return;
     const available = grid.clientWidth - 6;
     if (available < 1) return;
-    const density = Number(get("rb-density").value);
-    if (view.available === available && view.density === density) {
+    const level=density.valueAsNumber;
+    const heightLimit=Math.max(200,innerHeight-230);
+    if (view.available === available && view.density === level && view.heightLimit===heightLimit) {
       schedulePaint();
       return;
     }
-    const before = view.density != null && view.density !== density ? visibleTiles() : null;
-    const top = Math.max(0, results.scrollTop - 12);
+    const resizing=view.density!=null && view.density!==level;
+    const before = resizing && !density.matches(":active") ? visibleTiles() : null;
+    stopPaging();
+    const top = Math.max(0, galleryTop(view) - 12);
     const first = view.stride ? view.starts[Math.floor(top / view.stride)] || 0 : 0;
+    if(resizing && (zoomAnchor?.view!==view || zoomAnchor.selected!==focusedCard)){
+      const selectedIndex=selected.size===1?view.positions.get(firstSelected()):undefined;
+      const selectedTop=selectedIndex==null?-1:rowForIndex(view,selectedIndex)*view.stride-top;
+      const keepSelected=selectedTop>=0 && selectedTop+view.stride/2<galleryHeight();
+      zoomAnchor={view,selected:focusedCard,index:keepSelected?selectedIndex:first,offset:keepSelected?selectedTop:0};
+    }
     const focus = document.activeElement?.dataset.id;
     view.available = available;
-    view.density = density;
-    const target = densities[density] || 5;
-    const gap = 14;
-    const columns = Math.max(1, Math.min(target, Math.floor((available + gap) / (96 + gap))));
-    const width = Math.max(96, Math.min(220, Math.floor((available - (columns - 1) * gap) / columns)));
+    view.density=level;
+    view.heightLimit=heightLimit;
     const scenes = view.local ? listing.cards.filter(card => card.kind === "scene").length : listing.scenes || 0;
-    const portraits = scenes < view.total;
-    const height = scenes && portraits ? mixedHeights[density] || 144 : scenes ? Math.max(72, Math.floor(width * 9 / 16)) : Math.floor(width * 352 / 252);
+    const landscape=scenes>0 && scenes===view.total;
+    const mixed=scenes>0 && !landscape;
+    // Size by pixels, not a fixed column count. Equal ratios keep the
+    // slider responsive at both ends, even with both sidebars open.
+    const ratio=landscape?16/9:252/352;
+    const minHeight=landscape?54:78;
+    const maxHeight=Math.max(minHeight,Math.min(landscape?300:mixed?400:470,heightLimit,Math.floor(available/ratio)));
+    const height=Math.round(minHeight*Math.pow(maxHeight/minHeight,level/Number(density.max)));
+    const gap=Math.max(6,Math.min(16,Math.round(height/14)));
+    const compact=height<(landscape?80:132);
     page.style.setProperty("--rb-thumb-height", `${height}px`);
-    get("rb-density").title = `${columns} 列 · 缩略图宽 ${width} 像素`;
+    grid.style.setProperty("--rb-tile-gap",gap+"px");
+    grid.toggleAttribute("data-compact",compact);
+    const size=mixed?`高 ${height} px`:`${Math.round(height*ratio)} × ${height} px`;
+    sizeHint.value=size;
+    density.title=size+" · 双击恢复默认大小";
+    density.setAttribute("aria-valuetext",size);
+    get("rb-thumb-smaller").disabled=level===Number(density.min);
+    get("rb-thumb-larger").disabled=level===Number(density.max);
 
-    // Title and metadata take 46px. Keep 18px between rows.
-    view.stride = height + 64;
+    // Compact tiles have a single caption line instead of the 46px footer.
+    view.stride=height+(compact?20:46)+gap+4;
+    view.gap=gap;
     view.starts = [];
     let used = 0, run = 0;
     for (let i = 0; i < view.total; i++) {
@@ -308,7 +333,7 @@
       }
       // Reserve a standard portrait slot until the PNG header is known.
       const aspect = Number.isFinite(measured) && measured > 0 ? Math.max(.18, Math.min(4.8, measured)) : 252 / 352;
-      const tileWidth = Math.min(available, Math.max(48, Math.min(Math.max(120, Math.floor(available * .52)), Math.round(height * aspect))));
+      const tileWidth = Math.min(available,Math.max(56,Math.round(height*aspect)));
       if (!used || used + gap + tileWidth > available) {
         view.starts.push(i);
         used = 0;
@@ -317,14 +342,23 @@
       view.widths[i] = tileWidth;
     }
     releaseGrid();
-    grid.style.height = `${view.starts.length * view.stride + 8}px`;
+    // A single column of 75k large cards exceeds WebView's layout height.
+    // Compress only the scrollbar; rendered cards keep their full pixel size.
+    view.extent=view.starts.length*view.stride+8;
+    view.track=Math.min(view.extent,16_000_000);
+    grid.style.height=view.track+"px";
+    grid.style.overflow=view.extent>view.track?"clip":"";
+    view.scale=scrollScale(view,galleryHeight());
     if (view.restore && view.total) {
       const pos = view.restore;
       const match = view.strip ? view.strip.ids.indexOf(pos.id) : listing.cards.findIndex(c => c.id === pos.id);
       const index = match >= 0 ? match : Math.min(pos.index, view.total - 1);
-      results.scrollTop = (rowForIndex(view, index) + pos.fraction) * view.stride + 12;
+      setGalleryTop(view,(rowForIndex(view, index) + pos.fraction) * view.stride + 12);
       view.restore = null;
-    } else if (first) results.scrollTop = rowForIndex(view, first) * view.stride + 12;
+    } else if (resizing && view.total) {
+      const row=rowForIndex(view,zoomAnchor.index);
+      setGalleryTop(view,row?row*view.stride+12-Math.min(zoomAnchor.offset,Math.max(0,galleryHeight()-view.stride)):0);
+    } else if (first) setGalleryTop(view,rowForIndex(view,first)*view.stride+12);
     paintRows();
     if (before) animateDensity(before);
     if (focus) cardTile(focus)?.focus({preventScroll:true});
@@ -367,7 +401,7 @@
     if (view !== viewport || page.hidden || view.resolving) return;
     const pending = Array.from(grid.querySelectorAll('.rb-tile[data-kind="pending"]'));
     if (!pending.length) return;
-    const center = (results.scrollTop + galleryHeight() / 2) / view.stride;
+    const center = (galleryTop(view) + galleryHeight() / 2) / view.stride;
     const distance = tile => tile.dataset.id === view.clicked ? -1 : Math.abs(Number(tile.closest(".rb-grid-row").dataset.row) + .5 - center);
     pending.sort((a,b) => distance(a) - distance(b));
     view.resolving = true;
@@ -405,11 +439,35 @@
     return Math.max(1, results.clientHeight - pathBar.offsetHeight);
   }
 
+  function scrollScale(view,height){
+    return view.extent>view.track?(view.extent-height)/(view.track-height):1;
+  }
+  function galleryTop(view){
+    return results.scrollTop*(view.scale||1);
+  }
+  function setGalleryTop(view,top){
+    results.scrollTop=top/view.scale;
+  }
+  function revealTile(view,index,id){
+    let tile=cardTile(id);
+    if(!tile || view.scale>1){
+      const y=rowForIndex(view,index)*view.stride;
+      const top=galleryTop(view);
+      const room=Math.max(0,galleryHeight()-view.stride);
+      setGalleryTop(view,Math.max(y-room,Math.min(y,top)));
+      paintRows();
+      tile=cardTile(id);
+    }
+    if(view.scale===1)tile?.scrollIntoView({block:"nearest",inline:"nearest"});
+    return tile;
+  }
+
   function pageMetrics(view, height) {
     const step = Math.floor(Math.max(0,height-8)/view.stride)*view.stride || Math.max(1,height-20);
-    const limit = Math.max(0,view.starts.length*view.stride+8-height);
+    const limit = Math.max(0,view.extent-height);
     const last = Math.ceil(limit/step);
-    const index = limit-results.scrollTop<1 ? last : Math.min(last-1,Math.floor((results.scrollTop+1)/step));
+    const top=galleryTop(view);
+    const index = limit-top<view.scale ? last : Math.min(last-1,Math.floor((top+view.scale)/step));
     return {step,limit,last,index};
   }
 
@@ -426,9 +484,9 @@
           {duration:160,easing:easeOut});
       }
     }
-    const top = results.scrollTop;
+    const top = galleryTop(view);
     if (prevPage.disabled !== (top < 1)) prevPage.disabled = top < 1;
-    if (nextPage.disabled !== (limit-top < 1)) nextPage.disabled = limit-top < 1;
+    if (nextPage.disabled !== (limit-top < view.scale)) nextPage.disabled = limit-top < view.scale;
   }
 
   function stopPaging() {
@@ -440,21 +498,21 @@
   function turnPage(direction) {
     if (!viewport?.starts.length || grid.hidden) return;
     const {step,limit} = pageMetrics(viewport,galleryHeight());
-    const from = results.scrollTop;
+    const from = galleryTop(viewport);
     const base = pageMotion?.to ?? from;
-    const index = direction > 0 ? Math.floor((base+1)/step)+1 : Math.ceil((base-1)/step)-1;
+    const index = direction > 0 ? Math.floor((base+viewport.scale)/step)+1 : Math.ceil((base-viewport.scale)/step)-1;
     const to = Math.max(0, Math.min(limit, index*step));
     if (to === base) return;
     stopPaging();
     if (Math.abs(to-from) > 2*step) {
-      results.scrollTop = to;
+      setGalleryTop(viewport,to);
       return;
     }
     const started = performance.now();
     const move = pageMotion = {to,direction};
     function advance(now) {
       const t = Math.min(1, Math.max(0,(now-started)/255));
-      results.scrollTop = from + (to-from)*(1-(1-t)**3);
+      setGalleryTop(viewport,from + (to-from)*(1-(1-t)**3));
       if (t<1) move.frame = requestAnimationFrame(advance);
       else pageMotion = null;
     }
@@ -462,8 +520,9 @@
   }
   prevPage.onclick = () => turnPage(-1);
   nextPage.onclick = () => turnPage(1);
-  results.addEventListener("wheel",stopPaging,{passive:true});
-  results.addEventListener("pointerdown",stopPaging,{capture:true});
+  function manualScroll(){stopPaging();zoomAnchor=null}
+  results.addEventListener("wheel",manualScroll,{passive:true});
+  results.addEventListener("pointerdown",manualScroll,{capture:true});
   new ResizeObserver(()=>{
     results.style.setProperty("--rb-path-height",pathBar.offsetHeight+"px");
     schedulePaint();
@@ -476,8 +535,11 @@
       return;
     }
     const height = galleryHeight();
+    view.scale=scrollScale(view,height);
     updatePager(view,height);
-    const top = Math.max(0, results.scrollTop - 12);
+    const scroll=galleryTop(view);
+    const shift=Math.round(scroll-results.scrollTop);
+    const top = Math.max(0, scroll - 12);
     const start = Math.max(0, Math.floor(top / view.stride) - 2);
     const end = Math.min(view.starts.length, Math.ceil((top + height) / view.stride) + 2);
     const low = Math.floor(view.starts[start] / view.size);
@@ -504,6 +566,8 @@
       const a = Math.floor(from / view.size), b = Math.floor((to - 1) / view.size);
       const ready = view.pages.has(a) && view.pages.has(b);
       const previous = view.rows.get(row);
+      const rowTop=12+row*view.stride-shift;
+      if(previous && view.scale>1)previous.style.top=rowTop+"px";
       if (previous && (!ready || !previous.hasAttribute("aria-busy"))) { next = previous; continue; }
       if (previous) recycleRow(previous);
       const line = rowPool.pop() || document.createElement("div");
@@ -512,9 +576,10 @@
       if (!ready) line.setAttribute("aria-busy", "true");
       else line.removeAttribute("aria-busy");
       const visible = (row + 1) * view.stride > top && row * view.stride < top + height;
-      line.style.top = `${12 + row * view.stride}px`;
-      line.dataset.justify = String(row < view.starts.length - 1 && to - from > 1);
+      line.style.top = rowTop+"px";
+      let occupied=(to-from-1)*view.gap;
       for (let i = from; i < to; i++) {
+        occupied+=view.widths[i];
         const tile = ready ? makeEntry(view.pages.get(Math.floor(i / view.size))[i % view.size],view.widths[i],visible) : document.createElement("span");
         if (!ready) {
           tile.className = "rb-loading-tile";
@@ -523,6 +588,10 @@
         }
         line.append(tile);
       }
+      // Keep large cards together instead of pushing two tiles to opposite edges.
+      const sparse=view.available-occupied>(to-from)*view.gap*2;
+      line.dataset.justify=sparse && (row<view.starts.length-1 || view.starts.length===view.total)
+        ?"center":String(row<view.starts.length-1 && to-from>1);
       grid.insertBefore(line, next);
       view.rows.set(row, line);
       next = line;
@@ -1227,8 +1296,16 @@
     return api.BrowseCardFolder ? api.BrowseCardFolder(...args, query.folder, query.recursive) : api.Browse(...args);
   }
 
+  // A score can remove the current card from the filtered result before
+  // SetCardBrowserRating returns. Keep this preview's order until it closes.
+  function holdRatingList(){
+    if(!ratingFilter || !get("rb-focus").open)return false;
+    deferredRefresh=true;
+    return true;
+  }
   async function reload(autoSelect = false, background = false, state = null) {
     const revision = ++request;
+    if(!state && holdRatingList())return;
     if (pendingFolder !== folder) pendingFolder = "";
     rememberView();
     if (filter === "tags") {
@@ -1241,6 +1318,8 @@
     const query = {search:get("search").value, filter:queryFilter(), sort:sortArgument(), folder, recursive};
     const response = await fetchPage(1, query);
     if (!response || revision !== request || response.revision < scan.revision) return;
+    // The preview may have opened while the list was in flight.
+    if(!state && holdRatingList())return;
     // An empty filtered result can still be a valid folder. Only the full
     // folder table of a completed scan can tell us it no longer exists.
     if (pendingFolder && !registeredRoot(folder) && !scan.running && !scan.error && !scan.canceled &&
@@ -1313,7 +1392,7 @@
     tagUI?.rule(tagRule);
   }
   async function selectFilter(next, nextFolder = "", preserveTags = false) {
-    deferredTags=false;
+    deferredRefresh=false;
     tagUI?.hide();
     if (!preserveTags) {
       setTagRule({});
@@ -1342,16 +1421,17 @@
     renderFolders();
   }
 
+  function scheduleScanPoll(){
+    clearTimeout(pollTimer);
+    const delay = !scan.running ? 1200 : scan.discovering ? 80 : scan.candidates ? 280 : listing.total ? 90 : 40;
+    if (!page.hidden) pollTimer = setTimeout(() => run(updateScan), delay);
+  }
   async function updateScan() {
     if (!api?.Status) return;
     if (firstWindowState) await firstWindowState;
-    if (deferredTags && !scan.running && (get("rb-focus").open||tagUI.opened())) {
-      clearTimeout(pollTimer);
-      if (!page.hidden) pollTimer=setTimeout(()=>run(updateScan),1200);
-      return;
-    }
+    if (deferredRefresh && !ratingFilter && !scan.running && (get("rb-focus").open||tagUI.opened()))return scheduleScanPoll();
     const response = await api.Status();
-    if (response.revision < scan.revision) return;
+    if (response.revision < scan.revision) return scheduleScanPoll();
     const firstScan = scan.revision < 0;
     const changedRoot = response.root !== scan.root;
     const switchingCollection = !response.roots?.length && !scan.roots?.length;
@@ -1406,9 +1486,7 @@
       filterRefreshAt = performance.now();
       await reload(false,true);
     }
-    clearTimeout(pollTimer);
-    const delay = !scan.running ? 1200 : scan.discovering ? 80 : scan.candidates ? 280 : listing.total ? 90 : 40;
-    if (!page.hidden) pollTimer = setTimeout(() => run(updateScan), delay);
+    scheduleScanPoll();
   }
 
   window.addEventListener("onion:page", ({detail}) => {
@@ -1565,11 +1643,7 @@
       adjustDensity();
       if(visible){
         const index=viewport.positions.get(firstSelected());
-        if(index!=null && !cardTile(id)){
-          results.scrollTop=rowForIndex(viewport,index)*viewport.stride;
-          paintRows();
-        }
-        cardTile(id)?.scrollIntoView({block:"nearest"});
+        if(index!=null)revealTile(viewport,index,id);
       }
     }
   }
@@ -1599,13 +1673,8 @@
     if (index == null) return;
     const cards = await loadCards(view, Math.floor(index / view.size));
     if (viewport !== view || cards?.[index % view.size]?.id !== card.id || !selected.has(card.id)) return;
-    if (!cardTile(card.id)) {
-      results.scrollTop = rowForIndex(view, index) * view.stride;
-      paintRows();
-    }
-    const tile = cardTile(card.id);
+    const tile = revealTile(view,index,card.id);
     if (!tile) return;
-    tile.scrollIntoView({block:"nearest", inline:"nearest"});
     tile.focus({preventScroll:true});
   });
   function setMultiple(value) {
@@ -1665,7 +1734,7 @@
         event.target.closest("button") || !grid.contains(event.target)) return;
     const view=viewport, bounds=results.getBoundingClientRect();
     const visibleTop=bounds.top+pathBar.offsetHeight;
-    const originX=event.clientX, originY=event.clientY+results.scrollTop;
+    const originX=event.clientX, originY=event.clientY+galleryTop(view);
     const retained=event.ctrlKey || event.metaKey ? new Map(selected) : new Map();
     const box=document.createElement("div");
     box.className="rb-marquee";
@@ -1678,9 +1747,10 @@
       frame=0;
       if (view!==viewport || page.hidden) {finish(false);return}
       const speed=y<visibleTop+26 ? -14 : y>bounds.bottom-26 ? 14 : 0;
-      if(speed)results.scrollTop+=speed;
+      if(speed)setGalleryTop(view,galleryTop(view)+speed);
+      const scroll=galleryTop(view);
       const left=Math.min(x,originX),right=Math.max(x,originX);
-      const top=Math.min(y+results.scrollTop,originY),bottom=Math.max(y+results.scrollTop,originY);
+      const top=Math.min(y+scroll,originY),bottom=Math.max(y+scroll,originY);
       const mounted=[];
       for(const tile of grid.querySelectorAll(".rb-tile")){
         if(!kinds[tile.dataset.kind])continue;
@@ -1688,7 +1758,7 @@
         const card=view.pages.get(Math.floor(i/view.size))?.[i%view.size];
         if(!card)continue;
         mounted.push(tile);
-        hits.set(card.id,{card,left:r.left,right:r.right,top:r.top+results.scrollTop,bottom:r.bottom+results.scrollTop});
+        hits.set(card.id,{card,left:r.left,right:r.right,top:r.top+scroll,bottom:r.bottom+scroll});
       }
       selected.clear();
       for(const [id,card] of retained)selected.set(id,card);
@@ -1696,7 +1766,8 @@
         if (right>r.left && left<r.right && bottom>r.top && top<r.bottom)selected.set(id,r.card);
       }
       for(const tile of mounted)tile.classList.toggle("active",selected.has(tile.dataset.id));
-      Object.assign(box.style,{left:left-bounds.left+"px",top:top-bounds.top+"px",width:right-left+"px",height:bottom-top+"px"});
+      const visibleStart=Math.max(top-scroll,visibleTop);
+      Object.assign(box.style,{left:left-bounds.left+"px",top:visibleStart+results.scrollTop-bounds.top+"px",width:right-left+"px",height:Math.max(0,Math.min(bottom-scroll,bounds.bottom)-visibleStart)+"px"});
       if(speed)frame=requestAnimationFrame(draw);
     }
     function move(e){
@@ -1894,10 +1965,23 @@
   });
   search.addEventListener("compositionend", () => { clearTimeout(searchTimer); void run(() => reload()); });
 
-  const density = get("rb-density");
-  density.oninput = adjustDensity;
+  function changeDensity(){
+    clearTimeout(hintTimer);
+    if(!densityFrame)densityFrame=requestAnimationFrame(()=>{
+      densityFrame=0;
+      adjustDensity();
+      if(viewport && !grid.hidden)sizeHint.hidden=false;
+      rememberView();
+    });
+    hintTimer=setTimeout(()=>{sizeHint.hidden=true;zoomAnchor=null},850);
+  }
+  density.oninput=changeDensity;
+  density.ondblclick=()=>{
+    density.value=density.defaultValue;
+    changeDensity();
+  };
   for (const [button, delta] of [["rb-thumb-smaller", -1], ["rb-thumb-larger", 1]]) {
-    get(button).onclick = () => { density.value = Math.max(0, Math.min(4, Number(density.value) + delta)); adjustDensity(); };
+    get(button).onclick = () => { density.valueAsNumber+=delta; changeDensity(); };
   }
   new ResizeObserver(adjustDensity).observe(results);
   const splitter = get("rb-splitter");
@@ -2696,7 +2780,13 @@
       const chunk = view.pages.get(number);
       let card = chunk?.[i % view.size] || (view.strip ? stripCard(view,i) : (await loadCards(view,number))?.[i % view.size]);
       if (card?.kind === "pending" && api?.ResolveBrowserCards) {
-        const batch = await api.ResolveBrowserCards(view.revision, [card.id]);
+        // A filtered preview keeps the original order, but the pending
+        // card may have finished indexing under a newer revision.
+        const held=focus && ratingFilter;
+        const revision=held?Math.max(view.revision,scan.revision,view.ratingRevision||0):view.revision;
+        const batch = await api.ResolveBrowserCards(revision,[card.id]);
+        if(token!==imageRequest || view!==viewport)return;
+        if(held && batch?.length===0 && get("rb-focus").open)continue;
         card = batch?.[0] && {...batch[0],tags:card.tags,rating:card.rating};
         if (card) view.positions.set(card,i);
       }
@@ -2709,12 +2799,7 @@
         selected.set(card.id,card);
         focusedCard=card.id;
         anchor=i;
-        if (!cardTile(card.id)) {
-          results.scrollTop=rowForIndex(view,i)*view.stride;
-          paintRows();
-        }
-        const tile=cardTile(card.id);
-        tile?.scrollIntoView({block:"nearest"});
+        const tile=revealTile(view,i,card.id);
         if(focus)focusView.open(card,null,null,delta);
         else tile?.focus({preventScroll:true});
         repaintSelection();
@@ -2857,7 +2942,7 @@
     renderSort();
   }
   async function restoreTab(state) {
-    deferredTags=false;
+    deferredRefresh=false;
     tagUI.hide();
     clearTimeout(searchTimer);
     clearTimeout(springTimer);
@@ -2969,6 +3054,7 @@
     const view=viewport;
     const result=await api.SetCardBrowserRating(card.id,value);
     if(!view || view!==viewport)return; // A newer view will pick up the revision through Status.
+    view.ratingRevision=result.revision;
     const id=card.id;
     card.rating=value;
     if(view.strip){
@@ -2991,7 +3077,7 @@
     const local=!scan.running && result.before===scan.revision && result.revision===result.before+1;
     if(local)scan.revision=view.revision=listing.revision=result.revision;
     if(!local || ratingFilter){
-      if(get("rb-focus").open||tagUI.opened())deferredTags=true;
+      if(get("rb-focus").open||tagUI.opened())deferredRefresh=true;
       else await reload(false,true);
     }
   }
@@ -3015,7 +3101,7 @@
     const scoped=hasRule()||filter.startsWith("tag:")||!!search.value.trim();
     if(!local || token&&!result.delta?.length)await reload(false,true);
     else if(scoped){
-      if(get("rb-focus").open||tagUI.opened())deferredTags=true;
+      if(get("rb-focus").open||tagUI.opened())deferredRefresh=true;
       else await reload(false,true);
     }
     if(!counted) void run(refreshTagSettings);
@@ -3025,8 +3111,8 @@
     get,api,run,tell,ask,selection:tagSelection,write:commitTags,step:delta=>stepImage(delta,"focus"),
     undo:token=>commitTags(null,null,false,token),
     async finish(){
-      if(!deferredTags||get("rb-focus").open||tagUI.opened())return;
-      deferredTags=false;
+      if(!deferredRefresh||get("rb-focus").open||tagUI.opened())return;
+      deferredRefresh=false;
       await reload(false,true);
     },
     async shortcut(key,name){
