@@ -5,6 +5,12 @@ Copyright (C) 1999-2026 Igor Pavlov
 Some parts of 7z.dll have additional unRAR restrictions or BSD terms.
 See License.txt for the component terms and COPYING.LESSER.txt for the LGPL.
 
+The complete upstream source archive is included in this directory.
+File: 7z2601-src.tar.xz
+SHA-256: b2389e0e930b2f9a348cf0fe7d9870a46482a8ec044ee0bdf42e2136db31c3d6
+Extract the .xz layer and then the .tar file. See DOC/readme.txt for build
+instructions. The Windows x64 files match the 7z2601-x64.exe distribution.
+
 Project and source downloads
 https://www.7-zip.org/
 https://github.com/ip7z/7zip/releases/tag/26.01

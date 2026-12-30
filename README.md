@@ -277,6 +277,8 @@ Unity 解码器已随 Go 构建嵌入。修改解码器时，在 `internal/deskt
 
 机器人包及其他带独立许可声明的组件按各自的许可分发。第三方许可和归属声明见 `third_party/`、`resources/licenses/` 和 `frontend/vendor/`。WinRAR 在安装到本机后可通过软件设置指定。
 
-桌面版使用 [7-Zip](https://www.7-zip.org/) 26.01 的 `7z.exe` 和 `7z.dll`。主要许可为 [GNU LGPL 2.1 或更高版本](third_party/7zip/COPYING.LESSER.txt)，部分代码另有 unRAR 限制或适用 BSD 许可，详见[随附声明](third_party/7zip/License.txt)和[对应版本源码](https://github.com/ip7z/7zip/releases/download/26.01/7z2601-src.tar.xz)。
+桌面版使用 [7-Zip](https://www.7-zip.org/) 26.01 的 `7z.exe` 和 `7z.dll`。主要许可为 [GNU LGPL 2.1 或更高版本](third_party/7zip/COPYING.LESSER.txt)，部分代码另有 unRAR 限制或适用 BSD 许可，详见[随附声明](third_party/7zip/License.txt)。
+
+仓库提供 [7-Zip 26.01 完整源码归档](third_party/7zip/7z2601-src.tar.xz)和[来源及校验值](third_party/7zip/SOURCE.txt)。安装版和免安装版均在 `tools/7zip/` 下附带同一份归档。打包脚本会核对归档和两个二进制文件的 SHA-256。
 
 安装程序使用 [Kira 维护的 Inno Setup 简体中文翻译](https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation)，随附 [MIT 许可](resources/licenses/InnoSetup-ChineseSimplified-MIT.txt)。
