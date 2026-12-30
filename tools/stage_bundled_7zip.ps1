@@ -8,11 +8,12 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+$requiredFiles = @("7z.exe", "7z.dll", "License.txt")
 if ([string]::IsNullOrWhiteSpace($SourceDir)) {
     $SourceDir = Join-Path $repoRoot "third_party\7zip"
+    $requiredFiles += @("COPYING.LESSER.txt", "SOURCE.txt")
 }
 
-$requiredFiles = @("7z.exe", "7z.dll", "License.txt")
 foreach ($name in $requiredFiles) {
     $path = Join-Path $SourceDir $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -27,7 +28,7 @@ if (-not (Test-Path -LiteralPath $DistDir -PathType Container)) {
 $targetDir = Join-Path $DistDir "tools\$TargetName"
 New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
 
-foreach ($name in @("7z.exe", "7z.dll", "License.txt", "readme.txt", "History.txt")) {
+foreach ($name in @("7z.exe", "7z.dll", "License.txt", "readme.txt", "History.txt", "COPYING.LESSER.txt", "SOURCE.txt")) {
     $sourcePath = Join-Path $SourceDir $name
     if (Test-Path -LiteralPath $sourcePath -PathType Leaf) {
         Copy-Item -LiteralPath $sourcePath -Destination (Join-Path $targetDir $name) -Force

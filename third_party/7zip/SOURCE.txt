@@ -1,0 +1,11 @@
+OnionProtocol includes 7z.exe and 7z.dll from 7-Zip 26.01.
+Copyright (C) 1999-2026 Igor Pavlov
+
+7-Zip is distributed primarily under the GNU LGPL version 2.1 or later.
+Some parts of 7z.dll have additional unRAR restrictions or BSD terms.
+See License.txt for the component terms and COPYING.LESSER.txt for the LGPL.
+
+Project and source downloads
+https://www.7-zip.org/
+https://github.com/ip7z/7zip/releases/tag/26.01
+https://github.com/ip7z/7zip/releases/download/26.01/7z2601-src.tar.xz

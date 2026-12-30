@@ -2,9 +2,10 @@
 
 OnionProtocol local source-restored fork of `koishi-plugin-monetary-bourse`.
 
-This first version is intentionally a source-restoration baseline. It keeps the
-stock behavior as close as possible to `koishi-plugin-monetary-bourse@3.0.2` and
-does not yet add OnionProtocol economy rules.
+The OnionProtocol team modified this fork between July 9 and August 26, 2026.
+The changes include multi-stock trading and profit tracking. The fork remains
+under [GPL-3.0](LICENSE). The npm package includes the TypeScript source,
+templates and build scripts. See [Development](#development) to rebuild it.
 
 ## Upstream Source
 
@@ -27,7 +28,7 @@ This fork also integrates the practical profit-tracking portion of
 
 - repository: `https://github.com/wj6ej3ck6y3/koishi-plugin-monetary-bourse-expansion`
 - commit: `28d4895a78a2e41ceb0cc972fd46eb655e7ac7d2`
-- license: MIT
+- license: [MIT](assets/LICENSE-expansion.txt)
 
 The expansion's separate scheduled dividend engine is not enabled as a second
 money faucet because the restored stock plugin already has built-in dividend and

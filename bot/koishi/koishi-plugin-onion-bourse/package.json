@@ -6,6 +6,10 @@
   "typings": "lib/index.d.ts",
   "files": [
     "lib",
+    "src/**/*.ts",
+    "src/templates/*.html",
+    "tsconfig.json",
+    "scripts/copy-assets.js",
     "assets",
     "LICENSE",
     "README.md",

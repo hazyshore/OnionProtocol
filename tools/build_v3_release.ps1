@@ -74,6 +74,7 @@ $notices = Join-Path $stage 'notices'
 New-Item -ItemType Directory -Force -Path $notices | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $notices 'OnionProtocol.txt') -Force
 Copy-Item -LiteralPath (Join-Path $repo 'resources/licenses/KKSceneTimelineInfo-NOTICE.txt') -Destination $notices -Force
+Copy-Item -LiteralPath (Join-Path $repo 'resources/licenses/InnoSetup-ChineseSimplified-MIT.txt') -Destination $notices -Force
 foreach ($file in @('depth/LICENSE-Depth-Anything.txt', 'depth/LICENSE-ONNXRuntime.txt', 'depth/ThirdPartyNotices.txt', 'model/LICENSE.txt', 'modthumb/LICENSES.txt')) {
     $target = Join-Path $notices $file
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
