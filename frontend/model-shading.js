@@ -1,4 +1,4 @@
-import {applyDrawState,forwardState,splitEyeFringes} from "./model-draw-state.js";
+import {applyDrawState,earlyPlusAtlas,forwardState,splitEyeFringes} from "./model-draw-state.js";
 import * as T from "./vendor/model/three.js";
 import {shaderFamily,mappedUTSHosiery} from "./model-materials.js";
 import {garmentGroup,garmentMaskBit,convertedBra} from "./model-environment.js";
@@ -1064,13 +1064,15 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     // layers underneath when the native shader is unavailable.
     // Accessories can contain both faces of the same ornament in a single
     // submesh. Honour the author's depth switch even on a blended layer.
-    const depthAccessory=part.role==="accessory"&&changed("_AlphaOptionZWrite")&&
-      !hair&&!skin&&!eye&&!input.insideFringe;
-    if(info.game==="kk"&&(part.role==="clothes"||part.role==="clothesPart"||depthAccessory)&&!hosiery&&
-       mat.transparent&&!input.copied&&/^xukmi\/MainAlphaPlus(?:Tess)?$/i.test(input.shader)&&
-       !changed("_SrcBlend")&&!changed("_DstBlend")&&input.floats?._AlphaOptionCutoff!==0&&
-       mat.alphaTest>0)
-      mat.depthWrite=input.floats?._AlphaOptionZWrite!==0;
+    if(info.game==="kk"&&!hosiery&&mat.transparent&&!input.copied&&
+       /^xukmi\/MainAlphaPlus(?:Tess)?$/i.test(input.shader)&&
+       !changed("_SrcBlend")&&!changed("_DstBlend")&&input.floats?._AlphaOptionCutoff!==0){
+      const item=part.role==="accessory"&&!hair&&!skin&&!eye&&!input.insideFringe;
+      if(mat.alphaTest>0&&(part.role==="clothes"||part.role==="clothesPart"||item&&changed("_AlphaOptionZWrite")))
+        mat.depthWrite=input.floats?._AlphaOptionZWrite!==0;
+      if(item&&mat.opacity===1&&mat.alphaTest===0&&!mat.defines.OP_SHEER&&earlyPlusAtlas(input))
+        mat.depthWrite=true;
+    }
     // A late queue and alpha blending do not imply ZWrite Off. Keep the
     // prefab's depth-writing pass for overlapping panels on the same atlas.
     if(info.game==="kk"&&part.guid&&(cloth||part.role==="accessory")&&

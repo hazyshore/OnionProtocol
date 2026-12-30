@@ -119,13 +119,16 @@ func previewRecordDetail(c *editorCard, id string) string {
 		if version != "" {
 			title += " " + version
 		}
-		if !previewShapeEnabled(f) {
+		if enabled := f.at("GameplayEnabled"); enabled != nil && !enabled.truth() {
 			return title + " · 卡内已关闭形变"
 		}
 		if len(f.at("meshBlendShape").binary()) > 0 {
 			return title + " · 自定义形变未复现"
 		}
 		if n, _ := modelNumber(f.at("inflationSize")); n > 0 {
+			if f.at("GameplayEnabled") == nil {
+				return title + " · 仅保存体型参数，可手动预览"
+			}
 			return title + " · 参数形变近似"
 		}
 		return title + " · 无启用的形变"
@@ -318,8 +321,12 @@ func readModelCompatibility(card *editorCard, outfit int, external *modelCoordin
 	if shape == nil {
 		shape = previewPlugin(card, "KKS_PregnancyPlus")
 	}
-	if size, ok := modelNumber(shape.at("inflationSize")); ok && size > 0 && previewShapeEnabled(shape) {
-		out.Shape = modelFields{"size": size}
+	// A saved slider value alone does not establish that the maker applied it.
+	// Keep unflagged presets available for manual preview. Explicitly disabled
+	// profiles retain their old behaviour and never enter the preview.
+	enabled := shape.at("GameplayEnabled")
+	if size, ok := modelNumber(shape.at("inflationSize")); ok && size > 0 && (enabled == nil || enabled.truth()) {
+		out.Shape = modelFields{"size": size, "enabled": enabled != nil}
 		for _, k := range strings.Fields("MoveY MoveZ StretchX StretchY ShiftY ShiftZ TaperY TaperZ Multiplier ClothOffset Roundness Drop") {
 			if n, ok := modelNumber(shape.at("inflation" + k)); ok {
 				out.Shape[k] = n
@@ -327,13 +334,6 @@ func readModelCompatibility(card *editorCard, outfit int, external *modelCoordin
 		}
 	}
 	return out
-}
-
-// Disabled profiles retain their slider values for the next time the user
-// enables the plugin. Older cards may omit the switch entirely.
-func previewShapeEnabled(data *editorMP) bool {
-	enabled := data.at("GameplayEnabled")
-	return enabled == nil || enabled.truth()
 }
 
 // The parent plugin keys a transform by the concatenated names from the

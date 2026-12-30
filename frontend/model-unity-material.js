@@ -1,4 +1,5 @@
 import {shaderProfiles} from "./model-shader-profiles.js";
+import {earlyPlusAtlas} from "./model-draw-state.js";
 
 // A shader-only swap can reuse the native garment's texture bindings.
 // Texture edits need the general draft path, including UV-only changes.
@@ -114,13 +115,16 @@ export function nativeSurfacePlan(game,part,source,surface,reason,repeated=false
   // native reflection maps for early cutouts. Late lace layers keep the
   // aligned shader's separate alpha blend over a transparent canvas.
   if(game==="kk"&&part.role==="accessory"&&shader==="xukmi/MainAlphaPlus"&&
-     !reason&&!repeated&&surface.kind===0&&surface.blend&&surface.depthWrite&&surface.cutoff>0&&
+     !reason&&!repeated&&surface.kind===0&&surface.blend&&surface.depthWrite&&
      surface.opacity===1&&surface.main>=0&&surface.under<0&&surface.over<0&&
      !surface.aligned?.depthFirst&&!surface.aligned?.sheer&&!source.runtimeClothes?.useColor&&
      surface.draw?.zTest===4&&surface.draw.src===5&&surface.draw.dst===10&&surface.draw.queue<=2500&&
-     changed("shader")&&changed("_MainTex")&&changed("_AlphaOptionZWrite")&&
-     source.floats?._AlphaOptionZWrite===1&&source.floats._AlphaOptionCutoff===1&&
-     !changed("_alpha")&&!changed("_Alpha")&&mapped("_MainTex")&&!mapped("_AlphaMask"))return {direct:true};
+     changed("shader")&&changed("_MainTex")&&!changed("_alpha")&&!changed("_Alpha")&&
+     mapped("_MainTex")&&!mapped("_AlphaMask")){
+    if(surface.cutoff===0&&earlyPlusAtlas(source))return {direct:true};
+    if(surface.cutoff>0&&changed("_AlphaOptionZWrite")&&source.floats?._AlphaOptionZWrite===1&&
+       source.floats._AlphaOptionCutoff===1)return {direct:true};
+  }
   if(["_CullOption","_AlphaOptionZWrite","_Cutoff"].some(changed))return;
   if(game!=="kk"&&part.role!=="accessory")return;
   if(reason==="faceOutline"&&surface.main>=0&&surface.face&&shader==="Shader Forge/main_skin")return {contour:true};

@@ -1,7 +1,7 @@
 // Recognise fixed data formats. Card-supplied names never select a script or DLL.
 export const defaults=Object.freeze({materials:true,overlays:true,faceUnder:true,bodyUnder:true,objects:true,bones:true,hair:true,maker:false,
   clothingHides:true,externalCoat:false,
-  heels:true,extra:true,parents:true,dynamics:true,accessoryPhysics:true,hairShadows:true,coverage:true,shape:true,fit:true,breathing:null,shoulders:null});
+  heels:true,extra:true,parents:true,dynamics:true,accessoryPhysics:true,hairShadows:true,coverage:true,shape:null,fit:true,breathing:null,shoulders:null});
 
 const adapters=new Map([
   ["com.deathweasel.bepinex.materialeditor","MaterialEditor"],
@@ -30,7 +30,7 @@ export function preparePreview(info,state) {
     fullBraMask:state.coverage!==false&&data.fullBraMask===true,
     garments:state.overlays===false?null:data.garments,
     accessoryPhysics:state.accessoryPhysics===false?null:data.accessoryPhysics,boneRoots:data.boneRoots,
-    dynamics:state.dynamics===false?null:data.dynamics,shape:state.shape===false?null:data.shape,
+    dynamics:state.dynamics===false?null:data.dynamics,shape:(state.shape??data.shape?.enabled)?data.shape:null,
     ik:ik?.BreathingEnabled||ik?.ShoulderRotatorEnabled?ik:null};
   return {...info,overlays,heel:state.heels===false?null:info.heel,notes:[...(info.notes||[])],useOverlays:state.overlays,
     clothingHides:state.clothingHides,externalCoat:state.externalCoat,
@@ -87,7 +87,7 @@ export function pluginRows(info,viewer,state) {
     const repeated=targets.size<total && stats.dynamics<total;
     rows.push(["dynamics","DBDE",true,"动态骨骼",`匹配 ${stats.dynamics} / ${total} 条`+(repeated?" · 含同路径记录":"")]);
   }
-  if(data.shape)rows.push(["shape","PregnancyPlus",true,"体型近似",`调整 ${stats.shape} 个网格`]);
+  if(data.shape)rows.push(["shape","PregnancyPlus",true,"腹部形变近似",`调整 ${stats.shape} 个网格`,data.shape.enabled===true]);
   if(data.ik){
     const bpm=Math.max(2,Math.min(80,data.ik.BreathingBPM??15));
     rows.push(["breathing","AdvIK · 呼吸",true,"跟随动作播放",`每分钟 ${bpm} 次`,!!data.ik.BreathingEnabled]);
@@ -97,7 +97,7 @@ export function pluginRows(info,viewer,state) {
     const fallback=key==="bones" && info.boneFallback || key==="fit"&&state.fit!==false&&!data.fit.applied;
     const active=!!available && (state[key]??saved??true) && !fallback;
     const status=fallback ? detail : !available ? "当前方案无数据" : active ? detail :
-      saved===false&&state[key]==null?"卡内关闭":"已关闭";
+      saved===false&&state[key]==null?(key==="shape"?"默认关闭，可手动开启":"卡内关闭"):"已关闭";
     return {key,name,active,available:!!available,fallback,label:label+" · "+status};
   });
 }

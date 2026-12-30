@@ -9,6 +9,20 @@ const viewer={materialReport:{},objStats:{},compatStats:{extra:2,dynamics:1,pare
 const data={extra:2,parents:{22:"target"},parentCount:1,dynamics:[{slot:22,path:"A/root",weight:.75}],
   shape:{size:2},ik:{BreathingEnabled:false,BreathingBPM:15,ShoulderRotatorEnabled:false}};
 const info={compatibility:data};
+test("PregnancyPlus sliders without an enable flag require manual preview and reset cleanly",()=>{
+  for(const shape of [{size:25},{size:25,enabled:false},{size:25,enabled:true}]){
+    const card={compatibility:{shape}};
+    for(const value of [null,true,false,null]){
+      const state={...defaults,shape:value};
+      const active=value??(shape.enabled===true);
+      assert.equal(preparePreview(card,state).compatibility.shape,active?shape:null);
+      const row=pluginRows(card,viewer,state).find(r=>r.key==="shape");
+      assert.equal(row.active,active);
+      if(value===null&&!active)assert.match(row.label,/默认关闭/);
+    }
+  }
+  assert.equal(preparePreview(info,defaults).compatibility.shape,null);
+});
 test("saved options, manual overrides and restore stay isolated",()=>{
   assert.equal(preparePreview(info,defaults).compatibility.ik,null);
   const next=preparePreview(info,{...defaults,breathing:true,dynamics:false,extra:false,shape:false,parents:false}).compatibility;

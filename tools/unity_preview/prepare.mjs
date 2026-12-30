@@ -73,7 +73,9 @@ if(info.emblem && fs.existsSync(path.join(dir,"emblem.png"))){
     if(main&&!main.texture)main.texture="card-emblem";
   }
 }
-const compat=info.compatibility||{};
+const compat={...info.compatibility};
+// Offline exports without a settings object bypass preparePreview.
+if(!meta.settings&&!compat.shape?.enabled)compat.shape=null;
 const pose=createPoseEffects(rig,compat.ik);
 const chunks=[], textures=[], materials=[], meshes=[], ids=new Map(), unique=new Map();
 let offset=0;

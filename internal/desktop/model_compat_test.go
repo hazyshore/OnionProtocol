@@ -95,14 +95,17 @@ func TestModelPluginDefaultsAndMetadata(t *testing.T) {
 		t.Fatal("version-only data changed shape")
 	}
 	f.set("inflationSize", mpEditorValue(float32(5)))
-	if readModelCompatibility(card, 0, nil, ch).Shape["size"] != float64(5) {
-		t.Fatal("shape not read")
+	for _, id := range []string{"KK_PregnancyPlus", "KKS_PregnancyPlus"} {
+		shape := readModelCompatibility(compatFixture(id, f), 0, nil, ch).Shape
+		if shape["size"] != float64(5) || shape["enabled"] != false {
+			t.Fatalf("%s missing switch must keep the preset opt-in: %v", id, shape)
+		}
 	}
 	for _, enabled := range []bool{false, true} {
 		f.set("GameplayEnabled", mpEditorValue(enabled))
 		for _, id := range []string{"KK_PregnancyPlus", "KKS_PregnancyPlus"} {
 			got := readModelCompatibility(compatFixture(id, f), 0, nil, ch)
-			if (got.Shape != nil) != enabled {
+			if (got.Shape != nil) != enabled || enabled && got.Shape["enabled"] != true {
 				t.Fatalf("%s ignored enabled=%v", id, enabled)
 			}
 		}

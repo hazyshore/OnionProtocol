@@ -57,6 +57,19 @@ export function forwardState(source){
   return result;
 }
 
+// A zero cutoff doesn't disable MainAlphaPlus's default ZWrite. On early
+// double-sided, painted accessories the back can otherwise cover the front.
+// Leave layered, masked and deliberately translucent materials alone.
+export function earlyPlusAtlas(source){
+  const f=source.floats,edits=source.edited;
+  return source.shader==="xukmi/MainAlphaPlus"&&source.queue>=1000&&source.queue<=2500&&
+    f?._Cutoff===0&&f._CullOption===0&&f._AlphaOptionZWrite!==0&&f._AlphaOptionCutoff!==0&&
+    edits?.has("shader")&&edits.has("_MainTex")&&edits.has("_Cutoff")&&edits.has("_CullOption")&&
+    !["_Alpha","_alpha","_ZWrite","_ZTest","_SrcBlend","_DstBlend"].some(k=>edits.has(k))&&
+    source.textures?.some(t=>t.property==="_MainTex"&&t.texture)&&
+    source.textures.every(t=>!t.texture||t.property==="_MainTex");
+}
+
 export function applyDrawState(mat,source,eye=0,layeredFringe=false) {
   const f=source.floats||{}, edited=k=>source.edited?.has(k);
   const read=(key,max,def)=>edited(key)&&Number.isInteger(f[key])&&f[key]>=0&&f[key]<=max?f[key]:def;

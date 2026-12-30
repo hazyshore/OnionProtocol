@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createShading,eyePass,linearPng} from "../frontend/model-shading.js";
 import {lidOpenness,gazeRates,irisMotion,restoreEyeMaterials} from "../frontend/model-expression.js";
-import {unityMaterial} from "../frontend/model-unity-material.js";
+import {nativeSurfacePlan,unityMaterial} from "../frontend/model-unity-material.js";
 import {resolveMaterials} from "../frontend/model-materials.js";
 import {Mesh,BufferGeometry,SRGBColorSpace,EqualStencilFunc,ReplaceStencilOp} from "../frontend/vendor/model/three.js";
 
@@ -202,6 +202,27 @@ test("KK accessory cutouts respect the saved Plus depth switch without making la
     assert.equal((await draw({...on,[key]:0})).depthWrite,false);
   assert.equal((await draw()).depthWrite,false);
   assert.equal((await draw(on,{copied:true})).depthWrite,false);
+});
+
+test("double-sided Plus accessories with a zero cutoff retain default depth and native shading",async t=>{
+  const {images,input}=fixture(t);
+  const sh=createShading(images,{game:"kk"},null,true);
+  t.after(()=>sh.dispose());
+  const part={role:"accessory",categoryNo:122,partIndex:3};
+  let id=0;
+  const draw=async(extra={},patch={})=>{
+    const floats={_Cutoff:0,_CullOption:0,...extra};
+    const src={...input,id:String(id++),name:"painted",sourceProfile:"main-alpha",shader:"xukmi/MainAlphaPlus",
+      queue:2500,textures:[input.textures[0]],floats,edited:new Set(["shader","_MainTex",...Object.keys(floats)]),...patch};
+    const mat=await sh.material(src,part);
+    const s=unityMaterial(mat,src,0,tex=>tex?1:-1);
+    return [s.depthWrite,nativeSurfacePlan("kk",part,src,s)];
+  };
+  assert.deepEqual(await draw(),[true,{direct:true}]);
+  for(const floats of [{_AlphaOptionZWrite:0},{_ZWrite:0},{_Alpha:.5},{_CullOption:2},{_AlphaOptionCutoff:0}])
+    assert.deepEqual(await draw(floats),[false,undefined]);
+  for(const patch of [{queue:2501},{copied:true},{textures:input.textures},{edited:new Set(["shader","_Cutoff"])}])
+    assert.deepEqual(await draw({},patch),[false,undefined]);
 });
 
 function garment(t) {
