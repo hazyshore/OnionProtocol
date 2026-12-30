@@ -86,6 +86,8 @@ type completionState struct {
 	report    CompletionReport
 	cloudHTTP *http.Client
 	downloads []CompletionDownloadRecord
+	view      *completionView
+	selection map[int]bool
 }
 
 func (a *App) CompletionIndex() (CompletionIndexState, error) {
@@ -496,6 +498,8 @@ func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ Completio
 	a.completion.mu.Lock()
 	defer a.completion.mu.Unlock()
 	a.completion.report = out
+	a.completion.view = nil
+	a.completion.selection = nil
 	return a.completion.report.publish(), nil
 }
 

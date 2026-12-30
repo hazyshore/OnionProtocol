@@ -74,6 +74,80 @@ def check(browser, url):
     page.close()
 
 
+def check_paged_report(browser, url):
+    page = browser.new_page(viewport={"width": 1380, "height": 880})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.add_init_script("""
+    const cards=Array.from({length:20},(_,i)=>({path:"D:/cards/"+i+".png",name:i+".png",game:"kk",kind:"character"}));
+    const row=i=>({id:String(i),card:"0.png",cardPath:cards[0].path,game:"kk",guid:"test."+i,local:"not_found",cloud:"unchecked"});
+    const first=()=>({id:"test",revision:1,total:1000000,rows:[row(1)]});
+    let selected=0;
+    window.fullReads=0;
+    window.go={desktop:{App:{
+      CompletionIndex:async()=>({ready:true,count:1,configured:true,cloudReady:true}),
+      CompletionChooseCards:async()=>["cards"],
+      CompletionQueuePaths:async()=>({cards}),
+      CompletionCheck:async()=>first(),
+      CompletionReportPage:async()=>{window.fullReads++;throw new Error("full read")},
+      CompletionReportOverview:async(id,rev,offset)=>offset?
+        {counts:{[cards[1].path]:1},next:0}:{counts:{[cards[0].path]:999999},next:999999},
+      CompletionReportView:async(id,rev,q,p,selecting,change)=>{
+        if(q.search==="expired") throw new Error("检查结果已失效");
+        if(q.search==="slow") await new Promise(resolve=>{
+          document.body.dataset.pendingView="true";
+          window.releaseSlow=resolve;
+        });
+        if(change.last) selected=change.checked?50:0;
+        const counts={all:1000000,missing:1000000,query:1000000,unchecked:1000000,export:1000000};
+        const items=Array.from({length:q.search?1:50},(_,i)=>({
+          row:row(q.search==="last"?1000000:p*50+i+1),members:1,cards:1,checked:selected && p===1?1:0,sample:["0.png"]}));
+        return {page:p,items,counts,scope:selecting?{all:selected,missing:selected,query:selected,unchecked:selected}:counts,
+          selected,groups:q.search?1:1000000,matches:q.search?1:1000000,exportable:true};
+      },
+      CompletionActionPage:async(id,rev,kind,card,selecting,group,offset)=>{
+        if(kind!=="query" || !selecting) throw new Error("bad scope");
+        return {rows:Array.from({length:25},(_,i)=>({id:String(51+offset+i)})),next:offset?0:25};
+      },
+      CompletionCheckCloud:async(id,ids,restricted)=>{
+        window.checked={ids,restricted};
+        return {...first(),cloudCheck:{total:50,checked:50,available:0}};
+      },
+      ModRepositoryProgress:async()=>({})
+    }}};
+    """)
+    page.goto(url, wait_until="networkidle")
+    loc = page.locator
+    loc('[data-module="completion"]').click()
+    loc("#completion-add-files").click()
+    loc("#completion-check").click()
+    expect(loc("#completion-result-feedback")).to_contain_text("1,000,000 条依赖记录")
+    expect(loc("#completion-queue-status")).to_contain_text("2 张有缺失")
+    loc("#completion-result-next").click()
+    expect(loc("#completion-result-page")).to_have_text("2 / 20000")
+    loc("#completion-scope").select_option("selected")
+    loc("#completion-select-page").check()
+    expect(loc("#completion-result-count")).to_contain_text("已勾选 50 条")
+    loc("#completion-next").click()
+    expect(loc("#completion-result-feedback")).to_contain_text("云端检查完成")
+    assert page.evaluate("checked") == {"restricted": True, "ids": [str(i) for i in range(51, 101)]}
+    search = loc("#completion-search")
+    search.fill("slow")
+    expect(loc("body")).to_have_attribute("data-pending-view", "true")
+    search.fill("last")
+    expect(loc("#completion-result-rows tr")).to_have_count(1)
+    expect(loc("#completion-result-rows tr")).to_have_attribute("data-id", "1000000")
+    page.evaluate("window.releaseSlow()")
+    expect(loc("#completion-result-rows tr")).to_have_attribute("data-id", "1000000")
+    search.fill("expired")
+    expect(loc("#completion-result-feedback")).to_contain_text("检查结果已失效")
+    expect(loc("#completion-count")).to_have_text("20")
+    expect(loc("#completion-check")).to_be_enabled()
+    assert page.evaluate("fullReads") == 0
+    assert not errors, errors
+    page.close()
+
+
 def check_cloud_feedback(browser, url):
     page = browser.new_page(viewport={"width": 1280, "height": 820})
     errors = []
@@ -236,6 +310,7 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(headless=True)
         try:
             url = f"http://127.0.0.1:{server.server_port}/"
+            check_paged_report(browser, url)
             check_downloads(browser, url)
             check_cloud_feedback(browser, url)
             check(browser, url)

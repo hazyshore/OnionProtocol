@@ -53,6 +53,7 @@
   let baseCount=0;
   let inGroups=false;
   let missingCards=0;
+  let remotePage, viewRequest=0, loadingView=false, searchTimer;
 
   page.dataset.native="true";
 
@@ -160,19 +161,46 @@
     return {rows,ids:restricted?rows.map(row=>row.id):[],restricted};
   }
 
-  function recommendation(rows) {
+  async function actionScope(kind,specific) {
+    if (!report?.overview) {
+      const current=operationScope();
+      return specific?{rows:rowsOf(specific),restricted:true}:current;
+    }
+    const snapshot=report;
+    const card=cardFilter();
+    const selectedOnly=scope.value==="selected";
+    if (kind==="query" && !card && !selectedOnly) return {ids:[],restricted:false};
+    return working("正在准备补齐范围…",async()=>{
+      let canceled=false,offset=0;
+      cancelLocal=()=>{canceled=true;};
+      const rows=[],ids=[];
+      do {
+        const part=await api.CompletionActionPage(snapshot.id,snapshot.revision,kind,card,selectedOnly,specific?.id || "",offset);
+        if (canceled || snapshot!==report) throw new Error("已停止准备补齐范围。");
+        for (const row of part.rows) {
+          ids.push(row.id);
+          if (kind==="copy" || kind==="download") rows.push(row);
+        }
+        offset=part.next;
+      } while (offset);
+      return {rows,ids,restricted:true};
+    });
+  }
+
+  function recommendation(rows,counts) {
     if (!report) return ["",index?.ready?"等待检查卡片":"等待准备索引"];
-    if (scope.value==="selected" && !rows.length) return ["","勾选要处理的 Mod，再选择补齐操作。"];
-    const missing=rows.filter(isMissing).length;
-    if (!missing) return ["",rows.length?"当前范围没有缺失项。":"当前范围没有依赖记录。"];
+    const total=counts?counts.all:rows.length;
+    if (scope.value==="selected" && !total) return ["","勾选要处理的 Mod，再选择补齐操作。"];
+    const missing=counts?counts.missing:rows.filter(isMissing).length;
+    if (!missing) return ["",total?"当前范围没有缺失项。":"当前范围没有依赖记录。"];
     const status=number.format(missing)+" 条缺失记录。";
-    const local=rows.filter(canCopy).length;
+    const local=counts?counts.available:rows.filter(canCopy).length;
     if (local) return ["completion-copy",status+"其中 "+number.format(local)+" 条可以从本地仓库补齐。"];
-    if (rows.some(canRetry)) return ["completion-cloud-retry",status+"重试时会跳过已检查成功的记录。"];
-    if (rows.some(row=>canQuery(row) && row.cloud==="unchecked")) return ["completion-cloud-check",status+"检查云端，看看剩余 Mod 能否下载。"];
-    const cloud=rows.filter(canDownload).length;
+    if (counts?counts.retry:rows.some(canRetry)) return ["completion-cloud-retry",status+"重试时会跳过已检查成功的记录。"];
+    if (counts?counts.unchecked:rows.some(row=>canQuery(row) && row.cloud==="unchecked")) return ["completion-cloud-check",status+"检查云端，看看剩余 Mod 能否下载。"];
+    const cloud=counts?counts.download:rows.filter(canDownload).length;
     if (cloud) return ["completion-download",status+"其中 "+number.format(cloud)+" 条可以从云端补齐。"];
-    if (rows.some(canExport)) return ["completion-export",status+"可导出清单，留待手动查找。"];
+    if (counts?counts.export:rows.some(canExport)) return ["completion-export",status+"可导出清单，留待手动查找。"];
     return ["",status+"目前没有可补齐的文件。"];
   }
   function selectionUI() {
@@ -181,29 +209,30 @@
     let total=0;
     let checked=0;
     for (const [offset,item] of displayed.entries()) {
-      const members=rowsOf(item);
-      const count=members.filter(row=>selected.has(row.id)).length;
+      const length=item.viewInfo?.members ?? rowsOf(item).length;
+      const count=item.viewInfo?.checked ?? rowsOf(item).filter(row=>selected.has(row.id)).length;
       const checkbox=table.rows[offset].querySelector("input");
-      checkbox.checked=count===members.length;
-      checkbox.indeterminate=count>0 && count<members.length;
-      checkbox.disabled=busy || !selecting;
-      total+=members.length;
+      checkbox.checked=count===length;
+      checkbox.indeterminate=count>0 && count<length;
+      checkbox.disabled=busy || loadingView || !selecting;
+      total+=length;
       checked+=count;
     }
     const selectPage=get("completion-select-page");
-    selectPage.disabled=busy || !selecting || !total;
+    selectPage.disabled=busy || loadingView || !selecting || !total;
     selectPage.checked=Boolean(total && checked===total);
     selectPage.indeterminate=checked>0 && checked<total;
-    const label=inGroups?number.format(groups.length)+" 组 · "+number.format(matches.length)+" 条卡片记录"
-      :"显示 "+number.format(matches.length)+" / "+number.format(baseCount)+" 条";
-    get("completion-result-count").textContent=label+(selecting?" · 已勾选 "+number.format(selected.size)+" 条":" · 点击 Mod 名称查看详情");
+    const matched=number.format(remotePage?.matches ?? matches.length);
+    const label=inGroups?number.format(remotePage?.groups ?? groups.length)+" 组 · "+matched+" 条卡片记录"
+      :"显示 "+matched+" / "+number.format(baseCount)+" 条";
+    get("completion-result-count").textContent=label+(selecting?" · 已勾选 "+number.format(remotePage?.selected ?? selected.size)+" 条":" · 点击 Mod 名称查看详情");
   }
   function controls() {
     const queue=cards();
     const hasCards=Boolean(queue.length);
     const current=!index?.ready?"index":report?"results":"queue";
     for (const name of ["index","queue","results"]) get("completion-"+name+"-step").dataset.currentStep=String(current===name);
-    const active=index?.ready && !busy;
+    const active=index?.ready && !busy && !loadingView;
     get("completion-history-open").disabled=busy;
     get("completion-build").disabled=busy || !index?.configured;
     get("completion-build").classList.toggle("completion-primary",Boolean(!index?.ready && index?.configured && !busy));
@@ -218,24 +247,27 @@
     for (const id of ["completion-add-files","completion-pick-files","completion-add-folder","completion-game-source","completion-settings","completion-manage","completion-more"]) get(id).disabled=busy;
     setQueueBusy(busy);
 
-    const {rows}=operationScope();
-    const available={"completion-copy":rows.some(canCopy),"completion-cloud-check":rows.some(canQuery),"completion-cloud-retry":rows.some(canRetry),
+    const rows=report?.overview?[]:operationScope().rows;
+    const counts=remotePage?.scope;
+    const available=counts?{"completion-copy":counts.available,"completion-cloud-check":counts.query,"completion-cloud-retry":counts.retry,
+      "completion-download":counts.download,"completion-export":remotePage.exportable}:
+      {"completion-copy":rows.some(canCopy),"completion-cloud-check":rows.some(canQuery),"completion-cloud-retry":rows.some(canRetry),
       "completion-download":rows.some(canDownload),"completion-export":allRows().some(canExport)};
-    const [next,summary]=recommendation(rows);
+    const [next,summary]=loadingView?["","正在整理检查结果…"]:recommendation(rows,counts);
     for (const [id,enabled] of Object.entries(available)) {
-      get(id).disabled=busy || !enabled;
+      get(id).disabled=busy || loadingView || !enabled;
       get(id).hidden=id===next || (id==="completion-cloud-retry" && !enabled);
     }
     get("completion-result-actions").hidden=!report;
     const primary=get("completion-next");
     primary.hidden=!next;
-    primary.disabled=busy || !available[next];
+    primary.disabled=busy || loadingView || !available[next];
     primary.dataset.action=next;
     const label=operationNames[next] || "";
     if (primary.textContent!==label) primary.textContent=label;
     if (get("completion-results-summary").textContent!==summary) get("completion-results-summary").textContent=summary;
     scope.options[0].textContent=cardFilter()?"当前卡片":"全部卡片";
-    scope.disabled=busy;
+    scope.disabled=busy || loadingView;
     selectionUI();
   }
   async function refreshIndex() {
@@ -303,12 +335,28 @@
 
   function workingReport(title,callback) {
     return working(title,async()=>{
+      const revision=reportRevision;
       const result=await callback();
       const first=result.report || result;
-      const revision=reportRevision;
       let canceled=false;
       cancelLocal=()=>{canceled=true;};
       try {
+        if (first.total>first.rows.length && api.CompletionReportView) {
+          first.rows=[];
+          first.overview=new Map();
+          let offset=0;
+          progress.max=first.total;
+          do {
+            progressStatus.textContent="正在统计卡片缺失项…";
+            const part=await api.CompletionReportOverview(first.id,first.revision,offset);
+            if (canceled || revision!==reportRevision) throw new Error("已停止加载结果，请重新检查卡片。已完成的文件操作会保留。");
+            if (part.next && (part.next<=offset || part.next>=first.total)) throw new Error("卡片统计不完整，请重新检查卡片。");
+            for (const [path,count] of Object.entries(part.counts)) first.overview.set(pathKey(path),count);
+            offset=part.next;
+            progress.value=offset || first.total;
+          } while (offset);
+          return result;
+        }
         await window.onionReadCompletionReport(first,(loaded,total)=>{
           if (canceled || revision!==reportRevision) throw new Error("已停止加载结果，请重新检查卡片。已完成的文件操作会保留。");
           progress.max=total;
@@ -326,15 +374,22 @@
   }
 
   function setReport(value) {
+    clearTimeout(searchTimer);
+    viewRequest++;
+    loadingView=false;
+    remotePage=undefined;
     report=value;
-    const missing=new Map();
-    for (const row of allRows()) {
-      const path=pathKey(row.cardPath);
-      missing.set(path,(missing.get(path)||0)+Number(isMissing(row)));
+    const missing=value?.overview || new Map();
+    if (!value?.overview) {
+      for (const row of allRows()) {
+        const path=pathKey(row.cardPath);
+        missing.set(path,(missing.get(path)||0)+Number(isMissing(row)));
+      }
     }
-    missingCards=Array.from(missing.values()).filter(Boolean).length;
+    missingCards=0;
+    for (const count of missing.values()) if (count) missingCards++;
     setQueueStatus(Boolean(report),missing);
-    paint();
+    return paint();
   }
   function resetReport() {
     if (get("completion-result-feedback").querySelector(".completion-outcome")) note("");
@@ -357,6 +412,7 @@
     return [...grouped.values()];
   }
   function cardLabel(item) {
+    if (item.viewInfo && inGroups) return number.format(item.viewInfo.cards)+" 张卡片";
     return item.members ? number.format(new Set(item.members.map(row=>pathKey(row.cardPath))).size)+" 张卡片" : item.card;
   }
   function sortValue(item,key) {
@@ -405,25 +461,65 @@
     id.title=idOf(item);
     mod.append(name,id);
     const card=row.insertCell();
-    card.title=item.members?cardLabel(item):item.cardPath;
+    card.title=inGroups?cardLabel(item):item.cardPath;
     card.append(element("span",cardLabel(item)),element("span",item.game.toUpperCase(),"completion-meta"));
     row.insertCell().append(badge(localNames[item.local] || item.local,localTone(item)));
     row.insertCell().append(badge(cloudLabel(item),cloudTone(item)));
     return row;
   }
-  function paint() {
-    const source=visibleCardRows();
-    baseCount=source.length;
-    const query=get("completion-search").value.trim().toLowerCase();
-    matches=source.filter(row=>filters[filter](row) && (!query || [row.name,row.guid,row.shader,row.card,row.cardPath].some(value=>value?.toLowerCase().includes(query))));
+  async function requestView(query,change) {
+    const request=++viewRequest;
+    loadingView=true;
+    frame.setAttribute("aria-busy","true");
+    table.inert=inspector.inert=true;
+    controls();
+    try {
+      const result=await api.CompletionReportView(report.id,report.revision,query,resultPage,scope.value==="selected",change || {});
+      if (request!==viewRequest) return false;
+      remotePage=result;
+      baseCount=result.counts.all || 0;
+      resultPage=result.page;
+      displayed=result.items.map(({row,...info})=>({...row,viewInfo:info}));
+      loadingView=false;
+      renderPage(result.groups,result.counts);
+      return true;
+    } catch (error) {
+      if (request!==viewRequest) return false;
+      resetReport();
+      note("无法显示检查结果，请重新检查卡片。"+String(error?.message || error),true);
+      return false;
+    } finally {
+      if (request===viewRequest) {
+        frame.removeAttribute("aria-busy");
+        table.inert=inspector.inert=false;
+      }
+    }
+  }
+
+  function paint(change) {
+    clearTimeout(searchTimer);
+    frame.removeAttribute("aria-busy");
+    table.inert=inspector.inert=false;
     const allowGrouping=cards().length>12 && !cardFilter();
     inGroups=allowGrouping && view.value==="group";
     get("completion-view-label").hidden=!allowGrouping;
+    const query=get("completion-search").value.trim().toLowerCase();
+    if (report?.overview) {
+      return requestView({card:cardFilter(),filter,search:query,group:inGroups,sort:sort?.key || "",desc:sort?.direction==="descending"},change);
+    }
+    const source=visibleCardRows();
+    baseCount=source.length;
+    matches=source.filter(row=>filters[filter](row) && (!query || [row.name,row.guid,row.shader,row.card,row.cardPath].some(value=>value?.toLowerCase().includes(query))));
     groups=inGroups ? groupRows(matches) : matches;
     if (sort) groups.sort((left,right)=>collator.compare(sortValue(left,sort.key),sortValue(right,sort.key))*(sort.direction==="ascending"?1:-1));
     const pages=Math.max(1,Math.ceil(groups.length/pageSize));
     resultPage=Math.min(resultPage,pages-1);
     displayed=groups.slice(resultPage*pageSize,(resultPage+1)*pageSize);
+    renderPage(groups.length,null,source);
+    return true;
+  }
+  function renderPage(total,counts,source) {
+    const pages=Math.max(1,Math.ceil(total/pageSize));
     if (!displayed.some(item=>item.id===inspected)) inspected=undefined;
     table.replaceChildren(...displayed.map(buildRow));
     get("completion-result-toolbar").hidden=!report;
@@ -441,7 +537,7 @@
       const key=button.dataset.completionFilter;
       button.setAttribute("aria-pressed",String(key===filter));
       const label=button.querySelector("span");
-      if (label) label.textContent=number.format(source.filter(filters[key]).length);
+      if (label) label.textContent=number.format(counts?(counts[key] || 0):source.filter(filters[key]).length);
     }
     for (const button of page.querySelectorAll("[data-sort]")) {
       if (sort?.key===button.dataset.sort) button.parentElement.setAttribute("aria-sort",sort.direction);
@@ -460,7 +556,7 @@
     const detail=element("section");
     detail.append(element("h3",nameOf(item)),element("code",idOf(item),"completion-identifier"));
     const card=element("p","来源卡片 · "+cardLabel(item)+" · "+item.game.toUpperCase());
-    card.title=item.members?item.members.slice(0,5).map(row=>row.card).join("、"):item.cardPath;
+    card.title=item.viewInfo && inGroups?item.viewInfo.sample.join("、"):item.members?item.members.slice(0,5).map(row=>row.card).join("、"):item.cardPath;
     detail.append(card);
     const fields=[item.category&&"分类 "+item.category,item.slot&&"槽位 "+item.slot,item.localSlot&&"本地槽位 "+item.localSlot,item.property&&"属性 "+item.property].filter(Boolean);
     if (fields.length) detail.append(element("p",fields.join(" · "),"completion-note"));
@@ -488,7 +584,7 @@
         const download=element("button",item.candidates.length>1?"选择候选":"下载此依赖","completion-button");
         download.type="button";
         download.disabled=busy;
-        download.addEventListener("click",()=>void run(()=>downloadRows(rowsOf(item))));
+        download.addEventListener("click",()=>void run(()=>downloadRows(item)));
         cloud.append(download);
       }
     } else if (canQuery(item) && item.cloud==="unchecked") cloud.append(element("p","检查云端后可查看候选。","completion-note"));
@@ -512,6 +608,11 @@
     if (!event.target.matches("input")) {
       showInspector(item.id);
       return;
+    }
+    if (report?.overview) {
+      const first=event.shiftKey && anchor?anchor:item.id;
+      anchor=item.id;
+      return void paint({first,last:item.id,checked:event.target.checked});
     }
     const start=event.shiftKey && anchor?groups.findIndex(entry=>entry.id===anchor):-1;
     const end=groups.indexOf(item);
@@ -538,6 +639,7 @@
     row?.querySelector("button")?.focus();
   });
   get("completion-select-page").addEventListener("change",event=>{
+    if (report?.overview && displayed.length) return void paint({first:displayed[0].id,last:displayed.at(-1).id,checked:event.target.checked});
     for (const {id} of displayed.flatMap(rowsOf)) {
       if (event.target.checked) selected.add(id);
       else selected.delete(id);
@@ -554,9 +656,14 @@
     button.closest("[popover]")?.hidePopover();
     redrawFirstPage();
   });
-  get("completion-search").addEventListener("input",redrawFirstPage);
+  get("completion-search").addEventListener("input",()=>{
+    if (!report?.overview) return redrawFirstPage();
+    clearTimeout(searchTimer);
+    viewRequest++;
+    searchTimer=setTimeout(redrawFirstPage,160);
+  });
   view.addEventListener("change",redrawFirstPage);
-  scope.addEventListener("change",controls);
+  scope.addEventListener("change",()=>report?.overview?paint():controls());
   get("completion-sort-guid").addEventListener("click",()=>{
     sort={key:"identifier",direction:sort?.key==="identifier" && sort.direction==="ascending"?"descending":"ascending"};
     redrawFirstPage();
@@ -633,10 +740,10 @@
     selected.clear();
     anchor=inspected=undefined;
     resultPage=0;
-    filter=result.rows?.some(isMissing)?"missing":"all";
+    filter=(result.overview?Array.from(result.overview.values()).some(Boolean):result.rows?.some(isMissing))?"missing":"all";
     scope.value="all";
-    setReport(result);
-    const stats=number.format(queue.length)+" 张卡片 · "+number.format(allRows().length)+" 条依赖记录";
+    if (!await setReport(result)) return;
+    const stats=number.format(queue.length)+" 张卡片 · "+number.format(result.total ?? result.rows.length)+" 条依赖记录";
     if (result.warnings?.length) showOutcome("卡片检查有提示",stats+" · "+number.format(result.warnings.length)+" 条提示",result);
     else note("检查完成 · "+stats);
     if (!get("completion-next").hidden) get("completion-next").focus({preventScroll:true});
@@ -832,8 +939,8 @@
   historyPrev.onclick=()=>{historyOffsets.pop();void loadHistory();};
   historyNext.onclick=()=>{historyOffsets.push(nextOffset);void loadHistory();};
 
-  function summarize(result,label) {
-    setReport(result.report);
+  async function summarize(result,label) {
+    if (!await setReport(result.report)) return;
     const {count,skipped,warnings=[],cloudIssues:issues=[],canceled,savedFolders=[]}=result;
     const stats=number.format(count)+" 个 Mod"+(skipped?" · 跳过 "+number.format(skipped)+" 个":"");
     const failures=issues.reduce((sum,item)=>sum+item.count,0);
@@ -850,7 +957,9 @@
   on("completion-copy",async()=>{
     if (busy || !report) return;
     const snapshot=report;
-    const {rows,ids,restricted}=operationScope();
+    const current=await actionScope("copy");
+    if (!current || report!==snapshot) return;
+    const {rows,ids,restricted}=current;
     const targets=new Map();
     const review=new Set();
     for (const row of rows.filter(canCopy)) {
@@ -871,7 +980,7 @@
     if (review.size) summary.push("以下 Mod 仅匹配到 GUID，请核对版本 · "+[...review].slice(0,8).join("、")+(review.size>8?" 等 "+review.size+" 项":""));
     if (!await confirm("从外部仓库复制到游戏 Mods","确认复制",()=>summary.join("\n")) || !confirmReport(snapshot)) return;
     const result=await workingReport("正在复制 Mod…",()=>api.CompletionCopy(snapshot.id,ids,restricted));
-    if (result && report===snapshot) summarize(result,"本地复制");
+    if (result && report===snapshot) await summarize(result,"本地复制");
     await refreshIndex();
   });
   async function checkCloud(retry) {
@@ -881,12 +990,13 @@
       return;
     }
     const snapshot=report;
-    const scope=operationScope();
-    const ids=retry?scope.rows.filter(canRetry).map(row=>row.id):scope.ids;
+    const scope=await actionScope(retry?"retry":"query");
+    if (!scope || report!==snapshot) return;
+    const ids=retry && !snapshot.overview?scope.rows.filter(canRetry).map(row=>row.id):scope.ids;
     if (retry && !ids.length) return;
     const result=await workingReport("正在检查云端…",()=>api.CompletionCheckCloud(snapshot.id,ids,retry || scope.restricted));
     if (!result || report!==snapshot) return;
-    setReport(result);
+    if (!await setReport(result)) return;
     showCloudCheck(result.cloudCheck);
   }
   on("completion-cloud-check",()=>checkCloud(false));
@@ -899,8 +1009,9 @@
       return;
     }
     const snapshot=report;
-    const current=operationScope();
-    const rows=(specific || current.rows).filter(canDownload);
+    const current=await actionScope("download",specific);
+    if (!current || report!==snapshot) return;
+    const rows=current.rows.filter(canDownload);
     if (!rows.length) return;
     const ids=rows.map(row=>row.id);
     const options=await working("正在确认下载位置…",()=>api.CompletionPrepareDownloads(snapshot.id,ids));
@@ -948,7 +1059,7 @@
     if (!chosen || !confirmReport(snapshot)) return;
     const choices=Object.fromEntries(Array.from(keys,([id,key])=>[id,chosen.get(key)]));
     const result=await workingReport("正在下载云端 Mod…",()=>api.CompletionDownloadTo(snapshot.id,ids,choices,destination.mode,destination.targets));
-    if (result && report===snapshot) summarize(result,"云端下载");
+    if (result && report===snapshot) await summarize(result,"云端下载");
     await refreshIndex();
   }
   on("completion-download",()=>downloadRows());
@@ -1060,7 +1171,7 @@
   });
   window.addEventListener("onion:mod-sources-changed", resetReport);
   window.addEventListener("onion:mod-index-changed", resetReport);
-  window.onionCompletionNative={choose,addConfigured,addBrowserCards,get busy(){return busy;},saveCloudSettings,refreshCardSources};
+  window.onionCompletionNative={choose,addConfigured,addBrowserCards,get busy(){return busy || loadingView;},saveCloudSettings,refreshCardSources};
   paint();
 })();
 
