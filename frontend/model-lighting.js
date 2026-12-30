@@ -44,7 +44,7 @@ export function advancedLightingPanel(get,refresh){
       for(const slider of row.querySelectorAll("input[type=range]"))slider.disabled=!on(name);
     }
     note.textContent=!supported?"需要支持高级光影的 Unity 预览组件。":
-      toggle.checked&&!main.checked?"请先在「光照」中打开投影，才能使用 PCSS。":
+      toggle.checked&&!main.checked?"请先在「阴影」中打开投影，才能使用 PCSS。":
       "仅影响本次预览，不写入角色卡或游戏。";
   }
   function reset(){
@@ -165,6 +165,8 @@ export function lightingPanel(get,refresh){
     const item=styles[preset.value];
     if(item?.user&&store(saved.filter(s=>s?.name!==item.name)))note.textContent="已删除预设，当前画面保持不变。";
   };
-  return {load,reset,frame:()=>({ramp:ramp.disabled?-1:ramp.selectedIndex,
-    lineWidth:+fields.width.value/100,lineDepth:+fields.density.value/100})};
+  return {load,reset,get original(){return defaults;},
+    frame:original=>original?{ramp:ramps.findIndex(r=>keyOf(r)===defaults.key),
+      lineWidth:defaults.width/100,lineDepth:defaults.density/100}:
+      {ramp:ramp.disabled?-1:ramp.selectedIndex,lineWidth:+fields.width.value/100,lineDepth:+fields.density.value/100}};
 }

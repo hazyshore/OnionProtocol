@@ -2,11 +2,11 @@
   const api=window.onionDesktopApp;
   const get=id=>document.getElementById("model-"+id);
   const page=get("page"), canvas=get("image"), stage=get("stage");
-  const effects=get("effects"),lighting=get("lighting"),drawers=[lighting,effects];
+  const lighting=get("lighting"),drawers=[...get("utilities").querySelectorAll(".model-effects")];
   const openDrawer=()=>drawers.find(d=>d.open);
   function closeDrawers(){for(const d of drawers)d.open=false;}
   let toon,heels,skin,advanced;
-  const scenery=window.onionModelBackground(get);
+  const scenery=window.onionModelBackground(get,applyEffects);
   const wideDisplay=matchMedia("(color-gamut: p3)");
   const actions=get("list"), search=get("search"), controls=window.onionModelControls;
   const motionKind=get("motion-kind"),motionRefresh=get("motion-refresh"),motionNote=get("motion-note");
@@ -234,32 +234,54 @@
   viewportResize.observe(stage);
   document.getElementById("me-browse").addEventListener("click",()=>requestAnimationFrame(()=>view(220)));
   viewportResize.observe(canvas,{box:"device-pixel-content-box"});
+  let comparing="";
+  function compareLight(next=""){
+    comparing=next;
+    for(const id of ["light","shadow"]){
+      const b=get(id+"-compare");
+      b.setAttribute("aria-pressed",String(next===id));
+      b.textContent=next===id?"返回调整":"对比原效果";
+    }
+  }
+  for(const id of ["light","shadow"])get(id+"-compare").onclick=()=>{
+    compareLight(comparing===id?"":id);
+    applyEffects();
+  };
   for(const drawer of drawers)drawer.addEventListener("toggle",()=>{
     if (drawer.open) {
       for(const other of drawers)if(other!==drawer)other.open=false;
       controls.closePanel();
+    }else if(drawer===lighting&&comparing){
+      compareLight();applyEffects();
     }
     view(300);
   });
   for(const drawer of drawers){
+    drawer.querySelector(".model-fx-close").onclick=()=>{
+      drawer.open=false;
+      drawer.querySelector("summary").focus();
+    };
     const panels=drawer.querySelectorAll(".model-effects-nav [aria-controls]");
     for (const tab of panels) tab.onclick=()=>{
       for (const b of panels) {
         b.setAttribute("aria-pressed",String(b===tab));
         document.getElementById(b.getAttribute("aria-controls")).hidden=b!==tab;
       }
-      drawer.querySelector(".model-effects-panel").scrollTop=0;
+      for(const bar of drawer.querySelectorAll("footer[data-for]"))bar.hidden=bar.dataset.for!==tab.getAttribute("aria-controls");
+      drawer.querySelector(".model-effects-body").scrollTop=0;
+      if(comparing){compareLight();applyEffects();}
     };
   }
   const times=lighting.querySelectorAll("[data-time]");
-  for (const b of times) b.onclick=()=>{get("time").value=b.dataset.time;applyEffects();};
-  const toonFold=get("toon-fold");
-  toonFold.addEventListener("toggle",()=>{
-    if(toonFold.open&&lighting.open){
-      const list=toonFold.closest(".model-effects-panel");
-      list.scrollTop=Math.min(toonFold.offsetTop,list.scrollHeight-list.clientHeight);
-    }
-  });
+  for (const b of times) b.onclick=()=>{compareLight();get("time").value=b.dataset.time;applyEffects();};
+  get("collision-settings").onclick=()=>{
+    get("tab-addons").click();
+    get("native-tab").click();
+    get("plugin-purpose").value="all";
+    get("inventory-search").value="Colliders";
+    get("plugin-inventory").querySelector('[data-scope="all"]').click();
+    get("plugin-now-colliders")?.scrollIntoView({block:"nearest"});
+  };
   const readings=[...get("utilities").querySelectorAll('label input[type="range"]')].map(input=>{
     const readout=document.createElement("span");
     readout.setAttribute("aria-hidden","true");
@@ -366,10 +388,11 @@
         if(follow)field.value=String(value);
       }
     }
-    const time=get("time").value, background=get("background").value;
+    const original=comparing==="light",shadow=comparing==="shadow";
+    const time=original?"0":get("time").value;
     // Keep dark text legible over both fixed backgrounds and the evening sky.
-    scenery.update(card);
-    const lift=background==="scene" ? .20 : background==="navy" ? .30 : background==="gray" ? .16 : Math.max(0,Number(time)-50)*.0056;
+    const background=scenery.update(card);
+    const lift=background==="scene" ? .20 : background?.css ? (1-background.backdrop)*.3 : Math.max(0,Number(time)-50)*.0056;
     page.style.setProperty("--glass-lift",String(lift));
     for (const update of readings) update();
     for (const b of times) b.setAttribute("aria-pressed",String(time===b.dataset.time));
@@ -397,19 +420,21 @@
     get("inertia").disabled=!moving;
     get("wind").disabled=!physics||![...viewer.physicsRoles].some(role=>role!=="chest" && physicsGroups[role]);
     get("chains").textContent=viewer.chains ? viewer.chains+" 条骨链" : "无动态骨链";
+    get("collision-settings").disabled=get("native-tab").hidden||!get("plugin-now-colliders");
     get("face-eyes").value=get("eyes").value;
     const gamut=get("gamut");
     get("adaptive").disabled=!viewer.direct;
-    const activeGamut=viewer.configure({physics,torsoProfile,adaptive:get("adaptive").checked,gamut:gamut.value,wide:wideDisplay.matches,
+    const activeGamut=viewer.configure({physics,torsoProfile,adaptive:get("adaptive").checked,antiAliasing:Number(get("aa").value),gamut:gamut.value,wide:wideDisplay.matches,
       eyeShape:controls.face.eye,mouthShape:controls.face.mouth,
-      background,skinShadow:ratio("skin-shadow"),skinFinish:skin?.frame(),advancedLighting:advanced?.frame(),
+      background,skinShadow:shadow ? .08 : ratio("skin-shadow"),skinFinish:skin?.frame(),advancedLighting:advanced?.frame(),
       skinScale:skin?.scaleFrame(),
-      shadowDepth:ratio("shadow-depth"),shadowTone:ratio("shadow-tone"),softness:ratio("softness"),post:postOptions(),
-      timeOfDay:Number(time)/100,brightness:Number(get("brightness").value)/100,blink:get("blink").checked,
+      shadowDepth:shadow?toon.original.shadow/100:ratio("shadow-depth"),shadowTone:shadow?0:ratio("shadow-tone"),softness:shadow ? .08 : ratio("softness"),post:postOptions(),
+      timeOfDay:Number(time)/100,brightness:original?1:ratio("brightness"),blink:get("blink").checked,
       inertia:Number(get("inertia").value)/100,physicsGroups,
-      mouthOpen:Number(get("mouth-open").value)/100,shadows:get("shadows").checked,eyeOpen:Number(get("eyes").value)/100,
-      angle:Number(get("angle").value),gloss:Number(get("gloss").value)/100,
-      toon:toon.frame(),line:Math.round(ratio("line")*55)/20,wind:Number(get("wind").value)/100});
+      mouthOpen:Number(get("mouth-open").value)/100,shadows:shadow?get("shadows").defaultChecked:get("shadows").checked,eyeOpen:Number(get("eyes").value)/100,
+      angle:original?0:Number(get("angle").value),gloss:original?1:ratio("gloss"),
+      toon:toon.frame(shadow),line:Math.round((shadow?toon.original.width/100:ratio("line"))*55)/20,wind:Number(get("wind").value)/100});
+    if(background==="auto")get("bg-sample").style.background=canvas.style.background||"linear-gradient(135deg,#f8fdff,#d1e4f4)";
     const automatic=gamut.options[0];
     const name=activeGamut==="display-p3"?"P3":"sRGB";
     if (gamut.value==="auto") {
@@ -429,18 +454,31 @@
     }
   }
   get("light-defaults").onclick=()=>{
+    compareLight();
     resetInputs(get("light-controls"));
+    applyEffects();
+  };
+  get("shadow-defaults").onclick=()=>{
+    compareLight();
+    resetInputs(get("shadow-controls"));
     advanced?.sync();
     toon?.reset();
     applyEffects();
   };
-  get("defaults").onclick=()=>{
-    resetInputs(effects);
+  get("physics-defaults").onclick=()=>{
+    resetInputs(get("dynamics"));
     ++importVersion;
     profileSelect.value="natural";showProfile();
+    applyEffects();
+  };
+  get("defaults").onclick=()=>{
+    resetInputs(get("picture"));
     get("gamut").value="auto";
-    get("background").value="auto";
-    viewer?.parts.reset();
+    get("aa").value="0";
+    applyEffects();
+  };
+  get("post-reset").onclick=()=>{
+    resetInputs(get("post"));
     applyEffects();
   };
   page.addEventListener("pointerdown",e=>{
@@ -448,7 +486,9 @@
   });
   for(const drawer of drawers){
     drawer.addEventListener("input",event=>{
-      if(event.target!==get("toon-name")&&event.target.type!=="file")applyEffects();
+      if(drawer.id==="model-background-panel"||event.target===get("toon-name")||event.target.type==="file")return;
+      if(comparing)compareLight();
+      applyEffects();
     });
     drawer.addEventListener("keydown",e=>{
       if (e.key==="Escape") { e.preventDefault();drawer.open=false;drawer.querySelector("summary").focus(); }
@@ -502,7 +542,8 @@
   function display(busy=false,error="") {
     rootRepair.clear();
     unityController?.sync();
-    for (const id of ["image","views","tools","utilities","lighting","effects","focus","tabs"]) get(id).hidden=!viewer;
+    for (const id of ["image","views","tools","utilities","focus","tabs"]) get(id).hidden=!viewer;
+    for(const drawer of drawers)drawer.hidden=!viewer;
     get("cardbar").hidden=!viewer&&!busy;
     revealDocks();
     if (!viewer) closeDrawers();
@@ -532,6 +573,7 @@
   }
   function release(keep=false,switching=false) {
     skin?.detach(keep);
+    get("aa").disabled=true;
     advanced?.detach(keep);
     heels?.clear();
     if(!keep)scenery.clear();
@@ -1128,6 +1170,7 @@
   get("next-card").onclick=()=>stepCard(1);
   const unityController=window.onionUnityController?.({
     beforeAttach:(current,status,url)=>{
+      get("aa").disabled=!status?.antiAliasing;
       advanced?.attach(status);
       skin?.attach(status,url);
       if(pluginState.heels!==false)heels?.load(current,status);

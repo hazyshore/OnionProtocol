@@ -1167,6 +1167,7 @@
     <section class="model-page" id="model-page" aria-labelledby="page-title" hidden>
       <div class="model-stage" id="model-stage">
         <img id="model-scenery" alt="" hidden>
+        <img id="model-local-background" alt="" hidden>
         <canvas id="model-image" aria-label="角色三维模型，单击选取物体，拖动旋转，右键上下平移，滚轮缩放" hidden></canvas>
         <div class="model-empty" id="model-empty">
           <svg viewBox="0 0 164 116" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
@@ -1234,210 +1235,270 @@
             <span>MMD</span>
           </button>
           <details class="model-effects" id="model-lighting" name="model-options" hidden>
-            <summary aria-label="光源" title="光源">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="4.2"/><path d="M12 1.5V4m0 16v2.5M1.5 12H4m16 0h2.5M4.6 4.6l1.8 1.8m11.2 11.2 1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/>
-              </svg><span>光源</span>
+            <summary aria-label="光影" title="光影">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 1.5V4m0 16v2.5M1.5 12H4m16 0h2.5M4.6 4.6l1.8 1.8m11 11L19 19M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg><span>光影</span>
             </summary>
-            <div class="model-effects-panel">
-              <div class="model-effects-nav" role="group" aria-label="光源选项">
-                <button type="button" aria-controls="model-light-controls" aria-pressed="true">光照</button>
+            <div class="model-effects-panel" role="region" aria-label="光影设置">
+              <div class="model-fx-head"><strong>光影设置</strong><button type="button" class="model-fx-close" aria-label="关闭光影设置" title="关闭 (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+              <div class="model-effects-nav" role="group" aria-label="光影选项">
+                <button type="button" aria-controls="model-light-controls" aria-pressed="true">基础光照</button>
+                <button type="button" aria-controls="model-shadow-controls" aria-pressed="false">阴影</button>
                 <button type="button" aria-controls="model-advanced-light" aria-pressed="false">高级光影</button>
-                <button type="button" aria-controls="model-skin" aria-pressed="false">皮肤</button>
               </div>
-              <div id="model-light-controls">
-              <section aria-label="角色光照">
-                <div class="model-light-times" role="group" aria-label="昼夜预设">
-                  <button type="button" data-time="0" aria-pressed="true">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>白天</button>
-                  <button type="button" data-time="50" aria-pressed="false">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16h20M5 20h14M7 16a5 5 0 0 1 10 0M12 4v3M4 8l2 2m12 0 2-2"/></svg>黄昏</button>
-                  <button type="button" data-time="100" aria-pressed="false">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/><path d="M17 3v6m-3-3h6"/></svg>夜晚</button>
-                </div>
-                <input type="range" aria-label="昼夜过渡" id="model-time" min="0" max="100" value="0">
-                <label>角色亮度<input type="range" id="model-brightness" min="30" max="170" value="100"></label>
-                <label>光源角度<input type="range" id="model-angle" min="-160" max="160" value="0"></label>
-                <label title="调节预览中的镜面反光，不修改角色卡">动态高光<input type="range" id="model-gloss" min="0" max="200" value="100"></label>
-              </section>
-              <section aria-label="投影设置">
-                <label>投影<input type="checkbox" id="model-shadows" checked></label>
-                <label title="调节衣装等投在身体上的阴影，不改变皮肤自身的明暗">皮肤投影<input type="range" id="model-skin-shadow" min="0" max="100" value="8"></label>
-                <label title="向左偏冷，向右偏暖，零为中性">阴影冷暖<input type="range" id="model-shadow-tone" min="-100" max="100" value="0"></label>
-                <label>边缘柔和<input type="range" id="model-softness" min="0" max="100" value="8"></label>
-              </section>
-              <details id="model-toon-fold">
-                <summary>阴影与轮廓</summary>
-                <div id="model-toon">
-                  <div class="model-layer-footer"><strong>阴影预设</strong><button id="model-toon-reset" type="button" class="share-button">恢复游戏设置</button></div>
-                  <label>预设<select id="model-toon-preset"></select></label>
-                  <label>阴影表现<select id="model-ramp"></select></label>
-                  <label>阴影密度<input type="range" id="model-shadow-depth" min="0" max="100" step=".1" value="26"></label>
-                  <label>轮廓密度<input type="range" id="model-line-depth" min="0" max="100" step=".1" value="100"></label>
-                  <label>轮廓宽度<input type="range" id="model-line" min="0" max="100" step=".1" value="30.7"></label>
-                  <div class="model-toon-save">
-                    <input id="model-toon-name" maxlength="32" placeholder="预设名称" aria-label="阴影预设名称">
-                    <button type="button" class="share-button" id="model-toon-save">保存</button>
-                    <button type="button" class="share-button" id="model-toon-delete" disabled>删除</button>
+              <div class="model-effects-body">
+                <section id="model-light-controls">
+                  <div class="model-fx-caption">昼夜光照<span id="model-light-time">白天</span></div>
+                  <div class="model-light-times" role="group" aria-label="昼夜预设">
+                    <button type="button" data-time="0" aria-pressed="true">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>白天</button>
+                    <button type="button" data-time="50" aria-pressed="false">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 16h20M5 20h14M7 16a5 5 0 0 1 10 0M12 4v3M4 8l2 2m12 0 2-2"/></svg>黄昏</button>
+                    <button type="button" data-time="100" aria-pressed="false">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/><path d="M17 3v6m-3-3h6"/></svg>夜晚</button>
                   </div>
-                  <p id="model-toon-note" role="status"></p>
-                </div>
-              </details>
-              <footer><span id="model-light-time">白天</span><button type="button" id="model-light-defaults" class="share-button" aria-label="恢复光源默认设置">恢复默认</button></footer>
+                  <input type="range" aria-label="昼夜过渡" id="model-time" min="0" max="100" value="0">
+                  <label>角色亮度<input type="range" id="model-brightness" min="30" max="170" value="100"></label>
+                  <label>光源角度<input type="range" id="model-angle" min="-160" max="160" value="0"></label>
+                  <label title="调节预览中的镜面反光，不修改角色卡">动态高光<input type="range" id="model-gloss" min="0" max="200" value="100"></label>
+                </section>
+                <section id="model-shadow-controls" hidden>
+                  <div id="model-toon">
+                    <div class="model-layer-footer"><strong>阴影预设</strong><button id="model-toon-reset" type="button" class="share-button">恢复游戏设置</button></div>
+                    <label>预设<select id="model-toon-preset"></select></label>
+                    <label>阴影表现<select id="model-ramp"></select></label>
+                    <label>阴影密度<input type="range" id="model-shadow-depth" min="0" max="100" step=".1" value="26"></label>
+                    <label>轮廓密度<input type="range" id="model-line-depth" min="0" max="100" step=".1" value="100"></label>
+                    <label>轮廓宽度<input type="range" id="model-line" min="0" max="100" step=".1" value="30.7"></label>
+                    <div class="model-toon-save">
+                      <input id="model-toon-name" maxlength="32" placeholder="预设名称" aria-label="阴影预设名称">
+                      <button type="button" class="share-button" id="model-toon-save">保存</button>
+                      <button type="button" class="share-button" id="model-toon-delete" disabled>删除</button>
+                    </div>
+                    <p id="model-toon-note" role="status"></p>
+                  </div>
+                  <label>投影<input type="checkbox" id="model-shadows" checked></label>
+                  <label title="调节衣装等投在身体上的阴影，不改变皮肤自身的明暗">皮肤投影<input type="range" id="model-skin-shadow" min="0" max="100" value="8"></label>
+                  <label title="向左偏冷，向右偏暖，零为中性">阴影冷暖<input type="range" id="model-shadow-tone" min="-100" max="100" value="0"></label>
+                  <label>边缘柔和<input type="range" id="model-softness" min="0" max="100" value="8"></label>
+                </section>
+                <section id="model-advanced-light" hidden>
+                  <label class="model-advanced-title">高级光影<input type="checkbox" id="model-advanced-enabled" disabled></label>
+                  <p id="model-advanced-hint">仅影响本次预览，不写入角色卡或游戏。</p>
+                  <fieldset id="model-advanced-fields" disabled>
+                    <label>采样质量<select id="model-advanced-quality">
+                      <option value="0">均衡</option>
+                      <option value="1">高精度</option>
+                    </select></label>
+                    <div>
+                      <label class="model-advanced-title" title="加深衣领、发丝与皮肤相接处的阴影">接触阴影 · GTAO<input type="checkbox" id="model-ao-enabled" checked></label>
+                      <label>遮蔽强度<input type="range" id="model-ao-strength" min="0" max="100" value="52"></label>
+                      <label>采样范围<input type="range" id="model-ao-range" min="6" max="111" value="44" data-unit=" mm"></label>
+                    </div>
+                    <div>
+                      <label class="model-advanced-title" title="投影随遮挡物与受光面的距离变柔和">柔和投影 · PCSS<input type="checkbox" id="model-pcss-enabled" checked></label>
+                      <label>投影强度<input type="range" id="model-pcss-strength" min="0" max="100" value="42"></label>
+                      <label>光源大小<input type="range" id="model-pcss-size" min="0" max="100" value="35"></label>
+                      <label title="在主光源方向基础上抬高投影光源">抬高角度<input type="range" id="model-pcss-lift" min="0" max="55" value="22" data-unit="°"></label>
+                    </div>
+                    <div>
+                      <label class="model-advanced-title" title="根据深度变化，在受光侧加强轮廓">深度边缘光<input type="checkbox" id="model-rim-enabled" checked></label>
+                      <label>边缘亮度<input type="range" id="model-rim-strength" min="0" max="100" value="42"></label>
+                      <label>边缘宽度<input type="range" id="model-rim-width" min=".5" max="8" step=".1" value="3.2" data-unit=" px"></label>
+                    </div>
+                  </fieldset>
+                </section>
               </div>
-              <section id="model-advanced-light" hidden>
-                <label class="model-advanced-title">高级光影<input type="checkbox" id="model-advanced-enabled" disabled></label>
-                <p id="model-advanced-hint">仅影响本次预览，不写入角色卡或游戏。</p>
-                <fieldset id="model-advanced-fields" disabled>
-                  <label>采样质量<select id="model-advanced-quality">
-                    <option value="0">均衡</option>
-                    <option value="1">高精度</option>
-                  </select></label>
-                  <div>
-                    <label class="model-advanced-title" title="加深衣领、发丝与皮肤相接处的阴影">接触阴影 · GTAO<input type="checkbox" id="model-ao-enabled" checked></label>
-                    <label>遮蔽强度<input type="range" id="model-ao-strength" min="0" max="100" value="52"></label>
-                    <label>采样范围<input type="range" id="model-ao-range" min="6" max="111" value="44" data-unit=" mm"></label>
-                  </div>
-                  <div>
-                    <label class="model-advanced-title" title="投影随遮挡物与受光面的距离变柔和">柔和投影 · PCSS<input type="checkbox" id="model-pcss-enabled" checked></label>
-                    <label>投影强度<input type="range" id="model-pcss-strength" min="0" max="100" value="42"></label>
-                    <label>光源大小<input type="range" id="model-pcss-size" min="0" max="100" value="35"></label>
-                    <label title="在主光源方向基础上抬高投影光源">抬高角度<input type="range" id="model-pcss-lift" min="0" max="55" value="22" data-unit="°"></label>
-                  </div>
-                  <div>
-                    <label class="model-advanced-title" title="根据深度变化，在受光侧加强轮廓">深度边缘光<input type="checkbox" id="model-rim-enabled" checked></label>
-                    <label>边缘亮度<input type="range" id="model-rim-strength" min="0" max="100" value="42"></label>
-                    <label>边缘宽度<input type="range" id="model-rim-width" min=".5" max="8" step=".1" value="3.2" data-unit=" px"></label>
-                  </div>
-                </fieldset>
-                <footer>
+              <footer data-for="model-light-controls">
+                <button type="button" id="model-light-compare" class="share-button" aria-pressed="false">对比原效果</button>
+                <button type="button" id="model-light-defaults" class="share-button" aria-label="恢复基础光照默认设置">恢复默认</button>
+              </footer>
+              <footer data-for="model-shadow-controls" hidden>
+                <button type="button" id="model-shadow-compare" class="share-button" aria-pressed="false">对比原效果</button>
+                <button type="button" id="model-shadow-defaults" class="share-button">恢复默认</button>
+              </footer>
+              <footer data-for="model-advanced-light" hidden>
                   <button type="button" class="share-button" id="model-advanced-compare" aria-pressed="false" disabled>对比原效果</button>
                   <button type="button" class="share-button" id="model-advanced-reset">恢复默认</button>
                 </footer>
-              </section>
-              <section id="model-skin" hidden>
-                <label class="model-skin-heading">皮肤增强<input type="checkbox" id="model-skin-enabled" disabled></label>
-                <p class="model-skin-hint">仅影响本次预览，不写入角色卡或游戏。</p>
-                <label>皮肤预设<select id="model-skin-style" disabled>
-                  <option value="original">游戏原生</option>
-                  <option value="natural">自然柔肤</option>
-                  <option value="matte">细腻哑光</option>
-                  <option value="dewy">水润肌肤</option>
-                  <option value="glossy">高光油亮</option>
-                  <option value="custom" disabled>自定义</option>
-                </select></label>
-                <fieldset id="model-skin-controls" disabled>
-                  <div class="model-skin-target" role="group" aria-label="调整部位">
-                    <button type="button" aria-pressed="true">身体</button>
-                    <button type="button" aria-pressed="false">脸部</button>
-                  </div>
-                  <label title="调节毛孔和细纹的强度，近看时更明显">皮肤细节<input type="range" id="model-skin-detail" min="0" max="100" value="36"></label>
-                  <label title="向右放大纹理，身体和脸部分别设置" hidden>纹理大小<input type="range" id="model-skin-scale" min="50" max="250" step="5" value="100"></label>
-                  <label>光滑程度<input type="range" id="model-skin-smooth" min="0" max="100" value="54"></label>
-                  <label>镜面反射<input type="range" id="model-skin-reflect" min="0" max="100" value="23"></label>
-                  <label>皮肤散射<input type="range" id="model-skin-scatter" min="0" max="100" value="46"></label>
-                  <label>边缘光泽<input type="range" id="model-skin-rim" min="0" max="100" value="26"></label>
-                  <label>MatCap<input type="range" id="model-skin-cap" min="0" max="100" value="16"></label>
-                  <div id="model-skin-maps">
-                    <button type="button" class="share-button" id="model-skin-import" title="导入 NurutekaSkin 的 ZIP 或 unitypackage">导入贴图</button>
-                    <input type="file" id="model-skin-file" accept=".zip,.unitypackage" hidden>
-                    <label>使用贴图<input type="checkbox" id="model-skin-use" disabled></label>
-                  </div>
-                  <p id="model-skin-message" role="status"></p>
-                </fieldset>
-                <p id="model-skin-info" role="status"></p>
-                <footer>
+            </div>
+          </details>
+          <details class="model-effects" id="model-skin-panel" name="model-options" hidden>
+            <summary aria-label="皮肤" title="皮肤">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3c-2.7 4.2-7 8.1-7 12a7 7 0 0 0 14 0c0-1.4-.5-2.7-1.2-4M8 15a3 3 0 0 0 3 3M19 2v6m-3-3h6"/></svg><span>皮肤</span>
+            </summary>
+            <div class="model-effects-panel" role="region" aria-label="皮肤设置">
+              <div class="model-fx-head"><strong>皮肤设置</strong><button type="button" class="model-fx-close" aria-label="关闭皮肤设置" title="关闭 (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+              <div class="model-effects-body">
+                <section id="model-skin">
+                  <label class="model-skin-heading">皮肤增强<input type="checkbox" id="model-skin-enabled" disabled></label>
+                  <p class="model-skin-hint">仅影响本次预览，不写入角色卡或游戏。</p>
+                  <label>皮肤预设<select id="model-skin-style" disabled>
+                    <option value="original">游戏原生</option>
+                    <option value="natural">自然柔肤</option>
+                    <option value="matte">细腻哑光</option>
+                    <option value="dewy">水润肌肤</option>
+                    <option value="glossy">高光油亮</option>
+                    <option value="custom" disabled>自定义</option>
+                  </select></label>
+                  <fieldset id="model-skin-controls" disabled>
+                    <div class="model-skin-target" role="group" aria-label="调整部位">
+                      <button type="button" aria-pressed="true">身体</button>
+                      <button type="button" aria-pressed="false">脸部</button>
+                    </div>
+                    <label title="调节毛孔和细纹的强度，近看时更明显">皮肤细节<input type="range" id="model-skin-detail" min="0" max="100" value="36"></label>
+                    <label title="向右放大纹理，身体和脸部分别设置" hidden>纹理大小<input type="range" id="model-skin-scale" min="50" max="250" step="5" value="100"></label>
+                    <label>光滑程度<input type="range" id="model-skin-smooth" min="0" max="100" value="54"></label>
+                    <label>镜面反射<input type="range" id="model-skin-reflect" min="0" max="100" value="23"></label>
+                    <label>皮肤散射<input type="range" id="model-skin-scatter" min="0" max="100" value="46"></label>
+                    <label>边缘光泽<input type="range" id="model-skin-rim" min="0" max="100" value="26"></label>
+                    <label>MatCap<input type="range" id="model-skin-cap" min="0" max="100" value="16"></label>
+                    <div id="model-skin-maps">
+                      <button type="button" class="share-button" id="model-skin-import" title="导入 NurutekaSkin 的 ZIP 或 unitypackage">导入贴图</button>
+                      <input type="file" id="model-skin-file" accept=".zip,.unitypackage" hidden>
+                      <label>使用贴图<input type="checkbox" id="model-skin-use" disabled></label>
+                    </div>
+                    <p id="model-skin-message" role="status"></p>
+                  </fieldset>
+                  <p id="model-skin-info" role="status"></p>
+                </section>
+              </div>
+              <footer>
                   <button type="button" class="share-button" id="model-skin-compare" aria-pressed="false" disabled>对比原效果</button>
                   <button type="button" class="share-button" id="model-skin-reset">恢复默认</button>
                 </footer>
-              </section>
+            </div>
+          </details>
+          <details class="model-effects" id="model-background-panel" name="model-options" hidden>
+            <summary aria-label="背景" title="背景">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 3 2 5-6 5 6"/></svg><span>背景</span>
+            </summary>
+            <div class="model-effects-panel" role="region" aria-label="背景设置">
+              <div class="model-fx-head"><strong>背景设置</strong><button type="button" class="model-fx-close" aria-label="关闭背景设置" title="关闭 (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+              <div id="model-bg-modes" role="group" aria-label="背景类型">
+                <button type="button" data-bg="auto" aria-pressed="true" title="跟随昼夜">昼夜</button>
+                <button type="button" data-bg="solid" aria-pressed="false">纯色</button>
+                <button type="button" data-bg="gradient" aria-pressed="false">渐变</button>
+                <button type="button" data-bg="image" aria-pressed="false">图片</button>
+                <button type="button" data-bg="scene" aria-pressed="false" title="游戏场景">场景</button>
+              </div>
+              <div class="model-effects-body">
+                <section id="model-backdrop">
+                  <input type="hidden" id="model-background" value="auto">
+                  <div id="model-bg-sample" aria-hidden="true"></div>
+                  <p id="model-bg-auto">背景随昼夜变化，可在「光影」中调整时间。</p>
+                  <div id="model-bg-colors" hidden>
+                    <div class="model-bg-color"><label for="model-bg-first">背景色</label><input type="color" id="model-bg-first" value="#add7f4"><input type="text" id="model-bg-first-hex" aria-label="背景色 HEX" maxlength="7" spellcheck="false"></div>
+                    <div class="model-bg-color" id="model-bg-second-row" hidden><label for="model-bg-second">结束色</label><input type="color" id="model-bg-second" value="#fce4ed"><input type="text" id="model-bg-second-hex" aria-label="结束色 HEX" maxlength="7" spellcheck="false"></div>
+                    <label id="model-bg-angle-row" hidden>渐变方向<input type="range" id="model-bg-angle" min="0" max="360" value="180" data-unit="°"></label>
+                    <div id="model-bg-save-row"><input id="model-bg-name" placeholder="配色名称" aria-label="配色名称" maxlength="24"><button type="button" class="share-button" id="model-bg-save">保存配色</button></div>
+                  </div>
+                  <div id="model-bg-image" hidden>
+                    <button type="button" class="share-button" id="model-scene-file">选择本地图片…</button>
+                    <small id="model-bg-filename" data-onion-literal>支持 PNG、JPG、WebP</small>
+                  </div>
+                  <div id="model-gallery" hidden>
+                    <div class="model-scene-tools">
+                      <button type="button" class="share-button" id="model-scene-prev" aria-label="上一张背景">‹</button>
+                      <span id="model-scene-name" aria-live="polite"></span>
+                      <button type="button" class="share-button" id="model-scene-next" aria-label="下一张背景">›</button>
+                    </div>
+                    <div id="model-scenes" role="group" aria-label="选择游戏背景"></div>
+                    <div id="model-scene-status" role="status"></div>
+                    <button type="button" class="share-button" id="model-scene-refresh">重新扫描</button>
+                  </div>
+                  <div id="model-bg-adjust" hidden>
+                    <label>背景虚化<input type="range" id="model-scene-blur" min="0" max="16" value="0"></label>
+                    <label>背景亮度<input type="range" id="model-scene-light" min="20" max="150" value="100"></label>
+                  </div>
+                  <div id="model-bg-palette">
+                    <div class="model-fx-caption">常用配色</div>
+                    <div id="model-bg-swatches" role="group" aria-label="常用配色"></div>
+                    <div id="model-bg-saved" data-onion-literal></div>
+                  </div>
+                  <p id="model-bg-status" role="status"></p>
+                </section>
+              </div>
+              <footer><span>不改变角色受光</span><button type="button" class="share-button" id="model-bg-reset">恢复默认</button></footer>
             </div>
           </details>
           <details class="model-effects" id="model-effects" name="model-options" hidden>
-            <summary aria-label="画面与物理" title="画面与物理">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                <path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/>
-              </svg><span>画面与物理</span>
+            <summary aria-label="画面" title="画面">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg><span>画面</span>
             </summary>
-            <div class="model-effects-panel">
-              <div class="model-effects-nav" role="group" aria-label="预览选项">
-                <button type="button" aria-controls="model-picture" aria-pressed="true">画面</button>
+            <div class="model-effects-panel" role="region" aria-label="画面设置">
+              <div class="model-fx-head"><strong>画面设置</strong><button type="button" class="model-fx-close" aria-label="关闭画面设置" title="关闭 (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+              <div class="model-effects-nav" role="group" aria-label="画面选项">
+                <button type="button" aria-controls="model-picture" aria-pressed="true">画质</button>
                 <button type="button" aria-controls="model-post" aria-pressed="false">后期</button>
                 <button type="button" aria-controls="model-layers" aria-pressed="false">部件</button>
-                <button type="button" aria-controls="model-dynamics" aria-pressed="false">物理</button>
               </div>
-              <section id="model-picture">
-                <label title="只切换背景，保持角色受光不变">背景<select id="model-background">
-                  <option value="auto">跟随昼夜</option>
-                  <option value="scene">游戏背景</option>
-                  <option value="navy">深蓝</option>
-                  <option value="gray">中性灰</option>
-                </select></label>
-                <div id="model-gallery" hidden>
-                  <div class="model-scene-tools">
-                    <button type="button" class="share-button" id="model-scene-prev" aria-label="上一张背景">‹</button>
-                    <span id="model-scene-name" aria-live="polite"></span>
-                    <button type="button" class="share-button" id="model-scene-next" aria-label="下一张背景">›</button>
+              <div class="model-effects-body">
+                <section id="model-picture">
+                  <label title="自动根据显存选择抗锯齿。超采样需要更多显存，无法分配时回退到多重采样。">抗锯齿<select id="model-aa" disabled><option value="0">自动</option><option value="1">4× MSAA</option><option value="2">2×2 超采样</option><option value="3">关闭</option></select></label>
+                  <label title="自动模式在广色域屏幕上使用 P3。需要与标准网页配色一致时请选择 sRGB。">预览色域<select id="model-gamut">
+                    <option value="auto">自动</option>
+                    <option value="srgb">标准 sRGB</option>
+                    <option value="display-p3">广色域 P3</option>
+                  </select></label>
+                  <label>睁眼程度<input type="range" id="model-eyes" min="0" max="100" value="100"></label>
+                  <label>自动眨眼<input type="checkbox" id="model-blink" checked></label>
+                  <label title="默认保持原分辨率。开启后，播放持续低于 26 FPS 且画面传输量较大时临时降分辨率，暂停后恢复。">动态分辨率<input type="checkbox" id="model-adaptive"></label>
+                </section>
+                <section id="model-post" hidden>
+                  <label>后处理<input type="checkbox" id="model-post-enabled" checked></label>
+                  <label title="优先使用本机游戏调色表，设为 0 可关闭">游戏调色<input type="range" id="model-grade" min="0" max="100" value="100"></label>
+                  <label>泛光<input type="checkbox" id="model-bloom" checked></label>
+                  <label>泛光强度<input type="range" id="model-bloom-gain" min="0" max="200" value="22"></label>
+                  <label title="只调节轮廓外的光晕，不改变角色本身的亮度">轮廓光晕<input type="range" id="model-bloom-halo" min="0" max="200" value="100"></label>
+                  <label title="提高阈值可以只保留最亮处的光晕">亮部阈值<input type="range" id="model-bloom-threshold" min="0" max="150" value="81"></label>
+                  <label>扩散范围<input type="range" id="model-bloom-radius" min="30" max="250" value="100"></label>
+                  <label>曝光<input type="range" id="model-exposure" min="-2" max="2" step=".05" value="0"></label>
+                  <label>对比度<input type="range" id="model-contrast" min="50" max="150" value="100"></label>
+                  <label>饱和度<input type="range" id="model-saturation" min="0" max="200" value="100"></label>
+                  <label>整体冷暖<input type="range" id="model-temperature" min="-100" max="100" value="0"></label>
+                  <label>环境遮蔽<input type="range" id="model-occlusion" min="0" max="100" value="13"></label>
+                  <label title="对焦角色面部，增加远处的虚化程度">景深虚化<input type="range" id="model-aperture" min="0" max="100" value="0"></label>
+                  <label>暗角<input type="range" id="model-vignette" min="0" max="100" value="10"></label>
+                  <p class="model-fx-note">在「背景」里选择深蓝，更容易看清轮廓光晕。景深对焦面部。</p>
+                </section>
+                <section id="model-layers" hidden>
+                  <div id="model-layer-buttons" role="group" aria-label="部件显示"></div>
+                </section>
+              </div>
+              <footer data-for="model-picture"><span>仅影响预览</span><button id="model-defaults" type="button" class="share-button">恢复默认</button></footer>
+              <footer data-for="model-post" hidden><span>仅影响预览</span><button id="model-post-reset" type="button" class="share-button">恢复默认</button></footer>
+              <footer data-for="model-layers" hidden><span id="model-layer-count" role="status"></span><button type="button" id="model-layer-reset" class="share-button">还原部件</button></footer>
+            </div>
+          </details>
+          <details class="model-effects" id="model-physics-panel" name="model-options" hidden>
+            <summary aria-label="物理" title="物理">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18M6 4v10m6-10v10m5-10 4 8"/><circle cx="6" cy="16.5" r="2.5"/><circle cx="12" cy="16.5" r="2.5"/><circle cx="20" cy="14" r="2.5"/></svg><span>物理</span>
+            </summary>
+            <div class="model-effects-panel" role="region" aria-label="物理设置">
+              <div class="model-fx-head"><strong>物理设置</strong><button type="button" class="model-fx-close" aria-label="关闭物理设置" title="关闭 (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+              <div class="model-effects-body">
+                <section id="model-dynamics">
+                  <label>动态骨骼<input type="checkbox" id="model-physics" checked></label>
+                  <label title="跟随动作和拖动旋转，使用角色卡的物理参数">胸部物理<input type="checkbox" id="model-motion-chest" checked></label>
+                  <div class="model-softbody-options">
+                    <label for="model-chest-profile">物理预设</label>
+                    <select id="model-chest-profile" aria-describedby="model-preset-result">
+                      <option value="natural" selected>自然（默认）</option>
+                      <option value="legacy">经典（旧版）</option>
+                    </select>
+                    <button type="button" id="model-preset-import" class="share-button" title="导入 MeinaForge 的 .sbpreset 文件，可多选">导入</button>
+                    <input type="file" id="model-preset-file" hidden accept=".sbpreset" multiple>
+                    <p id="model-preset-result" role="status" data-onion-literal></p>
                   </div>
-                  <div id="model-scenes" role="group" aria-label="选择背景图"></div>
-                  <div id="model-scene-status" role="status"></div>
-                  <div class="model-row">
-                    <button type="button" class="share-button" id="model-scene-file">选择图片…</button>
-                    <button type="button" class="share-button" id="model-scene-refresh">重新扫描</button>
-                  </div>
-                  <label>背景虚化<input type="range" id="model-scene-blur" min="0" max="16" value="0"></label>
-                  <label>背景亮度<input type="range" id="model-scene-light" min="20" max="150" value="100"></label>
-                </div>
-                <label title="自动模式在广色域屏幕上使用 P3。需要与标准网页配色一致时请选择 sRGB。">预览色域<select id="model-gamut">
-                  <option value="auto">自动</option>
-                  <option value="srgb">标准 sRGB</option>
-                  <option value="display-p3">广色域 P3</option>
-                </select></label>
-                <label>睁眼程度<input type="range" id="model-eyes" min="0" max="100" value="100"></label>
-                <label>自动眨眼<input type="checkbox" id="model-blink" checked></label>
-                <label title="默认保持原分辨率。开启后，播放持续低于 26 FPS 且画面传输量较大时临时降分辨率，暂停后恢复。">动态分辨率<input type="checkbox" id="model-adaptive"></label>
-              </section>
-              <section id="model-post" hidden>
-                <label>后处理<input type="checkbox" id="model-post-enabled" checked></label>
-                <label title="优先使用本机游戏调色表，设为 0 可关闭">游戏调色<input type="range" id="model-grade" min="0" max="100" value="100"></label>
-                <label>泛光<input type="checkbox" id="model-bloom" checked></label>
-                <label>泛光强度<input type="range" id="model-bloom-gain" min="0" max="200" value="22"></label>
-                <label title="只调节轮廓外的光晕，不改变角色本身的亮度">轮廓光晕<input type="range" id="model-bloom-halo" min="0" max="200" value="100"></label>
-                <label title="提高阈值可以只保留最亮处的光晕">亮部阈值<input type="range" id="model-bloom-threshold" min="0" max="150" value="81"></label>
-                <label>扩散范围<input type="range" id="model-bloom-radius" min="30" max="250" value="100"></label>
-                <label>曝光<input type="range" id="model-exposure" min="-2" max="2" step=".05" value="0"></label>
-                <label>对比度<input type="range" id="model-contrast" min="50" max="150" value="100"></label>
-                <label>饱和度<input type="range" id="model-saturation" min="0" max="200" value="100"></label>
-                <label>整体冷暖<input type="range" id="model-temperature" min="-100" max="100" value="0"></label>
-                <label>环境遮蔽<input type="range" id="model-occlusion" min="0" max="100" value="13"></label>
-                <label title="对焦角色面部，增加远处的虚化程度">景深虚化<input type="range" id="model-aperture" min="0" max="100" value="0"></label>
-                <label>暗角<input type="range" id="model-vignette" min="0" max="100" value="10"></label>
-                <p class="model-fx-note">在「画面」里切换深蓝背景，更容易看清轮廓光晕。景深对焦面部。</p>
-              </section>
-              <section id="model-layers" hidden>
-                <div id="model-layer-buttons" role="group" aria-label="部件显示"></div>
-                <div class="model-layer-footer"><span id="model-layer-count" role="status"></span><button type="button" id="model-layer-reset" class="share-button">还原部件</button></div>
-              </section>
-              <section id="model-dynamics" hidden>
-                <label>动态骨骼<input type="checkbox" id="model-physics" checked></label>
-                <label title="跟随动作和拖动旋转，使用角色卡的物理参数">胸部物理<input type="checkbox" id="model-motion-chest" checked></label>
-                <div class="model-softbody-options">
-                  <label for="model-chest-profile">物理预设</label>
-                  <select id="model-chest-profile" aria-describedby="model-preset-result">
-                    <option value="natural" selected>自然（默认）</option>
-                    <option value="legacy">经典（旧版）</option>
-                  </select>
-                  <button type="button" id="model-preset-import" class="share-button" title="导入 MeinaForge 的 .sbpreset 文件，可多选">导入</button>
-                  <input type="file" id="model-preset-file" hidden accept=".sbpreset" multiple>
-                  <p id="model-preset-result" role="status" data-onion-literal></p>
-                </div>
-                <label>头发摆动<input type="checkbox" id="model-motion-hair" checked></label>
-                <label>衣装摆动<input type="checkbox" id="model-motion-clothes" checked></label>
-                <label>配件摆动<input type="checkbox" id="model-motion-accessory" checked></label>
-                <label>转动惯性<input type="range" id="model-inertia" min="0" max="200" value="100"></label>
-                <label>风力<input type="range" id="model-wind" min="0" max="100" value="0"></label>
-              </section>
-              <footer><span id="model-chains"></span><button type="button" id="model-defaults" class="share-button">恢复默认</button></footer>
+                  <label>头发摆动<input type="checkbox" id="model-motion-hair" checked></label>
+                  <label>衣装摆动<input type="checkbox" id="model-motion-clothes" checked></label>
+                  <label>配件摆动<input type="checkbox" id="model-motion-accessory" checked></label>
+                  <label>转动惯性<input type="range" id="model-inertia" min="0" max="200" value="100"></label>
+                  <label>风力<input type="range" id="model-wind" min="0" max="100" value="0"></label>
+                  <button type="button" class="share-button" id="model-collision-settings" title="打开 Unity 插件中的四肢与地面碰撞体设置">碰撞体设置 ↗</button>
+                </section>
+              </div>
+              <footer><span id="model-chains"></span><button type="button" class="share-button" id="model-physics-defaults">恢复默认</button></footer>
             </div>
           </details>
         </div>

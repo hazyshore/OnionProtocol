@@ -148,6 +148,11 @@ func TestUnityFrameTrailers(t *testing.T) {
 	check(256, base, false, 400)
 	check(256, base+unityLightingFloats, true, 400)
 	check(512, base, false, 400)
+	for _, mode := range []int{1, 2, 3} {
+		check(float32(mode<<11|8), base+14, false, 410)
+		check(float32(mode<<11|8), base+13, false, 400)
+	}
+	check(8192, base, false, 400)
 	check(8.5, base+14, false, 400)
 }
 

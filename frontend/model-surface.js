@@ -245,6 +245,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         extended.set([-x,-y,z,w,shot.ortho],pose.length);
       }
       let length=pose.length+(shot?5:0);
+      if(layout.renderStatus?.antiAliasing)pose[47]+=(state.lightingOptions.antiAliasing&3)<<11;
       pose[47]+=8;
       // The edge darkening covers every transparent margin. Applying it
       // after transport lets empty background rows remain empty.

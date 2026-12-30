@@ -141,6 +141,7 @@ public sealed partial class PreviewPlayer {
         Environment.GetEnvironmentVariable("ONION_FRAME_TRACE")=="1";
     int frameNumber;
     bool supersample;
+    int activeAA=-1;
     string shared="";
     IntPtr surface;
     // Byte 12 advertises support only when the host has reserved both extra
@@ -392,24 +393,28 @@ public sealed partial class PreviewPlayer {
         Shader.SetGlobalFloat("_OpLinear",linear?1:0);
         // Sample texture cutouts and painted detail at four positions per
         // output pixel. Resolve premultiplied colour before grading/readback.
-        int ss=supersample&&Math.Max(w,h)*2<=SystemInfo.maxTextureSize?2:1;
-        if(!target||target.width!=w*ss||target.height!=h*ss||target.format!=format||!capture||capture.width!=w||capture.height!=h){
+        int flags=details?(int)pose[47]:0;
+        // 0 preserves the automatic choice. 1 MSAA, 2 SSAA, 3 no AA.
+        int aa=(flags>>11)&3;
+        int ss=(aa==2||aa==0&&supersample)&&Math.Max(w,h)*2<=SystemInfo.maxTextureSize?2:1;
+        if(!target||activeAA!=aa||target.format!=format||!capture||capture.width!=w||capture.height!=h){
             CompleteTransfer();
             if(target){cam.targetTexture=null;target.Release();Destroy(target);Destroy(capture);}
             for(;;){
                 target=new RenderTexture(w*ss,h*ss,24,format,RenderTextureReadWrite.Linear){
-                    antiAliasing=ss==2?1:4,filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
+                    antiAliasing=ss==2||aa==3?1:4,filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
                 if(target.Create())break;
                 Destroy(target);
                 if(ss==1)throw new InvalidOperationException("Cannot allocate preview surface");
-                ss=1;supersample=false;
+                ss=1;
+                if(aa==0)supersample=false;
             }
+            activeAA=aa;
             cam.targetTexture=target;
             if(displaySurface)displaySurface.SetFloat("_Supersample",ss==2?1:0);
             capture=new Texture2D(w,h,TextureFormat.RGBA32,false,true);
             Debug.Log($"SURFACE {w}x{h} samples={ss}x{ss} msaa={target.antiAliasing}");
         }
-        int flags=details?(int)pose[47]:0;
         bool cinematic=(flags&1)!=0;
         if(cinematic)Marshal.Copy(IntPtr.Add(input,16+4*pose.Length),shot,0,shot.Length);
         Vector4 gaze=Vector4.zero;

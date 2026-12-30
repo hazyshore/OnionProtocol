@@ -5,7 +5,7 @@ using UnityEngine;
 // Count renderer slots after automatic material selection and before live edits.
 internal sealed partial class Actor {
     [Serializable] sealed class Status {
-        public bool liveLighting=true,skinFinish,advancedLighting=true,skinScale=true;
+        public bool liveLighting=true,skinFinish,advancedLighting=true,skinScale=true,antiAliasing=true;
         public int shoeSlot;
         public int contours,alphaRepairs,cutouts,maskDyes;
         public int total,bound,requested,matched,properties,recovered,irisChannels,irisProfiles;

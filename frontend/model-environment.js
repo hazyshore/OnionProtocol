@@ -29,6 +29,7 @@ export function environment(time=0,brightness=1,background="auto") {
   // Use the same transition for the CSS sky and the bloom compositor.
   // A fixed comparison background must leave all lighting untouched.
   const result={key:rgb("key"),fill:rgb("fill"),height:mix(a.height,b.height)};
+  if(background?.css)return {...result,background:background.css,backdrop:background.backdrop};
   if (background==="scene") return {...result,background:"",backdrop:.5};
   if (background==="navy") return {...result,background:"#091732",backdrop:0};
   if (background==="gray") return {...result,background:"#808080",backdrop:.5};

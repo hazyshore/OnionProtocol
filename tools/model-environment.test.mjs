@@ -34,6 +34,8 @@ test("daylight is neutral, dusk is warm and night is cool with a continuous tran
 test("background comparisons keep the key, fill and light angle unchanged",()=>{
   for (const time of [0,.25,.5,.75,1]) {
     const base=environment(time,.84);
+    const custom={css:"linear-gradient(120deg,#164374,#e2ebfc)",backdrop:.6};
+    assert.deepEqual(environment(time,.84,custom),{...base,background:custom.css,backdrop:.6});
     for(const [mode,backdrop] of [["navy",0],["gray",.5],["scene",.5]]) {
       const fixed=environment(time,.84,mode);
       if(mode==="scene")assert.equal(fixed.background,"");
