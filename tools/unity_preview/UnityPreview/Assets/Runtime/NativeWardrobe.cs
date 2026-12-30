@@ -30,10 +30,34 @@ internal sealed partial class NativeWardrobe:IDisposable {
     CommandBuffer coverageCommands;
     readonly List<Material> liveSlots=new List<Material>();
     readonly List<Pair> coveragePairs=new List<Pair>();
-    public CommandBuffer Coverage(){
-        if(coveragePairs.Count==0)return null;
+    bool earlyBlend;
+    // Native cloth at queues <= 2500 can lower destination alpha before
+    // BeforeForwardAlpha takes its snapshot. Replay only visible opaque
+    // body silhouettes, preserving the already blended RGB.
+    void RestoreBodyCoverage(Actor actor){
+        for(int i=0;i<actor.parts.Count;i++){
+            var part=actor.data.meshes[i];
+            if(part.role!="body")continue;
+            var view=actor.parts[i];
+            if(!view||!view.enabled||!view.gameObject.activeInHierarchy||view.shadowCastingMode==ShadowCastingMode.ShadowsOnly)continue;
+            view.GetSharedMaterials(liveSlots);
+            for(int j=0;j<Math.Min(part.groups.Length,liveSlots.Count);j++){
+                var s=actor.data.materials[part.groups[j].material];
+                var m=liveSlots[j];
+                if(s.kind!=2||s.face||s.copied||s.blend||!s.depthWrite||s.opacity!=1||
+                   !m||m.shader.name!="Onion/AlignedToon"||m.GetInt("_ZWrite")==0||m.GetFloat("_alpha")!=1||
+                   m.GetInt("_Comp")!=(int)CompareFunction.Always||m.GetInt("_ZTest")!=(int)CompareFunction.LessEqual||
+                   m.GetVector("_Flags").w!=0)continue;
+                int pass=m.FindPass("ONION_BODY_COVERAGE");
+                if(pass>=0)coverageCommands.DrawRenderer(view,m,j,pass);
+            }
+        }
+    }
+    public CommandBuffer Coverage(Actor actor){
+        if(coveragePairs.Count==0&&!earlyBlend)return null;
         coverageCommands??=new CommandBuffer{name="Native garment coverage"};
         coverageCommands.Clear();
+        if(earlyBlend)RestoreBodyCoverage(actor);
         foreach(var pair in coveragePairs){
             var view=pair.renderer;
             if(!view||!view.enabled||!view.gameObject.activeInHierarchy)continue;
@@ -190,7 +214,10 @@ internal sealed partial class NativeWardrobe:IDisposable {
             pairs.Add(entry);
             // Native forward shaders can use SrcAlpha for the alpha channel
             // too. Their live material drafts inherit the same blend state.
-            if(surface.blend&&!spec.restoreAlpha&&m.renderQueue>2500)NeedsOpaqueCoverage=true;
+            if(surface.blend&&!spec.restoreAlpha){
+                if(m.renderQueue>2500)NeedsOpaqueCoverage=true;
+                else earlyBlend=true;
+            }
             Properties+=written;
             Debug.Log($"WARDROBE applied {r.name}[{slot}] {spec.shader} {original.name} values={written}");
             m=null;

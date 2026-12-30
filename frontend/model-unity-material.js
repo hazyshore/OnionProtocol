@@ -107,8 +107,21 @@ export function nativeSurfacePlan(game,part,source,surface,reason,repeated=false
      surface.mask>=0||surface.draw?.write)return;
   const {shader,edited}=source;
   const changed=k=>!!edited?.has(k);
-  if(["_ZTest","_ZWrite","_Cull","_CullOption","_SrcBlend","_DstBlend","_Stencil","_StencilRef",
-      "_StencilComp","_StencilPass","_AlphaOptionZWrite","_Cutoff"].some(changed))return;
+  if(["_ZTest","_ZWrite","_Cull","_SrcBlend","_DstBlend","_Stencil","_StencilRef",
+      "_StencilComp","_StencilPass"].some(changed))return;
+  const mapped=k=>source.textures?.some(t=>t.property===k&&t.texture);
+  // MainAlphaPlus binds its own culling, cutoff and depth switches. Use its
+  // native reflection maps for early cutouts. Late lace layers keep the
+  // aligned shader's separate alpha blend over a transparent canvas.
+  if(game==="kk"&&part.role==="accessory"&&shader==="xukmi/MainAlphaPlus"&&
+     !reason&&!repeated&&surface.kind===0&&surface.blend&&surface.depthWrite&&surface.cutoff>0&&
+     surface.opacity===1&&surface.main>=0&&surface.under<0&&surface.over<0&&
+     !surface.aligned?.depthFirst&&!surface.aligned?.sheer&&!source.runtimeClothes?.useColor&&
+     surface.draw?.zTest===4&&surface.draw.src===5&&surface.draw.dst===10&&surface.draw.queue<=2500&&
+     changed("shader")&&changed("_MainTex")&&changed("_AlphaOptionZWrite")&&
+     source.floats?._AlphaOptionZWrite===1&&source.floats._AlphaOptionCutoff===1&&
+     !changed("_alpha")&&!changed("_Alpha")&&mapped("_MainTex")&&!mapped("_AlphaMask"))return {direct:true};
+  if(["_CullOption","_AlphaOptionZWrite","_Cutoff"].some(changed))return;
   if(game!=="kk"&&part.role!=="accessory")return;
   if(reason==="faceOutline"&&surface.main>=0&&surface.face&&shader==="Shader Forge/main_skin")return {contour:true};
   if(changed("_alpha"))return;
@@ -122,12 +135,16 @@ export function nativeSurfacePlan(game,part,source,surface,reason,repeated=false
   if(reason==="cutoutHair"||surface.kind===1||!["clothes","clothesPart","accessory"].includes(part.role))return;
   if(surface.opacity!==1||!surface.depthWrite||surface.aligned?.depthFirst||surface.aligned?.sheer||
      surface.draw?.zTest!==4||source.runtimeClothes?.useColor)return;
-  const mapped=k=>source.textures?.some(t=>t.property===k&&t.texture);
   if(part.role==="accessory"&&!surface.blend&&shader==="Shader Forge/main_item"&&surface.aligned?.itemMask&&
      mapped("_ColorMask")&&!mapped("_AlphaMask")&&!changed("shader")&&
      (surface.main>=0||!mapped("_MainTex")&&!changed("_MainTex")))return {maskDye:true};
   if(part.role==="accessory"&&!surface.blend&&shader==="KKUTSitem"&&changed("shader")&&
      mapped("_MainTex")&&surface.main>=0&&!mapped("_AlphaMask"))return {direct:true};
+  // A hair accessory can be switched from main_item to main_opaque by
+  // MaterialEditor. Its old RGB dye mask does not replace the authored ramp.
+  if(game==="kk"&&part.role==="accessory"&&part.categoryNo===122&&!surface.blend&&
+     shader==="Shader Forge/main_opaque"&&changed("shader")&&changed("_AnotherRamp")&&
+     mapped("_AnotherRamp")&&mapped("_MainTex")&&surface.main>=0&&!mapped("_AlphaMask"))return {direct:true};
   if(game!=="kk"||surface.main<0||!mapped("_MainTex")||mapped("_AlphaMask")||mapped("_ColorMask")||mapped("_ColMask"))return;
   // Equal-depth coverage must run once per surface. Do not infer a simple
   // opacity from studio layers, shared cutouts, or a custom blend equation.

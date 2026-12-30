@@ -53,6 +53,7 @@ internal sealed partial class NativeWardrobe {
             spec.ApplyKeywords(m);
             pairs.Add(new Pair{az=true,custom=true,renderer=view,slot=slot,original=original,stock=m,raw=m.mainTexture??Texture2D.whiteTexture});
             if(m.renderQueue>2500)NeedsOpaqueCoverage=true;
+            else if(surface.blend)earlyBlend=true;
             Properties+=written;
             Debug.Log($"WARDROBE applied {view.name}[{slot}] {spec.shader} {m.name} values={written}");
             m=null;

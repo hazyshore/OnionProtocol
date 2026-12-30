@@ -2,7 +2,26 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {Bone,Matrix4} from "../frontend/vendor/model/three.js";
 import {bindCharacter} from "../frontend/model-character.js";
-import {animation} from "../frontend/model-renderer.js";
+import {animation,modelMesh} from "../frontend/model-renderer.js";
+
+test("facial makeup keeps its authored secondary UVs without replacing the face atlas",()=>{
+  const head=new Bone(),hips=new Bone(),rig={head,names:new Map([["cf_j_hips",hips]]),
+    inverse:new Map([[head,new Matrix4()],[hips,new Matrix4()]])};
+  const data=new ArrayBuffer(96);
+  new Float32Array(data,0,9).set([0,0,0,1,0,0,0,1,0]);
+  new Float32Array(data,36,6).set([0,0,1,0,0,1]);
+  new Float32Array(data,60,6).set([.25,.25,.75,.25,.5,.75]);
+  new Uint32Array(data,84,3).set([0,1,2]);
+  const make=(role,size=24)=>{
+    const geometry={position:[0,36],uv:[[36,24],[60,size]],index:[84,12],groups:[{start:0,count:3,materialIndex:0}]};
+    return modelMesh({previewPart:{role},matrix:new Matrix4().toArray(),geometry},[{defines:{OP_FACE:1}}],data,rig).geometry.attributes;
+  };
+  const a=make("head");
+  assert.deepEqual([...a.uv.array],[0,0,1,0,0,1]);
+  assert.deepEqual([...a.uv1.array],[.25,.25,.75,.25,.5,.75]);
+  assert.equal(make("head",16).uv1,undefined);
+  assert.equal(make("body").uv1,undefined);
+});
 
 test("duplicate renderer names resolve by instance and preserve sparse material slots",()=>{
   const root=new Bone(),driver=new Bone();

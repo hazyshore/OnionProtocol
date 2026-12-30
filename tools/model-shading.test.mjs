@@ -184,6 +184,26 @@ test("KK Vanilla Plus garment cutouts occlude later layers and respect depth ove
   }
 });
 
+test("KK accessory cutouts respect the saved Plus depth switch without making lace opaque",async t=>{
+  const {images,input}=fixture(t);
+  const sh=createShading(images,{game:"kk"},null,true);
+  t.after(()=>sh.dispose());
+  let id=0;
+  const draw=async(floats={},patch={})=>{
+    const src={...input,id:String(id++),name:"trim",sourceProfile:"main-alpha",shader:"xukmi/MainAlphaPlus",
+      floats:{_Cutoff:.25,...floats},edited:new Set(["shader","_Cutoff",...Object.keys(floats)]),...patch};
+    const mat=await sh.material(src,{role:"accessory",categoryNo:122,partIndex:1});
+    return unityMaterial(mat,src,0,()=>1);
+  };
+  const on={_AlphaOptionZWrite:1,_AlphaOptionCutoff:1,_CullOption:0};
+  const lace=await draw(on);
+  assert.ok(lace.depthWrite&&lace.blend&&lace.cutoff===.25&&lace.draw.cull===0);
+  for(const key of ["_AlphaOptionZWrite","_ZWrite","_AlphaOptionCutoff"])
+    assert.equal((await draw({...on,[key]:0})).depthWrite,false);
+  assert.equal((await draw()).depthWrite,false);
+  assert.equal((await draw(on,{copied:true})).depthWrite,false);
+});
+
 function garment(t) {
   const {images,shading,input}=fixture(t,16);
   images.set("trim",{id:"trim",blob:new Blob()});

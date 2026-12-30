@@ -616,6 +616,31 @@ Shader "Onion/AlignedToon" {
    }
    ENDCG
   }
+  // Explicit command buffer only. The native cloth may already own depth.
+  // A solid body under it still blocks the background. Match ONION_BASE's
+  // skin masks and cutout, with the camera's own MSAA sample positions.
+  Pass {
+   Name "ONION_BODY_COVERAGE"
+   Tags {"LightMode"="OnionBodyCoverage"}
+   Cull [_Cull] ZTest Always ZWrite Off ColorMask A Blend Off
+   CGPROGRAM
+   #pragma vertex bodyVertex
+   #pragma fragment bodyAlpha
+   struct BodySample {float4 pos:SV_POSITION;float2 uv:TEXCOORD0;};
+   BodySample bodyVertex(appdata_base v){
+    BodySample o;
+    v.vertex.xyz+=v.normal*_OpShellOffset;
+    o.pos=UnityObjectToClipPos(v.vertex);
+    o.uv=v.texcoord.xy;
+    return o;
+   }
+   float4 bodyAlpha(BodySample i):SV_Target{
+    coverage(i.uv);
+    clip(tex2D(_MainTex,TRANSFORM_TEX(i.uv,_MainTex)).a*_alpha-max(.001,_Cut));
+    return float4(0,0,0,1);
+   }
+   ENDCG
+  }
   Pass {
    Tags {"LightMode"="ShadowCaster"}
    Cull [_Cull] ZWrite On

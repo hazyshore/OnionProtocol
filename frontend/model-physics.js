@@ -139,14 +139,41 @@ function sleeveFrame(profile,points,rig,force,gravity){
     drop,side:Math.sign(pivot.x),reach:Math.abs(tip.x)};
 }
 
+// Some skirt prefabs have an unbound "_end" helper folded exactly back
+// onto the penultimate joint. It is not a skinned segment. Continue the
+// last real segment in its driver's space, including any virtual tip.
+function extendSkirtTip(p,bone,profile,rig){
+  const parent=p.parent,prev=parent?.parent;
+  if(!prev||!bone.matrix)return;
+  if(!parent.extension){
+    if(!/^cf_j_sk_\d+_\d+_end$/i.test(bone.driver))return;
+    const earlier=profile.bones[profile.bones[bone.parent].parent]?.matrix;
+    if(!earlier||point().fromArray(earlier,12).distanceToSquared(point().fromArray(bone.matrix,12))>1e-8)return;
+  }
+  const from=rig.inverse.get(prev.driver),to=rig.inverse.get(parent.driver);
+  if(!from||!to)return;
+  const start=prev.rest.clone().applyMatrix4(from.clone().invert()).applyMatrix4(to);
+  if(start.distanceToSquared(parent.rest)<1e-10)return;
+  p.extension=true;
+  p.driver=parent.driver;
+  p.rest.copy(parent.rest).multiplyScalar(2).sub(start);
+}
+
 function buildChain(profile, rig, anchor,hasGameRig) {
   const frame=profile.parent ? matrix(profile.parent) : new Matrix4();
   const points=[];
   const attachment=rig.names.get(profile.attachment?.joint) || anchor;
   const onHead=profile.attachment?.domain==="head"||
     (profile.role==="hair"&&profile.attachment?.joint==="cf_s_head");
-  const nativeStrand=hasGameRig&&profile.version===2&&onHead&&
-    (profile.role==="accessory"||profile.role==="hair");
+  // A free chain attached to a body socket (sleeve ribbons, pendants)
+  // uses the same DynamicBone parameters as a head attachment. In particular
+  // zero elasticity lets its tail hang independently of the arm's bind pose.
+  // Keep joint-driven clothing and inferred chains on their existing solver.
+  const bodyStrand=profile.role==="accessory"&&profile.attachment?.domain==="body"&&
+    rig.names.has(profile.attachment.joint)&&
+    !profile.skirt&&profile.bones.every(b=>!b.driver&&b.matrix&&b.parameters?.length>=4);
+  const nativeStrand=hasGameRig&&profile.version===2&&
+    (bodyStrand||onHead&&(profile.role==="accessory"||profile.role==="hair"));
   const axis=profile.previewAxis??(nativeStrand||profile.role==="hair"?profile.axis:0);
   // Some imported garments drive several distinct particles with one body
   // joint. Their exported bind positions carry the segment lengths.
@@ -159,6 +186,15 @@ function buildChain(profile, rig, anchor,hasGameRig) {
     const driver={bone:target || attachment};
     if (bone.matrix && (bone.localOffset || !target || shared.has(bone.driver))) driver.inverse=rig.inverse.get(driver.bone);
     const p=particle(bone,points[bone.parent],driver,frame);
+    if(hasGameRig&&profile.version===2&&profile.skirtBase){
+      if(!target)extendSkirtTip(p,bone,profile,rig);
+      // Only the loose tail may yield to authored downward force. Keep
+      // the waist, stiff pleats and inferred skirt profiles constrained.
+      if(profile.force?.[1]<0&&bone.parameters?.[1]<.035&&p.stiffness<.1){
+        p.freeHem=true;
+        p.spring=clamp(bone.parameters[1],0,1);
+      }
+    }
     if(nativeStrand&&bone.parameters){
       p.damping=clamp(bone.parameters[0]??p.damping,0,1);
       p.spring=clamp(bone.parameters[1]??p.spring,0,1);
@@ -598,7 +634,8 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
       p.previous.copy(p.position).add(offset);
       p.position.add(offset);
       if(!skip){
-        p.position.add(velocity).addScaledVector(accelerationStep,native?scale:chain.skirt ? .32 : .65);
+        const gain=native ? scale : p.freeHem ? 1 : chain.skirt ? .32 : .65;
+        p.position.add(velocity).addScaledVector(accelerationStep,gain);
         if (turnTicks) turnParticle(p,length,chain.skirt);
         p.position.x+=wind*length*.065;
         p.position.z+=wind*length*.017*Math.sin(t*4.5);
@@ -642,7 +679,10 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
       if ((chain.collision||capsules.length>originalCapsules) && !skirt) collide(p);
       // Constrain stretch and bound angular excursion, including during abrupt
       // motion changes. Stiff roots retain the cut of the garment.
-      const swing=chain.skirt ? .36/(1+lift) : .56;
+      // Blend back to the knee guard as the leg rises. A hard switch at
+      // lift=0 would snap the panel during the first frame of each step.
+      const loose=p.freeHem?clamp(1-lift/.4,0,1):0;
+      const swing=chain.skirt ? (.36+.54*loose)/(1+lift) : .56;
       offset.subVectors(p.position,direction).clampLength(0,length*(1-p.stiffness)*swing);
       if (chain.axis) {
         adjusted.setFromMatrixColumn(parent.driver.matrixWorld,chain.axis-1).normalize();
@@ -660,7 +700,7 @@ export function createDynamics(rig, body, profiles=[], preview={},onBinding=null
         // A free end can otherwise fall through the leg between the discrete
         // capsules. Limit only inward motion, leaving the hem free to swing.
         const depth=adjusted.subVectors(p.goal,p.position).dot(support);
-        const slack=(lift ? .10 : .18)*length;
+        const slack=(p.freeHem ? .10+1.7*loose : lift ? .10 : .18)*length;
         if (depth>slack) p.position.addScaledVector(support,depth-slack);
         // Projecting back to the fixed bone length may put the pleat
         // inside the thigh again. Recheck only particles that moved.

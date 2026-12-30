@@ -520,6 +520,57 @@ test("pitch acts about camera right, and a pose reset or disabled physics cancel
   assert.equal(positions()[2].x,0);
 });
 
+test("body socket ribbons respect zero spring, pin the root and settle without changing unforced accessories",()=>{
+  const make=(force,game)=>{
+    const arm=new Bone();
+    arm.name="a_n_arm_L";
+    arm.position.set(.18,1.1,0);arm.updateMatrixWorld();
+    const rig={names:new Map([[arm.name,arm]]),nodes:[arm],inverse:new Map([[arm,arm.matrixWorld.clone().invert()]])};
+    const sim=createDynamics(rig,[],[],{gaze:{profile:game+"-eyelook-core"}});
+    const bones=[0,1,2,3].map(i=>({parent:i-1,parameters:[.15,0,0,.9,0],matrix:new Matrix4().makeTranslation(.18+.2*i,1.1,0).toArray()}));
+    const dynamics=[{role:"accessory",attachment:{domain:"body",joint:arm.name},bones,version:2,rate:60,force:[0,force,0]}];
+    const proxies=sim.bind({dynamics,dynamicBindings:bones.map((_,i)=>[0,"hair:"+i])},bones.map(()=>arm),arm);
+    const at=i=>new Vector3(.2*i,0,0).applyMatrix4(proxies[i].matrixWorld);
+    sim.step(0,true,true);
+    return {arm,sim,at};
+  };
+  for(const game of ["kk","kks"]){
+    const {arm,sim,at}=make(-.003,game);
+    assert.ok(at(3).y<.53);
+    for(let n=0;n<120;n++){
+      arm.position.x=.18+.06*Math.sin(n/20);arm.updateMatrixWorld();
+      sim.step(n/120,false,false,1/120);
+      assert.ok(at(0).distanceTo(arm.position)<1e-6);
+      for(let i=1;i<=3;i++)assert.ok(Math.abs(at(i).distanceTo(at(i-1))-.2)<1e-6);
+    }
+    sim.configure(true,0,1,{accessory:false});
+    assert.ok(Math.abs(at(3).y-1.1)<1e-6);
+    assert.ok(Math.abs(make(0,game).at(3).y-1.1)<1e-6);
+  }
+});
+
+test("folded unbound skirt helpers extend the hem while real end joints keep their own transforms",()=>{
+  function sample(bound,folded){
+    const root=new Bone(),end=new Bone(),tip=new Bone();
+    root.name="cf_j_sk_04_04";end.name="cf_j_sk_04_05";tip.name=end.name+"_end";
+    end.position.set(0,-.1,-.04);end.updateMatrixWorld();
+    const nodes=bound?[root,end,tip]:[root,end];
+    const rig={nodes,names:new Map(nodes.map(b=>[b.name,b])),inverse:new Map(nodes.map(b=>[b,b.matrixWorld.clone().invert()]))};
+    let chain;
+    const sim=createDynamics(rig,[],[],{gaze:{profile:"kk-test"}},c=>chain=c);
+    const bones=[root,end,tip].map((b,i)=>({parent:i-1,driver:b.name,parameters:[.15,0,0,.8,0],
+      matrix:new Matrix4().makeTranslation(0,i===2&&folded?0:-.1*i,i===2&&folded?0:-.04*i).toArray()}));
+    const dynamics=[{role:"clothes",version:2,bones,skirt:true,skirtBase:true,force:[0,-.003,0]}];
+    sim.bind({dynamics,dynamicBindings:{0:[0,"cloth:1"]}},[end],root);
+    sim.step(0,true,true);
+    return chain.points[2];
+  }
+  const p=sample(false,true);
+  assert.ok(p.target.y<-.19&&p.position.y<-.19);
+  assert.equal(sample(true,true).extension,undefined);
+  assert.equal(sample(false,false).extension,undefined);
+});
+
 test("long sleeve pendants stay pinned and hang on opposite sides when the arms lower",()=>{
   const names=new Map(),inverse=new Map(),arms=[];
   for(const side of [1,-1]){

@@ -379,7 +379,7 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
         const UnityEngine.Rendering.CameraEvent stage=UnityEngine.Rendering.CameraEvent.AfterForwardAlpha;
         var outline=details?current?.portrait?.OpaqueSupport(eyeDepth):null;
         const UnityEngine.Rendering.CameraEvent opaque=UnityEngine.Rendering.CameraEvent.AfterForwardOpaque;
-        var cloth=details?current?.wardrobe?.Coverage():null;
+        var cloth=details?current?.wardrobe?.Coverage(current):null;
         var aperture=details?current?.AzAperture():null;
         const UnityEngine.Rendering.CameraEvent beforeAlpha=UnityEngine.Rendering.CameraEvent.BeforeForwardAlpha;
         var coverage=details?OpaqueCoverage():null;

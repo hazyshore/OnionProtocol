@@ -1062,7 +1062,11 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     // Vanilla Plus binds its forward depth write to _AlphaOptionZWrite
     // (default on). Keep the cutoff and blend so openings still show the
     // layers underneath when the native shader is unavailable.
-    if(info.game==="kk"&&(part.role==="clothes"||part.role==="clothesPart")&&!hosiery&&
+    // Accessories can contain both faces of the same ornament in a single
+    // submesh. Honour the author's depth switch even on a blended layer.
+    const depthAccessory=part.role==="accessory"&&changed("_AlphaOptionZWrite")&&
+      !hair&&!skin&&!eye&&!input.insideFringe;
+    if(info.game==="kk"&&(part.role==="clothes"||part.role==="clothesPart"||depthAccessory)&&!hosiery&&
        mat.transparent&&!input.copied&&/^xukmi\/MainAlphaPlus(?:Tess)?$/i.test(input.shader)&&
        !changed("_SrcBlend")&&!changed("_DstBlend")&&input.floats?._AlphaOptionCutoff!==0&&
        mat.alphaTest>0)

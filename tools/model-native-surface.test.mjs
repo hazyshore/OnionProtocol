@@ -82,6 +82,34 @@ function plan(part=garment,src=material,s=surface,repeated=false,game="kk"){
   return nativeSurfacePlan(game,part,src,s,alignedReason(game,part,src,s),repeated);
 }
 
+test("head accessories with an authored opaque ramp use the replacement instead of the previous dye mask",()=>{
+  const part={role:"accessory",categoryNo:122};
+  const hair={shader:"Shader Forge/main_opaque",edited:new Set(["shader","_AnotherRamp"]),
+    textures:[texture,{property:"_ColorMask",texture:"dye"},{property:"_AnotherRamp",texture:"me:8"}]};
+  const s={...surface,blend:false,kind:0};
+  assert.deepEqual(plan(part,hair,s),{direct:true});
+  assert.equal(plan({...part,categoryNo:128},hair,s),undefined);
+  assert.equal(plan(part,{...hair,edited:new Set(["shader"])},s),undefined);
+  assert.equal(plan(part,hair,{...s,blend:true}),undefined);
+  assert.equal(plan(part,hair,{...s,mask:1}),undefined);
+  assert.equal(plan(part,hair,s,false,"kks"),undefined);
+});
+
+test("KK Plus accessory cutouts use native reflections only with an explicit early depth pass",()=>{
+  const part={role:"accessory",categoryNo:124};
+  const src={...material,shader:"xukmi/MainAlphaPlus",floats:{_AlphaOptionZWrite:1,_AlphaOptionCutoff:1},
+    edited:new Set(["shader","_MainTex","_AlphaOptionZWrite","_AlphaOptionCutoff","_Cutoff","_CullOption"])};
+  const s={...surface,kind:0,cutoff:.01,draw:{...surface.draw,queue:2500}};
+  assert.deepEqual(plan(part,src,s),{direct:true});
+  for(const patch of [{draw:{...s.draw,queue:2515}},{cutoff:0},{mask:0},{over:1},{opacity:.5},{depthWrite:false}])
+    assert.equal(plan(part,src,{...s,...patch}),undefined);
+  for(const key of ["_Alpha","_ZWrite","_Stencil","_SrcBlend"])
+    assert.equal(plan(part,{...src,edited:new Set([...src.edited,key])},s),undefined);
+  assert.equal(plan(part,{...src,textures:[]},s),undefined);
+  assert.equal(plan(part,src,s,true),undefined);
+  assert.equal(plan(part,src,s,false,"kks"),undefined);
+});
+
 test("native coverage is limited to unmasked depth-writing alpha with the known blend equation",()=>{
   assert.deepEqual(plan(),{restoreAlpha:true});
   assert.equal(plan(garment,material,surface,true),undefined);

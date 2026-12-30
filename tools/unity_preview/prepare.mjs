@@ -304,7 +304,7 @@ for(const {mesh,item,ids} of geometry){
   }
   meshes.push({instance:item.instance,slots:groups.map(group=>group.sourceSlot),tangent:attribute("tangent"),
     eyeLayer:item.eyeLayer||0,eyeChannels,cast:item.shadowCastingMode!==0,receive:item.receiveShadows!==false,name:item.name,shapes,role:part?.role,slot:part?.partIndex??-1,bundle:stock?part.bundle:null,prefab:stock?part.asset:null,bones,bind,groups,count:a.position.count,position:attribute("position"),normal:attribute("normal"),
-    uv:attribute("uv"),uv2:attribute("opHairUV"),skin:sk?attribute("skinIndex"):-1,weight:sk?attribute("skinWeight"):-1,
+    uv:attribute("uv"),uv2:attribute(a.opHairUV?"opHairUV":"uv1"),skin:sk?attribute("skinIndex"):-1,weight:sk?attribute("skinWeight"):-1,
     indices:write(g.index.array),indexCount:g.index.count});
 }
 if(process.env.ONION_PREVIEW_QA==="1"&&process.env.ONION_PIPELINE_AUDIT==="1"){

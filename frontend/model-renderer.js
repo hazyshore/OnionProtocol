@@ -193,6 +193,10 @@ export function modelMesh(item, materials, buffer, rig, dynamics) {
   attribute("position",data.position,3);
   attribute("normal",data.normal,3);
   attribute("uv",data.uv?.[0],2);
+  // KK/KKS face shaders sample the lip overlay on TEXCOORD1. UV0 is the
+  // entire head atlas, so substituting it paints the lips across the jaw.
+  if(item.previewPart?.role==="head"&&materials.some(m=>m.defines?.OP_FACE)&&
+     data.uv?.[1]?.[1]===g.attributes.position.count*8)attribute("uv1",data.uv[1],2);
   // Preserve the authored tangent frame across mirrored UV seams. Imported
   // meshes without a valid frame keep Three's derivative-based fallback.
   if (data.tangent?.[1]===g.attributes.position.count*16) {
