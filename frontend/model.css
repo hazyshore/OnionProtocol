@@ -28,8 +28,7 @@
   background:radial-gradient(ellipse at 50% 37%,var(--white),var(--stage) 56%,color-mix(in srgb,var(--sunken),#90b6d1 30%));
 }
 .model-page:is(.wails-drop-target-active, :has(.wails-drop-target-active)) .model-stage { outline:2px dashed var(--accent); outline-offset:-5px; }
-#model-image { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
-#model-image:active { cursor:grabbing; }
+#model-image { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:var(--model-pointer,grab); }
 #model-scenery { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; }
 #model-gallery:not([hidden]) { display:grid; gap:7px; min-width:0; padding-bottom:8px; border-bottom:1px solid var(--line); }
 .model-scene-tools { display:grid; grid-template-columns:30px minmax(0,1fr) 30px; align-items:center; gap:4px; }
@@ -853,7 +852,6 @@
 .me-map>div { display:flex; flex-wrap:wrap; gap:5px; min-width:0; }
 #model-material .me-map .share-button { font-size:12px; padding:4px 7px; min-height:29px; }
 #me-size { flex-basis:100%; }
-.model-page[data-panel="material"] #model-image:not(:active) {cursor:crosshair}
 
 /* Material inspector. Orange is reserved for the current viewport selection. */
 /* Keep object navigation, property scrolling and save actions independent. */
@@ -1104,9 +1102,7 @@
 }
 .me-image {width:min(510px,94vw);z-index:1000}
 .me-image.me-linked {width:min(510px,max(336px,45vw),94vw)}
-.me-linked .me-image-stage {height:min(475px,calc(100dvh - 254px),86vw);cursor:crosshair}
-#model-image.me-uv-picking {cursor:crosshair}
-#model-image.me-uv-picking:active {cursor:grabbing}
+.me-linked .me-image-stage {height:min(475px,calc(100dvh - 254px),86vw)}
 .me-uv-link {display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
 .me-uv-link strong {color:var(--accent-dark);font-size:13px}
 .me-uv-link output {flex:1;font-variant-numeric:tabular-nums}
@@ -1121,7 +1117,17 @@
 .me-image-stage img {position:absolute;left:50%;top:50%;translate:-50% -50%;max-width:none;max-height:none;pointer-events:none}
 .me-image-stage span {padding:5px 10px;border-radius:6px;background:var(--paper)}
 .me-image-stage[data-pan] {cursor:grab}
-.me-image-stage[data-pan]:active {cursor:grabbing}
+/* Keep the OS cursor in forced-colors mode. Native hotspots stay aligned
+   with pointer events independently of Unity's render resolution. */
+@media (forced-colors:none) {
+ #model-image,.me-image-stage {
+   --model-pointer:url("assets/model-pointer.svg") 3 3, grab;
+   --model-aim:url("assets/model-aim.svg") 16 16, crosshair;
+   --model-drag:url("assets/model-drag.svg") 16 16, grabbing;
+ }
+}
+:where(.model-page[data-panel="material"]) #model-image,#model-image.me-uv-picking,.me-linked .me-image-stage {cursor:var(--model-aim,crosshair)}
+#model-image[data-dragging],.me-image .me-image-stage[data-dragging] {cursor:var(--model-drag,grabbing)}
 .me-image-tools {flex-wrap:wrap;gap:6px}
 .me-image-zoom {display:flex;gap:5px;align-items:center;margin-left:auto}
 .me-image-tools small {margin-right:auto;color:var(--muted)}

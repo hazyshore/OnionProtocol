@@ -394,6 +394,7 @@ export function textureDialog(anchor,label,load,uv){
     dx=e.clientX-x;dy=e.clientY-y;
   },e=>{
     if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)<=4)return;
+    if(stage.hasAttribute("data-pan")&&!stage.hasAttribute("data-dragging"))stage.setAttribute("data-dragging","");
     press=null;x=e.clientX-dx;y=e.clientY-dy;draw();
   });
   stage.onpointerup=e=>{
@@ -406,7 +407,9 @@ export function textureDialog(anchor,label,load,uv){
     }
     locate([u,v]);
   };
-  stage.onpointercancel=()=>{press=null;};
+  stage.onpointercancel=stage.onlostpointercapture=()=>{
+    press=null;stage.removeAttribute("data-dragging");
+  };
   tools.style.visibility="hidden";
   stage.append(image,overlay,pin,status,notice);body.append(stage,tools,link,settings,exports);
   show(canLink);

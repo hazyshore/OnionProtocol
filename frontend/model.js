@@ -183,6 +183,10 @@
   }
   canvas.oncontextmenu=e=>e.preventDefault();
   let pickTicket=0;
+  function endDrag(){
+    drag=null;
+    canvas.removeAttribute("data-dragging");
+  }
   canvas.onpointerdown=e=>{
     ++pickTicket;
     canvas.setPointerCapture(e.pointerId);
@@ -206,12 +210,12 @@
       else if(!hit&&page.dataset.panel==="material")editor.hideOutline();
     }catch(error){if(owner===viewer)controls.notice(String(error));}
   };
-  canvas.onpointercancel=()=>{drag=null;};
-  canvas.onlostpointercapture=()=>{drag=null;};
+  canvas.onpointercancel=canvas.onlostpointercapture=endDrag;
   canvas.onpointermove=e=>{
     if (!drag||drag.pointer!==e.pointerId) return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
     if(drag.click&&Math.hypot(dx,dy)<=4)return;
+    if(!canvas.hasAttribute("data-dragging"))canvas.setAttribute("data-dragging","");
     drag.click=false;
     if (drag.move) {
       mmd.manual();
@@ -534,7 +538,7 @@
     if(!keep){mmd.clear();beforeDance=null;lockDance(false);}
     else mmd.speed(0);
     unityController?.release(!keep,switching);
-    drag=null;
+    endDrag();
     materialEditor?.dispose();
     materialEditor=null;
     if (!keep) {

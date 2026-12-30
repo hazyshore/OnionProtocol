@@ -104,6 +104,9 @@ def check(browser, url):
     loc('[aria-label="清除定位"]').click()
     expect(loc(".me-uv-pin")).to_be_hidden()
     assert page.evaluate("marker") is None
+    stage = loc(".me-image-stage")
+    # Zoom enables panning but must not replace the picking cursor.
+    assert "model-aim.svg" in stage.evaluate("el=>getComputedStyle(el).cursor")
     box = loc(".me-image-stage img").bounding_box()
     x, y = box["x"] + box["width"] * .5, box["y"] + box["height"] * .375
     page.mouse.click(x, y)
@@ -111,8 +114,11 @@ def check(browser, url):
     u, v = page.evaluate("marker")
     assert abs(u-.5) < .002 and abs(v-.625) < .002
     page.mouse.down()
+    assert "model-aim.svg" in stage.evaluate("el=>getComputedStyle(el).cursor")
     page.mouse.move(x-25, y+24, steps=4)
+    assert "model-drag.svg" in stage.evaluate("el=>getComputedStyle(el).cursor")
     page.mouse.up()
+    assert "model-aim.svg" in stage.evaluate("el=>getComputedStyle(el).cursor")
     assert page.evaluate("marker") == [u, v]
     loc('[aria-label="导出 UV"]').click()
     expect(loc(".me-uv-export button")).to_be_in_viewport()
