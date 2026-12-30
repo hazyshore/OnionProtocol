@@ -32,7 +32,7 @@ internal sealed class NativePortrait:IDisposable {
         slot.view.GetSharedMaterials(materials);
         return slot.index<materials.Count&&materials[slot.index]==slot.native;
     }
-    // KK main_skin and SkinPlus may be tagged TransparentCutout. The Opaque replacement
+    // Native face shaders may be tagged TransparentCutout. The Opaque replacement
     // camera otherwise sees teeth, tongue and neck through the skin.
     public CommandBuffer FaceDepth(){
         if(solidFaces.Count==0)return null;
@@ -47,7 +47,7 @@ internal sealed class NativePortrait:IDisposable {
         var m=slot.native;
         if(!s.face||slot.bit!=2||s.blend||!s.depthWrite||s.opacity!=1||s.mask>=0||
            s.draw==null||s.draw.zTest!=4||s.draw.comp!=8||s.draw.write!=0||s.draw.cull!=0||
-           (m.shader.name!="Shader Forge/main_skin"&&m.shader.name!="xukmi/SkinPlus")||!m.mainTexture||
+           (m.shader.name!="Shader Forge/main_skin"&&m.shader.name!="xukmi/SkinPlus"&&m.shader.name!="KKUTS")||!m.mainTexture||
            s.portrait.maps?.Any(x=>x.name=="_AlphaMask")==true)return;
         var depth=Resources.Load<Shader>("SurfaceDepth");
         if(!depth||!depth.isSupported)return;

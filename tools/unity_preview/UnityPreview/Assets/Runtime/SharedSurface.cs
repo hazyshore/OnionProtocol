@@ -698,10 +698,15 @@ public sealed partial class PreviewPlayer {
         depthCamera.clearFlags=CameraClearFlags.SolidColor;
         depthCamera.backgroundColor=new Color(30,30,30,1);
         var skin=current.portrait?.FaceDepth();
+        var cloth=current.wardrobe?.ContactDepth();
         const UnityEngine.Rendering.CameraEvent stage=UnityEngine.Rendering.CameraEvent.AfterForwardOpaque;
         if(skin!=null)depthCamera.AddCommandBuffer(stage,skin);
+        if(cloth!=null)depthCamera.AddCommandBuffer(stage,cloth);
         try{depthCamera.RenderWithShader(depthShader,"RenderType");}
-        finally{if(skin!=null)depthCamera.RemoveCommandBuffer(stage,skin);}
+        finally{
+            if(cloth!=null)depthCamera.RemoveCommandBuffer(stage,cloth);
+            if(skin!=null)depthCamera.RemoveCommandBuffer(stage,skin);
+        }
         displaySurface.SetTexture("_EyeDepth",eyeDepth);
     }
     void ApplyLighting(bool finish){

@@ -19,7 +19,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
         public Renderer renderer;
         public int slot;
         public bool custom,recovered,az;
-        public Material original,stock,coverage;
+        public Material original,stock,coverage,contactDepth;
         public Texture raw;
         public float spec;
         public RenderTexture adjusted;
@@ -27,9 +27,41 @@ internal sealed partial class NativeWardrobe:IDisposable {
     static readonly Dictionary<string,Package> pool=new Dictionary<string,Package>(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> leases=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     readonly List<Pair> pairs=new List<Pair>();
-    CommandBuffer coverageCommands;
+    CommandBuffer coverageCommands,contactCommands;
     readonly List<Material> liveSlots=new List<Material>();
     readonly List<Pair> coveragePairs=new List<Pair>();
+    readonly List<Pair> contactPairs=new List<Pair>();
+    // The replacement camera only sees RenderType=Opaque. KKUTS uses
+    // TransparentCutout even on solid cloth, exposing the layer underneath
+    // to contact shading. Replay the cutout into depth only, never into RGB.
+    void AddContactDepth(Pair pair,Surface s){
+        if(s.replacement.shader!="KKUTS"||s.blend||!s.depthWrite||s.opacity!=1||s.mask>=0||
+           s.draw?.zTest!=4||s.draw.comp!=8||s.draw.write!=0||pair.stock.renderQueue>2500||
+           s.replacement.maps?.Any(v=>v.name=="_AlphaMask"||v.name=="_ClippingMask")==true)return;
+        var shader=Resources.Load<Shader>("SurfaceDepth");
+        if(!shader||!shader.isSupported)return;
+        var m=pair.stock;
+        var depth=pair.contactDepth=new Material(shader){mainTexture=pair.adjusted,
+            mainTextureScale=m.mainTextureScale,mainTextureOffset=m.mainTextureOffset};
+        depth.SetFloat("_Cut",s.cutoff);
+        depth.SetInt("_Cull",s.draw.cull);
+        contactPairs.Add(pair);
+    }
+    public CommandBuffer ContactDepth(){
+        if(contactPairs.Count==0)return null;
+        contactCommands??=new CommandBuffer{name="Native garment contact depth"};
+        contactCommands.Clear();
+        foreach(var pair in contactPairs){
+            var view=pair.renderer;
+            if(!view||!view.enabled||!view.gameObject.activeInHierarchy||view.shadowCastingMode==ShadowCastingMode.ShadowsOnly)continue;
+            view.GetSharedMaterials(liveSlots);
+            if(pair.slot>=liveSlots.Count)continue;
+            var m=liveSlots[pair.slot];
+            if(!m||m.shader!=pair.stock.shader||m.mainTexture!=pair.adjusted)continue;
+            contactCommands.DrawRenderer(view,pair.contactDepth,pair.slot,0);
+        }
+        return contactCommands;
+    }
     bool earlyBlend;
     // Native cloth at queues <= 2500 can lower destination alpha before
     // BeforeForwardAlpha takes its snapshot. Replay only visible opaque
@@ -211,6 +243,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
                 entry.coverage=pass;
                 coveragePairs.Add(entry);
             }
+            AddContactDepth(entry,surface);
             pairs.Add(entry);
             // Native forward shaders can use SrcAlpha for the alpha channel
             // too. Their live material drafts inherit the same blend state.
@@ -333,10 +366,12 @@ internal sealed partial class NativeWardrobe:IDisposable {
                 shared[pair.slot]=pair.original;
                 pair.renderer.sharedMaterials=shared;
             }
+            if(pair.contactDepth)Obj.Destroy(pair.contactDepth);
             if(pair.stock)Obj.Destroy(pair.stock);
             if(!pair.custom&&!pair.recovered&&pair.adjusted){pair.adjusted.Release();Obj.Destroy(pair.adjusted);}
         }
         foreach(var pair in coveragePairs)if(pair.coverage)Obj.Destroy(pair.coverage);
+        contactPairs.Clear();contactCommands?.Release();contactCommands=null;
         coveragePairs.Clear();liveSlots.Clear();coverageCommands?.Release();coverageCommands=null;
         foreach(var map in gradedMaps.Values)if(map){map.Release();Obj.Destroy(map);}
         gradedMaps.Clear();

@@ -39,6 +39,13 @@ using Obj=UnityEngine.Object;
     }
     public void Initialize(Actor actor,Material material){
         if(queue>=1000&&queue<=5000)material.renderQueue=queue;
+        // KKUTS 2.5.1 MaterialEditor defaults differ from a bare Unity
+        // material. Apply them before prefab values and explicit card edits.
+        if(shader=="KKUTS"){
+            material.SetFloat("_HighColor_Power",0);
+            material.SetFloat("_Is_SpecularToHighColor",0);
+            material.SetColor("_HighColor",new Color(.2f,.2f,.2f,1));
+        }
         ApplyValues(material,@base);
         foreach(string key in initialKeywords??Array.Empty<string>()){
             if(material.shader.keywordSpace.FindKeyword(key).isValid)material.EnableKeyword(key);
