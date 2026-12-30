@@ -59,6 +59,11 @@ func TestCardWindowSharedCatalog(t *testing.T) {
 		t.Fatal("a child must read the live catalog without a second scan")
 	}
 	id := list.Cards[0].ID
+	var nodes []CardNetworkNode
+	call("CardBrowserNetwork", &nodes, []string{id})
+	if len(nodes) != 1 || nodes[0].ID != id || nodes[0].Mods == nil {
+		t.Fatalf("network relay: %+v", nodes)
+	}
 	var img BrowserWindowMedia
 	if err := window.client.Call("Browser.Media", "/media/tile/"+id, &img); err != nil || img.Code != 200 || !bytes.HasPrefix(img.Data, []byte("\x89PNG")) {
 		t.Fatalf("image relay: %v %d", err, img.Code)
@@ -115,7 +120,7 @@ func TestCardWindowFocusIsolation(t *testing.T) {
 
 func TestCardWindowMinimalScripts(t *testing.T) {
 	html := browserWindowHTML()
-	for _, name := range []string{"app.js", "bridge.js", "shortcuts.js", "card-tabs.js", "card-tags.js", "card-interaction.js", "card-focus.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js"} {
+	for _, name := range []string{"app.js", "bridge.js", "shortcuts.js", "card-tabs.js", "card-tags.js", "card-interaction.js", "card-focus.js", "card-network.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js"} {
 		if !strings.Contains(html, "src=\""+name+"\"") {
 			t.Fatal("missing", name)
 		}

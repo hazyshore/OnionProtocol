@@ -1187,6 +1187,20 @@
   const sideStars=ratings.create(firstSelected,get("rb-side-stars"));
   const focusView = window.createCardFocus({
     ratings,
+    networkScope:()=>{
+      const view=viewport;
+      // Use exactly the order held by the preview, including rating filters.
+      const local=view.pages.get(0);
+      return {
+        view, ids:view.strip?.ids || local.map(c=>c.id),
+        card:i=>view.pages.get(Math.floor(i/view.size))?.[i%view.size] || stripCard(view,i),
+        preview(card,i){
+          if(view!==viewport)throw new Error("列表已变化，请返回预览后重新进入");
+          ++imageRequest;
+          selectPreviewCard(view,card,i,true,0);
+        }
+      };
+    },
     openRepository:group=>moduleAction("mod-compare",group),
     get, api, media, formatBytes, cardPath, filename, kinds, drag:cardDrag, run, copy, tell, cardTile,
     position:card=>{
@@ -2799,6 +2813,16 @@
     fullImage.src = media("preview",card);
     if (!lightbox.open) lightbox.showModal();
   }
+  function selectPreviewCard(view,card,i,focus,delta){
+    selected.clear();
+    selected.set(card.id,card);
+    focusedCard=card.id;
+    anchor=i;
+    const tile=revealTile(view,i,card.id);
+    if(focus)focusView.open(card,null,null,delta);
+    else tile?.focus({preventScroll:true});
+    repaintSelection();
+  }
   async function stepImage(delta, mode="image", vertical=false) {
     const view = viewport;
     if (!view?.total) return;
@@ -2832,14 +2856,7 @@
       if (card.kind === "pending") return;
       if (!kinds[card.kind]) continue;
       if (focus || side) {
-        selected.clear();
-        selected.set(card.id,card);
-        focusedCard=card.id;
-        anchor=i;
-        const tile=revealTile(view,i,card.id);
-        if(focus)focusView.open(card,null,null,delta);
-        else tile?.focus({preventScroll:true});
-        repaintSelection();
+        selectPreviewCard(view,card,i,focus,delta);
       } else showImage(card,delta);
       return;
     }

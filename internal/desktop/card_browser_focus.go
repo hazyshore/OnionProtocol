@@ -62,6 +62,40 @@ func (a *App) CardBrowserFocus(id string, token int) (CardFocusInfo, error) {
 	return a.browserFocus(0, id, token, &a.cardModImports)
 }
 
+func (l *library) browserCardMetaLocked(c *catalog, card *Card) *cardMetadata {
+	source := l.current
+	if l.managed {
+		source = l.rootCatalogs[card.Root]
+	}
+	var meta *cardMetadata
+	if source != nil {
+		meta = source.files[card.File].Card
+		// Restored and command-line roots can use a Windows 8.3 alias.
+		if source.resolvedRoot != "" {
+			card.Root = source.resolvedRoot
+		}
+	}
+	if job := c.byName[c.byID[card.ID]].job; job != nil {
+		meta = job.result.Load()
+	}
+	if meta == nil {
+		meta = browserMetadata(*card)
+	}
+	return meta
+}
+
+func (a *App) browserRequirements(ctx context.Context, file shareInputFile, meta *cardMetadata, indexed bool) (completionCacheRecord, error) {
+	if indexed {
+		if db, err := a.repository.connection(); err == nil {
+			if record, ok := readCompletionCache(ctx, db, file, meta); ok {
+				return record, nil
+			}
+		}
+	}
+	reqs, shaders, err := completionCardDependencies(ctx, file, meta)
+	return completionCacheRecord{requirements: reqs, shaders: shaders}, err
+}
+
 func (a *App) browserFocus(window int, id string, token int, imports *cardModSession) (CardFocusInfo, error) {
 	var out CardFocusInfo
 	l := a.library
@@ -82,22 +116,7 @@ func (a *App) browserFocus(window int, id string, token int, imports *cardModSes
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	job := &browserFocusJob{token, cancel}
 	l.focusWindows[window] = job
-	source := l.current
-	if l.managed {
-		source = l.rootCatalogs[card.Root]
-	}
-	var meta *cardMetadata
-	if source != nil {
-		meta = source.files[card.File].Card
-		// Restored and command-line roots can use a Windows 8.3 alias.
-		// Reuse the canonical root resolved at catalog publication.
-		if source.resolvedRoot != "" {
-			card.Root = source.resolvedRoot
-		}
-	}
-	if job := c.byName[c.byID[id]].job; job != nil {
-		meta = job.result.Load()
-	}
+	meta := l.browserCardMetaLocked(c, &card)
 	l.mu.Unlock()
 	defer func() {
 		cancel()
@@ -107,12 +126,24 @@ func (a *App) browserFocus(window int, id string, token int, imports *cardModSes
 		}
 		l.mu.Unlock()
 	}()
+	out, err := a.readBrowserFocus(ctx, card, meta)
+	if err != nil || len(out.Mods) == 0 {
+		return out, err
+	}
+	l.mu.Lock()
+	if l.focusWindows[window] == job && ctx.Err() == nil {
+		out.ImportID = shareID()
+		imports.bind(card, out)
+	}
+	l.mu.Unlock()
+	return out, nil
+}
+
+func (a *App) readBrowserFocus(ctx context.Context, card Card, meta *cardMetadata) (CardFocusInfo, error) {
+	var out CardFocusInfo
 	file, err := browserCardSource(card)
 	if err != nil {
 		return out, err
-	}
-	if meta == nil {
-		meta = browserMetadata(card)
 	}
 	out.Title, out.Nickname = meta.Title, meta.Nickname
 	out.Game = a.completionGame(meta, file.path(), card.Game)
@@ -121,18 +152,9 @@ func (a *App) browserFocus(window int, id string, token int, imports *cardModSes
 	database := r.database
 	r.mu.Unlock()
 	_, statErr := os.Stat(database)
-	var record completionCacheRecord
-	var cached bool
-	if statErr == nil {
-		if db, e := r.connection(); e == nil {
-			record, cached = readCompletionCache(ctx, db, file, meta)
-		}
-	}
-	if !cached {
-		record.requirements, record.shaders, err = completionCardDependencies(ctx, file, meta)
-		if err != nil {
-			return out, err
-		}
+	record, err := a.browserRequirements(ctx, file, meta, statErr == nil)
+	if err != nil {
+		return out, err
 	}
 	if ctx.Err() != nil {
 		return out, ctx.Err()
@@ -205,11 +227,5 @@ func (a *App) browserFocus(window int, id string, token int, imports *cardModSes
 		}
 		out.Mods = append(out.Mods, row)
 	}
-	l.mu.Lock()
-	if l.focusWindows[window] == job && ctx.Err() == nil {
-		out.ImportID = shareID()
-		imports.bind(card, out)
-	}
-	l.mu.Unlock()
 	return out, nil
 }

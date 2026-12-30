@@ -1,6 +1,6 @@
 // One preview instance for the entire library. No per-tile transformations
 // or dependency lookups are needed while the virtual grid scrolls.
-window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,kinds,drag,run,position,step,copy,tell,cardTile,openRepository,ratings}) {
+window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,kinds,drag,run,position,step,copy,tell,cardTile,openRepository,ratings,networkScope}) {
   const dialog=get("rb-focus"), hero=get("rb-hero"), fly=dialog.querySelector(".cf-fly");
   const image=get("cf-image");
   const depth=window.createCardDepth({get,image});
@@ -27,6 +27,13 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   }
   const comparison=window.createCardModComparison({get,api,formatBytes,copy,openRepository,resetTilt,refresh});
   const supply=window.createCardModImport({get,api,formatBytes,refresh});
+  const network=window.createCardNetwork({get,api,media,networkScope});
+  get("cf-network").onclick=()=>{
+    if(!current || comparison.active() || supply.open())return;
+    hideSendMenu();
+    resetTilt();
+    network.open(current);
+  };
   const states={duplicate:"重复 GUID",missing:"缺失",disabled:"已禁用",repository:"仓库有",installed:"已安装",unknown:"待核对"};
   const priority=Object.keys(states);
   let current=null, serial=0, timer, active=0, motion=0, rotationX=0, rotationY=0, targetX=0, targetY=0;
@@ -92,6 +99,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     sidePending=false;
   }
   function drawDependencies(info){
+    network.describe(info.mods||[]);
     if(sideCard?.id===current?.id)reportSide(info);
     if(info.title){
       text("name",info.title);
@@ -212,6 +220,8 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   }
   function open(card,tile,event,direction=0){
     if(dialog.classList.contains("cf-dismissing"))return;
+    network.close();
+    network.describe([]);
     const from=tile?.querySelector(".rb-tile-art")?.getBoundingClientRect();
     const entering=!dialog.open;
     // The modal makes controls outside it inert. Bring the existing menu
@@ -267,6 +277,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   }
   image.onerror=()=>{if(dialog.open && image.hasAttribute("src")){image.hidden=true;get("cf-error").hidden=false}};
   function close(){
+    network.close();
     supply.reset();
     hideSendMenu();
     if(dialog.contains(sendMenu))sendHome.after(sendMenu);
@@ -350,6 +361,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   return {
     open,close,sidebar,
     dropMods(paths){
+      if(get("rb-network").open)return true;
       if(!dialog.open)return false;
       if(!comparison.active() && !dialog.classList.contains("cf-dismissing"))supply.drop(paths);
       return true;

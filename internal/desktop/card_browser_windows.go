@@ -240,7 +240,9 @@ func (p *browserPeer) Call(req BrowserWindowCall, reply *string) (err error) {
 		"FindCardBrowserDuplicates": a.FindCardBrowserDuplicates, "SetCardBrowserDuplicateKeep": a.SetCardBrowserDuplicateKeep,
 		"PreviewCardBrowserDuplicateRemoval": a.PreviewCardBrowserDuplicateRemoval,
 		"ShareOpenFolder":                    a.ShareOpenFolder, "CompletionCheck": a.CompletionCheck, "CompletionReportPage": a.CompletionReportPage, "SettingsActiveLanguage": a.SettingsActiveLanguage,
-		"CardBrowserFocus": func(id string, token int) (CardFocusInfo, error) { return a.browserFocus(p.pid, id, token, &p.imports) },
+		"CardBrowserNetwork":     a.CardBrowserNetwork,
+		"CardBrowserNetworkMods": a.CardBrowserNetworkMods,
+		"CardBrowserFocus":       func(id string, token int) (CardFocusInfo, error) { return a.browserFocus(p.pid, id, token, &p.imports) },
 		"PreviewCardModImport": func(key string, paths []string, nearby bool) (CardModPreview, error) {
 			return a.previewCardMods(&p.imports, key, paths, nearby)
 		},
@@ -418,7 +420,7 @@ func browserWindowHTML() string {
 			continue
 		}
 		switch strings.Split(line, "\"")[1] {
-		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "module-locale.js", "card-interaction.js", "card-depth.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
+		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "module-locale.js", "card-interaction.js", "card-depth.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js", "card-network.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
 		default:
 			lines[i] = ""
 		}
