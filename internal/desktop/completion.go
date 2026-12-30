@@ -747,6 +747,12 @@ func completionRegistered(r *modRepository, ctx context.Context, dest ModSource,
 }
 
 func completionCopyFile(ctx context.Context, row *CompletionRow, destination ModSource) (string, modManifest, error) {
+	return completionCopyValidated(ctx, row, destination, nil)
+}
+
+// The card preview can impose extra checks on the very same open file
+// that will be copied, before any destination directory is created.
+func completionCopyValidated(ctx context.Context, row *CompletionRow, destination ModSource, validate func(os.FileInfo, modManifest) error) (string, modManifest, error) {
 	f, err := modOpenIndexed(row.candidate.ModRow)
 	if err != nil {
 		return "", modManifest{}, err
@@ -759,6 +765,11 @@ func completionCopyFile(ctx context.Context, row *CompletionRow, destination Mod
 	m, err := inspectMod(f, stat.Size())
 	if err != nil || !row.matches(m) {
 		return "", m, errors.New("仓库文件已改变，请重新建立索引")
+	}
+	if validate != nil {
+		if err := validate(stat, m); err != nil {
+			return "", m, err
+		}
 	}
 	relative := completionCopyRelative(row.TargetFolder, m.Author)
 	if err = safeModDir(destination.Root, relative); err != nil {

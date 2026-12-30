@@ -23,12 +23,14 @@ type CardFocusPackage struct {
 }
 
 type CardFocusDependency struct {
-	GUID     string             `json:"guid"`
-	State    string             `json:"state"`
-	Packages []CardFocusPackage `json:"packages,omitempty"`
+	targetFolder string
+	GUID         string             `json:"guid"`
+	State        string             `json:"state"`
+	Packages     []CardFocusPackage `json:"packages,omitempty"`
 }
 
 type CardFocusInfo struct {
+	ImportID    string                `json:"importID,omitempty"`
 	Title       string                `json:"title,omitempty"`
 	Nickname    string                `json:"nickname,omitempty"`
 	Game        string                `json:"game,omitempty"`
@@ -57,10 +59,10 @@ func (l *library) cancelBrowserFocus(window, token int) {
 
 // No global completion job, cloud requests, or updates to the user's queue.
 func (a *App) CardBrowserFocus(id string, token int) (CardFocusInfo, error) {
-	return a.browserFocus(0, id, token)
+	return a.browserFocus(0, id, token, &a.cardModImports)
 }
 
-func (a *App) browserFocus(window int, id string, token int) (CardFocusInfo, error) {
+func (a *App) browserFocus(window int, id string, token int, imports *cardModSession) (CardFocusInfo, error) {
 	var out CardFocusInfo
 	l := a.library
 	l.mu.Lock()
@@ -73,6 +75,7 @@ func (a *App) browserFocus(window int, id string, token int) (CardFocusInfo, err
 	if prev := l.focusWindows[window]; prev != nil {
 		prev.cancel()
 	}
+	imports.cancel("")
 	if l.focusWindows == nil {
 		l.focusWindows = make(map[int]*browserFocusJob)
 	}
@@ -159,6 +162,9 @@ func (a *App) browserFocus(window int, id string, token int) (CardFocusInfo, err
 			return out, err
 		}
 		row := CardFocusDependency{GUID: guid, State: "unknown"}
+		if record.requirements[guid].Source == "scene_modid" {
+			row.targetFolder = completionSceneFolder
+		}
 		hits := index.candidates(guid, gameSource)
 		if len(hits) > 0 {
 			row.State = "disabled"
@@ -199,5 +205,11 @@ func (a *App) browserFocus(window int, id string, token int) (CardFocusInfo, err
 		}
 		out.Mods = append(out.Mods, row)
 	}
+	l.mu.Lock()
+	if l.focusWindows[window] == job && ctx.Err() == nil {
+		out.ImportID = shareID()
+		imports.bind(card, out)
+	}
+	l.mu.Unlock()
 	return out, nil
 }

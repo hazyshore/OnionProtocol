@@ -79,9 +79,12 @@ window.modComparison = (() => {
     return ` 条目一致 ${same}，差异 ${diff}，左侧独有 ${onlyLeft}，右侧独有 ${onlyRight}。`;
   }
 
-  function describe(value) {
+  function comparisonReason(value) {
     const reason={identical_contents:"ZIP 条目一致",older_chalist_subset:"旧版本的 ChaList 条目被新版本包含",same_chalist_content_differs:"ChaList 相同，ZIP 内容有差异",different_chalist:"ChaList 条目有差异",content_unavailable:"无法读取候选内容",deep_logically_identical:"已缓存的深度指纹一致",deep_fingerprint_differs:"已缓存的深度指纹有差异"};
-    const text=reason[value.reason]||"证据不足";
+    return reason[value.reason]||"证据不足";
+  }
+  function describe(value) {
+    const text=comparisonReason(value);
     return value.side?`${text}。建议归档${value.side==="left"?"左侧":"右侧"} Mod。`:`${text}，请手动核对。`;
   }
 
@@ -105,5 +108,5 @@ window.modComparison = (() => {
     return api.ModRepositoryArchiveRecommended(guid,...pair,chosen.path);
   }
 
-  return {askWorker,compareUnity,describe,deepAdvice,archive};
+  return {askWorker,compareUnity,describe,reason:comparisonReason,deepAdvice,archive};
 })();

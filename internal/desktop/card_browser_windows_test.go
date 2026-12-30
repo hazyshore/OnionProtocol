@@ -115,7 +115,7 @@ func TestCardWindowFocusIsolation(t *testing.T) {
 
 func TestCardWindowMinimalScripts(t *testing.T) {
 	html := browserWindowHTML()
-	for _, name := range []string{"app.js", "bridge.js", "shortcuts.js", "card-tabs.js", "card-tags.js", "card-interaction.js", "card-focus.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js"} {
+	for _, name := range []string{"app.js", "bridge.js", "shortcuts.js", "card-tabs.js", "card-tags.js", "card-interaction.js", "card-focus.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js"} {
 		if !strings.Contains(html, "src=\""+name+"\"") {
 			t.Fatal("missing", name)
 		}

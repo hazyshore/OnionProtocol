@@ -4,7 +4,9 @@ const cardWindow = window.go?.desktop?.CardWindow;
 if (cardWindow) {
   document.documentElement.classList.add("rb-independent");
   window.onionCardWindow = cardWindow;
-  const api = new Proxy({ChooseFolder: () => cardWindow.ChooseFolder()}, {
+  const api = new Proxy({ChooseFolder: () => cardWindow.ChooseFolder(),
+    ChooseCardIntakeFiles:()=>cardWindow.ChooseCardIntakeFiles(),
+    ChooseCardIntakeFolder:()=>cardWindow.ChooseCardIntakeFolder()}, {
     get: (target, name) => target[name] ?? ((...args) => cardWindow.Call(name, JSON.stringify(args)))
   });
   window.onionSettingsLocaleReady = api.SettingsActiveLanguage().then(lang => {

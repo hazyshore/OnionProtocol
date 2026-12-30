@@ -17,18 +17,17 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     if(box.bottom<=0 || box.top>=innerHeight || !CSS.supports("position-area","bottom"))hideSendMenu();
   });
   window.addEventListener("resize",hideSendMenu);
-  const comparison=window.createCardModComparison({
-    get,api,formatBytes,copy,openRepository,resetTilt,
-    async refresh(){
-      stopReading();
-      const token=active=serial;
-      try {
-        const info=await api.CardBrowserFocus(current.id,token);
-        if(token===serial && dialog.open)drawDependencies(info);
-      } finally { if(active===token)active=0; }
-    }
-  });
-  const states={duplicate:"重复 GUID",missing:"未匹配",disabled:"已禁用",repository:"仓库有",installed:"已安装",unknown:"待核对"};
+  async function refresh(){
+    stopReading();
+    const token=active=serial;
+    try {
+      const info=await api.CardBrowserFocus(current.id,token);
+      if(token===serial && dialog.open)drawDependencies(info);
+    } finally { if(active===token)active=0; }
+  }
+  const comparison=window.createCardModComparison({get,api,formatBytes,copy,openRepository,resetTilt,refresh});
+  const supply=window.createCardModImport({get,api,formatBytes,refresh});
+  const states={duplicate:"重复 GUID",missing:"缺失",disabled:"已禁用",repository:"仓库有",installed:"已安装",unknown:"待核对"};
   const priority=Object.keys(states);
   let current=null, serial=0, timer, active=0, motion=0, rotationX=0, rotationY=0, targetX=0, targetY=0;
   let originClick=null, lastFrame=0;
@@ -58,7 +57,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   }
   // The full-screen dialog includes the side panels, toolbar and backdrop.
   const axis=(value,size)=>Math.max(-1,Math.min(1,2*value/Math.max(1,size)-1));
-  const tracking=()=>dialog.open && !comparison.active() && !dialog.classList.contains("cf-dismissing");
+  const tracking=()=>dialog.open && !comparison.active() && !supply.open() && !dialog.classList.contains("cf-dismissing");
   dialog.addEventListener("pointermove",e=>{
     if(e.pointerType==="touch" || e.buttons || !tracking())return;
     aim(axis(e.clientX,innerWidth),axis(e.clientY,innerHeight));
@@ -104,6 +103,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     rows.sort((a,b)=>priority.indexOf(a.state)-priority.indexOf(b.state));
     modList.replaceChildren();
     comparison.setRows(rows);
+    supply.bind(info);
     text("mod-summary",summary.join(" · ") || "未检测到 MOD 依赖");
     if(counts.duplicate)comparison.summary(get("cf-mod-summary"),summary);
     let offset=0;
@@ -114,11 +114,13 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
         const name=document.createElement("span"), status=document.createElement("small");
         const packs=row.packages||[];
         detail.dataset.state=row.state;
+        detail.dataset.guid=row.guid;
         name.textContent=packs[0]?.name || row.guid;
         name.dataset.onionLiteral="";
         name.title=row.guid;
         status.textContent=states[row.state]||"待核对";
         head.append(name,comparison.trigger(row) || status);
+        supply.label(row,status);
         const guid=document.createElement("p");
         guid.textContent=row.guid;
         detail.append(head,guid);
@@ -172,7 +174,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     const token=++serial;
     const valid=()=>token===serial && (side?!dialog.open && sideCard?.id===card.id:dialog.open);
     const fail=message=>{
-      if(!side)text("mod-summary",message);
+      if(!side){text("mod-summary",message);supply.failed(message)}
       if(sideCard?.id===card.id){sideSummary.textContent=message;sidePending=false}
     };
     timer=setTimeout(async()=>{
@@ -216,6 +218,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
     // along so both entry points share visibility rules and queue handlers.
     if(entering)get("cf-send").after(sendMenu);
     else hideSendMenu();
+    supply.reset();
     comparison.reset();
     stopReading();
     resetTilt();
@@ -264,6 +267,7 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   }
   image.onerror=()=>{if(dialog.open && image.hasAttribute("src")){image.hidden=true;get("cf-error").hidden=false}};
   function close(){
+    supply.reset();
     hideSendMenu();
     if(dialog.contains(sendMenu))sendHome.after(sendMenu);
     comparison.reset();
@@ -305,13 +309,13 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   get("cf-prev").onclick=()=>run(()=>step(-1));
   get("cf-next").onclick=()=>run(()=>step(1));
   dialog.onclick=e=>{
-    if(e.target.closest("button, .cf-fly, .cf-box, .cf-navigation, #cf-compare, #cf-confirm, #cf-pack-menu"))return;
+    if(e.target.closest("button, .cf-fly, .cf-box, .cf-navigation, #cf-compare, #cf-confirm, #cf-pack-menu, #cf-import-review"))return;
     // A second click can land on the backdrop while the card flies in.
     if(originClick && performance.now()-originClick.t<400 && Math.hypot(originClick.x-e.clientX,originClick.y-e.clientY)<8)return;
     dismiss();
   };
   dialog.onkeydown=e=>{
-    if(comparison.active()){e.stopPropagation();return}
+    if(comparison.active() || supply.open()){e.stopPropagation();return}
     if(dialog.classList.contains("cf-dismissing")){e.preventDefault();return}
     if(e.target.closest("#rt-panel") || e.target.matches("input[type=range]"))return;
     if(current && get("rt-panel").hidden && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && /^[1-5]$/.test(e.key)){
@@ -345,6 +349,11 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
   });
   return {
     open,close,sidebar,
+    dropMods(paths){
+      if(!dialog.open)return false;
+      if(!comparison.active() && !dialog.classList.contains("cf-dismissing"))supply.drop(paths);
+      return true;
+    },
     syncSelection(card){
       if(!dialog.open)return;
       if(!card || current?.id!==card.id)close();

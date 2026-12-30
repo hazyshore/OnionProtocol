@@ -40,6 +40,8 @@ type browserWindowHub struct {
 	peers  map[int]*browserPeer
 }
 type browserPeer struct {
+	intake   cardIntakeState
+	imports  cardModSession
 	deep     atomic.Pointer[modDeepSession]
 	owner    *App
 	pid      int
@@ -161,6 +163,8 @@ func (a *App) routeBrowserTab(source int, mode, state string) error {
 		}
 		h.mu.Unlock()
 		a.library.cancelBrowserFocus(peer.pid, -1)
+		peer.imports.cancel("")
+		peer.intake.close()
 		peer.setDeepSession(nil)
 	}()
 	select {
@@ -236,7 +240,21 @@ func (p *browserPeer) Call(req BrowserWindowCall, reply *string) (err error) {
 		"FindCardBrowserDuplicates": a.FindCardBrowserDuplicates, "SetCardBrowserDuplicateKeep": a.SetCardBrowserDuplicateKeep,
 		"PreviewCardBrowserDuplicateRemoval": a.PreviewCardBrowserDuplicateRemoval,
 		"ShareOpenFolder":                    a.ShareOpenFolder, "CompletionCheck": a.CompletionCheck, "CompletionReportPage": a.CompletionReportPage, "SettingsActiveLanguage": a.SettingsActiveLanguage,
-		"CardBrowserFocus":       func(id string, token int) (CardFocusInfo, error) { return a.browserFocus(p.pid, id, token) },
+		"CardBrowserFocus": func(id string, token int) (CardFocusInfo, error) { return a.browserFocus(p.pid, id, token, &p.imports) },
+		"PreviewCardModImport": func(key string, paths []string, nearby bool) (CardModPreview, error) {
+			return a.previewCardMods(&p.imports, key, paths, nearby)
+		},
+		"CancelCardModImport": p.imports.cancel,
+		"PreviewCardIntake": func(paths []string, password string) (CardIntakePreview, error) {
+			return a.previewIntake(&p.intake, paths, password)
+		},
+		"ApplyCardIntake": func(id string, ids []string, target, mode string, mods bool) (CardIntakeResult, error) {
+			return a.applyIntake(&p.intake, id, ids, target, mode, mods)
+		},
+		"CancelCardIntake":       p.intake.close,
+		"CardIntakeProgress":     p.intake.progress,
+		"CompareCardModImport":   p.imports.compare,
+		"ApplyCardModImport":     func(plan string, ids []string) (CardModResult, error) { return a.applyCardMods(&p.imports, plan, ids) },
 		"CancelCardBrowserFocus": func(token int) { a.library.cancelBrowserFocus(p.pid, token) },
 		"ModRepositoryRecommend": a.ModRepositoryRecommend,
 		"ModRepositoryFingerprints": func(files []ModDuplicateFile) ([]ModFingerprint, error) {
@@ -306,6 +324,8 @@ func (p *browserPeer) Media(path string, reply *BrowserWindowMedia) error {
 	switch {
 	case strings.HasPrefix(path, "/media/"):
 		handler = p.owner.library
+	case strings.HasPrefix(path, "/card-intake/"):
+		handler = &p.intake
 	case strings.HasPrefix(path, "/mods/thumb/"):
 		handler = p.owner.repository
 	case strings.HasPrefix(path, "/mods/deep/"):
@@ -339,6 +359,12 @@ func (w *CardWindow) Call(method, raw string) (json.RawMessage, error) {
 	return json.RawMessage(result), err
 }
 
+func (w *CardWindow) ChooseCardIntakeFiles() ([]string, error) {
+	return wr.OpenMultipleFilesDialog(w.ctx, wr.OpenDialogOptions{Title: "选择卡片或压缩包", Filters: cardIntakeFilters()})
+}
+func (w *CardWindow) ChooseCardIntakeFolder() (string, error) {
+	return wr.OpenDirectoryDialog(w.ctx, wr.OpenDialogOptions{Title: "选择文件夹"})
+}
 func (w *CardWindow) ChooseFolder() (bool, error) {
 	path, err := wr.OpenDirectoryDialog(w.ctx, wr.OpenDialogOptions{Title: "选择卡片文件夹"})
 	if err != nil || path == "" {
@@ -392,7 +418,7 @@ func browserWindowHTML() string {
 			continue
 		}
 		switch strings.Split(line, "\"")[1] {
-		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "module-locale.js", "card-interaction.js", "card-depth.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
+		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "module-locale.js", "card-interaction.js", "card-depth.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
 		default:
 			lines[i] = ""
 		}

@@ -23,6 +23,8 @@
   <link rel="stylesheet" href="card-browser.css">
   <link rel="stylesheet" href="card-focus.css">
   <link rel="stylesheet" href="card-mod-comparison.css">
+  <link rel="stylesheet" href="card-mod-import.css">
+  <link rel="stylesheet" href="card-intake.css">
   <link rel="stylesheet" href="card-tags.css">
   <link rel="stylesheet" href="card-ratings.css">
   <link rel="stylesheet" href="model.css">
@@ -41,6 +43,8 @@
   <script src="card-ratings.js" defer></script>
   <script src="mod-comparison.js" defer></script>
   <script src="card-mod-comparison.js" defer></script>
+  <script src="card-mod-import.js" defer></script>
+  <script src="card-intake.js" defer></script>
   <script src="card-focus.js" defer></script>
   <script src="card-tabs.js" defer></script>
   <script src="card-tags.js" defer></script>
@@ -267,6 +271,9 @@
         <button type="button" class="rb-icon-btn" id="rb-recursive" title="含子文件夹" aria-label="含子文件夹" aria-pressed="false"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v4H4zM14 11h7v4h-7zm0 7h7v4h-7zM7 8v12h7m-7-7h7"/></svg></button>
       </div>
       <div class="rb-popover" id="rb-places" popover></div>
+      <button type="button" id="rb-intake-open" class="rb-icon-btn" title="批量收录卡片，支持拖入 ZIP、7z 和 RAR" hidden>
+        <svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16l2 11v5H2v-5zM2 15h6l1 2h6l1-2h6M12 6v7m-3-3 3 3 3-3"/></svg>批量收录
+      </button>
       <nav id="filters" class="rb-filters" aria-label="分类筛选">
         <h2>卡片分类</h2>
         <button type="button" data-filter="all" class="rb-tree-row active" aria-pressed="true"><span><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>全部卡片</span><span data-count="all">0</span></button>
@@ -446,6 +453,57 @@
       <div id="rt-list"></div>
       <footer><span id="rt-message" role="status"></span><button type="button" id="rt-undo" title="撤销上一次标签操作">撤销</button></footer>
     </section>
+    <dialog id="rb-intake" aria-labelledby="ri-title">
+      <header class="ri-head">
+        <h2 id="ri-title">批量收录</h2>
+        <button type="button" id="ri-files">添加文件</button>
+        <button type="button" id="ri-folder">添加文件夹</button>
+        <button type="button" id="ri-close" aria-label="关闭批量收录" title="关闭" autofocus>×</button>
+      </header>
+      <div class="ri-body">
+        <section class="ri-main">
+          <div class="ri-source">
+            <div id="ri-source-text">拖入 ZIP、7z、RAR、PNG 或文件夹</div>
+            <div class="ri-password">
+              <input type="password" id="ri-password" placeholder="解压密码（可选）" aria-label="解压密码" autocomplete="off">
+              <button type="button" id="ri-retry" disabled>重新识别</button>
+              <button type="button" id="ri-clear" disabled>清空</button>
+            </div>
+          </div>
+          <div id="ri-stats" role="status"></div>
+          <progress id="ri-progress" hidden></progress>
+          <div id="ri-selection" hidden>
+            <label><input type="checkbox" id="ri-all"> 全选</label>
+            <input id="ri-filter" type="search" placeholder="筛选角色名、文件名" aria-label="筛选收录卡片">
+            <span id="ri-page"></span>
+            <button type="button" id="ri-prev" aria-label="上一页">‹</button>
+            <button type="button" id="ri-next" aria-label="下一页">›</button>
+          </div>
+          <div id="ri-list"></div>
+        </section>
+        <aside class="ri-settings">
+          <h3>收录到卡库</h3>
+          <select id="ri-target" aria-label="收录目录"></select>
+          <button type="button" id="ri-choose">选择其他目录…</button>
+          <label for="ri-mode">自动归类</label>
+          <select id="ri-mode">
+            <option value="category">按游戏、类型和性别</option>
+            <option value="package">按来源包</option>
+            <option value="flat">直接放入选定目录</option>
+          </select>
+          <label class="ri-keep"><input type="checkbox" id="ri-keep" checked> 保留匹配的随卡 Mod</label>
+          <p>随卡 Mod 放在卡库的 mods 子目录。可在单卡预览中确认安装到游戏。</p>
+          <details id="ri-mods" hidden><summary></summary><div></div></details>
+          <p id="ri-example" data-onion-literal></p>
+          <p>原文件保留。同名同内容会跳过，内容不同则另存新名。</p>
+        </aside>
+      </div>
+      <footer>
+        <div id="ri-notice" role="status"></div>
+        <button type="button" id="ri-cancel" hidden>停止</button>
+        <button type="button" id="ri-apply" disabled>确认收录</button>
+      </footer>
+    </dialog>
     <dialog id="rb-focus" aria-labelledby="cf-name">
       <button type="button" id="cf-close" title="关闭卡片预览" aria-label="关闭卡片预览" autofocus><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       <div class="cf-board">
@@ -490,6 +548,17 @@
             <h3><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>所需 MOD <b id="cf-mod-count"></b><button type="button" id="cf-check" title="发送到 MOD 缺失补全" aria-label="发送到 MOD 缺失补全" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></h3>
             <div id="cf-mod-summary" role="status"></div>
             <div id="cf-mod-list" tabindex="0" aria-label="依赖清单"></div>
+            <div id="cf-supply" hidden>
+              <div id="cf-supply-drop">
+                <svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 15v4h16v-4M12 3v12m-5-5 5 5 5-5"/></svg>
+                拖入 Mod、文件夹或压缩包
+              </div>
+              <div id="cf-supply-note" role="status"></div>
+              <div class="cf-supply-actions">
+                <button type="button" id="cf-supply-search" title="查找卡片同目录和随卡附带的 mods 文件夹">查找附近</button>
+                <button type="button" id="cf-supply-open">一键补全</button>
+              </div>
+            </div>
           </section>
           <section class="cf-box cf-labels">
             <h3><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h9l9 9-9 9-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"/></svg>标签与收藏<button type="button" id="cf-star" title="收藏卡片" aria-label="收藏卡片" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"/></svg></button><button type="button" id="cf-tag" title="添加标签" aria-label="添加标签" ><svg class="rb-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg></button></h3>
@@ -517,6 +586,22 @@
         </section>
       </div>
       <div id="cf-pack-menu" popover aria-label="Mod 文件操作"></div>
+      <dialog id="cf-import-review" aria-labelledby="cf-supply-title">
+        <header>
+          <h2 id="cf-supply-title">补全所需 Mod</h2>
+          <button type="button" id="cf-supply-back" autofocus>返回预览</button>
+        </header>
+        <div id="cf-supply-dest" data-onion-literal></div>
+        <div id="cf-supply-summary" role="status"></div>
+        <div id="cf-supply-list"></div>
+        <footer>
+          <p id="cf-supply-message" role="status"></p>
+          <div class="cf-supply-actions">
+            <button type="button" id="cf-supply-full">前往缺失补全 ↗</button>
+            <button type="button" id="cf-supply-apply" disabled>确认导入</button>
+          </div>
+        </footer>
+      </dialog>
       <div id="cf-feedback" role="status" hidden></div>
       <dialog id="cf-confirm" aria-labelledby="cf-confirm-title">
         <h3 id="cf-confirm-title">归档重复 Mod</h3>

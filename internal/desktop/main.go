@@ -37,6 +37,8 @@ type App struct {
 	about            aboutState
 	cardWindows      browserWindowHub
 	cardBrowserOps   cardBrowserOperationState
+	cardModImports   cardModSession
+	intake           cardIntakeState
 	browserFoldersMu sync.Mutex
 	logs             runtimeLog
 	editorMu         sync.Mutex
@@ -83,6 +85,7 @@ func Run() {
 	app.library.configureScan(preferences.BrowserCache, preferences.ScanWorkers)
 	mux := http.NewServeMux()
 	mux.Handle("/media/", app.library)
+	mux.Handle("/card-intake/", &app.intake)
 	mux.HandleFunc("/launcher/banner/", app.serveGameBanner)
 	mux.Handle("/mods/thumb/", app.repository)
 	mux.HandleFunc("/mods/unity/", app.repository.unityThumbnail)
@@ -161,6 +164,8 @@ func Run() {
 		OnShutdown: func(context.Context) {
 			app.repository.stopModWatch()
 			app.cardWindows.close()
+			app.intake.close()
+			app.cardModImports.cancel("")
 			app.ModelUnityStop("")
 			app.ModelStop()
 			app.ArchiveCancel()

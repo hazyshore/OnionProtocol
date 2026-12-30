@@ -3179,6 +3179,28 @@
 
   const firstWindowState = window.onionCardWindow?.Initial().then(raw => { initialState=JSON.parse(raw); });
   cardTabs=window.createCardTabs({get,api,capture:captureTab,restore:restoreTab,run,tell,action:moduleAction});
+  const intake=window.createCardIntake({
+    get,api,
+    roots:()=>scan.roots?.length?scan.roots:[scan.root].filter(Boolean),
+    current:key=>key?absolute(key):folder?absolute(folder):"",
+    async collected(path){
+      if(!containingRoot(path))await api.AddCardFolders([path]);
+      await updateScan();
+    },
+    async reveal(path){
+      search.value="";
+      setTagRule({});
+      filter="all";
+      genderFilter=ratingFilter="";
+      recursive=true;
+      get("rb-recursive").setAttribute("aria-pressed","true");
+      sort="modified";
+      descending=true;
+      renderSort();
+      setMultiple(false);
+      await visitFolder(path);
+    }
+  });
   // The native drop callback supplies absolute paths after the DOM drop.
   // Remember the destination and modifiers from the original pointer event.
   let cardDrop;
@@ -3190,10 +3212,12 @@
       move:event.shiftKey, control:event.ctrlKey, forced:event.shiftKey || event.ctrlKey, at:performance.now()};
   }, true);
   window.onionCardDrop = (x,y,paths) => {
+    if(focusView.dropMods(paths)){cardDrop=null;return}
     const same = cardDrop && cardDrop.x===x && cardDrop.y===y && performance.now()-cardDrop.at<2000;
     const target=document.elementFromPoint(x,y);
     const detail = same ? {...cardDrop,paths} : {paths,destination:dropFolder(target),tag:dropTag(target)};
     cardDrop = null;
+    if(intake.drop(paths,detail.destination,target))return;
     page.dispatchEvent(new CustomEvent("onion:card-browser-drop",{detail}));
   };
   if (window.onionCardWindow) window.runtime.OnFileDrop(window.onionCardDrop, true);
