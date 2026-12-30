@@ -14,6 +14,7 @@ import (
 
 type cardBrowserOperationState struct {
 	mu         sync.Mutex
+	clipboard  browserFileClipboard
 	plan       *cardBrowserOperation
 	recycle    func(string) error
 	duplicates []CardBrowserDuplicateGroup
@@ -357,7 +358,7 @@ func (a *App) ExecuteCardBrowserOperation(id string) (_ CardBrowserOperationResu
 		}
 	}
 	if plan.transfer != nil && plan.transfer.move && plan.transfer.clipboard != 0 && result.Count == len(plan.Items) && len(result.Issues) == 0 {
-		if err := clearBrowserClipboard(plan.transfer.clipboard); err != nil {
+		if err := state.clipboard.clear(plan.transfer.clipboard); err != nil {
 			result.Issues = append(result.Issues, err.Error())
 		}
 	}

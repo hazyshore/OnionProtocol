@@ -134,6 +134,7 @@
 .rb-popover button { display: block; min-height: 28px; width: 100%; padding: 4px 10px; border: 0; border-radius: 5px; color: inherit; background: none; text-align: start; }
 .rb-popover button:hover, .rb-popover button[aria-pressed="true"] { background: var(--accent-soft); }
 .rb-popover hr { margin-block: 3px; border: 0; border-top: 1px solid var(--line); }
+#rb-context-menu[data-background] > :not(#rb-context-paste,#rb-context-new-folder,#rb-context-refresh,#rb-context-open,#copy-path) { display:none; }
 #rb-gender-filter { gap:6px; padding-inline:8px; white-space:nowrap; }
 #rb-gender-menu button[aria-pressed=true] { color:var(--accent-dark); font-weight:700; }
 #rb-gender-menu button[aria-pressed=true]::after { content:"✓"; float:right; }

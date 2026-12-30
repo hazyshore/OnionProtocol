@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -54,7 +55,56 @@ type browserClipboardSnapshot struct {
 	sequence uintptr
 }
 
+// Independent card windows use the same App. Keep the exact cut intent and
+// paths while Windows still has our clipboard, even if another process has
+// it open. A later copy in Explorer must always supersede this snapshot.
+type browserFileClipboard struct {
+	mu     sync.Mutex
+	last   browserClipboardSnapshot
+	system *browserClipboardSystem
+}
+
+type browserClipboardSystem struct {
+	sequence func() uintptr
+	write    func(*browserClipboardSnapshot) error
+	read     func() (browserClipboardSnapshot, error)
+	clear    func(uintptr) error
+}
+
+func (c *browserFileClipboard) backend() browserClipboardSystem {
+	if c.system != nil {
+		return *c.system
+	}
+	return browserClipboardSystem{
+		sequence: func() uintptr { n, _, _ := browserClipboardSeq.Call(); return n },
+		write:    writeBrowserClipboard, read: readBrowserClipboard, clear: clearBrowserClipboard,
+	}
+}
+
+func (c *browserFileClipboard) snapshot() (browserClipboardSnapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b := c.backend()
+	if c.last.sequence != 0 && c.last.sequence == b.sequence() {
+		return c.last, nil
+	}
+	c.last = browserClipboardSnapshot{}
+	return b.read()
+}
+
+func (c *browserFileClipboard) clear(sequence uintptr) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.last.sequence == sequence {
+		c.last = browserClipboardSnapshot{}
+	}
+	return c.backend().clear(sequence)
+}
+
 func (a *App) SetCardBrowserClipboard(ids []string, folder string, cut bool) error {
+	c := &a.cardBrowserOps.clipboard
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	var paths []string
 	if folder != "" {
 		path, err := a.library.browserDestination(folder)
@@ -72,16 +122,21 @@ func (a *App) SetCardBrowserClipboard(ids []string, folder string, cut bool) err
 			return err
 		}
 	}
-	return writeBrowserClipboard(paths, cut)
+	snapshot := browserClipboardSnapshot{paths: paths, cut: cut}
+	if err := c.backend().write(&snapshot); err != nil {
+		return err
+	}
+	c.last = snapshot
+	return nil
 }
 
 func (a *App) CardBrowserHasClipboardFiles() bool {
-	snapshot, err := readBrowserClipboard()
+	snapshot, err := a.cardBrowserOps.clipboard.snapshot()
 	return err == nil && len(snapshot.paths) > 0
 }
 
 func (a *App) PreviewCardBrowserPaste(destination string) (CardBrowserOperationView, error) {
-	snapshot, err := readBrowserClipboard()
+	snapshot, err := a.cardBrowserOps.clipboard.snapshot()
 	if err != nil {
 		return CardBrowserOperationView{}, err
 	}
@@ -162,7 +217,8 @@ func browserClipboardAlloc(data []byte) (uintptr, error) {
 	return handle, nil
 }
 
-func writeBrowserClipboard(paths []string, cut bool) error {
+func writeBrowserClipboard(snapshot *browserClipboardSnapshot) error {
+	paths, cut := snapshot.paths, snapshot.cut
 	drop, err := browserEncodeFileDrop(paths)
 	if err != nil {
 		return err
@@ -205,6 +261,7 @@ func writeBrowserClipboard(paths []string, cut bool) error {
 			}
 			handles[i] = 0 // Windows now owns the allocation.
 		}
+		snapshot.sequence, _, _ = browserClipboardSeq.Call()
 		return nil
 	})
 }

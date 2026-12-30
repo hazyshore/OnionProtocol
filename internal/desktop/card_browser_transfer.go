@@ -193,7 +193,7 @@ func (a *App) planBrowserTransferItem(ctx context.Context, source, destination s
 		}
 	}
 	if move && sameModPath(filepath.Dir(source), destination) {
-		item.Skip = "已经位于目标文件夹"
+		item.Skip = "已在此文件夹中，请选择其他目标文件夹"
 		return item
 	}
 	item.Target = filepath.Join(destination, filepath.Base(source))

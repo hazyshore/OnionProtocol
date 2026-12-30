@@ -140,8 +140,14 @@ def check(browser, url):
     # A list query started before preview can return after the rating
     # has already removed the current card from the backend's results.
     page.set_viewport_size({"width":1280,"height":800})
-    # Let ResizeObserver finish recycling the old narrow-window tiles.
-    page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))")
+    # The navigation rail animates its width over several frames. A tile
+    # selected mid-transition can be recycled before Playwright clicks it.
+    page.evaluate("""async()=>{
+      const frame=()=>new Promise(done=>requestAnimationFrame(done));
+      await frame();
+      await Promise.allSettled(document.getElementById("app-shell").getAnimations().map(a=>a.finished));
+      await frame();
+    }""")
     expect(loc(".rb-tile").first).to_have_attribute("data-id","c2")
     page.evaluate("window.delayList=true;rescan()")
     page.wait_for_function("()=>!!window.resumeList")

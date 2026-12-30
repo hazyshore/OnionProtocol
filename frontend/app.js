@@ -62,6 +62,7 @@
   let contextFolder = "";
   let contextCard;
   let clipboardCheck = 0;
+  let clipboardWrite = null, pasting = false;
   let folderPreferences = {marks:{}, recent:[]};
   const gameFolderLabels = new Map();
   let refreshGameLabels = true, gameRequest;
@@ -1549,13 +1550,27 @@
     menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
   }
 
-  function showContext(event, file, key = "", card = undefined) {
+  function currentPasteFolder(){
+    if(folder)return folder;
+    if(scan.roots?.length)return scan.roots.length===1 ? scan.roots[0]+"|." : "";
+    return scan.root?".":"";
+  }
+  // Empty folders have no tile to right-click. Only expose actions for
+  // the contents here, never Cut/Delete on the folder itself.
+  results.addEventListener("contextmenu",event=>{
+    if(event.defaultPrevented || grid.hidden || showingDuplicates ||
+        event.target.closest("button,.rb-entry,#rb-location-tools,input,textarea,select"))return;
+    const key=currentPasteFolder();
+    if(key)showContext(event,absolute(key),key,undefined,true);
+  });
+  function showContext(event, file, key = "", card = undefined, background=false) {
     event.preventDefault();
     contextFile = file;
     contextFolder = key;
     contextCard = card;
     const isFolder = Boolean(key);
     const menu = get("rb-context-menu");
+    menu.toggleAttribute("data-background",background);
     menu.dataset.folder = String(isFolder);
     get("rb-context-open").textContent = isFolder ? "打开文件夹" : "打开所在文件夹";
     for (const control of menu.querySelectorAll("[data-rb-context]")) control.hidden = control.dataset.rbContext !== (isFolder ? "folder" : "card");
@@ -1566,10 +1581,12 @@
     get("rb-context-copy").disabled = !api?.SetCardBrowserClipboard || (isFolder && registeredRoot(key));
     get("rb-context-cut").disabled = get("rb-context-copy").disabled;
     const paste = get("rb-context-paste");
+    paste.title="粘贴到 "+absolute(key || parentFolderKey(card));
     paste.disabled = true;
     const revision = ++clipboardCheck;
     if (api?.CardBrowserHasClipboardFiles) {
       void run(async () => {
+        if(clipboardWrite)await clipboardWrite;
         const available = await api.CardBrowserHasClipboardFiles();
         if (revision === clipboardCheck) paste.disabled = !available;
       });
@@ -2253,12 +2270,32 @@
     }
     const ids = key ? [] : selectedIDs();
     if (!key && !ids.length) return;
-    await api.SetCardBrowserClipboard(ids, key, cut);
-    tell(`已${cut ? "剪切" : "复制"}${key ? "文件夹" : ` ${ids.length} 张卡片`}。`);
+    const previous=clipboardWrite;
+    const write=clipboardWrite=(async()=>{
+      if(previous)await previous.catch(()=>{});
+      await api.SetCardBrowserClipboard(ids,key,cut);
+    })();
+    try {
+      await write;
+      tell(`已${cut ? "剪切" : "复制"}${key ? "文件夹" : ` ${ids.length} 张卡片`}，请在目标文件夹粘贴。`);
+    } catch(error) {
+      if(clipboardWrite===write && !pasting)showDialog(cut?"剪切失败":"复制失败",error?.message||String(error));
+    } finally {
+      if(clipboardWrite===write)clipboardWrite=null;
+    }
   }
 
   async function pasteBrowserSelection(key) {
-    if (key && api?.PreviewCardBrowserPaste) await commitPlan(await api.PreviewCardBrowserPaste(key));
+    if(pasting || !api?.PreviewCardBrowserPaste)return;
+    if(!key){tell("请先打开目标文件夹，或右键单击左侧文件夹粘贴。");return}
+    pasting=true;
+    try {
+      if(clipboardWrite)await clipboardWrite;
+      const plan=await api.PreviewCardBrowserPaste(key);
+      await commitPlan(plan);
+    } catch(error) {
+      showDialog("粘贴未完成",error?.message||String(error));
+    } finally {pasting=false}
   }
 
   for (const [button, cut] of [["rb-context-copy", false], ["rb-context-cut", true]]) {
@@ -2893,25 +2930,30 @@
         if (!event.repeat) showImage(card);
       }
     }
-    if (action && !event.repeat && !event.target.closest?.("input, textarea, select, [contenteditable]") && !window.getSelection()?.toString()) {
+    if (action && !event.repeat && !event.target.closest?.("input, textarea, select, [contenteditable]") && (action==="paste" || !window.getSelection()?.toString())) {
       if (action==="all" && !grid.hidden && !page.querySelector(":popover-open")) {
         event.preventDefault();
         selectResults(false);
         return;
       }
-      const focusedFolder = event.target.closest?.("[data-folder-id]")?.dataset.folderId || "";
+      const menu=get("rb-context-menu");
+      const inMenu=menu.matches(":popover-open");
+      const focusedFolder=inMenu?contextFolder:event.target.closest?.("[data-folder-id]")?.dataset.folderId || "";
       const card = selectedCard(selected.get(focusedCard)) || firstSelected();
+      const sourceFolder=!inMenu && selected.size ? "" : focusedFolder;
       if ((action==="copy" || action==="cut") && api?.SetCardBrowserClipboard &&
-          (focusedFolder ? !registeredRoot(focusedFolder) : selected.size)) {
+          !(inMenu && menu.hasAttribute("data-background")) &&
+          (sourceFolder ? !registeredRoot(sourceFolder) : selected.size)) {
         event.preventDefault();
-        void run(()=>copyBrowserSelection(action==="cut",focusedFolder));
+        if(inMenu)closeContext();
+        void run(()=>copyBrowserSelection(action==="cut",sourceFolder));
       }
       if (action==="paste" && api?.PreviewCardBrowserPaste) {
-        const target = focusedFolder || (card && parentFolderKey(card)) || folder || (scan.root && (scan.roots?.length ? `${scan.root}|.` : "."));
-        if (target) {
-          event.preventDefault();
-          void run(()=>pasteBrowserSelection(target));
-        }
+        const target=focusedFolder || (inMenu && contextCard && parentFolderKey(contextCard)) ||
+          folder || (card && parentFolderKey(card)) || currentPasteFolder();
+        event.preventDefault();
+        if(inMenu)closeContext();
+        void run(()=>pasteBrowserSelection(target));
       }
     }
     if (event.key === "Escape" && !page.querySelector(".rb-popover:popover-open") &&
