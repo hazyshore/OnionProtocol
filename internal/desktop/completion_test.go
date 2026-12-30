@@ -293,7 +293,57 @@ func TestCompletionCoordinateFormalRequirements(t *testing.T) {
 	}
 }
 
-func TestCompletionSharesV2ParserCache(t *testing.T) {
+func TestShortHeadModCompletionAndPackage(t *testing.T) {
+	repo, game, _, cards := modFixture(t)
+	app := &App{repository: repo}
+	// A missing "amxs" must not be satisfied by an unrelated "mxs".
+	completionFixtureMod(t, filepath.Join(game, "other.zipmod"), "mxs")
+	if _, err := repo.build(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cards, "head.png")
+	head := completionRequirement{GUID: "amxs", Category: "100", Slot: "67422321", LocalSlot: "100002717", Property: "ChaFileFace.headId"}
+	top := completionRequirement{GUID: "AMXS", Category: "105", Slot: "67422324", LocalSlot: "100002719", Property: "outfit0.ChaFileClothes.ClothesTop"}
+	completionTestCard(t, path, []completionRequirement{top, head, top}, nil)
+	queue, err := app.CompletionQueuePaths([]string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		report, err := app.CompletionCheck(queue.Cards)
+		if err != nil || len(report.Rows) != 1 {
+			t.Fatalf("report = %+v, %v", report.Rows, err)
+		}
+		row := report.Rows[0]
+		if row.Local != "not_found" || row.GUID != head.GUID || row.Slot != head.Slot || row.Category != head.Category || row.Property != head.Property {
+			t.Fatalf("missing head = %+v", row)
+		}
+	}
+	build := func() ShareResult {
+		t.Helper()
+		result, err := app.ShareBuildPackage([]string{path}, filepath.Join(t.TempDir(), "out.zip"), SharePackageOptions{Installed: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if result := build(); !slices.Equal(result.Missing, []string{head.GUID}) || result.Mods != 0 {
+		t.Fatalf("missing package = %+v", result)
+	}
+	completionFixtureMod(t, filepath.Join(game, "head.zipmod"), head.GUID)
+	if _, err := repo.build(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	report, err := app.CompletionCheck(queue.Cards)
+	if err != nil || len(report.Rows) != 1 || report.Rows[0].Local != "installed" {
+		t.Fatalf("installed head = %+v, %v", report.Rows, err)
+	}
+	if result := build(); len(result.Missing) != 0 || result.Mods != 1 {
+		t.Fatalf("installed package = %+v", result)
+	}
+}
+
+func TestCompletionKeepsV2CacheFieldsAndInvalidatesOldParser(t *testing.T) {
 	r, _, _, cards := modFixture(t)
 	db, err := r.connection()
 	if err != nil {
@@ -321,9 +371,15 @@ func TestCompletionSharesV2ParserCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, found := readCompletionCache(ctx, db, file, meta); found {
+		t.Fatal("accepted a cache built before short resolver IDs were supported")
+	}
+	if _, err := db.Exec("UPDATE mod_check_card_cache SET parser_version=? WHERE path_key=?", completionCardCacheVersion, key.key); err != nil {
+		t.Fatal(err)
+	}
 	cached, found := readCompletionCache(ctx, db, file, meta)
 	if !found || cached.requirements["com.test.fixture"].LocalSlot != "100" || cached.shaders["fixture/shader"].Count != 2 {
-		t.Fatalf("V2 cache was not reusable: %+v", cached)
+		t.Fatalf("failed to read cached V2 fields: %+v", cached)
 	}
 	cached.shaders["fixture/shader"] = completionShader{Name: "Fixture/Shader", Count: 1, Samples: []string{"One"}}
 	if err = writeCompletionCache(ctx, db, []completionCacheRecord{cached}); err != nil {

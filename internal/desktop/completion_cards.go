@@ -157,14 +157,19 @@ func completionResolveInfo(value any, out map[string]completionRequirement, dept
 		return len(guids) > 0
 	case map[string]any:
 		get := func(keys ...string) string { field, _ := modMapValue(data, keys...); return completionText(field) }
-		rawGUID = get("modid", "mod_id", "modguid", "modguidid")
+		id, _ := modMapValue(data, "modid", "mod_id", "modguid", "modguidid")
+		rawGUID = modGUIDText(id)
 		req.Category, req.Slot, req.LocalSlot, req.Property = get("categoryno", "category", "category_no"), get("slot"), get("localslot", "local_slot"), get("property")
 	case []any:
 		var fields [5]string
-		for i := 0; i < min(len(data), len(fields)); i++ {
+		if len(data) == 0 {
+			return false
+		}
+		rawGUID = modGUIDText(data[0])
+		for i := 1; i < min(len(data), len(fields)); i++ {
 			fields[i] = completionText(data[i])
 		}
-		rawGUID, req.Slot, req.LocalSlot, req.Property, req.Category = fields[0], fields[1], fields[2], fields[3], fields[4]
+		req.Slot, req.LocalSlot, req.Property, req.Category = fields[1], fields[2], fields[3], fields[4]
 	}
 	guids := map[string]bool{}
 	if !addModGUID(guids, rawGUID, true) {
@@ -184,11 +189,16 @@ func completionRequirementRank(r completionRequirement) int {
 	score := 0
 	for _, field := range []string{r.Slot, r.LocalSlot, r.Category, r.Property} {
 		if field != "" {
-			score++
+			score += 2
 		}
 	}
 	if r.Source == "uar_modid" {
-		score += 8
+		score += 16
+	}
+	// One zipmod can supply both the head and dozens of outfit slots.
+	// Show the head as the representative when records are equally complete.
+	if strings.EqualFold(r.Property, "ChaFileFace.headId") {
+		score++
 	}
 	return score
 }

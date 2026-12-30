@@ -143,7 +143,9 @@ func TestNativeModOrganizationAndArchiveRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	card := filepath.Join(cards, "card.png")
-	indexTestWriter(t, cards)("card.png", "【KoiKatuChara】")
+	// A legacy cache is insufficient for archiving. Use a complete card
+	// with a real dependency absent from the cached list.
+	completionTestCard(t, card, []completionRequirement{{GUID: "amxs", Category: "100", Slot: "67422321", Property: "ChaFileFace.headId"}}, nil)
 	db, err := r.connection()
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +159,10 @@ func TestNativeModOrganizationAndArchiveRoundTrip(t *testing.T) {
 	}
 	if _, err := db.Exec(`INSERT INTO unused_mod_card_dependencies VALUES(?,?,?,?,?,?)`, normalizedModKey(card), stat.Size(), stat.ModTime().UnixNano(), "ok", "[]", 1); err != nil {
 		t.Fatal(err)
+	}
+	used, complete, _, err := r.cardCoverage(ctx, db, []ModCardRoot{{Path: cards, Game: "kk"}}, rules)
+	if err != nil || !complete["kk"] || !used["kk"]["amxs"] {
+		t.Fatalf("legacy cache masked a referenced mod: %v, %v, %v", used, complete, err)
 	}
 	plan, err = r.makeUnusedPlan(ctx, rules, nil)
 	if err != nil || plan.Counts["unreferenced"] != 1 {

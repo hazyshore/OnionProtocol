@@ -119,6 +119,10 @@ func scanModIDRecords(ctx context.Context, payload *io.SectionReader, guids map[
 }
 
 func collectModIDRecords(raw []byte, length int, guids map[string]bool, formal bool) {
+	source := modTextScan
+	if formal {
+		source = modBinaryRecovery
+	}
 	for start := 0; start < length; {
 		location := modIDMarker.FindIndex(raw[start:])
 		if location == nil || start+location[0] >= length {
@@ -127,7 +131,7 @@ func collectModIDRecords(raw []byte, length int, guids map[string]bool, formal b
 		start += location[0]
 		match := modIDRecord.FindSubmatch(raw[start:min(len(raw), start+modCardLookahead)])
 		if len(match) > 0 {
-			addModGUID(guids, string(match[1]), formal)
+			addModGUIDCandidate(guids, string(match[1]), source)
 		}
 		start += len("ModID")
 	}
@@ -407,6 +411,15 @@ func collectModStructured(value any, source string, guids map[string]bool, depth
 					if raw, ok := record.([]byte); ok {
 						resolved := map[string]bool{}
 						collectModResolveInfo(raw, resolved, 0)
+						// Other plugins can also have an "info" array. Only a
+						// resolver's own entries are evidence for a short ID.
+						if !zipmodSource {
+							for guid := range resolved {
+								if shortModID(guid) {
+									delete(resolved, guid)
+								}
+							}
+						}
 						for guid := range resolved {
 							guids[guid] = true
 						}
@@ -513,7 +526,7 @@ func collectModResolveInfo(value any, guids map[string]bool, depth int) bool {
 		}
 		if len(data) > 8 {
 			if end := bytes.Index(data[8:], []byte("\xa4Slot")); end > 0 {
-				addModGUID(guids, string(data[8:8+end]), true)
+				addModGUIDCandidate(guids, string(data[8:8+end]), modBinaryRecovery)
 			}
 		}
 		collectModIDRecords(data, len(data), guids, true)
@@ -540,7 +553,37 @@ func modGUIDText(value any) string {
 	}
 }
 
+type modIDSource uint8
+
+const (
+	modTextScan modIDSource = iota
+	modBinaryRecovery
+	modResolverID
+)
+
 func addModGUID(guids map[string]bool, raw string, formal bool) bool {
+	if formal {
+		return addModGUIDCandidate(guids, raw, modResolverID)
+	}
+	return addModGUIDCandidate(guids, raw, modTextScan)
+}
+
+func modIDAlnum(guid string) int {
+	n := 0
+	for _, r := range guid {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			n++
+		}
+	}
+	return n
+}
+
+func shortModID(guid string) bool { return modIDAlnum(guid) < 6 }
+
+// An explicit Sideloader ResolveInfo.ModID can be as short as one letter.
+// A binary recovery or text scan needs stronger evidence to avoid reporting
+// arbitrary strings from textures and unrelated plugins as missing mods.
+func addModGUIDCandidate(guids map[string]bool, raw string, source modIDSource) bool {
 	guid := strings.Trim(strings.ToLower(strings.ToValidUTF8(raw, "")), "\x00\r\n\t .,;:'\"{}()<>/\\")
 	if inner, ok := strings.CutPrefix(guid, "["); ok {
 		if inner, ok := strings.CutSuffix(inner, "]"); ok && strings.TrimSpace(inner) != "" && !strings.ContainsAny(inner, "[]") {
@@ -556,7 +599,7 @@ func addModGUID(guids map[string]bool, raw string, formal bool) bool {
 		}
 	}
 	length := utf8.RuneCountInString(guid)
-	if length < 3 || length > 180 || (!formal && (length < 8 || !strings.Contains(guid, "."))) || strings.HasPrefix(guid, "com.bepis.sideloader") {
+	if length == 0 || length > 180 || (source == modTextScan && (length < 8 || !strings.Contains(guid, "."))) || strings.HasPrefix(guid, "com.bepis.sideloader") {
 		return false
 	}
 	switch guid {
@@ -566,13 +609,7 @@ func addModGUID(guids map[string]bool, raw string, formal bool) bool {
 		"com.jim60105.koiclothesoverlayx", "com.jim60105.koiskinoverlayx":
 		return false
 	}
-	alnum := 0
-	for _, r := range guid {
-		if unicode.IsLetter(r) || unicode.IsNumber(r) {
-			alnum++
-		}
-	}
-	if alnum < 6 {
+	if n := modIDAlnum(guid); n == 0 || source != modResolverID && n < 6 {
 		return false
 	}
 	guids[guid] = true

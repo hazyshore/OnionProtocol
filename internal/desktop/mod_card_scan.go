@@ -19,7 +19,7 @@ import (
 
 var modCardTypes = []string{"character", "coordinate", "scene"}
 
-const modCardParserVersion = 2
+const modCardParserVersion = 3
 
 func (a *App) ModRepositoryWorkerLimits() [2]int {
 	return modWorkerLimits()
@@ -182,11 +182,16 @@ func (r *modRepository) cardCoverage(ctx context.Context, db *sql.DB, roots []Mo
 					return nil
 				}
 			}
-			for _, known := range []modDependencyRecord{legacy[key], cache[key]} {
-				if known.Status == "ok" && known.Size == info.Size() && known.MTime == info.ModTime().UnixNano() {
-					accept(known.GUIDs)
-					return nil
+			// Legacy caches can confirm a reference, but their absence of a
+			// short ID cannot justify moving that mod out of the game.
+			if old := legacy[key]; old.Status == "ok" && old.Size == info.Size() && old.MTime == info.ModTime().UnixNano() {
+				for _, guid := range old.GUIDs {
+					used[source.Game][guid] = true
 				}
+			}
+			if known := cache[key]; known.Status == "ok" && known.Size == info.Size() && known.MTime == info.ModTime().UnixNano() {
+				accept(known.GUIDs)
+				return nil
 			}
 			if metadata == nil {
 				metadata, err = inspectCard(root, path, info)

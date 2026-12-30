@@ -13,6 +13,23 @@ import (
 	"testing"
 )
 
+func TestShortModIDsRequireResolverRecords(t *testing.T) {
+	raw := []byte("ModID\x01amxs\x04Slot")
+	got := map[string]bool{}
+	collectModIDRecords(raw, len(raw), got, false)
+	collectModIDRecords(raw, len(raw), got, true)
+	collectModResolveInfo(map[string]any{"ModID": "slot"}, got, 0)
+	collectModResolveInfo(map[string]any{"ModID": "---"}, got, 0)
+	if len(got) != 0 {
+		t.Fatalf("unstructured or invalid ID accepted: %v", got)
+	}
+	for _, id := range []string{"a", "00", "amxs", "ab_cd", "短名"} {
+		if !collectModResolveInfo([]any{id, 42}, got, 0) || !got[id] {
+			t.Fatalf("missed positional ModID %q", id)
+		}
+	}
+}
+
 func TestModCardDependenciesMatchV2SceneRules(t *testing.T) {
 	// MessagePack produced by V2's encoder: integer-keyed PluginData with an
 	// embedded ResolveInfo blob and a positional ResolveInfo.

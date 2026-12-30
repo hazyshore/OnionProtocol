@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-// The field names and version come from V2's mod_check_card_cache.
-const completionCardCacheVersion = 1
+// Keep the V2 JSON shape, but re-read cards cached before short UAR IDs
+// were recognized. An otherwise valid cached list may be missing a head.
+const completionCardCacheVersion = 2
 
 type completionCacheRecord struct {
 	key, path, kind string

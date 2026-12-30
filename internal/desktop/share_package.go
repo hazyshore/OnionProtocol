@@ -138,6 +138,14 @@ func shareGUIDCandidates(guid string) []string {
 	value := strings.ToLower(strings.TrimSpace(guid))
 	trimmed := strings.TrimSpace(strings.TrimLeft(value, "!&"))
 	candidates := []string{value}
+	// Short IDs are valid in structured resolver records. The legacy
+	// one-character repair would also match an unrelated short mod.
+	if shortModID(value) {
+		if trimmed != value && trimmed != "" {
+			candidates = append(candidates, trimmed)
+		}
+		return candidates
+	}
 	if trimmed != value {
 		candidates = append(candidates, trimmed)
 		if chars := []rune(trimmed); len(chars) > 1 {
