@@ -31,7 +31,10 @@ def check(browser, url):
     window.go={desktop:{App:{
       UpgradeSettings:async()=>({games:[{game:"kk",ready:true,root:destination==="repository"?"E:/Library":root,installRoot:root,mods:destination==="repository"?"E:/Library":root+"/mods"}],downloadNode:"official",sources:[],destination,repository:"E:/Library"}),
       UpgradeSetDestination:async value=>{window.destination=value;},
-      UpgradeCheck:async()=>({id:"plan",game:"kk",root,source:"官方清单",tasks:[{name:"Demo",id:"demo",path:"mods",status:"ready",items:[{id:"one",path:"one.zipmod",action:"new",safe:true,selected:true,remoteSize:100}]}]}),
+      UpgradeCheck:async()=>({id:"plan",game:"kk",root,source:"官方清单",index:{files:100,identical:3,newer:2,inPlace:1,review:1},tasks:[{name:"Demo",id:"demo",path:"mods",status:"ready",items:[
+        {id:"one",path:"one.zipmod",action:"update",modGuid:"test.one",target:root+"/mods/old-name.zipmod",localVersion:"1.0",remoteVersion:"2.0",method:"GUID + 版本",safe:true,selected:true,remoteSize:100},
+        {id:"two",path:"two.zipmod",action:"new",review:true,safe:true,selected:false,remoteSize:50}
+      ]}]}),
       UpgradeApply:async()=>batches[0],
       UpgradeHistory:async()=>batches,
       UpgradeHistoryFiles:async(game,id)=>id==="recent"?files:[],
@@ -53,6 +56,12 @@ def check(browser, url):
     expect(loc("#upgrade-destination option")).to_have_count(2)
     loc("#upgrade-check").click()
     expect(loc("#upgrade-apply")).to_be_enabled()
+    expect(loc("#upgrade-status")).to_contain_text("保留本地新版 2 个")
+    loc("#upgrade-select-safe").click()
+    expect(loc("#upgrade-chosen")).to_contain_text("已选 1 个文件")
+    loc(".upgrade-file-open").first.click()
+    expect(loc(".upgrade-file-detail")).to_contain_text("test.one")
+    expect(loc(".upgrade-file-detail")).to_contain_text("old-name.zipmod")
     loc("#upgrade-destination").select_option("repository")
     expect(loc("#upgrade-apply")).to_be_disabled()
     expect(loc("#upgrade-game-root")).to_have_text("D:/Games/Koikatu")

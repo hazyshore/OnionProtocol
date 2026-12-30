@@ -96,14 +96,16 @@ type ModPlanItem struct {
 	sourceRoot     ModSource
 	manifest       modManifest
 	recommendation string
+	catalogMatch   bool
 }
 
 type ModPlan struct {
-	ID       string         `json:"id"`
-	Kind     string         `json:"kind"`
-	Items    []ModPlanItem  `json:"items"`
-	Counts   map[string]int `json:"counts"`
-	Warnings []string       `json:"warnings"`
+	OutputRoot string         `json:"outputRoot,omitempty"`
+	ID         string         `json:"id"`
+	Kind       string         `json:"kind"`
+	Items      []ModPlanItem  `json:"items"`
+	Counts     map[string]int `json:"counts"`
+	Warnings   []string       `json:"warnings"`
 }
 
 type modPlan struct {
@@ -419,7 +421,7 @@ func modPlanFromManifest(m modManifest, s ModSource) ModPlanItem {
 
 func inManagedModFolder(path string) bool {
 	return slices.ContainsFunc(strings.Split(filepath.ToSlash(path), "/"), func(part string) bool {
-		return strings.EqualFold(part, "_DuplicateArchive") || strings.EqualFold(part, "_UnusedArchive") || strings.EqualFold(part, "OnionProtocol Modpack")
+		return strings.EqualFold(part, "_DuplicateArchive") || strings.EqualFold(part, "_UnusedArchive") || strings.EqualFold(part, "OnionProtocol_Backups")
 	})
 }
 
@@ -428,7 +430,7 @@ func authorProtection(rules ModRules, source ModSource, relative string) string 
 	switch {
 	case inManagedModFolder(relative):
 		return "已在归档或整理目录"
-	case rules.Sideloader && (top == "sideloader modpack" || strings.HasPrefix(top, "sideloader modpack - ")):
+	case rules.Sideloader && insideAuthorPack(relative):
 		return "保留 Sideloader Modpack 目录"
 	case rules.Compatibility && slices.Contains([]string{"additionalposes", "basisandshaders", "kk_-exclusivesanduncensors", "kk_-extramaps", "betterpenetration", "darkness", "forcharactersloading", "forstudioscenesloading"}, top):
 		return "保留兼容目录"
@@ -438,13 +440,12 @@ func authorProtection(rules ModRules, source ModSource, relative string) string 
 	return ""
 }
 
-func authorPlanItem(m modManifest, s ModSource, rules ModRules) ModPlanItem {
+func authorPlanItem(m modManifest, s ModSource, rules ModRules, paths authorPackPaths) ModPlanItem {
 	item := modPlanFromManifest(m, s)
 	item.Category = authorCategory(m)
 	if item.Status == "index_error" {
 		return item
 	}
-	partition, _ := authorPartition(m.Relative, s.Key)
 	item.Status = "movable"
 	switch protection := authorProtection(rules, s, m.Relative); {
 	case protection != "":
@@ -456,11 +457,19 @@ func authorPlanItem(m modManifest, s ModSource, rules ModRules) ModPlanItem {
 	case !m.Enabled:
 		item.Status, item.Reason = "protected", "保留禁用的 Mod"
 	default:
-		file := cleanModName(m.File, "mod.zipmod", 140)
-		if !strings.EqualFold(filepath.Ext(file), ".zipmod") {
-			file = strings.TrimSuffix(file, filepath.Ext(file)) + ".zipmod"
+		item.Destination, item.Reason = paths.destination(m, s, item.Category, item.Size)
+		item.catalogMatch = item.Destination != "" && item.Reason != ""
+		switch {
+		case item.Destination == "":
+			item.Status = "unknown"
+		case sameModPath(item.Destination, item.Path):
+			item.Status, item.Reason, item.Destination = "protected", "已在目标目录", ""
+		default:
+			rel, err := modRelative(s.Root, item.Destination)
+			if err != nil || blockedByRule(rules, s, rel) != "" {
+				item.Status, item.Reason, item.Destination = "protected", "目标目录受到保护", ""
+			}
 		}
-		item.Destination = filepath.Join(s.Root, partition, "OnionProtocol Modpack", item.Category, cleanModName(m.Author, "Unknown", 80), file)
 	}
 	return item
 }
@@ -478,6 +487,7 @@ func (r *modRepository) makeAuthorPlan(ctx context.Context, rules ModRules) (Mod
 	if err := operationSources(sources); err != nil {
 		return plan.ModPlan, err
 	}
+	paths := r.authorPackPaths(ctx)
 	seen := map[string]bool{}
 	for _, s := range sources {
 		if s.Root == "" || seen[normalizedModKey(s.Root)] {
@@ -495,7 +505,7 @@ func (r *modRepository) makeAuthorPlan(ctx context.Context, rules ModRules) (Mod
 			if i%25 == 0 {
 				r.report("正在生成整理预览", i+1, len(mods), m.File)
 			}
-			plan.append(authorPlanItem(m, s, rules))
+			plan.append(authorPlanItem(m, s, rules, paths))
 		}
 	}
 	if len(plan.Items) == 0 {

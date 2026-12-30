@@ -358,3 +358,7 @@
 #mod-index-notice[data-warning]::before {content:"!";background:var(--warning-soft);color:var(--warning)}
 #mod-index-notice strong {margin-right:12px;font-weight:650}
 #mod-index-notice span {color:var(--muted);font-variant-numeric:tabular-nums}
+.mod-empty-folders { min-height: 100px; flex: 1; overflow: auto; border: 1px solid var(--mod-border); border-radius: 8px; }
+.mod-empty-folders label { display: flex; gap: 10px; padding: 9px; align-items: center; overflow-wrap: anywhere; cursor: pointer; }
+.mod-empty-folders label + label { border-top: 1px solid var(--mod-border); }
+.mod-empty-folders label:has(:checked) { background: var(--accent-soft); }

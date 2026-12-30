@@ -33,7 +33,7 @@ type UpgradeFileResult struct {
 }
 
 func upgradeReadModInfo(item *UpgradeBatchItem, file string) {
-	if item.ModGUID != "" || !isModArchive(strings.TrimSuffix(strings.ToLower(item.Target), ".disabled")) {
+	if item.ModGUID != "" && item.ModAuthor != "" || !isModArchive(strings.TrimSuffix(strings.ToLower(item.Target), ".disabled")) {
 		return
 	}
 	f, err := os.Open(file)

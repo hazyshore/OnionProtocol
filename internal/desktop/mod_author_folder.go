@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// The folder bounds the preview and its destinations. The enclosing source,
-// if any, still owns game checks, source-relative rules and index updates.
+// The selected folder bounds the input. Output uses the owning Mods or
+// repository root, or the selected directory for standalone folders.
 type modAuthorFolder struct {
 	root   string
 	info   os.FileInfo
@@ -94,8 +94,11 @@ func (a *App) ModRepositoryPlanFolder(path string, rules ModRules) (_ ModPlan, l
 	scope := folder.source
 	scope.Root = folder.root
 	// Selecting an existing output or archive directly must not nest it again.
-	if inManagedModFolder(folder.root) {
+	if inManagedModFolder(folder.root) || insideAuthorPack(folder.root) {
 		return ModPlan{}, errors.New("所选文件夹位于归档或整理目录内，请选择其他文件夹")
+	}
+	if folder.source.Key == "" && slices.ContainsFunc(strings.Split(filepath.ToSlash(folder.root), "/"), func(s string) bool { return strings.EqualFold(s, oldAuthorRoot) }) {
+		return ModPlan{}, errors.New("请选择旧整理目录的上级文件夹，或先配置所属的游戏 Mods 或仓库目录")
 	}
 	scan, _, err := r.collectSource(ctx, db, scope, func(_ string, current, total int, file string) {
 		r.report("扫描指定文件夹", current, total, file)
@@ -113,6 +116,8 @@ func (a *App) ModRepositoryPlanFolder(path string, rules ModRules) (_ ModPlan, l
 	slices.SortFunc(mods, func(a, b modManifest) int { return strings.Compare(a.Relative, b.Relative) })
 	plan := newModPlan("author")
 	plan.folder = folder
+	plan.OutputRoot = folder.source.Root
+	paths := r.authorPackPaths(ctx)
 	plan.Warnings = append(plan.Warnings, scan.Bad...)
 	for i, m := range mods {
 		if err := ctx.Err(); err != nil {
@@ -121,13 +126,15 @@ func (a *App) ModRepositoryPlanFolder(path string, rules ModRules) (_ ModPlan, l
 		if i%25 == 0 {
 			r.report("正在生成整理预览", i+1, len(mods), m.File)
 		}
-		item := authorPlanItem(m, scope, rules)
-		item.sourceRoot = folder.source
 		relative, err := modRelative(folder.source.Root, m.Path)
 		if err != nil {
 			return ModPlan{}, err
 		}
-		if reason := authorProtection(rules, folder.source, relative); item.Status != "index_error" && reason != "" {
+		local := m.Relative
+		m.Relative = relative
+		item := authorPlanItem(m, folder.source, rules, paths)
+		item.Relative = local
+		if reason := authorProtection(rules, scope, local); item.Status != "index_error" && reason != "" {
 			item.Status, item.Reason, item.Destination = "protected", reason, ""
 		}
 		plan.append(item)

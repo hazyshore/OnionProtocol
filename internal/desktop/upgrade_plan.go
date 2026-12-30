@@ -21,14 +21,16 @@ import (
 const upgradeHistoryDir = "OnionProtocol_Backups/ModUpdates"
 
 type UpgradePlan struct {
-	ID         string        `json:"id"`
-	Game       string        `json:"game"`
-	Root       string        `json:"root"`
-	SourceKey  string        `json:"sourceKey"`
-	Mods       string        `json:"mods"`
-	Source     string        `json:"source"`
-	Tasks      []UpgradeTask `json:"tasks"`
-	Warnings   []string      `json:"warnings"`
+	ID         string              `json:"id"`
+	Game       string              `json:"game"`
+	Root       string              `json:"root"`
+	SourceKey  string              `json:"sourceKey"`
+	Mods       string              `json:"mods"`
+	Source     string              `json:"source"`
+	Tasks      []UpgradeTask       `json:"tasks"`
+	Warnings   []string            `json:"warnings"`
+	Index      UpgradeIndexSummary `json:"index"`
+	local      *upgradeLocalIndex
 	prefs      upgradePreferences
 	catalogSHA string
 	publicFTP  upgradePublicFTP
@@ -47,23 +49,28 @@ type UpgradeTask struct {
 }
 
 type UpgradeItem struct {
-	ID         string `json:"id"`
-	Path       string `json:"path"`
-	Target     string `json:"target"`
-	Action     string `json:"action"`
-	Safe       bool   `json:"safe"`
-	Selected   bool   `json:"selected"`
-	LocalSize  int64  `json:"localSize"`
-	RemoteSize int64  `json:"remoteSize"`
-	LocalTime  int64  `json:"localTime"`
-	RemoteTime int64  `json:"remoteTime"`
-	Method     string `json:"method"`
-	Reason     string `json:"reason"`
-	Cached     bool   `json:"cached,omitempty"`
-	cacheBatch string
-	cacheSHA   string
-	remote     upgradeRemote
-	snapshot   upgradeFile
+	ID            string `json:"id"`
+	Path          string `json:"path"`
+	Target        string `json:"target"`
+	Action        string `json:"action"`
+	Safe          bool   `json:"safe"`
+	Selected      bool   `json:"selected"`
+	LocalSize     int64  `json:"localSize"`
+	RemoteSize    int64  `json:"remoteSize"`
+	LocalTime     int64  `json:"localTime"`
+	RemoteTime    int64  `json:"remoteTime"`
+	Method        string `json:"method"`
+	Reason        string `json:"reason"`
+	Cached        bool   `json:"cached,omitempty"`
+	LocalVersion  string `json:"localVersion,omitempty"`
+	RemoteVersion string `json:"remoteVersion,omitempty"`
+	ModGUID       string `json:"modGuid,omitempty"`
+	Review        bool   `json:"review,omitempty"`
+	identityKey   string
+	cacheBatch    string
+	cacheSHA      string
+	remote        upgradeRemote
+	snapshot      upgradeFile
 }
 
 type upgradeCondition struct {

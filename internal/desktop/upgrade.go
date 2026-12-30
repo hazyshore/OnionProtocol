@@ -71,6 +71,7 @@ type upgradeState struct {
 }
 
 type upgradeTransfer struct {
+	link     *upgradeLinkSession
 	mu       sync.Mutex
 	resume   chan struct{}
 	cooldown map[string]time.Time

@@ -150,7 +150,7 @@ func (a *App) rememberUpgradeRetry(plan *UpgradePlan, packs []upgradeSelectedPac
 		if item.Status == "cached" {
 			cached[normalizedModKey(item.Target)] = item
 		}
-		if item.Journal == "committed" && (item.Status == "applied" || item.Status == "backed_up") {
+		if item.Journal == "skipped" || item.Journal == "committed" && (item.Status == "applied" || item.Status == "backed_up") {
 			committed[item.GUID]++
 		}
 	}

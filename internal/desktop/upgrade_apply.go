@@ -175,6 +175,8 @@ func newUpgradeBatch(target UpgradeGame) (UpgradeBatch, error) {
 
 func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []upgradeSelectedPack, transfer *upgradeTransfer, plan *UpgradePlan) (UpgradeBatch, error) {
 	ctx = plan.publicFTP.bind(ctx)
+	transfer.link = newUpgradeLinkSession(plan.local, groups)
+	defer transfer.link.flush()
 	batch, err := newUpgradeBatch(target)
 	if err != nil {
 		return batch, err
@@ -194,6 +196,9 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 		start := len(batch.Items)
 		err := a.upgradeRunPack(ctx, client, &batch, group, transfer, i, len(groups), plan.prefs)
 		if err == nil {
+			if transfer.link != nil {
+				transfer.link.committed(batch.Items[start:])
+			}
 			completed++
 			continue
 		}
@@ -210,6 +215,8 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 			item := &batch.Items[k]
 			// A completed replace can precede the final journal write.
 			switch item.Journal {
+			case "skipped":
+				continue
 			case "committed", "replace_planned", "extra_move_planned":
 				if rollbackErr := upgradeRestoreItem(context.Background(), &batch, item); rollbackErr != nil {
 					item.Status, item.Error = "rollback_conflict", rollbackErr.Error()
@@ -220,7 +227,7 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 			default:
 				// Do not expose partial staging to the history "resume" action.
 				// Retry uses these bytes only after rechecking the full selection.
-				if item.Journal == "verified" && item.NewSHA != "" && item.Action != "extra" && item.Error == "" {
+				if (item.Journal == "verified" || item.Status == "staged") && item.NewSHA != "" && item.Action != "extra" && item.Error == "" {
 					item.Status = "cached"
 				} else if item.Status != "failed" {
 					item.Status = "rolled_back"
@@ -243,7 +250,9 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 		batch.Status = "failed"
 	}
 	batch.Finished = modTimestamp()
-	if completed > 0 || slices.ContainsFunc(batch.Items, func(item UpgradeBatchItem) bool { return item.Status == "rollback_conflict" }) {
+	if slices.ContainsFunc(batch.Items, func(item UpgradeBatchItem) bool {
+		return item.Journal == "committed" || item.Status == "rollback_conflict"
+	}) {
 		a.upgradeRefreshChanges(target, &batch)
 	}
 	return batch, saveUpgradeBatch(&batch)
@@ -289,6 +298,11 @@ func (a *App) upgradeRunPack(ctx context.Context, client *http.Client, batch *Up
 	if err := a.upgradeStagePack(ctx, client, batch, pack, start, transfer, prefs); err != nil {
 		return err
 	}
+	if transfer.link != nil {
+		if err := transfer.link.checkPack(ctx, batch, pack, start); err != nil {
+			return err
+		}
+	}
 	if batch.SourceKey != "mod_repository" && batch.SourceKey != "mod_repository_2" {
 		if err := a.repository.gamesClosed(); err != nil {
 			return err
@@ -299,6 +313,9 @@ func (a *App) upgradeRunPack(ctx context.Context, client *http.Client, batch *Up
 			return err
 		}
 		entry := &batch.Items[k]
+		if entry.Journal == "skipped" {
+			continue
+		}
 		a.repository.report("正在提交更新", index, total, entry.Path)
 		if err := upgradeCommitItem(ctx, batch, entry); err != nil {
 			entry.Error = err.Error()
@@ -320,6 +337,9 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 		}
 		entry := &batch.Items[start+i]
 		if item.Cached && a.upgradeReuse(ctx, batch, entry, item, transfer) {
+			if transfer.link != nil {
+				entry.Journal = "staging"
+			}
 			continue
 		}
 		indices = append(indices, i)
@@ -398,6 +418,9 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 		entry.ResumedBytes = transfer.resumed[pack.items[result.index].ID]
 		transfer.mu.Unlock()
 		entry.Status, entry.Journal = "staged", "verified"
+		if transfer.link != nil {
+			entry.Journal = "staging"
+		}
 		if ctx.Err() == nil {
 			if err := saveUpgradeBatch(batch); err != nil {
 				failure = err

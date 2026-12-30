@@ -48,7 +48,7 @@ func TestModAuthorFolderWithoutIndex(t *testing.T) {
 	if err != nil || result.Count != 2 || len(result.Warnings) != 0 {
 		t.Fatalf("apply = %+v, %v", result, err)
 	}
-	out := filepath.Join(folder, "OnionProtocol Modpack", "Characters", "星 _ 夜")
+	out := filepath.Join(folder, "Sideloader Modpack", "星 _ 夜")
 	for _, file := range []string{other, filepath.Join(out, "one.zipmod"), filepath.Join(out, "one (1).zipmod"), filepath.Join(folder, "keep", "local.zipmod")} {
 		if _, err := os.Stat(file); err != nil {
 			t.Fatal(err)
@@ -105,7 +105,7 @@ func TestModAuthorFolderInsideGame(t *testing.T) {
 		t.Fatalf("index = %+v, %v", page, err)
 	}
 	for _, row := range page.Rows {
-		if row.Path != filepath.Join(folder, "OnionProtocol Modpack", "Characters", "星 _ 夜", "a.zipmod") || row.Path != filepath.Join(game, row.Relative) {
+		if row.Path != filepath.Join(game, "Sideloader Modpack", "星 _ 夜", "a.zipmod") || row.Path != filepath.Join(game, row.Relative) {
 			t.Fatalf("incorrect index path: %+v", row)
 		}
 	}
@@ -148,8 +148,8 @@ func TestModAuthorFolderDuplicateStaysInScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join("OnionProtocol Modpack", "Characters", "星 _ 夜")
-	outside := filepath.Join(game, out, "sibling.zipmod")
+	out := filepath.Join("Sideloader Modpack", "星 _ 夜")
+	outside := filepath.Join(game, "unrelated", "sibling.zipmod")
 	if err := os.MkdirAll(filepath.Dir(outside), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestModAuthorFolderDuplicateStaysInScope(t *testing.T) {
 			t.Fatalf("apply %d = %+v, %v", i, result, err)
 		}
 	}
-	for _, path := range []string{outside, filepath.Join(folder, out, "a.zipmod")} {
+	for _, path := range []string{outside, filepath.Join(game, out, "a.zipmod")} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
 		}

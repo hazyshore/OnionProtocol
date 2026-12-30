@@ -133,7 +133,7 @@ func (a *App) upgradeRestore(ctx context.Context, target UpgradeGame, batch Upgr
 		if err := ctx.Err(); err != nil {
 			break
 		}
-		if item.Journal == "rolled_back" || item.Journal == "staging" || item.Journal == "verified" ||
+		if item.Journal == "rolled_back" || item.Journal == "staging" || item.Journal == "verified" || item.Journal == "skipped" ||
 			item.Status == "restored" || (item.Status == "recycled" && item.Action == "new") {
 			continue
 		}

@@ -281,11 +281,7 @@ func (r *modRepository) applyPlan(ctx context.Context, id string, ids []int) (Mo
 			return result, ctx.Err()
 		}
 		r.report("按作者名整理 Mod", i+1, len(items), item.manifest.File)
-		scope := item.sourceRoot.Root
-		if plan.folder != nil {
-			scope = plan.folder.root
-		}
-		recycled, err := r.recycleOrganizedDuplicate(ctx, db, item, scope)
+		recycled, err := r.recycleOrganizedDuplicate(ctx, db, item, item.sourceRoot.Root)
 		if recycled {
 			result.Recycled++
 		}
@@ -297,6 +293,9 @@ func (r *modRepository) applyPlan(ctx context.Context, id string, ids []int) (Mo
 			continue
 		}
 		dest, err := uniqueModTarget(item.Destination)
+		if err == nil && item.catalogMatch && !sameModPath(dest, item.Destination) {
+			err = errors.New("官方目标路径已有不同文件，已保留原件")
+		}
 		if err == nil {
 			err = moveIndexedMod(ctx, db, item, item.sourceRoot, item.sourceRoot, item.Path, dest)
 		}

@@ -12,6 +12,11 @@ import (
 
 func (r *modRepository) recycleOrganizedDuplicate(ctx context.Context, db *sql.DB, item ModPlanItem, scope string) (bool, error) {
 	destination := filepath.Dir(item.Destination)
+	// An exact catalog match must occupy the listed path. Identical bytes
+	// under a different filename will not satisfy a KKManager update.
+	if item.catalogMatch {
+		destination = item.Destination
+	}
 	rel, err := modRelative(scope, destination)
 	if err != nil {
 		return false, err
@@ -32,6 +37,9 @@ func (r *modRepository) recycleOrganizedDuplicate(ctx context.Context, db *sql.D
 		}
 		if walkErr != nil {
 			return walkErr
+		}
+		if entry.IsDir() && (item.catalogMatch || path != filepath.ToSlash(rel)) {
+			return fs.SkipDir
 		}
 		if entry.IsDir() || entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 || !isModArchive(path) {
 			return nil

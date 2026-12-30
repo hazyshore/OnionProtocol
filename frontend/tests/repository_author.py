@@ -15,11 +15,12 @@ def check(browser, url, indexed):
     window.calls = [];
     const plan = (id, path) => {
       calls.push(id);
-      return {id,counts:{movable:1},items:[{id:0,name:"衣服",guid:"test.a",author:"示例作者",
+      const outputRoot = indexed ? "D:/game/Mods" : path;
+      return {id,outputRoot,counts:{movable:1},items:[{id:0,name:"衣服",guid:"test.a",author:"示例作者",
         category:"Characters",status:"movable",source:"指定文件夹",relative:"a.zipmod",path,
-        destination:path+"/OnionProtocol Modpack/Characters/示例作者/a.zipmod"}]};
+        destination:outputRoot+"/Sideloader Modpack/示例作者/a.zipmod"}]};
     };
-    const folder = "D:/下载/"+"新文件夹/".repeat(12)+"本次补全";
+    const folder = (indexed ? "D:/game/Mods/" : "D:/下载/")+"新文件夹/".repeat(12)+"本次补全";
     const picks = ["",folder,"","D:/game/Mods/私人收藏/服装"];
     let enabled = true, rebuilt = false;
     window.go={desktop:{App:{
@@ -48,6 +49,14 @@ def check(browser, url, indexed):
         return p;
       },
       ModRepositoryRevealPlanItem:async(id,index)=>calls.push("reveal "+id+" "+index),
+      ModRepositoryPreviewEmptyFolders:async(root,rules)=>{
+        window.cleanupRoot=root;
+        return {id:"empty",folders:[folder+"/unused",folder+"/old"],warnings:[]}
+      },
+      ModRepositoryRemoveEmptyFolders:async(id,ids)=>{
+        window.removed=[id,ids];
+        return {count:ids.length,warnings:[]}
+      },
       ModRepositoryApply:async(id)=>{calls.push("apply "+id);return {count:1}}
     }}};
     """.replace("INDEX_COUNT", str(indexed)))
@@ -120,9 +129,13 @@ def check(browser, url, indexed):
             {"source_key": "all", "path": "我的收藏"}]
         scope.get_by_text("指定文件夹", exact=True).click()
         expect(loc(".mod-plan-settings input[type=checkbox]").first).not_to_be_checked()
-        expect(loc(".mod-plan-frame")).to_contain_text("本次补全")
+        expect(loc(".mod-author-path")).to_contain_text("本次补全")
+        expect(loc(".mod-plan-frame")).to_contain_text("D:/game/Mods/Sideloader Modpack/示例作者")
+        expect(scope.get_by_text("打开目标目录")).to_be_visible()
     else:
         expect(all_sources).to_be_disabled()
+        expect(scope.get_by_text("打开目标目录")).to_be_hidden()
+        expect(loc(".mod-plan-frame")).to_contain_text("本次补全/Sideloader Modpack/示例作者")
     loc(".mod-plan-settings input[type=checkbox]").first.click()
     expect(apply).to_be_disabled()
     scope.get_by_text("刷新预览").click()
@@ -132,10 +145,25 @@ def check(browser, url, indexed):
         assert scope.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
     apply.click()
     expect(loc("#mod-notice-body")).to_contain_text("本次补全")
+    expect(loc("#mod-notice-body")).to_contain_text("D:/game/Mods" if indexed else "D:/下载")
+    expect(loc("#mod-notice-body")).to_contain_text("Sideloader Modpack")
     loc("#mod-notice-footer").get_by_text("开始整理").click()
     expect(loc("#mod-notice-body")).to_contain_text("已处理 1 个 Mod")
     assert page.evaluate("calls.at(-1)") == "apply folder"
     expect(apply).to_be_disabled()
+    loc("#mod-notice-footer button").last.click()
+    scope.get_by_text("清理空文件夹",exact=True).click()
+    expect(loc(".mod-empty-folders label")).to_have_count(2)
+    assert page.evaluate("cleanupRoot.endsWith('本次补全')")
+    remove = loc("#mod-dialog-footer").get_by_text("清理所选")
+    expect(remove).to_be_disabled()
+    loc(".mod-empty-folders input").first.check()
+    remove.click()
+    expect(loc("#mod-notice-body")).to_contain_text("删除选中的 1 个空文件夹")
+    assert page.evaluate("window.removed") is None
+    loc("#mod-notice-footer").get_by_text("确认清理").click()
+    expect(loc("#mod-notice-body")).to_contain_text("已清理 1 个空文件夹")
+    assert page.evaluate("window.removed")==["empty",[0]]
     assert not errors, errors
     page.close()
 

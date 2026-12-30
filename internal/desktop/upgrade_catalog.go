@@ -451,5 +451,8 @@ func (a *App) upgradeCheck(ctx context.Context, target UpgradeGame, prefs upgrad
 		plan.catalogSHA = fmt.Sprintf("%x", fingerprint.Sum(nil))
 	}
 	plan.Warnings = append(plan.Warnings, upgradeExpand(plan.Tasks)...)
+	if err := a.linkUpgradeIndex(ctx, target, &plan, ignored); err != nil {
+		return plan, err
+	}
 	return plan, nil
 }

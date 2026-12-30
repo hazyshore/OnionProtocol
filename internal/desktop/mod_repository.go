@@ -97,6 +97,7 @@ type modRepository struct {
 	logTask       runtimeLogTask
 	thumbnailJobs chan struct{}
 	plans         map[string]modPlan
+	emptyFolders  *modEmptyPreview
 	deep          *modDeepSession
 	checkGames    func() error
 	recycleFile   func(string) error

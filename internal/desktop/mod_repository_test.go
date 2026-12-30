@@ -139,7 +139,7 @@ func TestNativeModOrganizationAndArchiveRoundTrip(t *testing.T) {
 	if changed, err := r.applyPlan(ctx, plan.ID, nil); err != nil || changed.Count != 1 {
 		t.Fatalf("apply = %+v %v", changed, err)
 	}
-	if _, err := os.Stat(filepath.Join(repo, "OnionProtocol Modpack", "Maps", "Builder", "Shop.zipmod")); err != nil {
+	if _, err := os.Stat(filepath.Join(repo, "Sideloader Modpack - Maps", "Builder", "Shop.zipmod")); err != nil {
 		t.Fatal(err)
 	}
 	card := filepath.Join(cards, "card.png")
@@ -383,7 +383,7 @@ func TestNativeModAuthorImportsRulesAndRecyclesIdenticalFiles(t *testing.T) {
 		t.Fatalf("import = %+v", rules)
 	}
 	duplicate := filepath.Join(repo, "copy.zipmod")
-	keep := filepath.Join(repo, "OnionProtocol Modpack", "Characters", "Author", "kept.zipmod")
+	keep := filepath.Join(repo, "Sideloader Modpack", "Author", "kept.zipmod")
 	writeFixtureMod(t, duplicate, `<manifest><guid>com.test.same</guid><author>Author</author></manifest>`, map[string][]byte{"abdata/chara/sample.unity3d": []byte("same")})
 	data, err := os.ReadFile(duplicate)
 	if err != nil {

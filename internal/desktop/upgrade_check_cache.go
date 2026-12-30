@@ -32,21 +32,33 @@ func (a *App) upgradeOfficialSources(ctx context.Context, client *http.Client) (
 		}
 		return sources, "", nil
 	}
-	var sealed []byte
-	if info, e := os.Lstat(name); e == nil && info.Mode().IsRegular() && info.Size() < 256<<10 && time.Since(info.ModTime()) < 30*24*time.Hour && readJSON(name, &sealed) == nil {
-		if plain, e := windowsUserData(sealed, false, ""); e == nil {
-			defer clear(plain)
-			if json.Unmarshal(plain, &sources) == nil && len(sources) > 0 {
-				return sources, "无法联网读取 KKManager 官方来源，已使用本机加密缓存", nil
-			}
-		}
+	if cached := cachedOfficialSources(name); len(cached) > 0 {
+		return cached, "无法联网读取 KKManager 官方来源，已使用本机加密缓存", nil
 	}
 	return nil, "", err
 }
 
+func cachedOfficialSources(name string) []string {
+	var sealed []byte
+	var sources []string
+	if info, e := os.Lstat(name); e == nil && info.Mode().IsRegular() && info.Size() < 256<<10 && time.Since(info.ModTime()) < 30*24*time.Hour && readJSON(name, &sealed) == nil {
+		if plain, e := windowsUserData(sealed, false, ""); e == nil {
+			defer clear(plain)
+			if json.Unmarshal(plain, &sources) == nil && len(sources) > 0 {
+				return sources
+			}
+		}
+	}
+	return nil
+}
+
 func (a *App) upgradeCheckCache(kind, key string) string {
+	return a.repository.upgradeCheckCache(kind, key)
+}
+
+func (r *modRepository) upgradeCheckCache(kind, key string) string {
 	digest := sha256.Sum256([]byte(kind + "\x00" + key))
-	return filepath.Join(a.repository.profile, "upgrade-catalog-cache", fmt.Sprintf("%x.json", digest))
+	return filepath.Join(r.profile, "upgrade-catalog-cache", fmt.Sprintf("%x.json", digest))
 }
 
 func readFreshUpgradeCache(name string, limit int64, out any) bool {

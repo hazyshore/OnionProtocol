@@ -655,6 +655,66 @@
     }
   }
 
+  async function previewEmptyFolders(folder,rules) {
+    const plan = await during("查找空文件夹",()=>api.ModRepositoryPreviewEmptyFolders(folder,rules));
+    if (!plan) return;
+    const folders = plan.folders || [];
+    const warnings = (plan.warnings || []).map(text=>dom("p",text,"mod-hint mod-dialog-footer-text"));
+    if (!folders.length) {
+      dialog("mod-notice","清理空文件夹",[dom("p","当前范围没有可清理的空文件夹。"),...warnings],[closeButton("mod-notice")]);
+      return;
+    }
+    const selected = new Set();
+    const all = input("checkbox");
+    const summary = dom("span");
+    const toggle = dom("label",undefined,"mod-dialog-toolbar");
+    toggle.append(all,dom("strong","全选空文件夹"),summary);
+    const list = dom("div",undefined,"mod-empty-folders");
+    const pages = dom("div",undefined,"mod-plan-pagination");
+    const remove = button("清理所选",()=>{
+      const ids = [...selected];
+      el("mod-dialog").close();
+      confirm("确认清理空文件夹",`将删除选中的 ${ids.length} 个空文件夹。不会删除文件，仍有内容或已变化的文件夹会跳过。`,async()=>{
+        const done = await during("清理空文件夹",()=>api.ModRepositoryRemoveEmptyFolders(plan.id,ids));
+        if (!done) return;
+        invalidatePlanPreviews();
+        resultNotice("清理空文件夹",done,r=>`已清理 ${r.count} 个空文件夹。`);
+      },"确认清理");
+    },true);
+    function sync() {
+      summary.textContent = `已选 ${selected.size} / ${folders.length}`;
+      all.checked = selected.size===folders.length;
+      all.indeterminate = selected.size>0 && !all.checked;
+      remove.disabled = !selected.size;
+      for (const box of list.querySelectorAll("input")) box.checked=selected.has(Number(box.value));
+    }
+    all.onchange=()=>{
+      selected.clear();
+      if (all.checked) folders.forEach((_,i)=>selected.add(i));
+      sync();
+    };
+    paged(list,pages,folders.map((path,i)=>({path,i})),entries=>{
+      const group=dom("div");
+      for (const {path,i} of entries) {
+        const label=dom("label");
+        const box=input("checkbox",null,i);
+        box.checked=selected.has(i);
+        box.onchange=()=>{if(box.checked)selected.add(i);else selected.delete(i);sync();};
+        const name=dom("span",path);
+        name.setAttribute("data-onion-literal","");
+        label.append(box,name);
+        group.append(label);
+      }
+      return group;
+    });
+    sync();
+    dialog("mod-dialog","清理空文件夹",[
+      dom("p",folder || "全部已配置的游戏 Mods 与仓库目录","mod-dialog-footer-text"),
+      dom("p","列表也包含清空子目录后会变空的父目录。保留扫描根目录、官方包、兼容目录、归档和受保护路径。","mod-hint"),
+      ...warnings,toggle,list,pages
+    ],[closeButton("mod-dialog","取消"),remove],"help");
+  }
+
   async function configurePlan(kind) {
     const ticket = startWorkspace();
     const cached = planTabs.get(kind);
@@ -706,6 +766,8 @@
     let unusedView;
     let folderMode = author;
     let folder = "";
+    let outputRoot = "";
+    let showOutput;
 
     const scan = button(author ? t["author_organize.refresh_preview"] : "开始扫描", () => run(async () => {
       if (folderMode && !folder) return;
@@ -714,6 +776,11 @@
         ? api.ModRepositoryPlanFolder(folder, rules)
         : api.ModRepositoryPlan(kind, rules, extra));
       if (!plan) return;
+      if (folderMode && showOutput) {
+        outputRoot = plan.outputRoot || folder;
+        showOutput.hidden = outputRoot === folder;
+        showOutput.title = outputRoot;
+      }
       feedback.textContent = "";
       tools.hidden = false;
       renderStatusFilters();
@@ -740,8 +807,8 @@
       const amount = author ? plan.counts.movable : checked.size;
       const planID = plan.id;
       const selectedIDs = [...checked];
-      const scope = folderMode ? `仅整理以下文件夹及其子目录，结果保存在该文件夹内。\n${folder}\n\n` :
-        author ? "整理范围为全部已索引来源。\n\n" : "";
+      const scope = folderMode ? `仅扫描以下文件夹及其子目录\n${folder}\n\n整理到以下位置的 Sideloader Modpack 系列目录\n${plan.outputRoot || folder}\n\n` :
+        author ? "整理范围为全部已索引来源，分别写入各来源下的 Sideloader Modpack 系列目录。\n\n" : "";
       const operation = author
         ? `将处理全部 ${planCount.format(amount)} 个「可整理」的 Mod，包括被搜索或筛选隐藏的项目。其他状态的文件会跳过。\n\n确认后会移动文件。目标目录已有完全相同的文件时，原重复件会送入回收站。`
         : `即将归档 ${amount} 个 Mod。确认后会移动文件。`;
@@ -1101,6 +1168,8 @@
         setScope(true);
       }), true);
       const open = button("打开文件夹", () => run(() => api.ShareOpenFolder(folder)));
+      const clean = button("清理空文件夹", () => run(() => previewEmptyFolders(folderMode ? folder : "",rules)));
+      showOutput = button("打开目标目录", () => run(() => api.ShareOpenFolder(outputRoot)));
       function setScope(singleFolder) {
         folderMode = singleFolder;
         rules = folderMode ? folderRules : globalRules;
@@ -1114,18 +1183,21 @@
         choose.hidden = !folderMode;
         choose.textContent = folder ? "更换文件夹" : "选择文件夹";
         open.hidden = path.hidden = !folderMode || !folder;
+        showOutput.hidden = true;
+        outputRoot = "";
         path.textContent = folder;
         roots.hidden = folderMode;
         scan.hidden = folderMode && !folder;
+        clean.hidden = scan.hidden;
         hint.textContent = folderMode
-          ? "仅扫描所选文件夹及子目录，整理到该文件夹内的 OnionProtocol Modpack / 分类 / 作者名。"
-          : "按全局索引预览，在各来源内分别整理到 OnionProtocol Modpack / 分类 / 作者名。";
+          ? "只扫描所选文件夹及子目录。文件会归入所属游戏 Mods 或仓库根目录下对应的 Sideloader Modpack。独立文件夹则在原目录内整理。"
+          : "按全局索引预览，分别整理到各来源下对应的 Sideloader Modpack。优先使用匹配的官方清单路径。";
         status = "all";
         search.value = "";
         invalidate();
         if (!scan.hidden) scan.click();
       }
-      row.append(dom("strong", "整理范围"), modes, choose, open, scan);
+      row.append(dom("strong", "整理范围"), modes, choose, open, showOutput, scan, clean);
       scope.append(row, path, hint);
       main.append(scope, settings, tools, unavailable, pending, notes, results);
       setScope(true);

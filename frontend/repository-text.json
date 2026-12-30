@@ -6,7 +6,7 @@
   "help.intro": "这里可以查找、整理和检查 Mod。游戏 Mods 存放游戏要用的文件，外部仓库存放备用文件，游戏不会直接加载它们。",
   "help.questions": [
     ["第一次用，先做什么？", "在「软件设置」里选好游戏 Mods 目录。想存放备用 Mod，可以在游戏目录外另建文件夹，设为「外部 Mod 仓库」。回到这里点「建立全局索引」，就能按名称、作者或 GUID 查找文件。建立索引不会移动文件。"],
-    ["只想整理刚下载的 Mod，怎么做？", "点「按作者名整理 Mod」→「指定文件夹」→「选择文件夹」，无需建立索引。核对预览后确认，文件会在所选目录内按分类和作者归入 OnionProtocol Modpack。搜索和筛选只改变显示范围，整理会处理预览里所有可整理项。"],
+    ["只想整理刚下载的 Mod，怎么做？", "点「按作者名整理 Mod」→「指定文件夹」→「选择文件夹」，无需建立索引。只扫描所选范围，按类型归入所属 Mods 或仓库根目录下的 Sideloader Modpack 系列目录。独立文件夹会在原目录内整理。确认前请核对目标路径，搜索和筛选只改变显示范围。"],
     ["已启用、已禁用是怎么判断的？怎么切换？", "选中 Mod，在详情里点「启用」或「禁用」，确认后才会改名。禁用时，.zipmod 改为 .zi_mod，.zip 改为 .zi_。启用时改回原后缀，旧格式 .zipmodzip 会改为 .zipmod。修改游戏目录前请关闭游戏和工作室。"],
     ["怎样让某个文件夹保持原样？", "在整理或扫描页面展开「保护文件夹」，选择来源，再点「选择并保护文件夹」。也可以输入相对路径，例如 私人收藏/服装，然后点「添加保护」。刷新预览或重新扫描后，目录及子目录下的文件会跳过。"],
     ["为什么会显示文件不可用（索引异常）？", "程序按记录的路径找不到或读不到文件，会跳过这些项目。先在详情里核对原路径，检查磁盘连接和读取权限。如果移动、改名或删除过文件，重新建立全局索引再预览即可。"],
@@ -58,7 +58,7 @@
   "unused_rules.scan_scope_log": "本次范围：{value1}；KKManager 目录保护：{value2}；用户目录规则：{value3} 条。",
   "author_organize.title": "按作者整理设置与预览",
   "author_organize.sources": "整理来源：\n",
-  "author_organize.destination": "目标目录：OnionProtocol Modpack/分类/作者名",
+  "author_organize.destination": "按资源类型归入对应的 Sideloader Modpack 目录",
   "author_organize.unconfigured": "未配置",
   "author_organize.protect_sideloader": "保护 Sideloader Modpack*（兼容 KKManager 更新）",
   "author_organize.protect_compatibility": "保护现有兼容目录",

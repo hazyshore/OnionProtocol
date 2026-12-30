@@ -52,7 +52,7 @@
   const filesOf = task => task.items || [];
   const items = () => tasks().flatMap(filesOf);
   const isExtra = file => file.action === "extra";
-  const downloadable = file => file.safe && !isExtra(file);
+  const downloadable = file => file.safe && !file.review && !isExtra(file);
   const stamp = seconds => seconds > 0 ? new Date(seconds * 1000).toLocaleString("sv-SE").slice(0, 16) : "—";
   const totalBytes = files => files.reduce((sum, file) => sum + Math.max(0, file.remoteSize), 0);
 
@@ -432,7 +432,7 @@
     open.append(icon("file"), nameCopy, icon("chevron", "upgrade-disclosure"));
     row.insertCell().append(open);
     const action = file.cached ? "已暂存" : actionLabels[file.action] || file.action;
-    const change = badge(file.safe ? action : "已忽略", file.safe ? file.action : "");
+    const change = file.review ? badge("待核对","warning") : badge(file.safe ? action : "已忽略", file.safe ? file.action : "");
     if (file.reason) change.title = file.reason;
     row.insertCell().append(change);
     const compare = element("div", "upgrade-compare");
@@ -468,6 +468,8 @@
     cell.colSpan = 5;
     cell.append(facts([
       ["完整路径", file.target || file.path, true],
+      ...(file.modGuid ? [["Mod GUID",file.modGuid,true]] : []),
+      ...(file.localVersion || file.remoteVersion ? [["本地版本",file.localVersion || "未知"],["清单版本",file.remoteVersion || "待验证"]] : []),
       ["本地时间", stamp(file.localTime)], ["远端时间", isExtra(file) ? "—" : stamp(file.remoteTime)],
       ["处理方式", actionLabels[file.action] || file.action], ["判断依据", file.method || "—"],
       ["原因", file.reason || "—"]
@@ -556,7 +558,16 @@
     const summary = changed ? "检查完成 · " + changed + " 个 Modpack 有文件变化。" : failed ? "部分 Modpack 的清单不可用。" : "没有发现需要更新的内容。";
     const reminders = [...after.slice(1), ...(plan.warnings || [])];
     if (changed && failed) reminders.unshift("部分 Modpack 的清单不可用。");
-    note([...after.slice(0, 1), summary], failed > 0 && !changed, failed || reminders.length ? "warning" : "check");
+    const idx=plan.index;
+    const linked=idx && idx.files ? [
+      "全局索引核对 "+idx.files+" 个 Mod",
+      idx.identical && "跳过相同文件 "+idx.identical+" 个",
+      idx.nameSize && "同名同大小默认跳过 "+idx.nameSize+" 个",
+      idx.newer && "保留本地新版 "+idx.newer+" 个",
+      idx.inPlace && "原位更新 "+idx.inPlace+" 个",
+      idx.review && "待核对或冲突 "+idx.review+" 个"
+    ].filter(Boolean).join(" · ") : "";
+    note([...after.slice(0, 1), summary, linked], failed > 0 && !changed, failed || reminders.length ? "warning" : "check");
     diagnostics.open = false;
     diagnostics.querySelector("summary").textContent = "查看清单提醒";
     diagnostics.hidden = !reminders.length;
@@ -585,11 +596,13 @@
     const applied = entries.filter(item => item.status === "applied").length;
     const cached = entries.filter(item => item.status === "cached").length;
     const failed = entries.filter(item => item.status === "failed").length;
+    const skipped = entries.filter(item => item.status === "skipped").length;
     const heading = [prefix, labels[batch.status] || batch.status];
     if (prefix === "升级结果" && entries.length) {
       if (applied) heading.push("已更新 " + applied + " 个");
       if (cached) heading.push("已暂存 " + cached + " 个");
       if (failed) heading.push("失败 " + failed + " 个");
+      if (skipped) heading.push("索引保护跳过 " + skipped + " 个，详见更新记录");
     }
     const lines = [heading.join(" · ")];
     if (cached && !retry.hidden) lines.push("未完成的包暂未写入目标目录。点击「重试失败项」会复核已暂存文件，只下载缺失或损坏的文件。");
@@ -621,6 +634,7 @@
     ]);
     const prompt = (cached ? "暂存文件缺失或校验失败时会重新下载。" : "") +
       "每个 Modpack 所选文件全部校验通过后才写入" + destinationName() + "，替换前会备份原文件。"+
+      (current.index?.files ? "下载后若确认已有唯一同 GUID 的旧版，将在原路径更新。版本不明、相同或本地更新时保留本地文件。" : "")+
       (options.destination==="repository" ? "本次不会安装到游戏。" : "");
     if (!(await confirm("确认升级", prompt, summary, "确认并开始更新"))) return;
     if (current !== plan) {
@@ -647,7 +661,7 @@
   const fileMenu = get("upgrade-history-menu");
   const fileSelection = new Set();
   const pageSize = 50;
-  const fileLabels = {applied:"已安装", backed_up:"已备份", restored:"已恢复", recycled:"已移入回收站",
+  const fileLabels = {applied:"已安装", skipped:"已跳过", backed_up:"已备份", restored:"已恢复", recycled:"已移入回收站",
     cached:"已暂存", failed:"失败", staged:"待提交", pending:"待处理", rolled_back:"已回滚",
     restore_conflict:"恢复冲突", rollback_conflict:"回滚冲突"};
   let historyFiles = [], filePage = 0, historyTicket = 0, currentRows = [], recentBatch;
@@ -805,7 +819,7 @@
     }
     const detail = get("upgrade-history-detail");
     const entries=batch?.items || [];
-    get("upgrade-history-restore").disabled = !entries.some(f=>!["restored","rolled_back","cached","failed"].includes(f.status) && !(f.status==="recycled" && f.action==="new"));
+    get("upgrade-history-restore").disabled = !entries.some(f=>!["restored","rolled_back","cached","failed","skipped"].includes(f.status) && !(f.status==="recycled" && f.action==="new"));
     get("upgrade-history-resume").disabled = !batch?.recoverable;
     get("upgrade-history-cleanup").disabled = !batch;
     queryHistory.disabled=filterHistory.disabled=true;
