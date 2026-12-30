@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -13,6 +14,50 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+type MaterialPNG struct {
+	Name string `json:"name"`
+	Data []byte `json:"data"`
+}
+
+// Keep the picker owned by the desktop window. Cancellation is a normal
+// empty result, and no model lock is held during the modal dialog.
+func (a *App) ModelChooseMaterialPNG(id string) (*MaterialPNG, error) {
+	<-a.ready
+	current := func() bool {
+		a.model.Lock()
+		defer a.model.Unlock()
+		return id != "" && a.model.id == id
+	}
+	if !current() {
+		return nil, errors.New("预览已切换，请重新选择贴图")
+	}
+	path, err := a.openFileDialog(runtime.OpenDialogOptions{Title: "选择 PNG 贴图",
+		Filters: []runtime.FileFilter{{DisplayName: "PNG 贴图", Pattern: "*.png"}}})
+	if err != nil || path == "" || !current() {
+		return nil, err
+	}
+	return readMaterialPNG(path)
+}
+
+func readMaterialPNG(path string) (*MaterialPNG, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, editorMaxImageBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > editorMaxImageBytes {
+		return nil, errors.New("单张贴图上限 16 MB")
+	}
+	if end, err := editorPNGSize(data); err != nil || end != len(data) {
+		return nil, errors.New("请选择完整的 PNG 贴图，不支持角色卡")
+	}
+	return &MaterialPNG{Name: filepath.Base(path), Data: data}, nil
+}
 
 // Only a complete image may leave the preview. Never use a material name
 // or a path supplied by a card as the save destination.
@@ -87,6 +132,7 @@ type ModelMaterialChange struct {
 	Queue          *int      `json:"queue"`
 	QueueOriginal  int       `json:"queueOriginal"`
 	PNG            []byte    `json:"png"`
+	RemoveTexture  bool      `json:"removeTexture"`
 	Scale          []float64 `json:"scale"`
 	Offset         []float64 `json:"offset"`
 	ScaleOriginal  []float64 `json:"scaleOriginal"`
@@ -292,6 +338,31 @@ func applyMaterialChanges(card *editorCard, outfit int, changes []ModelMaterialC
 						return invalid
 					}
 				}
+			}
+		}
+		if c.RemoveTexture {
+			if c.Kind != "texture" || len(c.PNG) != 0 {
+				return invalid
+			}
+			// Clear every matching override (including older duplicates) so
+			// none can resurface on reload. Keep the texture dictionary intact:
+			// other slots, outfits and animations can reference the same ID.
+			found := false
+			for _, r := range list.items {
+				edit, ok := readModelEdit(r, "texture", outfit)
+				if !ok || edit.Texture == "" || edit.Object != c.Object || edit.Slot != c.Slot ||
+					materialName(edit.Name) != c.Name || strings.TrimLeft(edit.Property, "_") != c.Property {
+					continue
+				}
+				r.set("TexID", mpEditorValue(nil))
+				r.set("TexAnimationDef", mpEditorValue(nil))
+				found = true
+			}
+			if !found {
+				return errors.New("未找到对应的自定义贴图，请重新加载角色卡")
+			}
+			if len(c.Scale) == 0 && len(c.Offset) == 0 {
+				continue
 			}
 		}
 		row := materialRow(list, c, outfit)

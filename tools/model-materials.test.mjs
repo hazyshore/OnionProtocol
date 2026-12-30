@@ -13,6 +13,33 @@ function packet() {
       textures:[{property:"_MainTex",texture:"original"}],colors:{_Color:[1,1,1,1]},floats:{}}]};
 }
 const target={name:"Ribbon",object:2,slot:2};
+test("removal skips duplicate card overrides, preserves UVs and keeps shared originals",async()=>{
+  const raw=packet(),images=new Map();
+  const edit={...target,kind:"texture",property:"MainTex",texture:"17",scale:[2,3],offset:[.1,.2]};
+  const view=resolveMaterials(raw,images,[edit,{...edit,texture:"18"},
+    {...edit,property:"AlphaMask",texture:"19"}]);
+  const first=view.meshes[0],source=view.sources.get(first.materials[0]);
+  assert.equal(source.textures[0].texture,"me:18");
+  const changes=["_MainTex","_AlphaMask"].map(property=>({kind:"texture",property,removeTexture:true}));
+  const restored=previewMaterial(source,changes);
+  assert.equal(restored.textures[0].texture,"original");
+  assert.equal(restored.textures[1].texture,undefined);
+  assert.deepEqual(restored.textures[0].scale,[2,3]);
+  assert.deepEqual(restored.textures[0].offset,[.1,.2]);
+  assert.equal(source.textures[0].texture,"me:18");
+  const session=createMaterialSession({material:async()=>({userData:{}}),release(){},outline(){}},()=>{});
+  const image={original:async()=>new Blob(["stock"])};
+  session.texture=id=>{assert.equal(id,"original");return image;};
+  session.register({material:[{userData:{}}]},first,view.sources);
+  const group=session.groups.get("2/2/Ribbon"),binding=group.bindings[0];
+  await session.apply(group,changes);
+  assert.equal(binding.restored.get("_MainTex").image,image);
+  assert.equal(binding.restored.get("_AlphaMask"),null);
+  await session.apply(group,[]);
+  assert.equal(binding.restored,undefined);
+  assert.equal(binding.preview.textures[0].texture,"me:18");
+  session.dispose();
+});
 test("only repository glove-slot coats over an existing top are opt-in",()=>{
   const p=packet();
   const coat={...mesh("clothes",4),object:"o_top_coat",liveSkin:{joints:["cf_s_spine03","cf_s_waist01"]}};

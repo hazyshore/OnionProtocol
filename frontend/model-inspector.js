@@ -157,6 +157,8 @@ export function inspectorPanel(api){
     const preview=el("div","me-texture-info");
     preview.append(name,size);
     const replace=button("替换",()=>api.replace(key)),save=button("导出",()=>api.exportPNG(key));
+    const remove=button("移除",()=>api.removeTexture(key),"me-remove-map");
+    remove.setAttribute("aria-label","移除"+label);
     replace.title="替换 PNG · "+key;save.title="导出 PNG · "+key;
     replace.setAttribute("aria-label","替换"+label);save.setAttribute("aria-label","导出"+label);
     const view=button("",()=>api.viewTexture(view,key,label),"me-view-map");
@@ -164,7 +166,7 @@ export function inspectorPanel(api){
     view.setAttribute("aria-label",view.title);
     view.setAttribute("aria-haspopup","dialog");
     view.append(thumb);
-    node.prepend(view,preview);body.append(replace,save);
+    node.prepend(view,preview);body.append(replace,save,remove);
     const uv=el("div","me-inline-uv");
     const values=()=>api.uv(key);
     const inputs=["缩放 X","缩放 Y","偏移 X","偏移 Y"].map((axis,i)=>{
@@ -179,7 +181,8 @@ export function inspectorPanel(api){
     let last;
     return ()=>{
       const edit=api.edited("texture",key);
-      const current=edit?.file||source?.texture||null;
+      const current=edit?.file||api.textureID(source,edit)||null;
+      api.syncRemove(remove,key);
       const coords=values();
       inputs.forEach((box,i)=>{if(document.activeElement!==box)box.value=precision(coords[i]);});
       uv.hidden=!current&&!edit?.scale&&!edit?.offset;

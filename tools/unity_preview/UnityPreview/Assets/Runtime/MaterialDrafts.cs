@@ -110,6 +110,7 @@ internal sealed partial class Actor {
             if(a==null||old==null)continue;
             var changes=new Dictionary<string,Texture2D>();
             int Bind(string name,int image,int existing){
+                if(image==-2)return -1;
                 if(image>=0&&image<images.Count)changes[name]=images[image];
                 return existing;
             }

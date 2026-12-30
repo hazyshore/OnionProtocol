@@ -161,17 +161,26 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
       for(const b of g.bindings){
         const part=meshIndex.get(b.mesh);
         if(part==null)continue;
-        // -1 means keep the card texture. Non-negative indices point only
-        // into the current user-selected PNG array.
+        // -1 keeps the card binding, -2 clears a slot with no underlying
+        // map. Restored PNGs are transient and never become card edits.
+        let clear=false;
+        if(b.restored)for(const map of b.restored.values()){
+          if(!map){clear=true;continue;}
+          if(!files.has(map.image)){
+            files.set(map.image,images.length);
+            images.push(map.file);
+          }
+        }
         const source=b.preview??b.source;
-        const data=unityMaterial(b.mesh.material[b.index],source,0,m=>files.get(m?.image)??-1);
+        const data=unityMaterial(b.mesh.material[b.index],source,0,m=>files.get(m?.image)??(clear&&!m?-2:-1));
         data.replacement=garmentShaderDraft(b.part,source,g.changes);
         const {slots,instance}=layout.meshes[part];
         const dye=g.changes.find(c=>c.kind==="color"&&c.property==="_Color");
         // An empty native property list uses the fully resolved surface.
         const aligned=dye&&paintedHairTint(source.game,b.part,source,data,dye.value);
         const fields=aligned?[]:g.changes.map(({kind,property,value,bitmap,scale,offset,shader,queue})=>
-          ({kind,property,value,scale,offset,shader,queue:queue??-2,image:files.get(bitmap)??-1}));
+          ({kind,property,value,scale,offset,shader,queue:queue??-2,image:b.restored?.has(property)?
+            files.get(b.restored.get(property)?.image)??-2:files.get(bitmap)??-1}));
         // A live AZ shader swap starts from a fresh Unity material.
         if(source.faceBlushRate!=null&&fields.some(f=>f.kind==="shader"&&f.shader==="Az/StandardSkin"))
           fields.push({kind:"color",property:"_overcolor2",value:source.colors._overcolor2});

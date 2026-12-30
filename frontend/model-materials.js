@@ -5,6 +5,8 @@ import {azProfile} from "./model-az-profiles.js";
 // Unity can append a material copy suffix after the runtime instance tag.
 const normalize=name=>String(name||"").replace(/\(Instance\)| Instance(?=\.|\s|$)/gi,"").trim();
 export {normalize as materialName};
+export const hasTextureOverride=tex=>typeof tex?.texture==="string"&&tex.texture.startsWith("me:");
+export const textureID=(tex,edit)=>edit?.removeTexture&&hasTextureOverride(tex)?tex.fallback:tex?.texture;
 const property=name=>"_"+String(name).replace(/^_+/,"");
 const scope=(type,slot)=>type+"/"+slot;
 // A matching replacement set supplies its own colours. Do not reapply
@@ -94,16 +96,22 @@ function override(input,rows,id,images,used,name=input.name) {
       case "texture": {
         let tex=result.textures.find(t=>t.property===k);
         if (!tex) { tex={property:k};result.textures.push(tex); }
-        if (row.texture!=null) {
+        if(row.removeTexture){
+          tex.texture=textureID(tex,row);
+          delete tex.fallback;
+          delete tex.draft;
+        }else if (row.texture!=null) {
           const key="me:"+row.texture;
           images.set(key,{id:key,name:key,textureId:row.texture});
-          if (tex.texture!==key) tex.fallback=tex.texture;
+          if (!hasTextureOverride(tex)) tex.fallback=tex.texture;
           tex.texture=key;
         }
         if (row.scale) tex.scale=row.scale;
         if (row.offset) tex.offset=row.offset;
         if (row.draft) tex.draft=row.draft;
-        result.edited.add(k);
+        if(!row.draft&&!row.removeTexture&&(row.scale||row.offset))tex.uvEdited=true;
+        if(row.removeTexture&&!tex.uvEdited&&!row.scale&&!row.offset)result.edited.delete(k);
+        else result.edited.add(k);
         break;
       }
       default: continue;
@@ -135,6 +143,7 @@ function applyBlush(source,rate){
 export function previewMaterial(source,changes) {
   const rows=changes.map(c=>{
     if (c.kind==="texture") {
+      if(c.removeTexture)return c;
       const original=source.textures.find(t=>t.property===c.property);
       return {...c,texture:c.bitmap?"draft:"+c.property:undefined,draft:{original,bitmap:c.bitmap}};
     }

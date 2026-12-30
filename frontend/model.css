@@ -1014,8 +1014,10 @@
 .me-thumb {width:36px;height:36px;border-radius:4px;border:1px solid var(--me-rule);background:repeating-conic-gradient(#cfdae5 0 25%,white 0 50%) 0/10px 10px}
 .me-texture-info {display:grid;gap:1px;min-width:0}
 .me-texture-info small {font:11px/1.4 Consolas,var(--body);color:var(--muted);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.me-prop[data-kind=texture] .me-prop-input button {background:var(--frost-field);box-shadow:var(--frost-edge);padding:3px 7px;font-size:12px;border-radius:5px}
+.me-prop[data-kind=texture] .me-prop-input button {background:var(--frost-field);box-shadow:var(--frost-edge);padding:3px 5px;font-size:12px;border-radius:5px}
 .me-prop[data-kind=texture] .me-prop-input button:hover:enabled {background:#cbe8fb}
+#model-material :is(.me-remove-map,#me-remove):enabled {color:var(--danger)}
+#model-material :is(.me-remove-map,#me-remove):enabled:hover {background:var(--danger-soft)}
 .me-inline-uv {grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;padding:0 5px 1px 0}
 .me-inline-uv label {display:grid;gap:2px;min-width:0;font-size:11px;color:var(--muted)}
 #me-groups .me-inline-uv input {font-size:12px;padding:2px 5px;min-height:24px;border-radius:4px;appearance:textfield}

@@ -1,4 +1,4 @@
-import {previewMaterial,shaderFamily} from "./model-materials.js";
+import {previewMaterial,shaderFamily,hasTextureOverride,textureID} from "./model-materials.js";
 import {objectInspector} from "./model-object-editor.js";
 import {accessoryLink} from "./model-slot-material.js";
 import {inspectorPanel} from "./model-inspector.js";
@@ -106,7 +106,7 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     }));
   }
   function viewTexture(anchor,key,label){
-    const file=delta("texture",key)?.file,id=textureBase(key)?.texture;
+    const edit=delta("texture",key),file=edit?.file,id=textureID(textureBase(key),edit);
     const uv={bindings:active.bindings,meshes:object?.meshes,transform:textureValues(key),
       save:async blob=>api.ModelExportMaterialUV(info.id,await encode(blob))};
     if(viewer.uvPicking)uv.locate=(point,w,h)=>viewer.markUV(uv,point,w,h);
@@ -120,7 +120,7 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   const details=inspectorPanel({
     pickColor,viewTexture,paintChip,
     edited:delta,texture:session.texture,hex,status,copy:parameters,paste:pasteParameters,
-    uv:textureValues,setUV,replace:replacePNG,exportPNG,
+    uv:textureValues,setUV,replace:replacePNG,exportPNG,removeTexture,syncRemove,textureID,
     range:key=>azProfile(fieldSource?.shader,info.game)?.ranges[key],
     value:(kind,key)=>delta(kind,key)?.value??baseFor(kind,key),
     set(kind,key,value){
@@ -235,15 +235,15 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   }
   get("undo").onclick=()=>sculpt?.available()?sculpt.travel(false):replay(undo,redo,"before");
   get("redo").onclick=()=>sculpt?.available()?sculpt.travel(true):replay(redo,undo,"after");
-  function change(kind,property,record,g=active){
+  function change(kind,property,record,g=active,keepImage=false){
     const map=new Map(drafts.get(g.key));
     const key=kind+property,previous=map.get(key);
     if(!record&&!previous)return;
     if(record)map.set(key,{object:g.object,slot:g.slot,name:g.name,kind,property,...record});
     else map.delete(key);
     commit(g,map,kind==="color"||kind==="float"?key:"");
-    // Replaced full-resolution images are not retained by history.
-    if(previous?.bitmap!==record?.bitmap){
+    // Removal is undoable. A new upload still bounds image history.
+    if(!keepImage&&previous?.bitmap!==record?.bitmap){
       undo.length=0;previous?.bitmap?.close();refresh();
     }
   }
@@ -306,14 +306,28 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   function textureBase(key=get("texture").value) {
     return active.source.textures.find(t=>t.property===key);
   }
-  function textureChange(property,extra) {
+  function syncRemove(button,key){
+    const edit=delta("texture",key);
+    button.disabled=!!edit?.removeTexture||(!edit?.file&&!hasTextureOverride(textureBase(key)));
+    button.title=button.disabled?"没有可移除的自定义贴图":"移除自定义贴图，恢复游戏或 Mod 原图，保留缩放和偏移";
+  }
+  function removeTexture(key){
+    if(locked()||disposed||!key)return;
+    const source=textureBase(key),edit=delta("texture",key);
+    if(edit?.removeTexture||(!edit?.file&&!hasTextureOverride(source)))return;
+    get("texture").value=key;
+    textureChange(key,{bitmap:undefined,file:undefined,removeTexture:hasTextureOverride(source)},true);
+    showTexture();
+    status("已移除自定义贴图，保留原有缩放和偏移。");
+  }
+  function textureChange(property,extra,keepImage=false) {
     const source=textureBase(property);
     const patch={...delta("texture",property),...extra};
     patch.scaleOriginal=source?.scale||[1,1];
     patch.offsetOriginal=source?.offset||[0,0];
     if (patch.scale && same(patch.scale,patch.scaleOriginal)) delete patch.scale;
     if (patch.offset && same(patch.offset,patch.offsetOriginal)) delete patch.offset;
-    change("texture",property,patch.file||patch.scale||patch.offset?patch:null);
+    change("texture",property,patch.file||patch.scale||patch.offset||patch.removeTexture?patch:null,active,keepImage);
   }
   function textureValues(key){
     const edit=delta("texture",key),source=textureBase(key);
@@ -329,9 +343,9 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     const key=get("texture").value;
     const {mesh,index}=active.bindings[0];
     const slot=mesh.material[index].userData.textureSlots?.get(key);
-    const file=comparing?null:delta("texture",key)?.file;
+    const edit=comparing?null:delta("texture",key),file=edit?.file,id=textureID(textureBase(),edit);
     const azMap=azProfile(fieldSource?.shader,info.game)?.textures.includes(key);
-    const status=azMap&& (file||textureBase()?.texture)?"AZ 贴图已指定":slot?.status || (textureBase()?.texture||file?"当前预览未使用":"未绑定贴图");
+    const status=azMap&& (file||id)?"AZ 贴图已指定":slot?.status || (id||file?"当前预览未使用":"未绑定贴图");
     const dimensions=slot?.width?" · "+slot.width+" × "+slot.height:"";
     get("size").textContent=(file?file.name+" · ":"")+status+dimensions;
   }
@@ -341,8 +355,10 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     const values=textureValues(key);
     uv.forEach((input,i)=>input.value=round(values[i]));
     const mat=active.bindings[0].initial;
-    const fallback=(["_MainTex","_BaseMap"].includes(key)?mat.map?.image:["_NormalMap","_BumpMap"].includes(key)?mat.normalMap?.image:null);
-    get("export").disabled=!edit?.file&&!source?.texture;
+    const fallback=!edit?.removeTexture&&(["_MainTex","_BaseMap"].includes(key)?mat.map?.image:["_NormalMap","_BumpMap"].includes(key)?mat.normalMap?.image:null);
+    const id=textureID(source,edit);
+    get("export").disabled=!edit?.file&&!id;
+    syncRemove(get("remove"),key);
     const canvas=get("preview");
     const ticket=++thumbnailRequest;
     get("view-map").hidden=true;
@@ -359,7 +375,7 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
       ctx.drawImage(bitmap,-bitmap.width/2,-bitmap.height/2);
     }
     if(edit?.bitmap)paint(edit.bitmap);
-    else if(source?.texture||fallback)Promise.resolve(session.texture(source?.texture)).then(async header=>{
+    else if(id||fallback)Promise.resolve(session.texture(id)).then(async header=>{
       if(disposed||ticket!==thumbnailRequest)return;
       const image=header||fallback;
       if(!image?.thumbnail){if(image)paint(image);return;}
@@ -370,16 +386,28 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   }
   get("texture").onchange=()=>{showTexture();refresh(false);};
   get("view-map").onclick=e=>viewTexture(e.currentTarget,get("texture").value,get("texture").selectedOptions[0].text);
-  function replacePNG(key){
-    get("texture").value=key;
-    showTexture();
-    get("file").click();
+  async function replacePNG(key){
+    if(locked()||disposed||!key)return;
+    if(!api?.ModelChooseMaterialPNG){
+      get("texture").value=key;
+      get("file").click();
+      return;
+    }
+    const target=active;
+    reading=true;refresh();
+    try{
+      const selected=await api.ModelChooseMaterialPNG(info.id);
+      if(!selected?.data||disposed||active!==target)return;
+      const data=Uint8Array.fromBase64?Uint8Array.fromBase64(selected.data):Uint8Array.from(atob(selected.data),c=>c.charCodeAt(0));
+      await applyPNG(key,new File([data],selected.name,{type:"image/png"}));
+    }catch(error){status(String(error));}
+    finally{reading=false;refresh();}
   }
   get("replace").onclick=()=>replacePNG(get("texture").value);
   get("export").onclick=()=>exportPNG(get("texture").value);
   async function exportPNG(key){
     const file=delta("texture",key)?.file;
-    const id=textureBase(key)?.texture;
+    const id=textureID(textureBase(key),delta("texture",key));
     reading=true;refresh();
     try{
       const bytes=file||await (await session.texture(id))?.original();
@@ -390,21 +418,26 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   }
   get("file").onchange=async e=>{
     const file=e.target.files[0];e.target.value="";
-    if (!file) return;
+    if (!file||disposed||locked()) return;
     reading=true;refresh();
-    try {
-      const bytes=all().reduce((n,d)=>n+(d.file?.size||0),0)-(delta("texture",get("texture").value)?.file?.size||0);
-      if (file.size>16*1024*1024||bytes+file.size>48*1024*1024) throw Error("单张贴图上限 16 MB，合计 48 MB");
-      const h=new DataView(await file.slice(0,24).arrayBuffer());
-      if (h.byteLength<24||h.getUint32(0)!==0x89504e47||h.getUint32(4)!==0x0d0a1a0a) throw Error("请选择 PNG 文件");
-      const w=h.getUint32(16),height=h.getUint32(20);
-      if (w>8192||height>8192||w*height>32*1024*1024) throw Error("贴图尺寸过大");
-      const bitmap=await createImageBitmap(file,{imageOrientation:"flipY",premultiplyAlpha:"none",colorSpaceConversion:"none"});
-      if (disposed) {bitmap.close();return;}
-      textureChange(get("texture").value,{bitmap,file});showTexture();
-    } catch(error) {status(String(error));}
-    finally {reading=false;refresh();}
+    try{await applyPNG(get("texture").value,file);}
+    catch(error){status(String(error));}
+    finally{reading=false;refresh();}
   };
+  async function applyPNG(key,file){
+    const target=active;
+    const bytes=all().reduce((n,d)=>n+(d.file?.size||0),0)-(delta("texture",key)?.file?.size||0);
+    if (file.size>16*1024*1024||bytes+file.size>48*1024*1024) throw Error("单张贴图上限 16 MB，合计 48 MB");
+    const h=new DataView(await file.slice(0,24).arrayBuffer());
+    if (h.byteLength<24||h.getUint32(0)!==0x89504e47||h.getUint32(4)!==0x0d0a1a0a) throw Error("请选择 PNG 文件");
+    const w=h.getUint32(16),height=h.getUint32(20);
+    if (w>8192||height>8192||w*height>32*1024*1024) throw Error("贴图尺寸过大");
+    const bitmap=await createImageBitmap(file,{imageOrientation:"flipY",premultiplyAlpha:"none",colorSpaceConversion:"none"});
+    if (disposed||active!==target) {bitmap.close();return;}
+    get("texture").value=key;
+    textureChange(key,{bitmap,file,removeTexture:false});showTexture();
+  }
+  get("remove").onclick=()=>removeTexture(get("texture").value);
   const shaderSelect=get("shader"),manual=get("shader-name");
   const cardShaders=new Set([...groups.values()].map(g=>g.source.shader));
   function loadShaders(){

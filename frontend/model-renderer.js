@@ -449,7 +449,10 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     finally{for(const mesh of hidden)mesh.visible=true;}
   }
   const materialSession=createMaterialSession(shading,draw,info.blushRate);
-  materialSession.texture=id=>images.has(id)?describeTexture(images.get(id)):null;
+  materialSession.texture=id=>{
+    const entry=images.get(id),image=entry?.imageRef?images.get(entry.imageRef):entry;
+    return image?describeTexture(image):null;
+  };
   let materialReport,edits=[];
   const objStats={meshes:0,vertices:0,triangles:0};
   const meshes=[], faceController=faceShapes(null,packet.meshes,packet.characterPreview.faceEditor), floor=groundShadow();

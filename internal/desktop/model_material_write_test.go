@@ -9,6 +9,66 @@ import (
 	"testing"
 )
 
+func TestMaterialPNGSelection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "纹理.png")
+	raw := makeEditorPNG(t, 4, 4, color.RGBA{20, 30, 40, 255})
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readMaterialPNG(path); err != nil || got.Name != "纹理.png" || !bytes.Equal(got.Data, raw) {
+		t.Fatalf("invalid texture selection: %v", err)
+	}
+	makeEditorFixture(t, path)
+	if _, err := readMaterialPNG(path); err == nil {
+		t.Fatal("accepted a card as a texture")
+	}
+}
+
+func TestMaterialRemoveSharedTexture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "material.png")
+	_, original := makeEditorFixture(t, path)
+	card, err := readEditorCard(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields, err := materialFieldsForWrite(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := &editorMP{kind: 'a'}
+	for _, key := range []struct{ outfit, slot int }{{0, 1}, {1, 1}, {1, 1}, {1, 2}} {
+		row := mpEditorMap()
+		for k, v := range map[string]any{"ObjectType": 2, "CoordinateIndex": key.outfit, "Slot": key.slot, "MaterialName": "Ribbon", "Property": "MainTex", "TexID": 17} {
+			row.set(k, mpEditorValue(v))
+		}
+		row.set("Scale", materialVector([]float64{2, 3}))
+		row.set("TexAnimationDef", mpEditorValue("animation"))
+		list.items = append(list.items, row)
+	}
+	fields.set("MaterialTexturePropertyList", mpEditorValue(list.append(nil)))
+	change := ModelMaterialChange{Kind: "texture", Object: 2, Slot: 1, Name: "Ribbon", Property: "_MainTex", RemoveTexture: true}
+	if err := applyMaterialChanges(card, 1, []ModelMaterialChange{change}); err != nil {
+		t.Fatal(err)
+	}
+	rows := editorUnwrap(fields.at("MaterialTexturePropertyList")).items
+	for i, row := range rows {
+		removed := i == 1 || i == 2
+		if (row.at("TexID").key() == "") != removed || (row.at("TexAnimationDef").key() == "") != removed {
+			t.Fatalf("unexpected removal at row %d", i)
+		}
+		if scale := modelVector(row.at("Scale"), 2); len(scale) != 2 || scale[1] != 3 {
+			t.Fatal("lost UV scale")
+		}
+	}
+	if !bytes.Equal(editorUnwrap(fields.at("TextureDictionary")).at("17").binary(), original) {
+		t.Fatal("modified shared texture")
+	}
+	if err := applyMaterialChanges(card, 1, []ModelMaterialChange{change}); err == nil {
+		t.Fatal("removed a nonexistent override")
+	}
+}
+
 func TestMaterialSaveScopedCopy(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "in.png")

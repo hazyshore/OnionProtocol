@@ -1,4 +1,4 @@
-import {materialName,materialScope,previewMaterial,faceMaterial} from "./model-materials.js";
+import {materialName,materialScope,previewMaterial,faceMaterial,hasTextureOverride} from "./model-materials.js";
 
 const garments=["上衣","下装","内搭","内裤","手套","裤袜","袜子","室内鞋","室外鞋"];
 function partLabel(object,slot,part) {
@@ -52,25 +52,73 @@ export function createMaterialSession(shading,redraw,blushRate) {
         meshName:item.name,renderer:item.object||item.name,initial:mesh.material[index]});
     });
   }
+  // Check the combined payload before publishing. Restored originals also
+  // count against Unity's live PNG budget, even though they are not saved.
+  function checkMaps(group,changes,originals){
+    let bytes=0,pixels=0;
+    const seen=new Set();
+    function include(image,file){
+      if(!file||seen.has(image))return;
+      seen.add(image);
+      bytes+=file.size;
+      pixels+=image.width*image.height;
+    }
+    for(const g of groups.values()){
+      const rows=g===group?changes:g.changes;
+      if(!rows?.length)continue;
+      for(const c of rows)include(c.bitmap,c.file);
+      if(g===group){
+        for(const {image,file} of originals.values())include(image,file);
+      }else for(const b of g.bindings)if(b.restored){
+        for(const map of b.restored.values())if(map)include(map.image,map.file);
+      }
+    }
+    if(bytes>48*1024*1024||pixels>67108864)throw Error("贴图总量超过实时预览上限，请分批修改并另存");
+  }
   async function apply(group,changes) {
     const revision=++group.revision;
     const next=[];
+    const removals=changes.filter(c=>c.removeTexture);
+    // The Unity scene was built with the saved override already applied.
+    // Resolve the underlying map separately for each bound renderer.
+    const originals=new Map();
     try {
       for (const b of group.bindings) {
         if (disposed || revision!==group.revision) return;
         const source=changes.length?previewMaterial(b.source,changes):b.source;
+        let restored;
+        for(const {property} of removals){
+          const slot=b.source.textures.find(t=>t.property===property);
+          if(!hasTextureOverride(slot))continue;
+          restored??=new Map();
+          const id=slot.fallback;
+          if(id&&!originals.has(id)){
+            const previous=b.restored?.get(property);
+            if(previous?.id===id)originals.set(id,previous);
+            else{
+              const image=await session.texture(id);
+              const file=await image?.original();
+              if(!file||file.size>16*1024*1024)throw Error("无法载入原贴图，请还原后重试");
+              originals.set(id,{id,image,file});
+            }
+          }
+          restored.set(property,originals.get(id)??null);
+        }
+        if(disposed||revision!==group.revision)return;
         const mat=changes.length ? await shading.material(source,b.part,b.meshName,true) : b.initial;
-        next.push([b,mat,source]);
+        next.push([b,mat,source,restored]);
       }
       if (disposed || revision!==group.revision) return;
+      if(originals.size||changes.some(c=>c.file))checkMaps(group,changes,originals);
       const affected=new Set();
-      for (const [b,mat,source] of next) {
+      for (const [b,mat,source,restored] of next) {
         const {mesh,index,initial}=b;
         const old=mesh.material[index];
         mesh.material[index]=mat;
         // Publish the resolved shader and its uniforms together. A stale
         // async edit must never override the latest Unity draw state.
         b.preview=source;
+        b.restored=restored;
         if (old!==initial) shading.release(old);
         affected.add(mesh);
       }
@@ -117,5 +165,6 @@ export function createMaterialSession(shading,redraw,blushRate) {
     }
     groups.clear();
   }
-  return {groups,objects,byMesh,register,disabled,apply,visibility,outline,dispose,get version(){return version;}};
+  const session={groups,objects,byMesh,register,disabled,apply,visibility,outline,dispose,get version(){return version;}};
+  return session;
 }
