@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  为恋活（KK / Koikatsu）和恋活日光浴（KKS / Koikatsu Sunshine）提供角色卡管理、人物卡编辑和 Mod 缺失补全。<br>
+  为恋活（KK / Koikatsu）和恋活Sunshine（KKS / Koikatsu Sunshine）提供角色卡管理、人物卡编辑和 Mod 缺失补全。<br>
   可以在导入前批量检查缺失的 ZipMod，也能用独立 3D 预览换装、调整材质和播放 MMD 动作。<br>
   <sub>项目维护者 · <a href="https://github.com/hazyshore">@hazyshore</a></sub>
 </p>
