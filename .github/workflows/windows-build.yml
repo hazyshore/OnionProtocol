@@ -1,0 +1,63 @@
+name: Windows Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Windows x64 client and helpers
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: "0"
+      GOARCH: amd64
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "8.0.x"
+      - run: go mod download
+      - run: go mod verify
+      - name: Verify embedded Windows icons
+        run: go test -mod=readonly -tags production -count=1 -run '^TestWindowIconResources$' .
+      - name: Build desktop client
+        run: go build -mod=readonly -tags 'production,wv2runtime.embed' -trimpath -buildvcs=false -ldflags '-s -w -H windowsgui' -o dist/OnionProtocol.V3.exe .
+      - name: Verify bundled 7-Zip and corresponding source
+        run: ./tools/stage_bundled_7zip.ps1 -DistDir ./dist -TargetName 7zip
+      - name: Build MonoTorrent host
+        run: ./tools/build_monotorrent_host.ps1 -OutputDir ./dist/tools/monotorrent
+      - name: Build plugin metadata host
+        run: ./tools/build_plugin_metadata_host.ps1 -OutputDir ./dist/tools/plugin_metadata
+      - name: Check outputs
+        shell: pwsh
+        run: |
+          $files = @(
+            'OnionProtocol.V3.exe',
+            'tools/7zip/7z.exe',
+            'tools/7zip/7z.dll',
+            'tools/7zip/7z2601-src.tar.xz',
+            'tools/7zip/COPYING.LESSER.txt',
+            'tools/7zip/SOURCE.txt',
+            'tools/monotorrent/OnionProtocol.MonoTorrentHost.exe',
+            'tools/plugin_metadata/OnionProtocol.PluginMetadataHost.exe'
+          )
+          foreach ($file in $files) {
+            if (!(Get-Item -LiteralPath "dist/$file" -ErrorAction Stop).Length) { throw "Empty output: $file" }
+          }

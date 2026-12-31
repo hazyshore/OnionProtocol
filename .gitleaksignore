@@ -1,0 +1,7 @@
+# Public QQ group invitations in the About screen (current and historical).
+5df2def15aff2b091f403f3baf9465edcd6c7736:internal/desktop/about.go:generic-api-key:123
+db7dfb2c5833c5f53da0e44e75b7c64b1bc5f806:ui/pages/about_page.py:generic-api-key:47
+2609b30f1f61385d82abed7cc7aee101d9c1098d:ui/pages/about_page.py:generic-api-key:47
+# Literal fixture values used only in these two historical unit tests.
+62a6e1cb553792d26bae5b395f5db7e781374ae0:tests/test_tencent_plugin_api.py:generic-api-key:149
+62a6e1cb553792d26bae5b395f5db7e781374ae0:tests/test_plugin_submission_api.py:generic-api-key:144

@@ -13,8 +13,9 @@ func TestBrowserFastIndexMatchesJSON(t *testing.T) {
 	store := indexStore{dir: t.TempDir()}
 	root := t.TempDir()
 	files := make(map[string]indexedFile)
+	// JSON decodes the zero offset as UTC, even when the local zone has a different name.
 	for i := range browserBinaryMin {
-		file := indexedFile{Modified: time.Unix(1710000000, int64(i)*100), Bytes: 1<<34 + int64(i)}
+		file := indexedFile{Modified: time.Unix(1710000000, int64(i)*100).UTC(), Bytes: 1<<34 + int64(i)}
 		if i%5 != 0 {
 			file.Card = &cardMetadata{Kind: "character", Game: "kks", Gender: "female", Version: "1.0.1", Width: 252, Height: 352, PNGBytes: 54833, Title: "角色 🧅", Nickname: "A & B"}
 		}

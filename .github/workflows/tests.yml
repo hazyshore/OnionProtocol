@@ -1,0 +1,115 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  desktop:
+    name: Go desktop tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - run: go test -mod=readonly -tags production -count=1 -timeout=8m ./...
+
+  models:
+    name: Model and material tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: node --test tools/model-*.test.mjs
+
+  readers:
+    name: Character and motion readers
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/unity_preview/character_core/requirements.txt
+      - run: python -m pip install -r tools/unity_preview/character_core/requirements.txt
+      - run: python -m unittest discover -s tools/unity_preview/offline -p 'test_*.py'
+      - run: python -m unittest discover -s tools/unity_preview -p 'test_motion_reader.py'
+
+  frontend:
+    name: Playwright / Chromium
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install playwright==1.60.0
+      - run: python -m playwright install chromium --only-shell
+      - name: Run frontend scripts with mock desktop APIs
+        shell: pwsh
+        run: |
+          $tests = @(Get-ChildItem -Path frontend/tests -Filter '*.py' -File | Sort-Object Name)
+          if (!$tests.Count) { throw 'No browser tests found' }
+          $failed = @()
+          foreach ($test in $tests) {
+            Write-Host "::group::$($test.Name)"
+            python $test.FullName
+            if ($LASTEXITCODE -ne 0) { $failed += $test.Name }
+            Write-Host '::endgroup::'
+          }
+          if ($failed) { throw "Failed scripts: $($failed -join ', ')" }
+
+  koishi:
+    name: Koishi plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: bot/koishi
+    env:
+      YARN_ENABLE_SCRIPTS: "false"
+      YARN_ENABLE_TELEMETRY: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: corepack yarn install --immutable --mode=skip-build
+      - run: corepack yarn workspace koishi-plugin-onion-bourse build
+      - run: corepack yarn workspace koishi-plugin-onion-bourse test
+      - run: corepack yarn test
