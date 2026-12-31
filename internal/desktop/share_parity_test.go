@@ -55,6 +55,13 @@ func TestShareCleanupClassificationsAgainstV2(t *testing.T) {
 			t.Errorf("%s ignored = V3 %d V2 %d", sample.Options.Grouping, view.Ignored, sample.Ignored)
 		}
 		got := map[string]classification{}
+		for len(view.Entries) < view.Total {
+			next, err := app.ShareOrganizationPage(view.ID, len(view.Entries))
+			if err != nil {
+				t.Fatal(err)
+			}
+			view.Entries = append(view.Entries, next...)
+		}
 		for _, entry := range view.Entries {
 			file, err := filepath.Rel(view.Source, entry.Source)
 			if err != nil {
@@ -72,7 +79,18 @@ func TestShareCleanupClassificationsAgainstV2(t *testing.T) {
 			if class == "" && entry.Kind != "scene" {
 				class = "static"
 			}
-			got[source] = classification{source, kind, entry.Category, entry.Game, entry.Generation, filepath.ToSlash(entry.relativeTarget), entry.Status, entry.Author, class}
+			target := entry.relativeTarget
+			if entry.Kind == "character" {
+				// V2 placed characters directly under 角色卡. Compare the remaining path.
+				dir := filepath.Dir(target)
+				switch filepath.Base(dir) {
+				case "男性", "女性", "性别未识别":
+					target = filepath.Join(filepath.Dir(dir), filepath.Base(target))
+				default:
+					t.Errorf("missing character gender folder: %s", target)
+				}
+			}
+			got[source] = classification{source, kind, entry.Category, entry.Game, entry.Generation, filepath.ToSlash(target), entry.Status, entry.Author, class}
 		}
 		for _, want := range sample.Entries {
 			if item, ok := got[want.Source]; !ok || item != want {

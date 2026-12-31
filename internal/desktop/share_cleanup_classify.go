@@ -2,7 +2,7 @@ package desktop
 
 import (
 	"archive/zip"
-	"context"
+
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -409,7 +409,8 @@ func cleanupArchiveProperties(f shareInputFile) (bool, bool) {
 	return true, false
 }
 
-func cleanupClassify(ctx context.Context, f shareInputFile, o ShareOrganizeOptions) (ShareEntry, bool) {
+func (scan *organizationScan) cleanupClassify(f shareInputFile) (ShareEntry, bool) {
+	o := scan.options
 	item := newShareEntry(f)
 	item.Relative = filepath.ToSlash(shareCleanRelative(f.rel, o))
 	item.Kind, item.Category, item.Generation = "other", "其他文件", "unknown"
@@ -438,17 +439,17 @@ func cleanupClassify(ctx context.Context, f shareInputFile, o ShareOrganizeOptio
 		item.relativeTarget = cleanupTarget(item)
 	}
 	if ext == ".png" {
-		meta, err := shareCardMeta(f)
-		if err == nil && meta != nil {
+		card := scan.readCard(f)
+		if meta := card.meta; meta != nil {
 			item.Kind, item.Category, item.Game = meta.Kind, shareCardCategory(meta.Kind), meta.Game
-			item.Reason = "card:" + cleanupCardType(meta, f)
+			item.Reason = "card:" + card.cardType
 			if item.Game == "kk" {
 				item.Generation = "gen1"
 			} else if item.Game == "kks" {
 				item.Generation = "gen2"
 			}
 			if meta.Kind == "scene" && o.SplitScene {
-				scene := classifyShareScene(ctx, f, meta)
+				scene := *card.scene
 				item.scene = scene
 				if scene.timeline {
 					cleanupAppendReason(&item, "scene_timeline:dynamic")
@@ -464,11 +465,11 @@ func cleanupClassify(ctx context.Context, f shareInputFile, o ShareOrganizeOptio
 			} else if meta.Kind == "scene" {
 				cleanupAppendReason(&item, "scene_timeline:disabled")
 			}
-			if display := shareCharacterDisplayName(f, meta); display != "" {
-				item.Name = display
-			} else if c.name != "" {
+			item.Name, item.gender = card.name, card.gender
+			if item.Name == "" {
 				item.Name = c.name
-			} else {
+			}
+			if item.Name == "" {
 				item.Name = strings.TrimSuffix(filepath.Base(f.rel), filepath.Ext(f.rel))
 			}
 			classifyMetadata()
@@ -568,7 +569,7 @@ func cleanupClassify(ctx context.Context, f shareInputFile, o ShareOrganizeOptio
 	return item, true
 }
 
-func cleanupCardType(meta *cardMetadata, f shareInputFile) string {
+func cleanupCardType(meta *cardMetadata, payload *io.SectionReader) string {
 	switch meta.Kind {
 	case "coordinate":
 		return "clothes"
@@ -578,9 +579,7 @@ func cleanupCardType(meta *cardMetadata, f shareInputFile) string {
 		if meta.Game == "kks" {
 			return "kks_character"
 		}
-		if handle, err := f.open(); err == nil {
-			header, _ := io.ReadAll(io.NewSectionReader(handle, meta.PNGBytes, min(64, f.info.Size()-meta.PNGBytes)))
-			handle.Close()
+		if header, err := readModCardRange(payload, 0, min(64, payload.Size())); err == nil {
 			if shareContains(string(header), "KoiKatuCharaSP") {
 				return "kk_character_sp"
 			}
@@ -597,7 +596,16 @@ func cleanupTarget(item ShareEntry) string {
 	scope := strings.ToUpper(item.Game)
 	relative := filepath.FromSlash(item.Relative)
 	switch item.Kind {
-	case "character", "coordinate":
+	case "character":
+		folder := "性别未识别"
+		switch item.gender {
+		case "male":
+			folder = "男性"
+		case "female":
+			folder = "女性"
+		}
+		return filepath.Join(scope, item.Category, folder, filename)
+	case "coordinate":
 		return filepath.Join(scope, item.Category, filename)
 	case "scene":
 		return filepath.Join("场景卡", item.scene.bucket, filename)
@@ -717,6 +725,11 @@ func findCleanupAuthor(relative string, rules []cleanupAuthorRule) (string, stri
 func cleanupGroup(item *ShareEntry, o ShareOrganizeOptions, rules []cleanupAuthorRule) {
 	parts := cleanupParts(item.file.rel)
 	target := cleanupParts(item.relativeTarget)
+	folders := target[:len(target)-1]
+	if item.Kind == "character" {
+		// The gender folder is a classification, even if an author has the same name.
+		folders = folders[:len(folders)-1]
+	}
 	if o.Grouping == "rules" {
 		if item.Kind == "mod" || item.Kind == "mod_dir" {
 			return
@@ -731,7 +744,7 @@ func cleanupGroup(item *ShareEntry, o ShareOrganizeOptions, rules []cleanupAutho
 			return
 		}
 		for _, part := range parts[:len(parts)-1] {
-			index := slices.Index(target[:len(target)-1], part)
+			index := slices.Index(folders, part)
 			if index >= 0 && slices.ContainsFunc(rules, func(r cleanupAuthorRule) bool { return r.alias == cleanupFold(part) && r.author == author }) {
 				target = slices.Delete(target, index, index+1)
 				break
@@ -754,7 +767,7 @@ func cleanupGroup(item *ShareEntry, o ShareOrganizeOptions, rules []cleanupAutho
 	if item.Author == "" {
 		item.Author = group
 	}
-	index := slices.IndexFunc(target[:len(target)-1], func(value string) bool { return strings.EqualFold(value, group) })
+	index := slices.IndexFunc(folders, func(value string) bool { return strings.EqualFold(value, group) })
 	if index >= 0 {
 		target = slices.Delete(target, index, index+1)
 	}

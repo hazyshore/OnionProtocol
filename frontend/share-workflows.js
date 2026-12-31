@@ -53,6 +53,11 @@
           progress.max=current.total;
           progress.value=current.current;
         } else progress.removeAttribute("value");
+        if (current.phase) {
+          const count = current.total ? number.format(current.current)+" / "+number.format(current.total)
+            : current.current ? number.format(current.current)+" 项" : "";
+          get("share-work-title").textContent = current.phase + (count ? " · " + count : "");
+        }
         file.textContent=current.file || "";
         file.hidden=!current.file;
       } catch {} finally { polling=false; }
@@ -224,9 +229,40 @@
   const statuses = {pending:"待处理", ignored:"已忽略", unavailable:"目标不可用", stale:"来源已改变", copied:"已复制", moved:"已移动", normalized:"已规范化",review:"待确认",skipped:"已跳过", error:"失败"};
   const filename = (path) => path?.split(/[\\/]/).at(-1) || "";
   const organizeDetails = get("share-organize-details");
+  const pageInput = get("share-organize-page");
+  const previousPage = get("share-organize-prev");
+  const nextPage = get("share-organize-next");
+  async function showOrganizationPage(page) {
+    const plan = organizePlan;
+    if (!plan?.pageSize || pageInput.disabled) return;
+    page = Math.max(1, Math.min(Number(pageInput.max), Math.trunc(page) || 1));
+    pageInput.value = plan.page;
+    if (page === plan.page) return;
+    previousPage.disabled = nextPage.disabled = pageInput.disabled = true;
+    try {
+      const entries = await api.ShareOrganizationPage(plan.id, (page - 1) * plan.pageSize);
+      if (organizePlan !== plan) return;
+      updateOrganization({...plan, page, entries});
+      get("share-organize-preview").scrollTop = get("share-organize-results").scrollTop = 0;
+    } catch (error) {
+      if (organizePlan === plan) {
+        updateOrganization(plan);
+        setFeedback(String(error?.message || error));
+      }
+    }
+  }
+  previousPage.addEventListener("click", () => showOrganizationPage(organizePlan.page - 1));
+  nextPage.addEventListener("click", () => showOrganizationPage(organizePlan.page + 1));
+  pageInput.addEventListener("change", event => {
+    event.stopPropagation();
+    showOrganizationPage(pageInput.valueAsNumber);
+  });
+  pageInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") pageInput.blur();
+  });
   function renderOrganizationDetails() {
     if (!organizeDetails.open || !organizePlan?.entries) return;
-    const rows = organizePlan.entries.slice(0, tableLimit).map((item) => mode() === "cleanup"
+    const rows = organizePlan.entries.map((item) => mode() === "cleanup"
       ? [filename(item.source),item.category,item.game || "共享",item.generation === "shared" ? "共享" : item.generation,item.author || item.name,item.reason,item.target,number.format(item.size_bytes),statuses[item.status] || item.status,item.error]
       : [filename(item.source),item.category,item.name,item.target ? (organizePlan.move ? "整理" : "复制") : item.reason,number.format(item.size_bytes),statuses[item.status] || item.status,item.source]);
     buildTable(get("share-organize-results"), organizeTables[mode()], true, rows);
@@ -240,8 +276,20 @@
     get("share-repository-run").disabled = !(plan?.kind === "repository" && plan.ready);
     get("share-cleanup-run").disabled = !(plan?.kind === "cleanup" && plan.ready);
     const entries = plan?.entries || [];
+    const total = plan?.total ?? entries.length;
+    const pageSize = plan?.pageSize || entries.length || 1;
+    const pages = Math.ceil(total / pageSize);
+    const page = plan?.page || 1;
+    if (plan) Object.assign(plan, {pageSize, page});
+    get("share-organize-pages").hidden = pages <= 1;
+    pageInput.disabled = false;
+    pageInput.max = Math.max(1, pages);
+    pageInput.value = page;
+    previousPage.disabled = page <= 1;
+    nextPage.disabled = page >= pages;
+    get("share-organize-page-total").textContent = "共 " + number.format(pages) + " 页";
     const move = plan?.kind === "cleanup" ? options.move_source_files : plan?.move;
-    const rows = entries.slice(0, tableLimit).map(item => {
+    const rows = entries.map(item => {
       let operation = statuses[item.status] || item.status;
       if (item.status === "pending") {
         if (item.kind === "garbage" && options.clean_garbage) operation = "移入回收站";
@@ -258,7 +306,7 @@
     get("share-organize-empty").hidden = !!rows.length;
     get("share-organize-empty").textContent = plan ? "没有可整理的文件。" : "尚未扫描";
     get("share-organize-source-path").textContent = options.source_root;
-    get("share-organize-count").textContent = number.format(entries.length) + " 项" + (entries.length > tableLimit ? " · 显示前 " + tableLimit + " 项" : "");
+    get("share-organize-count").textContent = number.format(total) + " 项";
     get("share-cleanup-status").textContent = plan ? "可整理 " + plan.ready + " 项" : "尚未扫描";
   }
   get("share-organize").addEventListener("change", (event) => {
@@ -332,7 +380,7 @@
     if (!await confirmOperation("执行整理", "将整理 " + plan.ready + " 项。\n输出目录：" + plan.output + effect)) return;
     if (plan.kind==="cleanup") plan=await api.ShareSetCleanupMove(plan.id,checked("share-cleanup-move"));
     const result = await working("正在执行整理…", () => api.ShareApplyPlan(plan.id), true);
-    updateOrganization({...plan, entries: result.entries || plan.entries, ready: 0});
+    updateOrganization({...plan, page: 1, entries: result.entries || plan.entries, ready: 0});
     get("share-cleanup-status").textContent = "已写入 " + result.copied + " 项";
     if (plan.kind === "cleanup" && result.output) {
       const open = document.querySelector('[data-share-open="share-cleanup-output"]');

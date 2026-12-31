@@ -52,6 +52,7 @@ type ShareEntry struct {
 	file              shareInputFile
 	dest              string
 	relativeTarget    string
+	gender            string
 	normalize         bool
 	pack              bool
 	recycle           bool
@@ -70,6 +71,7 @@ type SharePlanView struct {
 	Ready    int                   `json:"ready"`
 	Ignored  int                   `json:"ignored"`
 	Entries  []ShareEntry          `json:"entries"`
+	Total    int                   `json:"total,omitempty"`
 	Warnings []string              `json:"warnings"`
 	Move     bool                  `json:"move"`
 	Restored *ShareOrganizeOptions `json:"restored_options,omitempty"`
@@ -101,6 +103,10 @@ func (a *App) putSharePlan(plan *sharePlan) SharePlanView {
 	}
 	plan.ID = shareID()
 	a.share.plans[plan.ID] = plan
+	if plan.Kind != "import" {
+		a.share.completedID, a.share.completed = "", nil
+		return plan.organizationView()
+	}
 	view := plan.SharePlanView
 	view.Entries = slices.Clone(view.Entries)
 	return view
@@ -649,7 +655,11 @@ func (a *App) ShareApplyPlan(id string) (logged ShareResult, logErr error) {
 		_ = os.RemoveAll(plan.temp)
 	}
 	if plan.Kind != "import" {
-		result.Entries = slices.Clone(plan.Entries)
+		result.Entries = plan.organizationView().Entries
+		// Only keep a read-only result for paging. The applied plan cannot run again.
+		if len(plan.Entries) > organizationPageSize {
+			a.share.completedID, a.share.completed = id, plan.Entries
+		}
 	}
 	delete(a.share.plans, id)
 	return result, nil

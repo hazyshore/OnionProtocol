@@ -206,6 +206,51 @@ func TestShareImportRejectsOutsideAndDuplicateZIPPaths(t *testing.T) {
 	}
 }
 
+func TestShareDownloadCleanupCharacterGender(t *testing.T) {
+	source, output := t.TempDir(), t.TempDir()
+	author := filepath.Join(source, "作者")
+	if err := os.Mkdir(author, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := indexTestWriter(t, author)
+	// The embedded sex takes precedence over misleading filenames.
+	write("Koikatu_F.png", string(browserCharacterWithParameter("【KoiKatuChara】", []byte("\x82\xa3sex\x00\xa8fullname\xa3Lee"))))
+	write("Koikatu_M.png", string(browserCharacterWithParameter("【KoiKatuCharaSun】", []byte("\x81\xa3sex\x01"))))
+	write("male.png", string(browserCharacterPayload()))
+	write("衣装.png", "【KoiKatuClothes】")
+	want := map[string]string{
+		"Koikatu_F.png": filepath.Join("KK", "角色卡", "男性"),
+		"Koikatu_M.png": filepath.Join("KKS", "角色卡", "女性"),
+		"male.png":      filepath.Join("KKS", "角色卡", "性别未识别"),
+		"衣装.png":        "服装卡",
+	}
+	app := storageTestApp(t.TempDir())
+	plan, err := app.SharePreviewOrganization(ShareOrganizeOptions{
+		Mode: "cleanup", Source: source, Output: output, Recursive: true, Grouping: "preserve",
+	})
+	if err != nil || plan.Ready != len(want) {
+		t.Fatalf("preview = %+v, %v", plan, err)
+	}
+	for _, entry := range plan.Entries {
+		file := filepath.Base(entry.Source)
+		if target := filepath.Join(output, "作者", want[file], file); entry.Target != target {
+			t.Errorf("preview target = %q, want %q", entry.Target, target)
+		}
+		if file == "Koikatu_F.png" && entry.Name != "Lee" {
+			t.Errorf("character name = %q", entry.Name)
+		}
+	}
+	result, err := app.ShareApplyPlan(plan.ID)
+	if err != nil || result.Copied != len(want) {
+		t.Fatalf("cleanup = %+v, %v", result, err)
+	}
+	for file, dir := range want {
+		if _, err := os.Stat(filepath.Join(output, "作者", dir, file)); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestShareOrganizationAndCleanupManifest(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "Downloads")
@@ -251,7 +296,7 @@ func TestShareOrganizationAndCleanupManifest(t *testing.T) {
 	if plan, err := app.ShareRestoreCleanup(result.Output); err != nil || plan.Ready != 0 {
 		t.Fatalf("resolve internal manifest from output: %+v, %v", plan, err)
 	}
-	if err = os.Remove(filepath.Join(result.Output, "KK", "角色卡", "角色.png")); err != nil {
+	if err = os.Remove(filepath.Join(result.Output, "KK", "角色卡", "性别未识别", "角色.png")); err != nil {
 		t.Fatal(err)
 	}
 	resume, err = app.ShareRestoreCleanup(result.Manifest)

@@ -242,6 +242,9 @@
 .share-table tr:last-child td { border-bottom: 0; }
 #share-import-summary { min-height: 0; }
 #share-organize-preview { flex: 0 1 auto; min-height: 0; }
+#share-organize-pages { flex: none; justify-content: center; font-size: 13px; }
+#share-organize-pages .share-button { min-height: 30px; padding: 3px 9px; }
+#share-organize-page { width: 68px; text-align: center; }
 #share-organize-empty { padding: 10px 0; }
 .share-table tr:nth-child(even) td { background: var(--share-tint); }
 .share-table tr:hover td { background: var(--accent-soft); }

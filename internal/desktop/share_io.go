@@ -54,6 +54,10 @@ type shareState struct {
 	logTask     runtimeLogTask
 	plans       map[string]*sharePlan
 	ledgerPaths []string
+	cards       map[string]organizationCard
+	cardBytes   int
+	completedID string
+	completed   []ShareEntry
 }
 
 func (s *shareState) begin(action string, result *error) (context.Context, func()) {

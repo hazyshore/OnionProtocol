@@ -31,14 +31,18 @@ type shareSceneClass struct {
 	error          string
 }
 
-func classifyShareScene(ctx context.Context, f shareInputFile, meta *cardMetadata) shareSceneClass {
-	file, err := f.open()
-	if err != nil {
-		return shareSceneClass{bucket: "静态", classification: "unknown", error: err.Error()}
+// Most fallback windows are binary textures. Only run the full expression
+// if one of its two case-insensitive VMD prefixes could be present.
+func shareSceneHasVMD(chunk []byte) bool {
+	for i := 0; i+3 < len(chunk); i++ {
+		if chunk[i]|0x20 == 'v' && chunk[i+1]|0x20 == 'm' && chunk[i+2]|0x20 == 'd' {
+			switch chunk[i+3] | 0x20 {
+			case 'f', 'a':
+				return shareVMD.Match(chunk)
+			}
+		}
 	}
-	defer file.Close()
-	payload := io.NewSectionReader(file, meta.PNGBytes, f.info.Size()-meta.PNGBytes)
-	return classifyShareScenePayload(ctx, payload)
+	return false
 }
 
 func classifyShareScenePayload(ctx context.Context, payload *io.SectionReader) shareSceneClass {
@@ -99,7 +103,7 @@ func classifyShareScenePayload(ctx context.Context, payload *io.SectionReader) s
 	} else {
 		found := false
 		_ = scanModCard(ctx, payload, func(chunk []byte, _ int, _ int64) error {
-			if shareVMD.Match(chunk) {
+			if shareSceneHasVMD(chunk) {
 				found = true
 				return io.EOF
 			}

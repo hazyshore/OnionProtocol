@@ -2533,6 +2533,12 @@
             <div class="share-section-head"><div><h2 id="share-organize-list-title">整理预览</h2><p class="share-hint">先扫描来源，再核对文件将被放到哪里。</p></div><div class="share-actions"><label for="share-organize-mode">整理类型</label><select id="share-organize-mode"><option value="repository">仓库</option><option value="cleanup">下载目录整理</option></select></div></div>
             <div class="share-file-strip"><span class="share-object-icon" aria-hidden="true"><svg class="share-icon"><use href="#share-icon-folder"/></svg></span><div class="share-grow"><strong id="share-organize-source-label">卡片文件夹</strong><p class="share-hint share-path" id="share-organize-source-path" data-onion-literal></p></div><span class="share-count" id="share-organize-count">0 项</span></div>
             <div class="share-table-frame" id="share-organize-preview" aria-labelledby="share-organize-list-title" tabindex="0"></div>
+            <div id="share-organize-pages" class="share-actions" aria-label="整理结果分页" hidden>
+              <button id="share-organize-prev" type="button" class="share-button">上一页</button>
+              <label>第 <input id="share-organize-page" type="number" min="1" value="1" aria-label="跳转到页"> 页</label>
+              <span class="share-hint" id="share-organize-page-total" aria-live="polite"></span>
+              <button id="share-organize-next" type="button" class="share-button">下一页</button>
+            </div>
             <p class="share-hint" id="share-organize-empty">尚未扫描</p>
             <details class="share-disclosure share-result-details" id="share-organize-details" hidden><summary>分类与路径详情</summary><div class="share-table-frame" id="share-organize-results" aria-label="文件列表" tabindex="0"></div></details>
           </div>

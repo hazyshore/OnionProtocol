@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -79,15 +80,60 @@ func (a *App) SharePreviewOrganization(options ShareOrganizeOptions) (_ SharePla
 	}
 	options.Source, options.OutputRoot = source, output
 	plan := &sharePlan{SharePlanView: SharePlanView{Kind: kind, Source: source, Output: output, Move: options.Move || options.Recycle, Entries: []ShareEntry{}, Warnings: []string{}}, options: options}
+	scan, err := a.organizationScan(ctx, options)
+	if err != nil {
+		return SharePlanView{}, err
+	}
+	defer scan.root.Close()
+	a.share.report("正在枚举整理目录", 0, 0, "")
+	var files []shareInputFile
+	err = shareFiles(source, options.Recursive, func(file shareInputFile) error {
+		if kind == "cleanup" || strings.EqualFold(filepath.Ext(file.rel), ".png") {
+			files = append(files, file)
+			if len(files)%512 == 0 {
+				a.share.report("正在枚举整理目录", len(files), 0, filepath.Base(file.rel))
+			}
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return SharePlanView{}, err
+	}
 	if kind == "repository" {
-		err = a.planRepositoryShare(ctx, plan)
+		err = a.planRepositoryShare(scan, plan, files)
 	} else {
-		err = planDownloadCleanup(ctx, plan)
+		err = planDownloadCleanup(scan, plan, files)
 	}
 	if err != nil {
 		return SharePlanView{}, err
 	}
 	return a.putSharePlan(plan), nil
+}
+
+const organizationPageSize = 500
+
+func (p *sharePlan) organizationView() SharePlanView {
+	view := p.SharePlanView
+	view.Total = len(view.Entries)
+	view.Entries = slices.Clone(view.Entries[:min(view.Total, organizationPageSize)])
+	return view
+}
+
+func (a *App) ShareOrganizationPage(id string, offset int) ([]ShareEntry, error) {
+	a.share.mu.Lock()
+	defer a.share.mu.Unlock()
+	var rows []ShareEntry
+	if p := a.share.plans[id]; p != nil && p.Kind != "import" {
+		rows = p.Entries
+	} else if id != "" && id == a.share.completedID {
+		rows = a.share.completed
+	} else {
+		return nil, errors.New("整理预览已失效，请重新扫描")
+	}
+	if offset < 0 || offset >= len(rows) {
+		return nil, errors.New("整理页码超出范围")
+	}
+	return slices.Clone(rows[offset : offset+min(organizationPageSize, len(rows)-offset)]), nil
 }
 
 func (a *App) ShareSetOrganizationOutput(id, path string) (SharePlanView, error) {
@@ -112,13 +158,15 @@ func (a *App) ShareSetOrganizationOutput(id, path string) (SharePlanView, error)
 			row.Target = filepath.Join(path, row.relativeTarget)
 		}
 	}
-	return plan.SharePlanView, nil
+	return plan.organizationView(), nil
 }
-func (a *App) planRepositoryShare(ctx context.Context, p *sharePlan) error {
+func (a *App) planRepositoryShare(scan *organizationScan, p *sharePlan, files []shareInputFile) error {
+	ctx := scan.ctx
 	catalog := shareCatalog{}
 	var err error
 	options := p.options
 	if options.Package.Installed || options.Package.Repository {
+		a.share.report("正在读取 Mod 索引", 0, 0, "")
 		catalog, err = a.shareCatalogFor(ctx, &options.Package)
 		if err != nil {
 			return err
@@ -133,16 +181,10 @@ func (a *App) planRepositoryShare(ctx context.Context, p *sharePlan) error {
 		return err
 	}
 	used, modTargets, missing := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	err = shareFiles(p.Source, options.Recursive, func(file shareInputFile) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if !strings.EqualFold(filepath.Ext(file.rel), ".png") {
-			return nil
-		}
-		meta, err := shareCardMeta(file)
-		if err != nil || meta == nil {
-			return nil
+	err = scanOrganizationFiles(scan, files, scan.readCard, func(file shareInputFile, card organizationCard) {
+		meta := card.meta
+		if meta == nil {
+			return
 		}
 		item := newShareEntry(file)
 		item.Kind, item.Category = meta.Kind, shareCardCategory(meta.Kind)
@@ -154,17 +196,20 @@ func (a *App) planRepositoryShare(ctx context.Context, p *sharePlan) error {
 			item.Status = "ignored"
 			item.Reason = "跳过场景卡"
 			p.Entries = append(p.Entries, item)
-			return nil
+			return
 		}
 		if item.Kind == "character" {
-			item.Reason = shareGenderFromCard(file, meta)
+			item.Reason = card.gender
+			if item.Reason != "male" && item.Reason != "female" {
+				item.Reason = shareGender(item.Name)
+			}
 		}
 		folder := shareUniqueArc(used, shareSafeName(strings.TrimSuffix(item.Name, filepath.Ext(item.Name))))
 		cardFolder, modFolder := folder+"/card", folder+"/mods"
 		if options.Package.Layout == "centralized" {
 			cardFolder, modFolder = item.Category, "Mods"
 			if meta.Kind == "scene" {
-				item.scene = classifyShareScene(ctx, file, meta)
+				item.scene = *card.scene
 				cardFolder += "/" + item.scene.bucket
 			}
 		}
@@ -174,19 +219,18 @@ func (a *App) planRepositoryShare(ctx context.Context, p *sharePlan) error {
 		p.Cards++
 		addShareDestination(p, item)
 		if !options.Package.Installed && !options.Package.Repository {
-			return nil
+			return
 		}
-		guids, err := shareCardGUIDs(ctx, file, meta)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
+		if err := card.dependencyErr; err != nil {
 			if len(p.Warnings) < 40 {
 				p.Warnings = append(p.Warnings, item.Name+" 的依赖无法完整解析："+err.Error())
 			}
-			return nil
+			return
 		}
-		for _, guid := range shareKeys(guids) {
+		for _, guid := range card.guids {
+			if ctx.Err() != nil {
+				return
+			}
 			mod, ok := catalog.resolve(guid, item.Game, options.Package)
 			if gPack, hf := baseline.matches(guid, mod); gPack || hf {
 				continue
@@ -216,7 +260,6 @@ func (a *App) planRepositoryShare(ctx context.Context, p *sharePlan) error {
 			p.Mods++
 			addShareDestination(p, entry)
 		}
-		return nil
 	})
 	if len(missing) > 0 {
 		keys := shareKeys(missing)
@@ -238,53 +281,37 @@ func (a *App) ShareSetCleanupMove(id string, move bool) (SharePlanView, error) {
 		item := &plan.Entries[i]
 		item.move = move && item.Status == "pending" && !item.recycle
 	}
-	return plan.SharePlanView, nil
+	return plan.organizationView(), nil
 }
 func shareGenderFromCard(file shareInputFile, meta *cardMetadata) string {
 	if meta.Kind != "character" {
 		return ""
 	}
-	f, err := file.open()
-	if err != nil {
-		return shareGender(filepath.Base(file.rel))
-	}
-	defer f.Close()
-	reader := io.NewSectionReader(f, meta.PNGBytes, file.info.Size()-meta.PNGBytes)
-	data, _, err := readModCharacterBlock(reader, 0, false, "Parameter")
-	if err == nil {
-		if fields, ok := data.(map[string]any); ok {
-			if gender, ok := mpInt(fields["sex"]); ok {
-				if gender == 0 {
-					return "male"
-				}
-				if gender == 1 {
-					return "female"
-				}
-			}
-		}
+	_, gender := shareCharacterNameAndGender(file, meta)
+	if gender == "male" || gender == "female" {
+		return gender
 	}
 	return shareGender(filepath.Base(file.rel))
 }
 
 func shareCharacterDisplayName(file shareInputFile, meta *cardMetadata) string {
-	if meta.Kind != "character" {
-		return ""
-	}
-	f, err := file.open()
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	return characterDisplayName(io.NewSectionReader(f, meta.PNGBytes, file.info.Size()-meta.PNGBytes))
-}
-
-func characterDisplayName(payload *io.SectionReader) string {
-	name, _ := characterNameAndGender(payload)
+	name, _ := shareCharacterNameAndGender(file, meta)
 	return name
 }
 
-// Read Parameter once for both browser fields. Never infer gender from a
-// filename or directory when filtering the library.
+func shareCharacterNameAndGender(file shareInputFile, meta *cardMetadata) (string, string) {
+	if meta.Kind != "character" {
+		return "", ""
+	}
+	f, err := file.open()
+	if err != nil {
+		return "", "unknown"
+	}
+	defer f.Close()
+	return characterNameAndGender(io.NewSectionReader(f, meta.PNGBytes, file.info.Size()-meta.PNGBytes))
+}
+
+// Read both fields from Parameter without guessing gender from the path.
 func characterNameAndGender(payload *io.SectionReader) (string, string) {
 	data, _, err := readModCharacterBlock(payload, 0, false, "Parameter")
 	fields, ok := data.(map[string]any)
@@ -346,48 +373,49 @@ type cleanupModDir struct {
 	manifest modManifest
 }
 
-func shareModDirectories(ctx context.Context, source string, options ShareOrganizeOptions) ([]cleanupModDir, error) {
+func shareModDirectories(ctx context.Context, source string, options ShareOrganizeOptions, files []shareInputFile) ([]cleanupModDir, error) {
 	var dirs []cleanupModDir
-	err := shareFiles(source, options.Recursive, func(file shareInputFile) error {
+	for _, file := range files {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 		if !strings.EqualFold(filepath.Base(file.rel), "manifest.xml") || cleanupSkipPath(file.rel, false, options) {
-			return nil
+			continue
 		}
 		folder := filepath.Dir(file.rel)
 		if folder == "." {
-			return nil
+			continue
 		}
 		base := filepath.Join(source, folder)
 		if st, err := os.Lstat(filepath.Join(base, "abdata")); err != nil || !st.IsDir() || st.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return nil
+			continue
 		}
 		f, err := file.open()
 		if err != nil {
-			return nil
+			continue
 		}
 		raw, err := io.ReadAll(io.LimitReader(f, (2<<20)+1))
 		f.Close()
 		if err != nil || len(raw) > 2<<20 {
-			return nil
+			continue
 		}
 		manifest, err := parseModManifest(raw)
 		if err != nil {
-			return nil
+			continue
 		}
 		info, err := os.Lstat(base)
 		if err == nil && info.IsDir() && info.Mode().IsRegular() == false && info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
 			dirs = append(dirs, cleanupModDir{shareInputFile{source, folder, info}, manifest})
 		}
-		return nil
-	})
-	return dirs, err
+	}
+	return dirs, nil
 }
 
-func planDownloadCleanup(ctx context.Context, plan *sharePlan) error {
+func planDownloadCleanup(scan *organizationScan, plan *sharePlan, files []shareInputFile) error {
+	ctx := scan.ctx
 	options := cleanupDefaultOptions(plan.options)
 	plan.options = options
+	scan.options = options
 	var rules []cleanupAuthorRule
 	var err error
 	if options.Grouping == "rules" {
@@ -396,17 +424,17 @@ func planDownloadCleanup(ctx context.Context, plan *sharePlan) error {
 			return err
 		}
 	}
-	dirs, err := shareModDirectories(ctx, plan.Source, options)
+	dirs, err := shareModDirectories(ctx, plan.Source, options, files)
 	if err != nil {
 		return err
 	}
-	directoryRoots := map[string]bool{}
+	directoryRoots := map[string]int{}
 	for _, group := range dirs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		f := group.input
-		if cleanupUnderModDir(f.path(), plan.Source, directoryRoots) {
+		if _, ok := cleanupParentMod(f.rel, directoryRoots); ok {
 			continue
 		}
 		item := newShareEntry(f)
@@ -432,31 +460,34 @@ func planDownloadCleanup(ctx context.Context, plan *sharePlan) error {
 		cleanupGroup(&item, options, rules)
 		item.dest, item.pack, item.move = plan.Output, options.Normalize, options.Move
 		item.Bytes = 0
-		if err := shareFiles(f.path(), true, func(child shareInputFile) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			item.Bytes += child.info.Size()
-			return nil
-		}); err != nil {
-			return err
-		}
-		directoryRoots[normalizedModKey(f.path())] = true
+		directoryRoots[normalizedModKey(f.rel)] = len(plan.Entries)
 		plan.Mods++
 		addShareDestination(plan, item)
 	}
-	return shareFiles(plan.Source, options.Recursive, func(file shareInputFile) error {
-		if err := ctx.Err(); err != nil {
-			return err
+	remaining := files[:0]
+	for _, file := range files {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if cleanupSkipPath(file.rel, false, options) || cleanupUnderModDir(file.path(), plan.Source, directoryRoots) {
-			return nil
+		if idx, ok := cleanupParentMod(file.rel, directoryRoots); ok {
+			plan.Entries[idx].Bytes += file.info.Size()
+		} else if !cleanupSkipPath(file.rel, false, options) {
+			remaining = append(remaining, file)
 		}
-		item, keep := cleanupClassify(ctx, file, options)
-		if !keep {
+	}
+	type classified struct {
+		item ShareEntry
+		keep bool
+	}
+	return scanOrganizationFiles(scan, remaining, func(file shareInputFile) classified {
+		item, keep := scan.cleanupClassify(file)
+		return classified{item, keep}
+	}, func(file shareInputFile, row classified) {
+		item := row.item
+		if !row.keep {
 			plan.ignored = append(plan.ignored, filepath.ToSlash(file.rel))
 			plan.Ignored++
-			return ctx.Err()
+			return
 		}
 		cleanupGroup(&item, options, rules)
 		item.dest = plan.Output
@@ -468,20 +499,18 @@ func planDownloadCleanup(ctx context.Context, plan *sharePlan) error {
 			plan.Cards++
 		}
 		addShareDestination(plan, item)
-		return ctx.Err()
 	})
 }
 
-func cleanupUnderModDir(file, source string, roots map[string]bool) bool {
-	for parent := filepath.Dir(file); !sameModPath(parent, source); parent = filepath.Dir(parent) {
-		if roots[normalizedModKey(parent)] {
-			return true
-		}
-		if filepath.Dir(parent) == parent {
-			break
+func cleanupParentMod(rel string, roots map[string]int) (int, bool) {
+	if len(roots) > 0 {
+		for dir := filepath.Dir(rel); dir != "." && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			if index, found := roots[normalizedModKey(dir)]; found {
+				return index, true
+			}
 		}
 	}
-	return false
+	return 0, false
 }
 
 func shareOtherBucket(ext string) string {
