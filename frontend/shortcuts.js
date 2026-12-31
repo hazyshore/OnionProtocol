@@ -318,6 +318,63 @@
   document.addEventListener("pointerout",e=>{if(hoverTarget&&!hoverTarget.contains(e.relatedTarget))hideTip()},true);
   for(const type of ["blur","resize","pointerdown","scroll","keydown"])window.addEventListener(type,hideTip,true);
 
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  const nav=guide.querySelector("nav"), tabs=[...nav.querySelectorAll("[data-sk-view]")];
+  const easing="cubic-bezier(.2,.8,.25,1)";
+  function alignTab(){
+    if(!guide.open || reduced.matches)return;
+    const tab=nav.querySelector("[aria-pressed=true]");
+    if(!tab)return;
+    // Measure in layout pixels, independent of the dialog's opening scale.
+    const {offsetLeft:x,offsetTop:y,offsetWidth:w,offsetHeight:h}=tab;
+    for(const [name,value] of Object.entries({x,y,w,h}))nav.style.setProperty("--sk-"+name,value+"px");
+    nav.toggleAttribute("data-slider",true);
+  }
+  const tabSizes=new ResizeObserver(alignTab);
+  for(const element of [nav,...tabs])tabSizes.observe(element);
+  function enter(element,x,y,duration,delay=0,opacity=0){
+    element.animate([{opacity,transform:`translate(${x}px,${y}px)`},{opacity:1,transform:"none"}],
+      {duration,delay,easing,fill:"backwards"});
+  }
+  function visibleItems(){
+    const bounds=list.getBoundingClientRect(), items=new Map();
+    for(const item of list.querySelectorAll("h3,.sk-row,.sk-empty")){
+      const rect=item.getBoundingClientRect();
+      if(rect.top>=bounds.bottom || items.size>=12)break;
+      if(rect.bottom>bounds.top)items.set(item,rect.top-bounds.top);
+    }
+    return items;
+  }
+  function reveal(direction){
+    if(reduced.matches)return;
+    if(!board.hidden){
+      [...board.children].forEach((line,i)=>enter(line,0,-6,175,i*18));
+    }
+    // Bound the number of animated layers even in the all-shortcuts view.
+    let i=0;
+    for(const row of visibleItems().keys()){
+      enter(row,direction*12,direction?0:7,185,24+i++*13);
+    }
+  }
+  function filterResults(){
+    if(reduced.matches){render();return}
+    const offsets=new Map();
+    for(const [row,y] of visibleItems())offsets.set(row.dataset.skItem,y);
+    render();
+    // Retained matches settle into position without flashing on every key.
+    for(const [row,y] of visibleItems()){
+      const from=offsets.get(row.dataset.skItem);
+      if(from==null)enter(row,0,4,135,0,.55);
+      else if(Math.abs(from-y)>1)enter(row,0,Math.max(-12,Math.min(12,from-y)),155,0,1);
+    }
+  }
+  reduced.addEventListener("change",()=>{
+    if(reduced.matches){
+      nav.removeAttribute("data-slider");
+      for(const a of guide.getAnimations({subtree:true}))a.cancel();
+    }else alignTab();
+  });
+
   const rows=[
     "Escape F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12",
     "1 2 3 4 5 6 7 8 9 0 Backspace Delete",
@@ -339,7 +396,7 @@
         if(recording)return;
         selectedKey=selectedKey===key?"":key;
         search.value="";
-        render();
+        filterResults();
       };
       line.append(button);
     }
@@ -355,8 +412,12 @@
     }
   }
   function message(value,error=false){
+    for(const a of status.getAnimations())a.cancel();
     status.textContent=value;
     status.classList.toggle("sk-error",error);
+    if(error && !reduced.matches){
+      status.animate([0,-4,3,-2,0].map(x=>({transform:`translateX(${x}px)`})),{duration:230,easing:"ease-out"});
+    }
   }
   function prompt(){
     if(resetting)return "确定恢复所有软件快捷键？游戏和标签数字键位将保持不变。";
@@ -373,7 +434,7 @@
     get("sk-reset").hidden=!manage||!!recording;
     get("sk-reset").textContent=resetting?"确认恢复":"恢复默认键位";
     get("sk-cancel").hidden=!recording&&!resetting;
-    for(const button of guide.querySelectorAll("[data-sk-view]"))button.setAttribute("aria-pressed",String(button.dataset.skView===view));
+    for(const button of tabs)button.setAttribute("aria-pressed",String(button.dataset.skView===view));
     const q=clean(search.value);
     const match=(...args)=>args.some(s=>clean(s).includes(q) || clean(localized(s)).includes(q));
     const visible=commands.filter(c=>{
@@ -386,10 +447,13 @@
     function add(group,name,key,note,cmd){
       if(!sections.has(group)){
         const section=node("section","sk-group");
-        section.append(node("h3","",labels[group]));
+        const heading=node("h3","",labels[group]);
+        heading.dataset.skItem="group-"+group;
+        section.append(heading);
         sections.set(group,section);
       }
       const row=node("div","sk-row");
+      row.dataset.skItem=cmd?.id||group+"-"+name;
       const info=node("div","sk-info");
       info.append(node("strong","",name));
       if(note)info.append(node("small","",note));
@@ -448,18 +512,30 @@
     recording=null;
     selectedKey="";
     render(true);
+    list.querySelector(`[data-action="${cmd.id}"]`)?.classList.add("sk-assigned");
     message(window.onionI18n.t("shortcuts.assigned",{name:localized(cmd.name),key:display(key)},"{name} 已设为 {key}"));
   }
   function switchView(next){
+    const before=tabs.findIndex(t=>t.dataset.skView===view);
     view=next;selectedKey="";recording=null;resetting=false;
     search.value="";
     render();
+    if(guide.open){
+      alignTab();
+      const direction=Math.sign(tabs.findIndex(t=>t.dataset.skView===view)-before);
+      if(direction)reveal(direction);
+    }
   }
   function openGuide(next){
     active=current();
     get("sk-page").textContent=labels[active]||"洋葱协议";
     switchView(next);
-    if(!guide.open)guide.showModal();
+    if(!guide.open){
+      nav.removeAttribute("data-slider");
+      guide.showModal();
+      alignTab();
+      reveal(0);
+    }
     search.focus();
   }
   get("sk-open").onclick=()=>openGuide("current");
@@ -472,10 +548,10 @@
       else get("sk-pref-status").textContent="";
     };
   }
-  for(const btn of guide.querySelectorAll("[data-sk-view]"))btn.onclick=()=>switchView(btn.dataset.skView);
+  for(const btn of tabs)btn.onclick=()=>switchView(btn.dataset.skView);
   search.oninput=()=>{
     selectedKey="";recording=null;resetting=false;
-    render();
+    filterResults();
   };
   search.onfocus=()=>{if(recording||resetting){recording=null;resetting=false;render(true)}};
   get("sk-cancel").onclick=()=>{recording=null;resetting=false;render(true)};
@@ -483,7 +559,7 @@
     if(!resetting){resetting=true;render(true);return}
     if(save({...prefs,keys:{}})){switchView("manage");message("已恢复默认键位")}
   };
-  guide.addEventListener("close",()=>{recording=null;resetting=false});
+  guide.addEventListener("close",()=>{if(!guide.open){recording=null;resetting=false}});
   guide.addEventListener("click",e=>{
     if(e.target!==guide)return;
     const r=guide.getBoundingClientRect();
@@ -507,6 +583,13 @@
       if(recording){
         e.preventDefault();
         if(e.repeat)return;
+        if(!reduced.matches){
+          const name=e.key==="Control"?"Ctrl":signature(e).split("+").pop()||e.key;
+          keyButtons.get(name)?.animate([
+            {transform:"translateY(2px) scale(.93)",backgroundColor:"var(--accent-dark)",color:"var(--white)"},
+            {transform:"none"}
+          ],{duration:260,easing});
+        }
         if(e.metaKey){message("请使用 Ctrl、Shift 或 Alt 组合键",true);return}
         const key=signature(e);
         if(key)assign(recording,key);

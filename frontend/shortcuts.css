@@ -125,3 +125,81 @@
   .sk-keyline + .sk-keyline { margin-top: 2px; }
 }
 @keyframes sk-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Keep the guide's motion independent of the title bar and in-preview hints. */
+#sk-guide .sk-row { border-radius: 7px; }
+#sk-guide .sk-row:is(:hover,:focus-within) { background-color: var(--paper); }
+#sk-guide .sk-row:is(:hover,:focus-within) :is(kbd,.sk-gesture) {
+  color: var(--accent-hover); border-color: var(--accent-line);
+}
+#sk-guide .sk-key:is(.sk-lit,[aria-pressed=true]):hover { color: var(--white); background: var(--accent-hover); }
+#sk-guide #sk-search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+#sk-guide .sk-listening::before {
+  content: ""; display: inline-block; vertical-align: 2px; margin-right: 7px;
+  width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (overlay: auto) and (transition-behavior: allow-discrete) {
+    #sk-guide {
+      --overlay-enter: 230ms;
+      --overlay-exit: 135ms;
+      --overlay-offset: 10px;
+      scale: .977;
+      transition: opacity var(--overlay-duration) var(--overlay-easing),
+        translate var(--overlay-duration) var(--overlay-easing),
+        scale var(--overlay-duration) var(--overlay-easing),
+        display var(--overlay-duration) allow-discrete, overlay var(--overlay-duration) allow-discrete;
+    }
+    #sk-guide[open] { scale: 1; }
+    @starting-style { #sk-guide[open] { scale: .967; } }
+  }
+  #sk-guide[open] #sk-page { animation: sk-badge 260ms var(--motion-out-cubic) 65ms backwards; }
+  #sk-guide button {
+    transition: background-color 140ms, border-color 140ms, color 140ms, box-shadow 155ms,
+      scale 150ms var(--motion-out-cubic), translate 160ms var(--motion-out-cubic);
+  }
+  #sk-guide button:enabled:active { scale: .96; transition-duration: 55ms; }
+  #sk-guide .sk-tools nav { position: relative; isolation: isolate; }
+  #sk-guide nav[data-slider]::before {
+    content: ""; position: absolute; top: 0; left: 0; z-index: -1; pointer-events: none;
+    width: var(--sk-w); height: var(--sk-h); translate: var(--sk-x) var(--sk-y);
+    border-radius: var(--control-radius); background: var(--white); box-shadow: 0 2px 5px #13426b16;
+    transition: translate 225ms var(--motion-out-cubic), width 190ms var(--motion-out-cubic), height 190ms;
+  }
+  #sk-guide nav[data-slider] button[aria-pressed=true] { background: transparent; box-shadow: none; }
+  #sk-guide .sk-row { transition: background-color 145ms; }
+  #sk-guide :is(kbd,.sk-gesture) { transition: color 140ms, border-color 140ms, translate 155ms var(--motion-out-cubic); }
+  #sk-guide .sk-row:is(:hover,:focus-within) .sk-gesture { translate: -3px 0; }
+  #sk-guide .sk-row:hover kbd { animation: sk-tap 260ms ease-out; }
+  #sk-guide .sk-row:hover kbd:nth-child(2) { animation-delay: 48ms; }
+  #sk-guide .sk-row:hover kbd:nth-child(3) { animation-delay: 96ms; }
+  #sk-guide .sk-row:hover kbd:nth-child(4) { animation-delay: 144ms; }
+  #sk-guide .sk-key:enabled:hover:not(:active) { translate: 0 -2px; box-shadow: 0 3px 5px #1b4e7826; }
+  #sk-guide .sk-key:active { translate: 0 1px; }
+  #sk-guide .sk-key.sk-lit { animation: sk-tap 230ms ease-out; }
+  #sk-guide .sk-listening::before { animation: sk-listen 1.2s ease-in-out infinite; }
+  #sk-guide .sk-listening { animation: sk-badge 160ms var(--motion-out-cubic); }
+  #sk-guide .sk-assigned { animation: sk-saved 620ms ease-out; }
+}
+@keyframes sk-badge {
+  from { opacity: 0; transform: translateY(3px) scale(.92); }
+  70% { transform: translateY(0) scale(1.025); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sk-tap {
+  0%,100% { transform: none; }
+  32% { transform: translateY(2px) scale(.93); }
+  72% { transform: translateY(-1px) scale(1.025); }
+}
+@keyframes sk-listen {
+  0%,100% { box-shadow: 0 0 0 0 transparent; }
+  48% { box-shadow: 0 0 0 4px color-mix(in srgb,var(--accent) 22%,transparent); }
+}
+@keyframes sk-saved {
+  0% { transform: scale(.94); }
+  24% { transform: scale(1.04); border-color: var(--success); background-color: var(--success-soft); }
+  100% { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #sk-guide, #sk-guide::backdrop, #sk-guide *, #sk-guide *::before { transition: none; animation: none; }
+}

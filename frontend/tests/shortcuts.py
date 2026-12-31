@@ -21,6 +21,47 @@ class Assets(SimpleHTTPRequestHandler):
         super().do_GET()
 
 
+def check_guide_motion(page):
+    loc = page.locator
+    guide = loc("#sk-guide")
+    page.keyboard.press("F1")
+    expect(loc("#sk-search")).to_be_focused()
+    # Inspect immediately after switching so timing does not depend on frames.
+    delays = guide.evaluate("""g=>{
+      g.querySelector('[data-sk-view=all]').click();
+      return [...g.querySelectorAll('.sk-row')].flatMap(row=>
+        row.getAnimations().map(a=>a.effect.getTiming().delay));
+    }""")
+    assert 1 < len(delays) <= 12 and delays[0] < delays[-1]
+    page.set_viewport_size({"width":580,"height":440})
+    for view in ["mouse", "current", "manage"]:
+        loc(f"[data-sk-view={view}]").evaluate("b=>b.click()")
+    page.wait_for_function("""()=>{
+      const nav=document.querySelector('#sk-guide nav'), b=nav.querySelector('[aria-pressed=true]');
+      const slider=getComputedStyle(nav,'::before');
+      return Math.abs(parseFloat(slider.translate)-b.offsetLeft)<1 &&
+             Math.abs(parseFloat(slider.width)-b.offsetWidth)<1;
+    }""")
+    loc("#sk-search").press_sequentially("Ctrl+Shift+T")
+    expect(loc("[data-action=restoreTab]")).to_be_visible()
+    page.keyboard.press("F1")
+    page.keyboard.press("F1")
+    expect(guide).to_be_visible()
+    expect(loc("#sk-search")).to_have_value("")
+    page.emulate_media(reduced_motion="reduce")
+    expect(loc("#sk-guide nav")).not_to_have_attribute("data-slider","")
+    loc("[data-sk-view=manage]").click()
+    loc("[data-action=find]").click()
+    expect(loc(".sk-listening")).to_be_visible()
+    assert guide.evaluate("g=>g.getAnimations({subtree:true}).length") == 0
+    page.keyboard.press("Escape")
+    expect(guide).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(guide).to_be_hidden()
+    page.emulate_media(reduced_motion="no-preference")
+    page.set_viewport_size({"width":1240,"height":840})
+
+
 def check(browser, url):
     context = browser.new_context(viewport={"width": 1240, "height": 840})
     context.add_init_script("""
@@ -40,6 +81,7 @@ def check(browser, url):
         tab.wait_for_selector(".rb-tile")
     loc = page.locator
     press = page.keyboard.press
+    check_guide_motion(page)
     loc("#rb-new-tab").hover()
     expect(loc("#sk-tip")).to_contain_text("Ctrl")
     press("F1")
