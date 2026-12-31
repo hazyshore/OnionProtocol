@@ -142,6 +142,11 @@ Packed_Output/
 # Editor and OS files
 .agents/
 .github/
+!/.github/
+/.github/*
+!/.github/ISSUE_TEMPLATE/
+/.github/ISSUE_TEMPLATE/*
+!/.github/ISSUE_TEMPLATE/*.yml
 .vscode/
 .idea/
 .DS_Store

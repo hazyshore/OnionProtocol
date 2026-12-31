@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 下载与版本记录
+    url: https://github.com/hazyshore/OnionProtocol/releases
+    about: 查找安装包、免安装版和各版本的更新说明。
+  - name: 使用说明与常见操作
+    url: https://github.com/hazyshore/OnionProtocol#quick-start
+    about: 查看游戏目录配置、卡片预览、Mod 补全和源码构建步骤。

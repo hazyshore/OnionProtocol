@@ -1,0 +1,64 @@
+name: 兼容性反馈
+description: 特定角色卡、服装卡、场景卡、Mod 或插件的识别与预览异常
+title: "[兼容性] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        一次请尽量反馈一个问题。**不需要上传原卡、DLL 或整合包。** 优先提供版本号、GUID 和局部截图，移除私人路径、账号及下载凭据。
+        如果是插件加载问题，可先查看[插件兼容说明](https://github.com/hazyshore/OnionProtocol/blob/main/tools/unity_preview/CHAINLOADER.md)。
+  - type: input
+    id: version
+    attributes:
+      label: 洋葱协议版本
+      placeholder: "填写「关于」中的完整版本号或源码提交号"
+    validations:
+      required: true
+  - type: dropdown
+    id: resource
+    attributes:
+      label: 主要涉及的资源
+      options:
+        - 角色卡
+        - 服装卡
+        - 场景卡
+        - Mod 或 ZipMod
+        - BepInEx 或 Unity 插件
+        - 动作、姿势或 MMD
+        - 其他或不确定
+    validations:
+      required: true
+  - type: dropdown
+    id: game
+    attributes:
+      label: 游戏环境与加载方向
+      description: 箭头左边是原卡所属游戏，右边是实际加载的游戏资源。跨版本时可参考预览栏。
+      options:
+        - KK（恋活 / Koikatsu Party）
+        - KKS（恋活 Sunshine）
+        - KK → KKS
+        - KKS → KK
+        - 两个环境分别测试过
+        - 不适用或不确定
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 操作步骤和异常表现
+      description: 写明在哪个页面、执行了什么操作，以及正常情况下应该看到什么。
+      placeholder: "例如，在角色预览里试穿 KKS 服装卡后，只有外套的贴图变白。还原衣装后显示正常。"
+    validations:
+      required: true
+  - type: textarea
+    id: identifiers
+    attributes:
+      label: 相关 Mod 或插件
+      description: 可填写名称、版本、GUID、依赖检查结果和缺失提示。找不到时可跳过。
+      placeholder: "例如，插件名称、版本、缺失的 GUID，以及是否提示使用了原版头模。"
+  - type: textarea
+    id: comparison
+    attributes:
+      label: 对照结果与日志
+      description: 若已做过比较，可说明同一资源在游戏、Maker 或 Studio 中是否正常，其他卡片是否受影响。可附脱敏日志或局部截图。

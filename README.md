@@ -16,6 +16,9 @@
   <a href="#quick-start"><strong>快速开始</strong></a> ·
   <a href="#features">功能一览</a> ·
   <a href="#build">从源码构建</a> ·
+  <a href="https://github.com/hazyshore/OnionProtocol/issues/new/choose">问题反馈</a> ·
+  <a href="CONTRIBUTING.md">参与贡献</a> ·
+  <a href="CODE_OF_CONDUCT.md">行为准则</a> ·
   <a href="#license">许可</a>
 </p>
 

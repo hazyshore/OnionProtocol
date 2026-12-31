@@ -1,0 +1,30 @@
+name: 功能建议
+description: 提议新功能、改进现有流程或减少重复操作
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎描述真实使用场景，不需要先设计技术方案。可以先[搜索类似建议](https://github.com/hazyshore/OnionProtocol/issues?q=is%3Aissue%20label%3Aenhancement)，有相同需求时直接补充场景。
+        如附示意图，请遮住账号、私人路径和无关的卡片内容。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想完成什么，现在哪里不方便？
+      placeholder: "例如，我整理多套服装卡时，需要逐张打开依赖列表，才能知道哪些卡片共用了同一个 Mod。"
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望怎样操作，得到什么结果？
+      description: 描述一个能判断功能是否满足需求的例子。
+      placeholder: "例如，在 Mod 仓库选中一个 GUID，就能看到引用它的服装卡，并跳转到对应目录。"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现有办法和需要注意的情况
+      description: 如果有替代办法，请说明它的局限。涉及批量修改时，也可以写下哪些文件应保留、何时需要确认或撤销。

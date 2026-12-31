@@ -1,0 +1,70 @@
+name: 故障报告
+description: 程序崩溃、卡住、任务失败或操作结果与预期不符
+title: "[故障] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有反馈](https://github.com/hazyshore/OnionProtocol/issues?q=is%3Aissue)。只有特定卡片、Mod 或插件出现异常时，建议用[兼容性反馈](https://github.com/hazyshore/OnionProtocol/issues/new?template=02-compatibility.yml)。
+
+        **这里是公开页面。** 请移除密钥、会员 Key、签名链接、真实用户名和私人路径。若文件已经丢失或被覆盖，请先保留现场，不要重复危险操作。
+  - type: input
+    id: version
+    attributes:
+      label: 洋葱协议版本
+      description: 在「关于」查看。源码启动时请填写提交号，无法启动时可填安装包文件名。
+      placeholder: "例如 3.0.0-pre.4，免安装版"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出问题的功能
+      options:
+        - 安装、启动或自动更新
+        - 卡片浏览器与关联网络
+        - 游戏启动台
+        - 角色预览或角色卡编辑
+        - 分享整理导入
+        - Mod 仓库、缺失补全或升级
+        - 插件管理器
+        - 场景卡工具
+        - 解包或打包
+        - 运行日志或软件设置
+        - 机器人或 OCR 服务
+        - 其他或不确定
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从打开哪个页面写起。偶发问题也可描述最后一次发生前的操作。
+      placeholder: |
+        1. 打开「卡片浏览器」，进入一个有子文件夹的目录。
+        2. 选中一张测试卡片，按 Ctrl + X。
+        3. 在空目录中按 Ctrl + V。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期和实际结果
+      description: 如出现报错，请保留原文，并说明发生频率。可以附上脱敏截图。
+      placeholder: |
+        预期发生什么？
+        实际发生了什么？每次都会出现吗？
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      placeholder: "例如 Windows 11 24H2，KKS，安装版。显示异常时可补充显卡和缩放比例。"
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      description: 从「运行日志」复制出错前后的几行。请先脱敏，无日志可留空。
+      render: text
