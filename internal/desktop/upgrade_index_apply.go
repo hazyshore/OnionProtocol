@@ -54,6 +54,9 @@ func (s *upgradeLinkSession) checkPack(ctx context.Context, b *UpgradeBatch, pac
 			return err
 		}
 		e := &entries[i]
+		if e.Status != "staged" {
+			continue
+		}
 		if e.Action == "extra" {
 			extra[normalizedModKey(e.Target)] = e
 			continue
@@ -186,7 +189,7 @@ func (s *upgradeLinkSession) checkPack(ctx context.Context, b *UpgradeBatch, pac
 		}
 	}
 	for i := range entries {
-		if entries[i].Status != "skipped" {
+		if entries[i].Status == "staged" {
 			entries[i].Journal = "verified"
 		}
 	}

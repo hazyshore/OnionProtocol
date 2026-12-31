@@ -602,10 +602,11 @@
       if (applied) heading.push("已更新 " + applied + " 个");
       if (cached) heading.push("已暂存 " + cached + " 个");
       if (failed) heading.push("失败 " + failed + " 个");
-      if (skipped) heading.push("索引保护跳过 " + skipped + " 个，详见更新记录");
+      if (skipped) heading.push("已跳过 " + skipped + " 个，详见更新记录");
     }
     const lines = [heading.join(" · ")];
-    if (cached && !retry.hidden) lines.push("未完成的包暂未写入目标目录。点击「重试失败项」会复核已暂存文件，只下载缺失或损坏的文件。");
+    if (applied && failed && !retry.hidden) lines.push("已安装的 Mod 会保留，重试时不会重复下载。");
+    if (cached && !retry.hidden) lines.push("重试会复核并移动可用的暂存文件。可在「更新记录」中清理暂存。");
     lines.push(...details.slice(0, 2));
     const problem = details.length > 0 || batch.status === "failed";
     note(lines, problem, problem ? "warning" : "check");
@@ -633,7 +634,7 @@
       ["备份未列入清单的文件", String(extras)]
     ]);
     const prompt = (cached ? "暂存文件缺失或校验失败时会重新下载。" : "") +
-      "每个 Modpack 所选文件全部校验通过后才写入" + destinationName() + "，替换前会备份原文件。"+
+      "部分下载失败时，仍会安装通过校验和索引核对的 ZipMod，保留清单外文件。替换前会备份原文件。"+
       (current.index?.files ? "下载后若确认已有唯一同 GUID 的旧版，将在原路径更新。版本不明、相同或本地更新时保留本地文件。" : "")+
       (options.destination==="repository" ? "本次不会安装到游戏。" : "");
     if (!(await confirm("确认升级", prompt, summary, "确认并开始更新"))) return;
@@ -853,6 +854,7 @@
     const entries=await api.UpgradeHistory(target);
     if(page.hidden || job || target!==gameValue() || history.open)return;
     batches=entries||[];
+    get("upgrade-history-staging").disabled = !batches.some(b=>b.has_staging);
     const caption = get("upgrade-history-caption");
     caption.textContent = target.toUpperCase() + " · " + destinationName() + " · " + batches.length + " 个批次";
     const root = currentGame()?.root;
@@ -878,6 +880,22 @@
     const reading=historySelection(keep);
     historyList.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest"});
     await reading;
+  }
+  async function clearStaging() {
+    const ids = batches.filter(b=>b.has_staging).map(b=>b.batch_id);
+    if (!ids.length) return;
+    const game = gameValue();
+    const summary = facts([["下载到 · "+destinationName(), currentGame()?.mods, true], ["批次数", String(ids.length)]]);
+    history.close();
+    if (!(await confirm("清理下载暂存", "将删除当前目标下所有已结束批次的下载暂存。已安装文件、回滚备份和更新记录会保留。尚未安装的暂存文件需要重新下载，建议先完成更新。", summary, "清理暂存"))) {
+      history.showModal();
+      return;
+    }
+    const count = await working("正在清理下载暂存", "staging", () => api.UpgradeClearStaging(game, ids));
+    if (items().some(item=>item.cached)) resetPreview();
+    note("已清理下载暂存 · " + count + " 个批次", false, "check");
+    await openHistory(selectedBatch?.batch_id);
+    historyFeedback("已清理下载暂存 · " + count + " 个批次");
   }
   async function manage(action) {
     const batch = selectedBatch;
@@ -1006,6 +1024,7 @@
       p2p.setAttribute("aria-checked", String(enabled));
     }, enabled ? "已启用 P2P（MonoTorrent）。" : "已关闭 P2P 与后台做种。");
   });
+  get("upgrade-history-staging").onclick = run(clearStaging);
   get("upgrade-history-open").onclick = run(() => openHistory());
   get("upgrade-recent-files").onclick = run(() => openHistory(recentBatch?.id));
   for (const action of ["restore", "resume", "cleanup"]) get("upgrade-history-" + action).onclick = run(() => manage(action));

@@ -35,9 +35,11 @@ type UpgradeBatch struct {
 	Started     float64            `json:"started_at"`
 	Finished    float64            `json:"finished_at"`
 	Schema      int                `json:"schema_version"`
+	HasStaging  bool               `json:"has_staging,omitempty"`
 	Recoverable bool               `json:"recoverable,omitempty"`
 }
 type UpgradeBatchItem struct {
+	selectionID  string  // Original plan key, even if GUID matching redirects the installation.
 	Path         string  `json:"relative_path"`
 	Target       string  `json:"target_path"`
 	Backup       string  `json:"backup_path"`
@@ -99,6 +101,13 @@ func (a *App) UpgradeApply(id string, choices []string, extras bool) (_ UpgradeB
 	}
 	if err = upgradeRequireSpace(free, needed); err != nil {
 		return UpgradeBatch{}, err
+	}
+	if plan.retry && plan.local != nil {
+		current, err := a.upgradeLocalMods(ctx, target, upgradeIgnored(target))
+		if err != nil {
+			return UpgradeBatch{}, fmt.Errorf("重试前刷新 Mod 索引失败：%w", err)
+		}
+		plan.local = current
 	}
 	transfer := &upgradeTransfer{}
 	defer transfer.closeFTP()
@@ -188,6 +197,7 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 	client := a.upgradeClient()
 	defer client.CloseIdleConnections()
 	var completed int
+	var installed bool
 	for i, group := range groups {
 		if ctx.Err() != nil {
 			break
@@ -195,22 +205,22 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 		batch.GUIDs = append(batch.GUIDs, group.id)
 		start := len(batch.Items)
 		err := a.upgradeRunPack(ctx, client, &batch, group, transfer, i, len(groups), plan.prefs)
-		if err == nil {
+		if err == nil || errors.Is(err, errUpgradeIncomplete) {
 			if transfer.link != nil {
 				transfer.link.committed(batch.Items[start:])
 			}
-			completed++
-			continue
-		}
-		if errors.Is(err, errUpgradeIncomplete) {
+			if err == nil {
+				completed++
+			}
 			for _, entry := range batch.Items[start:] {
 				if entry.Status == "failed" {
 					batch.Errors = append(batch.Errors, group.name+" · "+entry.Path+" · "+entry.Error)
 				}
+				installed = installed || entry.Journal == "committed"
 			}
-		} else {
-			batch.Errors = append(batch.Errors, group.name+" · "+err.Error())
+			continue
 		}
+		batch.Errors = append(batch.Errors, group.name+" · "+err.Error())
 		for k := len(batch.Items) - 1; k >= start; k-- {
 			item := &batch.Items[k]
 			// A completed replace can precede the final journal write.
@@ -244,7 +254,7 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 		batch.Status = "cancelled"
 	case completed == len(groups):
 		batch.Status = "completed"
-	case completed > 0:
+	case installed || completed > 0:
 		batch.Status = "partial"
 	default:
 		batch.Status = "failed"
@@ -254,6 +264,15 @@ func (a *App) upgradeRunBatch(ctx context.Context, target UpgradeGame, groups []
 		return item.Journal == "committed" || item.Status == "rollback_conflict"
 	}) {
 		a.upgradeRefreshChanges(target, &batch)
+	}
+	// Installed files have already moved out. Remove the temporary torrent
+	// payload too unless it is still being seeded or a retry needs the bytes.
+	if !slices.ContainsFunc(batch.Items, func(i UpgradeBatchItem) bool { return i.Status == "cached" || upgradeCanResume(i) }) {
+		if rel, ok := a.upgradeDisposableStaging(batch); ok {
+			if err := upgradeRemoveTree(context.Background(), batch.Root, rel, ""); err != nil {
+				batch.Warnings = append(batch.Warnings, "清理下载暂存失败 · "+err.Error())
+			}
+		}
 	}
 	return batch, saveUpgradeBatch(&batch)
 }
@@ -281,7 +300,7 @@ func (a *App) upgradeRunPack(ctx context.Context, client *http.Client, batch *Up
 		if current != item.snapshot {
 			return fmt.Errorf("预览后本地文件已变化：%s", item.Path)
 		}
-		entry := UpgradeBatchItem{Path: item.Path, Target: target, Action: item.Action, Status: "pending", OldSize: current.Size,
+		entry := UpgradeBatchItem{selectionID: item.ID, Path: item.Path, Target: target, Action: item.Action, Status: "pending", OldSize: current.Size,
 			OldSHA: current.SHA, NewSize: item.RemoteSize, GUID: pack.id, GameRel: gameRel, Journal: "staging", Method: item.Method}
 		if item.Action != "new" {
 			entry.Backup = filepath.Join(batchDir, "backup", filepath.FromSlash(gameRel))
@@ -295,8 +314,27 @@ func (a *App) upgradeRunPack(ctx context.Context, client *http.Client, batch *Up
 	if err := saveUpgradeBatch(batch); err != nil {
 		return err
 	}
-	if err := a.upgradeStagePack(ctx, client, batch, pack, start, transfer, prefs); err != nil {
-		return err
+	stageErr := a.upgradeStagePack(ctx, client, batch, pack, start, transfer, prefs)
+	if stageErr != nil {
+		if !errors.Is(stageErr, errUpgradeIncomplete) {
+			return stageErr
+		}
+		// A verified ZipMod is self-contained. Never move unlisted files
+		// or install part of a loose multi-file payload on a failed download.
+		for i := start; i < len(batch.Items); i++ {
+			entry := &batch.Items[i]
+			switch {
+			case entry.Status == "failed":
+				entry.Journal = "rolled_back"
+			case entry.Action == "extra":
+				entry.Status, entry.Journal, entry.Error = "skipped", "skipped", "同包有文件下载失败，保留清单外文件"
+			case !upgradeIsZipMod(entry.Path):
+				entry.Status, entry.Journal = "cached", "rolled_back"
+			}
+		}
+		if err := saveUpgradeBatch(batch); err != nil {
+			return err
+		}
 	}
 	if transfer.link != nil {
 		if err := transfer.link.checkPack(ctx, batch, pack, start); err != nil {
@@ -313,7 +351,7 @@ func (a *App) upgradeRunPack(ctx context.Context, client *http.Client, batch *Up
 			return err
 		}
 		entry := &batch.Items[k]
-		if entry.Journal == "skipped" {
+		if entry.Journal != "verified" {
 			continue
 		}
 		a.repository.report("正在提交更新", index, total, entry.Path)
@@ -322,7 +360,7 @@ func (a *App) upgradeRunPack(ctx context.Context, client *http.Client, batch *Up
 			return fmt.Errorf("%s · %w", entry.Path, err)
 		}
 	}
-	return nil
+	return stageErr
 }
 
 var errUpgradeIncomplete = errors.New("部分文件下载或校验失败")
@@ -331,6 +369,7 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 	// Revalidate prior downloads before asking any network backend for files.
 	pending := upgradeSelectedPack{id: pack.id, name: pack.name, torrent: pack.torrent}
 	var indices []int
+	var expired bool
 	for i, item := range pack.items {
 		if err := transfer.wait(ctx); err != nil {
 			return err
@@ -342,6 +381,8 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 			}
 			continue
 		}
+		expired = expired || item.Cached
+		item.Cached = false
 		indices = append(indices, i)
 		pending.items = append(pending.items, item)
 	}
@@ -352,6 +393,23 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 	}
 	if len(indices) == 0 {
 		return nil
+	}
+	if expired {
+		// Missing/corrupt cache entries were excluded from the disk preflight.
+		// Keep the backup allowance even for successfully reused files.
+		recheck := pack
+		recheck.items = slices.Clone(pack.items)
+		for _, i := range indices {
+			recheck.items[i].Cached = false
+		}
+		needed, _ := upgradeSpaceEstimate([]upgradeSelectedPack{recheck}, prefs, prefs.UseAria && a.upgradeHelper("aria2") != "")
+		free, err := upgradeAvailableSpace(batch.Root)
+		if err != nil {
+			return err
+		}
+		if err = upgradeRequireSpace(free, needed); err != nil {
+			return err
+		}
 	}
 	torrent, err := a.upgradeTorrentPack(ctx, client, batch, pending, transfer, prefs)
 	if ctx.Err() != nil {
@@ -402,7 +460,7 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 		}()
 	}
 	var failure error
-	for range indices {
+	for done := range indices {
 		result := <-results
 		entry := &batch.Items[start+result.index]
 		if result.err != nil {
@@ -421,11 +479,17 @@ func (a *App) upgradeStagePack(ctx context.Context, client *http.Client, batch *
 		if transfer.link != nil {
 			entry.Journal = "staging"
 		}
-		if ctx.Err() == nil {
+		// Checkpoint downloads in chunks. No targets change during staging.
+		if ctx.Err() == nil && (done+1)%64 == 0 {
 			if err := saveUpgradeBatch(batch); err != nil {
 				failure = err
 				cancel()
 			}
+		}
+	}
+	if ctx.Err() == nil {
+		if err := saveUpgradeBatch(batch); err != nil {
+			return err
 		}
 	}
 	if failure != nil {
@@ -459,11 +523,7 @@ func (a *App) upgradeStageFile(ctx context.Context, client *http.Client, batch *
 }
 
 func (a *App) upgradeCopyVerified(ctx context.Context, staged string, item UpgradeItem, transfer *upgradeTransfer, open func() (io.ReadCloser, error)) (string, int64, error) {
-	digest, crc := sha256.New(), crc32.NewIEEE()
-	maxSize := upgradeMaxFile
-	if item.RemoteSize >= 0 {
-		maxSize = item.RemoteSize
-	}
+	var sha string
 	var size int64
 	err := shareWriteNew(staged, func(out *os.File) error {
 		in, err := open()
@@ -471,47 +531,61 @@ func (a *App) upgradeCopyVerified(ctx context.Context, staged string, item Upgra
 			return err
 		}
 		defer in.Close()
-		phase := "正在下载并校验"
-		if item.Cached {
-			phase = "正在复核已下载文件"
-		}
-		stream := &upgradeProgressStream{Reader: upgradeStream{ctx, in, transfer}, onBytes: func(n int64) {
-			a.repository.report(phase, int(n), int(max(0, item.RemoteSize)), item.Path)
-		}}
-		size, err = io.Copy(io.MultiWriter(out, digest, crc), io.LimitReader(stream, maxSize+1))
-		if err != nil {
-			return err
-		}
-		if size > maxSize || item.RemoteSize >= 0 && size != item.RemoteSize {
-			return errors.New("下载大小校验失败")
-		}
-		if item.remote.SHA != "" && hex.EncodeToString(digest.Sum(nil)) != item.remote.SHA {
-			return errors.New("下载 SHA-256 校验失败")
-		}
-		wantCRC := item.remote.contentCRC
-		if wantCRC == 0 {
-			wantCRC = item.remote.CRC
-		}
-		if wantCRC != 0 && crc.Sum32() != wantCRC {
-			return errors.New("下载 CRC32 校验失败")
-		}
-		if upgradeIsZipMod(item.Path) || upgradeIsZipMod(item.Target) {
-			a.repository.report("正在校验 ZipMod", 0, 0, item.Path)
-			if err := upgradeVerifyZipMod(ctx, out, size, transfer); err != nil {
-				return err
-			}
-		}
-		if item.remote.SB3U != 0 {
-			if err := out.Sync(); err != nil {
-				return err
-			}
-			if actual := a.upgradeContentHash(ctx, out.Name()); actual != 0 && actual != item.remote.SB3U {
-				return errors.New("下载 SB3U 校验失败")
-			}
-		}
-		return ctx.Err()
+		sha, size, err = a.upgradeVerifyPayload(ctx, out, item, transfer, in, out)
+		return err
 	})
+	return sha, size, err
+}
+
+// Reuse and fresh downloads enforce the same checks. Cached files are read
+// in place with io.Discard, then moved on the same volume after verification.
+func (a *App) upgradeVerifyPayload(ctx context.Context, out *os.File, item UpgradeItem, transfer *upgradeTransfer, in io.Reader, dst io.Writer) (string, int64, error) {
+	digest, crc := sha256.New(), crc32.NewIEEE()
+	maxSize := upgradeMaxFile
+	if item.RemoteSize >= 0 {
+		maxSize = item.RemoteSize
+	}
+	phase := "正在下载并校验"
+	if item.Cached {
+		phase = "正在复核已下载文件"
+	}
+	stream := &upgradeProgressStream{Reader: upgradeStream{ctx, in, transfer}, onBytes: func(n int64) {
+		a.repository.report(phase, int(n), int(max(0, item.RemoteSize)), item.Path)
+	}}
+	size, err := io.Copy(io.MultiWriter(dst, digest, crc), io.LimitReader(stream, maxSize+1))
 	if err != nil {
+		return "", 0, err
+	}
+	if size > maxSize || item.RemoteSize >= 0 && size != item.RemoteSize {
+		return "", 0, errors.New("下载大小校验失败")
+	}
+	if item.remote.SHA != "" && hex.EncodeToString(digest.Sum(nil)) != item.remote.SHA {
+		return "", 0, errors.New("下载 SHA-256 校验失败")
+	}
+	wantCRC := item.remote.contentCRC
+	if wantCRC == 0 {
+		wantCRC = item.remote.CRC
+	}
+	if wantCRC != 0 && crc.Sum32() != wantCRC {
+		return "", 0, errors.New("下载 CRC32 校验失败")
+	}
+	if upgradeIsZipMod(item.Path) || upgradeIsZipMod(item.Target) {
+		a.repository.report("正在校验 ZipMod", 0, 0, item.Path)
+		if err := upgradeVerifyZipMod(ctx, out, size, transfer); err != nil {
+			return "", 0, err
+		}
+	}
+	if item.remote.SB3U != 0 {
+		if !item.Cached {
+			if err := out.Sync(); err != nil {
+				return "", 0, err
+			}
+		}
+		if actual := a.upgradeContentHash(ctx, out.Name()); actual != 0 && actual != item.remote.SB3U {
+			return "", 0, errors.New("下载 SB3U 校验失败")
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return "", 0, err
 	}
 	return hex.EncodeToString(digest.Sum(nil)), size, nil

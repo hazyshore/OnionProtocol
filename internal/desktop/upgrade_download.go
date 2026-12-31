@@ -203,6 +203,7 @@ func (a *App) upgradeDownload(ctx context.Context, client *http.Client, batch *U
 				if cache, err := a.upgradeAriaCache(ctx, batch.Root, aria, raw, item, transfer, limit); err == nil {
 					sha, n, e := a.upgradeCopyVerified(ctx, staged, item, transfer, func() (io.ReadCloser, error) { return os.Open(cache) })
 					if e == nil {
+						_ = os.Remove(cache)
 						transfer.recordNode(item.ID, node, nil)
 						return sha, n, nil
 					}

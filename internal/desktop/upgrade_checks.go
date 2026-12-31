@@ -90,7 +90,7 @@ func upgradeSpaceEstimate(groups []upgradeSelectedPack, prefs upgradePreferences
 		var ftpCopies []uint64
 		for _, item := range pack.items {
 			total += 8192 + uint64(max(0, item.LocalSize))
-			if item.Action == "extra" {
+			if item.Action == "extra" || item.Cached {
 				continue
 			}
 			if item.RemoteSize < 0 {

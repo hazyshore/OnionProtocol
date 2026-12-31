@@ -69,7 +69,8 @@ func TestUpgradeContinuesAndReusesOnlyVerifiedFiles(t *testing.T) {
 		t.Fatalf("unexpected batch: %+v %v", batch, err)
 	}
 	upgradeAssertFile(t, filepath.Join(mods, "next"), "data")
-	for _, item := range batch.Items[:4] {
+	upgradeAssertFile(t, batch.Items[3].Target, string(revision))
+	for _, item := range batch.Items[:3] {
 		if _, e := os.Stat(item.Target); !errors.Is(e, os.ErrNotExist) {
 			t.Fatal("partial installation", item.Path, e)
 		}
@@ -78,12 +79,22 @@ func TestUpgradeContinuesAndReusesOnlyVerifiedFiles(t *testing.T) {
 		t.Fatal("partial pack became committable")
 	}
 	retry, err := app.UpgradeRetryPlan("kk")
-	if err != nil || len(retry.Tasks) != 1 || len(retry.Tasks[0].Items) != 4 {
+	if err != nil || len(retry.Tasks) != 1 || len(retry.Tasks[0].Items) != 3 {
 		t.Fatal(retry, err)
 	}
 	items := retry.Tasks[0].Items
-	if items[0].Cached || !items[1].Cached || items[2].Cached || !items[3].Cached {
+	if items[0].Cached || !items[1].Cached || items[2].Cached {
 		t.Fatal(items)
+	}
+	// Simulate a pre-upgrade batch that cached the whole pack.
+	old := batch
+	old.Items = append([]UpgradeBatchItem(nil), batch.Items...)
+	old.Items[3].Status, old.Items[3].Journal = "cached", "rolled_back"
+	if err := os.Rename(old.Items[3].Target, old.Items[3].Staged); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveUpgradeBatch(&old); err != nil {
+		t.Fatal(err)
 	}
 	// A fresh check can also pick up the previous download, but must not
 	// trust just a matching size or an outdated remote SHA.
@@ -102,6 +113,18 @@ func TestUpgradeContinuesAndReusesOnlyVerifiedFiles(t *testing.T) {
 		t.Fatal("identical catalog should reuse size-only ZipMod after a node switch")
 	}
 	upgradeText(t, batch.Items[3].Staged, strings.Repeat("x", len(revision)))
+	// Corruption of a same-size legacy cache must force a new download.
+	retry.Tasks[0].Items = append(retry.Tasks[0].Items, fresh.Tasks[0].Items[1])
+	app.upgrade.plan = &retry
+	cachedFile, err := os.Open(batch.Items[1].Staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachedInfo, err := cachedFile.Stat()
+	cachedFile.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ready.Store(true)
 	done, err := app.UpgradeApply(retry.ID, []string{"missing", "saved", "missing2", "changed.zipmod"}, false)
 	if err != nil || done.Status != "completed" || saved.Load() != 1 || changed.Load() != 2 || missing.Load() != 4 || next.Load() != 1 {
@@ -114,8 +137,11 @@ func TestUpgradeContinuesAndReusesOnlyVerifiedFiles(t *testing.T) {
 			upgradeAssertFile(t, entry.Target, "data")
 		}
 	}
+	if _, err := os.Stat(batch.Items[1].Staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("cache was copied instead of moved", err)
+	}
 	stat, err := os.Stat(filepath.Join(mods, "saved"))
-	if err != nil || stat.ModTime().Unix() != 1700000000 {
+	if err != nil || !os.SameFile(cachedInfo, stat) || stat.ModTime().Unix() != 1700000000 {
 		t.Fatal("staged modification time lost", err)
 	}
 }

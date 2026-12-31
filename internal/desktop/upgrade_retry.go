@@ -121,8 +121,15 @@ func (a *App) upgradeReuse(ctx context.Context, batch *UpgradeBatch, entry *Upgr
 	}
 	a.repository.report("正在复核已下载文件", 0, 0, item.Path)
 	item.remote.SHA = item.cacheSHA
-	sha, size, err := a.upgradeCopyVerified(ctx, entry.Staged, item, transfer, func() (io.ReadCloser, error) { return os.Open(source) })
+	file, err := os.Open(source)
 	if err != nil {
+		return false
+	}
+	sha, size, err := a.upgradeVerifyPayload(ctx, file, item, transfer, file, io.Discard)
+	if closeErr := file.Close(); err != nil || closeErr != nil || ctx.Err() != nil {
+		return false
+	}
+	if err = moveModNoReplace(source, entry.Staged); err != nil {
 		return false
 	}
 	if item.RemoteTime > 0 {
@@ -144,35 +151,38 @@ func (a *App) rememberUpgradeRetry(plan *UpgradePlan, packs []upgradeSelectedPac
 	if batch.Status == "completed" {
 		return
 	}
-	committed := map[string]int{}
-	cached := map[string]UpgradeBatchItem{}
-	for _, item := range batch.Items {
-		if item.Status == "cached" {
-			cached[normalizedModKey(item.Target)] = item
-		}
-		if item.Journal == "skipped" || item.Journal == "committed" && (item.Status == "applied" || item.Status == "backed_up") {
-			committed[item.GUID]++
-		}
+	// Use the original selection ID: a verified GUID can redirect a new
+	// download to an old installation at a completely different path.
+	results := make(map[string]UpgradeBatchItem, len(batch.Items))
+	for _, entry := range batch.Items {
+		results[entry.selectionID] = entry
 	}
 	next := *plan
+	next.retry = true
 	next.ID = shareID()
 	next.Warnings = []string{}
 	next.Tasks = []UpgradeTask{}
 	for _, pack := range packs {
-		if committed[pack.id] == len(pack.items) {
-			continue
-		}
 		index := slices.IndexFunc(plan.Tasks, func(task UpgradeTask) bool { return task.ID == pack.id })
 		if index < 0 {
 			continue
 		}
 		task := plan.Tasks[index]
-		task.Items = slices.Clone(pack.items)
-		for i := range task.Items {
-			task.Items[i].Selected = true
-			if prior, ok := cached[normalizedModKey(task.Items[i].Target)]; ok && prior.GUID == pack.id {
-				task.Items[i].attachCache(&batch, prior)
+		task.Items = nil
+		for _, item := range pack.items {
+			prior := results[item.ID]
+			if prior.Journal == "committed" || prior.Journal == "skipped" {
+				continue
 			}
+			item.Selected = true
+			if prior.Status == "cached" {
+				item.Cached = false
+				item.attachCache(&batch, prior)
+			}
+			task.Items = append(task.Items, item)
+		}
+		if len(task.Items) == 0 {
+			continue
 		}
 		next.Tasks = append(next.Tasks, task)
 	}

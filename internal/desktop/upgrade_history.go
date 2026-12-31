@@ -84,6 +84,9 @@ func (a *App) UpgradeHistory(game string) ([]UpgradeBatch, error) {
 	if a.CanLeaveModRepository() {
 		a.upgradePruneStaging(target.Root, result, a.upgradePrefs().RetentionDays)
 	}
+	for i := range result {
+		_, result[i].HasStaging = a.upgradeDisposableStaging(result[i])
+	}
 	return result, nil
 }
 
@@ -215,7 +218,9 @@ func (a *App) upgradeResume(ctx context.Context, target UpgradeGame, batch Upgra
 		}
 	}
 	batch.Status = "completed"
-	if failed > 0 {
+	if failed > 0 || slices.ContainsFunc(batch.Items, func(i UpgradeBatchItem) bool {
+		return i.Status == "failed" || i.Status == "cached"
+	}) {
 		batch.Status = "partial"
 	}
 	if ctx.Err() != nil {
@@ -295,22 +300,67 @@ func upgradeRemoveTree(ctx context.Context, root, relative, manifest string) err
 
 var upgradeCacheFilename = regexp.MustCompile(`^[a-f0-9]{64}(\.[A-Za-z0-9_-]{1,16})?(\.aria2)?$`)
 
+// Only a terminal journal can release staging. Derive the path from the
+// validated batch ID, never from an editable path stored in batch.json.
+func (a *App) upgradeDisposableStaging(batch UpgradeBatch) (string, bool) {
+	if batch.Recoverable || batch.Finished <= 0 || !upgradeBatchID.MatchString(batch.ID) ||
+		!slices.Contains([]string{"completed", "cancelled", "failed", "partial", "restored"}, batch.Status) ||
+		a.activeUpgradeSeed(filepath.Dir(batch.Manifest)) {
+		return "", false
+	}
+	rel := path.Join(upgradeHistoryDir, batch.ID, "staging")
+	staging, err := upgradeTarget(batch.Root, rel, true)
+	if err != nil || batch.Staging != "" && !sameModPath(upgradeLongPath(batch.Staging), staging) {
+		return "", false
+	}
+	st, err := os.Lstat(staging)
+	return filepath.FromSlash(rel), err == nil && st.IsDir()
+}
+
+// UpgradeClearStaging only accepts the set of batches from the confirmation
+// dialog. Never delete rollback backups, batch records or installed files.
+func (a *App) UpgradeClearStaging(game string, ids []string) (_ int, logErr error) {
+	if (game != "kk" && game != "kks") || len(ids) == 0 {
+		return 0, errors.New("请先选择待清理的升级批次")
+	}
+	ctx, finish, err := a.beginUpgradeJob("清理下载暂存", &logErr)
+	if err != nil {
+		return 0, err
+	}
+	defer finish()
+	target := a.upgradeSelectedGame(game)
+	if !target.Ready {
+		return 0, errors.New("请先配置下载目录")
+	}
+	var count int
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return count, err
+		}
+		batch, err := loadUpgradeBatch(target, id)
+		if err != nil {
+			return count, err
+		}
+		rel, ok := a.upgradeDisposableStaging(batch)
+		if !ok {
+			continue
+		}
+		a.repository.report("正在清理下载暂存", count, len(ids), id)
+		if err := upgradeRemoveTree(ctx, target.Root, rel, ""); err != nil {
+			return count, fmt.Errorf("已清理 %d 个批次，%s 清理失败：%w", count, id, err)
+		}
+		count++
+	}
+	return count, nil
+}
+
 func (a *App) upgradePruneStaging(root string, batches []UpgradeBatch, days int) {
 	cutoff := time.Now().Add(-time.Duration(min(3650, max(1, days))) * 24 * time.Hour)
 	for _, batch := range batches {
-		if batch.Status == "partial" && !slices.ContainsFunc(batch.Items, func(item UpgradeBatchItem) bool { return item.Status == "cached" }) {
-			continue
-		}
-		if batch.Recoverable || batch.Finished <= 0 || !time.Unix(int64(batch.Finished), 0).Before(cutoff) ||
-			!slices.Contains([]string{"completed", "cancelled", "failed", "partial", "restored"}, batch.Status) || a.activeUpgradeSeed(filepath.Dir(batch.Manifest)) {
-			continue
-		}
-		staging := filepath.Join(filepath.Dir(batch.Manifest), "staging")
-		if batch.Staging != "" && !sameModPath(upgradeLongPath(batch.Staging), staging) {
-			continue
-		}
-		if relative, err := modRelative(root, staging); err == nil {
-			_ = upgradeRemoveTree(context.Background(), root, relative, "")
+		if time.Unix(int64(batch.Finished), 0).Before(cutoff) {
+			if rel, ok := a.upgradeDisposableStaging(batch); ok {
+				_ = upgradeRemoveTree(context.Background(), root, rel, "")
+			}
 		}
 	}
 	cache, err := upgradeTarget(root, path.Join(upgradeHistoryDir, ".downloads"), true)

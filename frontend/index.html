@@ -3659,6 +3659,7 @@
       <button type="button" class="upgrade-button upgrade-small" id="upgrade-history-locate">打开文件所在位置</button>
     </div>
     <form class="upgrade-dialog-actions" method="dialog">
+      <button type="button" class="upgrade-button" id="upgrade-history-staging" disabled>清理下载暂存</button>
       <button type="button" class="upgrade-button" id="upgrade-history-restore" disabled>恢复此批次</button>
       <button type="button" class="upgrade-button" id="upgrade-history-resume" disabled>继续提交</button>
       <button type="button" class="upgrade-button" id="upgrade-history-cleanup" disabled>清理备份</button>
@@ -3712,7 +3713,7 @@
           <li>在软件设置中配置目录。选择 KK 或 KKS，再选择下载到「游戏 Mods」或「Mod 仓库」。切换目录后需要重新检查。</li>
           <li>点击「检查 Mod 更新」，等待更新清单和文件差异加载。</li>
           <li>在 Modpack 列表中勾选需要更新的项目。点选 Modpack 可查看并逐项勾选文件。</li>
-          <li>点击「开始更新」，核对保存目录、下载数量和大小。文件会在校验通过后写入所选目录。</li>
+          <li>点击「开始更新」，核对保存目录、下载数量和大小。同包部分下载失败时，通过校验和索引核对的 ZipMod 仍可安装。旧批次的暂存可在「更新记录」中单独清理。</li>
         </ol>
         <h3>备份与恢复</h3>
         <p>在「更新记录」中选中批次，可按文件名、作者或 GUID 搜索。右键文件可打开所在位置。勾选已安装的 Mod 可移入回收站，覆盖更新的文件可单独恢复旧版。</p>

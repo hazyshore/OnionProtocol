@@ -31,6 +31,7 @@ type UpgradePlan struct {
 	Warnings   []string            `json:"warnings"`
 	Index      UpgradeIndexSummary `json:"index"`
 	local      *upgradeLocalIndex
+	retry      bool
 	prefs      upgradePreferences
 	catalogSHA string
 	publicFTP  upgradePublicFTP

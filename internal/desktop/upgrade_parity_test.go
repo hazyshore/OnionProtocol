@@ -262,7 +262,7 @@ func TestUpgradeRetriesOnlyIncompletePacks(t *testing.T) {
 		{ID: "done", Items: []UpgradeItem{done}}, {ID: "pending", Items: []UpgradeItem{pending}},
 	}}
 	a.rememberUpgradeRetry(plan, []upgradeSelectedPack{{id: "done", items: []UpgradeItem{done}}, {id: "pending", items: []UpgradeItem{pending}}},
-		UpgradeBatch{Status: "partial", Items: []UpgradeBatchItem{{GUID: "done", Status: "applied", Journal: "committed"}, {GUID: "pending", Status: "failed", Journal: "rolled_back"}}})
+		UpgradeBatch{Status: "partial", Items: []UpgradeBatchItem{{selectionID: done.ID, GUID: "done", Status: "applied", Journal: "committed"}, {selectionID: pending.ID, GUID: "pending", Status: "failed", Journal: "rolled_back"}}})
 	retry, err := a.UpgradeRetryPlan("kk")
 	if err != nil || retry.ID == "original" || len(retry.Tasks) != 1 || retry.Tasks[0].Items[0].ID != "b" || !retry.Tasks[0].Items[0].Selected {
 		t.Fatalf("retry plan=%+v %v", retry, err)

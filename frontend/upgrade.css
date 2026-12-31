@@ -207,6 +207,7 @@
 .upgrade-dialog-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 7px; border-top: 1px solid var(--line); }
 .upgrade-history { width: min(1090px, calc(100vw - 28px)); height: min(730px, calc(100vh - 32px)); }
 .upgrade-history[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+#upgrade-history-staging { margin-inline-end: auto; }
 .upgrade-history > header { display: flex; align-items: baseline; gap: 12px; }
 .upgrade-history > header h2 { flex: none; }
 #upgrade-history-caption { min-width: 0; display: flex; align-items: baseline; white-space: nowrap; gap: 12px; }

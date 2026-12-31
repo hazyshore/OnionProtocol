@@ -25,7 +25,7 @@ def check(browser, url):
       size:417801+i*10345,reveal:i!==3,recycle:i!==3,restore:i===3||i%3===1
     }));
     const batches=[{batch_id:"recent",status:"completed",started_at:1798549764,finished_at:1798549862,items:files},
-      {batch_id:"earlier",status:"partial",started_at:1798458301,items:[],errors:["下载中断，暂存文件保留。"]}];
+      {batch_id:"earlier",has_staging:true,status:"partial",started_at:1798458301,items:[],errors:["下载中断，暂存文件保留。"]}];
     window.changes=[];
     window.destination="game";
     window.go={desktop:{App:{
@@ -35,8 +35,15 @@ def check(browser, url):
         {id:"one",path:"one.zipmod",action:"update",modGuid:"test.one",target:root+"/mods/old-name.zipmod",localVersion:"1.0",remoteVersion:"2.0",method:"GUID + 版本",safe:true,selected:true,remoteSize:100},
         {id:"two",path:"two.zipmod",action:"new",review:true,safe:true,selected:false,remoteSize:50}
       ]}]}),
-      UpgradeApply:async()=>batches[0],
+      UpgradeApply:async()=>window.partialResult||batches[0],
+      UpgradeRetryPlan:async()=>({id:"retry",game:"kk",root,tasks:[{id:"demo",name:"Demo",status:"ready",
+        items:[{id:"bad",path:"broken.zipmod",action:"new",safe:true,selected:true,remoteSize:50}]}]}),
       UpgradeHistory:async()=>batches,
+      UpgradeClearStaging:async(game,ids)=>{
+        window.cleaned={game,ids};
+        batches[1].has_staging=false;
+        return ids.length;
+      },
       UpgradeHistoryFiles:async(game,id)=>id==="recent"?files:[],
       UpgradeRevealHistoryFile:async(game,id,key)=>{window.revealed=key;},
       UpgradeManageFiles:async(game,id,action,keys)=>{
@@ -127,6 +134,27 @@ def check(browser, url):
     history.get_by_text("关闭", exact=True).click()
     loc("#upgrade-history-open").click()
     expect(rows).to_have_count(50)
+    loc("#upgrade-history-staging").click()
+    expect(loc("#upgrade-confirm")).to_contain_text("回滚备份和更新记录会保留")
+    loc('#upgrade-confirm [value="cancel"]').click()
+    assert page.evaluate("window.cleaned") is None
+    loc("#upgrade-history-staging").click()
+    loc("#upgrade-confirm-apply").click()
+    expect(loc("#upgrade-history-staging")).to_be_disabled()
+    expect(loc("#upgrade-history-feedback")).to_contain_text("已清理下载暂存")
+    assert page.evaluate("cleaned") == dict(game="kk", ids=["earlier"])
+    history.get_by_text("关闭", exact=True).click()
+    page.evaluate("""window.partialResult = {batch_id:"mixed",status:"partial",items:[
+        {status:"applied",action:"new"},{status:"failed",action:"update"}],errors:["broken.zipmod 缺少 GUID"]}""")
+    loc("#upgrade-check").click()
+    loc("#upgrade-apply").click()
+    expect(loc("#upgrade-confirm")).to_contain_text("仍会安装")
+    loc("#upgrade-confirm-apply").click()
+    expect(loc("#upgrade-status")).to_contain_text("部分完成 · 已更新 1 个 · 失败 1 个")
+    expect(loc("#upgrade-status")).to_contain_text("重试时不会重复下载")
+    loc("#upgrade-retry").click()
+    expect(loc("#upgrade-confirm")).to_contain_text("50 B")
+    loc('#upgrade-confirm [value="cancel"]').click()
     assert not errors, errors
     page.close()
 
