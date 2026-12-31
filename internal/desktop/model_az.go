@@ -10,7 +10,7 @@ import (
 // Use the same enabled mod selection as the rest of the preview. Some joint
 // KK/KKS libraries keep edition-tagged packages together in the KK modpack.
 // Unity accepts only the specific bundle digest for the requested edition.
-func (a *App) azPackages(ctx context.Context, game, root string) []string {
+func (a *App) previewShaderPackages(ctx context.Context, game, root string) []string {
 	if !sameModPath(root, a.repository.configuredPath(game+"_root")) {
 		return nil
 	}
@@ -28,9 +28,18 @@ func (a *App) azPackages(ctx context.Context, game, root string) []string {
 	}
 	if catalog, err := a.previewMods(ctx, game, mods); err == nil && catalog != nil {
 		for key, mod := range catalog.entries {
-			if mod.Enabled && mod.GUID == key && strings.HasPrefix(strings.ToLower(key), "az.shader.") {
+			if mod.Enabled && mod.GUID == key && (strings.HasPrefix(strings.ToLower(key), "az.shader.") ||
+				game == "kk" && strings.EqualFold(key, "NightOwlZzz.KKLT")) {
 				add(mod.Path)
 			}
+		}
+	}
+	// An optional preview-only copy can be used without installing a mod
+	// in the game. The player verifies both the manifest and bundle.
+	if game == "kk" && a.repository.profile != "" {
+		local := filepath.Join(a.repository.profile, "preview-shaders", "kk", "KKLT.zipmod")
+		if regularPreviewFile(local) {
+			add(local)
 		}
 	}
 	if game == "kks" {

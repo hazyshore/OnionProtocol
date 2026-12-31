@@ -18,7 +18,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
     sealed class Pair {
         public Renderer renderer;
         public int slot;
-        public bool custom,recovered,az,skin;
+        public bool custom,recovered,profiled,skin;
         public Material original,stock,coverage,contactDepth;
         public Texture raw;
         public float spec;
@@ -157,7 +157,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
            original.mask>=0||original.copied||original.over>=0||original.under>=0||
            original.replacement.fabric||spec.props?.Length>128)return null;
         if(spec.shader!="KKUTS"&&spec.shader!="KKUSS"&&spec.shader!="KKUTSalpha"&&spec.shader!="KKUSSalpha")return null;
-        var pair=pairs.Find(x=>x.stock==source&&x.custom&&!x.az);
+        var pair=pairs.Find(x=>x.stock==source&&x.custom&&!x.profiled);
         if(pair==null||!pair.raw||!pair.adjusted)return null;
         Material m=null;
         try{
@@ -180,8 +180,8 @@ internal sealed partial class NativeWardrobe:IDisposable {
     }
     void OverrideSlot(Actor actor,SkinnedMeshRenderer r,int slot,Surface surface,PluginLab plugins,Material dye,Part part){
         var spec=surface.replacement;
-        if(spec?.shader?.StartsWith("Az/",StringComparison.Ordinal)==true){
-            ApplyAz(actor,r,slot,surface,plugins);
+        if(WardrobeShaders.Profiled(spec?.shader)){
+            ApplyProfile(actor,r,slot,surface,plugins);
             return;
         }
         if(spec==null||string.IsNullOrEmpty(spec.shader)||surface.copied)return;
@@ -382,7 +382,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
     }
     public void Apply(){
         foreach(var pair in pairs){
-            if(!pair.az&&pair.adjusted)pair.stock.SetTexture("_MainTex",pair.adjusted);
+            if(!pair.profiled&&pair.adjusted)pair.stock.SetTexture("_MainTex",pair.adjusted);
             if(pair.spec>0)pair.stock.SetFloat("_SpecularPower",0);
             if(pair.spec>0&&pair.stock.HasProperty("_SpecularColor"))
                 pair.stock.SetColor("_SpecularColor",Color.black);

@@ -796,7 +796,7 @@ func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path
 		args = append(args, "-plugins", "effects", "-previewPlugins", strings.Join(builtin, ","))
 	}
 	stageAz := func(late bool) error {
-		paths := app.azPackages(ctx, game, root)
+		paths := app.previewShaderPackages(ctx, game, root)
 		slices.Sort(paths)
 		shaders = append(shaders, paths...)
 		pack := app.repository.previewShaderPackage(game, root)

@@ -308,7 +308,8 @@ export function unityMaterial(mat,source,eye,tex){
   };
   const expression=source.textures?.find(t=>t.property==="_expression");
   const expressionST=expression?[...(expression.scale||[1,1]),...(expression.offset||[0,0])]:null;
-  const data={aligned,irisProfile,expressionST,sourceCull:!!mat.userData.sourceCull,tilt:source.floats?._rotation??0,
+  const meAlbedo=!!source.edited?.has("_MainTex")&&!!source.textures?.some(t=>t.property==="_MainTex"&&t.texture?.startsWith("me:"));
+  const data={aligned,irisProfile,expressionST,meAlbedo,sourceCull:!!mat.userData.sourceCull,tilt:source.floats?._rotation??0,
     highlightA:irisProfile?eyeColor(1):null,highlightB:irisProfile?eyeColor(2):null,
     draw:unityDrawState(mat.userData.draw,source,eye),kind,eye,name:source.name,main:tex(mat.map),detail:tex(get(kind===1?"opDetail":"opClothDetail")),
     edits:["_Color","_ShadowColor","_alpha"].reduce((v,k,i)=>source.edited?.has(k)?v|(1<<i):v,0),

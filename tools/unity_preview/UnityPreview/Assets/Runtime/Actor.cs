@@ -78,7 +78,7 @@ using Obj=UnityEngine.Object;
     public int edits;
     public int kind,eye,main,detail,mask,garmentBit,under,over,gradient,gloss,glintA,glintB;
     public float opacity,cutoff,order,amount,trim;
-    public bool blend,depthWrite,face,iris,copied,sourceCull;
+    public bool blend,depthWrite,face,iris,copied,sourceCull,meAlbedo;
     public string name,alignedReason;
     public float[] color,shadow,channels,uv,root,tip,glintColorA,glintColorB;
     public int gazeSide,irisProfile;
@@ -677,7 +677,7 @@ internal sealed partial class Actor: IDisposable {
                 }
                 if(s.eye!=0){
                     azEyes.Add((parts[i],j,s));
-                    if(s.replacement?.shader?.StartsWith("Az/",StringComparison.Ordinal)==true)hasAzEye=true;
+                    if(WardrobeShaders.Profiled(s.replacement?.shader))hasAzEye=true;
                 }
                 if(p.eyeLayer>0){
                     var mat=surfaces[p.groups[j].material];

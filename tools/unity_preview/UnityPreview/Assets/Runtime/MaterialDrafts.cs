@@ -119,7 +119,7 @@ internal sealed partial class Actor {
             int id=part.groups[slot].material;
             var src=data.materials[id];var s=edit.data;var a=s.aligned;var old=src.aligned;
             var original=originals[edit.part][slot];
-            var direct=AzDraft(original,src,s,edit.fields,images)??NativeDraft(original,src,edit.fields,images);
+            var direct=ProfileDraft(original,src,s,edit.fields,images)??NativeDraft(original,src,edit.fields,images);
             if(!direct&&s.replacement!=null&&(part.role=="clothes"||part.role=="clothesPart")){
                 direct=wardrobe?.SwapDraft(this,original,src,s);
                 if(direct){

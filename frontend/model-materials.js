@@ -2,6 +2,8 @@
 // Never evaluate shader text or URLs from a card. Mod names select local profiles.
 import {eyeQueues,shaderProfiles} from "./model-shader-profiles.js";
 import {azProfile} from "./model-az-profiles.js";
+import {kkltProfile} from "./model-kklt-profiles.js";
+export const packageProfile=(shader,game)=>azProfile(shader,game)||kkltProfile(shader,game);
 // Unity can append a material copy suffix after the runtime instance tag.
 const normalize=name=>String(name||"").replace(/\(Instance\)| Instance(?=\.|\s|$)/gi,"").trim();
 export {normalize as materialName};
@@ -28,9 +30,10 @@ export function materialScope(part) {
   return null;
 }
 
-export function shaderFamily(shader) {
+export function shaderFamily(shader,game) {
   const name=(shader||"").trim().toLowerCase();
   if(azProfile(shader))return "AZ";
+  if(kkltProfile(shader,game))return "KKLT";
   if (/kkuts|unitychan.*toon|unitytoon|uts2/.test(name)) return "KKUTS";
   if (/kkuss/.test(name)) return "KKUSS";
   if (/xukmi|(?:hair|skin|mainitem|mainalpha|mainopaque|eye\w*)plus/.test(name)) return "xukmi";
@@ -49,8 +52,8 @@ function override(input,rows,id,images,used,name=input.name) {
     switch (row.kind) {
       case "shader":
         if (row.value) {
-          const az=azProfile(row.value,result.game);
-          const profile=az||result.game!=="kks"&&shaderProfiles.get(row.value);
+          const pack=packageProfile(row.value,result.game);
+          const profile=pack||result.game!=="kks"&&shaderProfiles.get(row.value);
           // A replacement may come from another bundle. Do not carry the
           // prefab pass, default queue or an earlier swap's defaults into it.
           if(result.shader!==row.value){
@@ -66,16 +69,21 @@ function override(input,rows,id,images,used,name=input.name) {
           result.renderType=profile?.kind;
           result.profileQueue=row.queue==null&&!!profile;
           if(profile){
-            if(az||!(row.object===4&&eyeQueues.has(normalize(name))))result.queue=profile.queue;
+            if(row.value==="KKLT/Hitomi"&&row.object===4&&eyeQueues.has(normalize(name))){
+              // ChaControl owns the foreground eye queue on the saved head.
+              if(!(result.queue>=1000))result.queue=profile.queue;
+            }else if(pack||!(row.object===4&&eyeQueues.has(normalize(name))))result.queue=profile.queue;
             for(const [key,v] of Object.entries(profile.defaults)){
               // Live edits start from an already resolved card. Its explicit
               // properties are applied after shader defaults on reload.
               if(input.edited?.has(key))continue;
+              // KKLT leaves controller colours without an XML default intact.
+              if(profile.inherited?.includes(key)&&input.colors?.[key])continue;
               if(Array.isArray(v))result.colors[key]=v.slice();
               else result.floats[key]=v;
-              // AZ starts with the actual Unity defaults, including HDR
+              // Package shaders start with the Unity defaults, including HDR
               // values. Only author edits should override those in Unity.
-              if(!az)result.shaderDefaults.push(key);
+              if(!pack)result.shaderDefaults.push(key);
             }
           }
         }
@@ -129,7 +137,7 @@ export function faceMaterial(source,part,mat,rate=0){
   return applyBlush(source,Number.isFinite(rate)&&rate>=0&&rate<=1?rate:0);
 }
 function applyBlush(source,rate){
-  if(!/^(?:Az\/StandardSkin|Shader Forge\/main_skin|xukmi\/SkinPlus\w*|KKUTS(?:_Tess)?)$/.test(source.shader))return source;
+  if(!/^(?:Az\/StandardSkin|KKLT\/Skin|Shader Forge\/main_skin|xukmi\/SkinPlus\w*|KKUTS(?:_Tess)?)$/.test(source.shader))return source;
   if(source.edited?.has("_overcolor2"))return source;
   const rgba=source.colors?._overcolor2;
   const hasMap=source.textures?.some(t=>t.property==="_overtex2"&&t.texture);
@@ -560,7 +568,7 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
     if (entries.length!==ids.length) item.geometry={...item.geometry,groups};
     for (const id of item.materials) {
       const mat=sources.get(id);
-      const family=shaderFamily(mat.shader);
+      const family=shaderFamily(mat.shader,info.game);
       if (family==="fallback" && mat.shader) unknown.add(mat.shader);
       else if (family!=="Unity") families.add(family);
     }

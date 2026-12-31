@@ -4,33 +4,51 @@ using UnityEngine;
 using UnityEngine.Rendering;
 
 internal sealed partial class Actor {
-    readonly Dictionary<Texture,Texture> azNormals=new Dictionary<Texture,Texture>();
+    readonly Dictionary<Texture,Texture> packedNormals=new Dictionary<Texture,Texture>();
+    readonly Dictionary<Texture,Texture> kkltAtlases=new Dictionary<Texture,Texture>();
+    Material kkltTransfer;
+    // Match the KK MaterialEditor colour upload. Use a separate view so
+    // sharing this PNG with a mask or another program cannot change it.
+    internal Texture KkltAtlas(Texture map,bool draft){
+        if(!map||QualitySettings.activeColorSpace!=ColorSpace.Linear)return map;
+        if(!kkltTransfer){
+            var transfer=Resources.Load<Shader>("ClothDye");
+            if(!transfer||!transfer.isSupported)return map;
+            kkltTransfer=Keep(new Material(transfer));
+            kkltTransfer.SetFloat("_LegacyAtlas",1);
+        }
+        return ConvertMap(map,draft,kkltAtlases,kkltTransfer,RenderTextureReadWrite.sRGB);
+    }
     Material normalPacker;
-    internal Texture AzNormal(string property,Texture map,bool draft){
-        if(!map||data.game!="kk"||!property.Contains("NormalMap")||property=="_VertexNormalMap")return map;
-        if(!draft&&azNormals.TryGetValue(map,out var cached))return cached;
+    internal Texture PackedNormal(string property,Texture map,bool draft){
+        if(!map||data.game!="kk"||property=="_VertexNormalMap"||
+            (!property.Contains("NormalMap")&&property!="_BumpMap"&&property!="_Bump2ndMap"))return map;
         if(!normalPacker){
             var shader=Resources.Load<Shader>("AzNormal");
             if(!shader||!shader.isSupported)return map;
             normalPacker=Keep(new Material(shader));
         }
-        var rt=new RenderTexture(map.width,map.height,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear){
+        return ConvertMap(map,draft,packedNormals,normalPacker,RenderTextureReadWrite.Linear);
+    }
+    Texture ConvertMap(Texture map,bool draft,Dictionary<Texture,Texture> cache,Material pass,RenderTextureReadWrite encoding){
+        if(!draft&&cache.TryGetValue(map,out var cached))return cached;
+        var rt=new RenderTexture(map.width,map.height,0,RenderTextureFormat.ARGB32,encoding){
             useMipMap=map.mipmapCount>1,autoGenerateMips=true,wrapModeU=map.wrapModeU,wrapModeV=map.wrapModeV,
             filterMode=map.filterMode,anisoLevel=map.anisoLevel,mipMapBias=map.mipMapBias};
         if(!rt.Create()){UnityEngine.Object.Destroy(rt);return map;}
-        if(draft)draftResources.Add(rt);else azNormals[map]=Keep(rt);
+        if(draft)draftResources.Add(rt);else cache[map]=Keep(rt);
         var previous=RenderTexture.active;
-        try{Graphics.Blit(map,rt,normalPacker);}finally{RenderTexture.active=previous;}
+        try{Graphics.Blit(map,rt,pass);}finally{RenderTexture.active=previous;}
         return rt;
     }
     internal bool azBlendDraft;
     // Use the currently bound material as the base for each snapshot. Keep
     // both the native shader and unedited textures across live edits.
-    Material AzDraft(Material source,Surface s,Surface edited,FieldEdit[] fields,List<Texture2D> images){
+    Material ProfileDraft(Material source,Surface s,Surface edited,FieldEdit[] fields,List<Texture2D> images){
         if(!source||programs==null||fields==null||fields.Length==0)return null;
         var swap=Array.Find(fields,e=>e?.kind=="shader");
         string name=string.IsNullOrEmpty(swap?.shader)?source.shader.name:swap.shader;
-        if(!name.StartsWith("Az/",StringComparison.Ordinal))return null;
+        if(!WardrobeShaders.Profiled(name))return null;
         var shader=programs.Resolve(name);
         if(!shader||!shader.isSupported)return null;
         bool same=source.shader==shader;
@@ -38,10 +56,10 @@ internal sealed partial class Actor {
         m.name=source.name;
         draftResources.Add(m);
         if(!same){
-            NativeWardrobe.AzInputs(this,m,s);
+            NativeWardrobe.ProfileInputs(this,m,s);
             // Match a saved shader swap: keep the original ME values shared
             // by the two programs, including channel-packed normals and UVs.
-            if(source.shader.name.StartsWith("Az/",StringComparison.Ordinal)){
+            if(WardrobeShaders.Profiled(source.shader.name)){
                 var spec=s.replacement;
                 foreach(var map in spec.maps??Array.Empty<WardrobeMap>()){
                     var k=map.name;
@@ -63,7 +81,7 @@ internal sealed partial class Actor {
                 spec.ApplyKeywords(m);
             }
             if(source.HasProperty("_MainTex")&&source.mainTexture&&m.HasProperty("_MainTex")){
-                if(!source.shader.name.StartsWith("Onion/"))m.mainTexture=source.mainTexture;
+                if(!source.shader.name.StartsWith("Onion/")&&!name.StartsWith("KKLT/",StringComparison.Ordinal))m.mainTexture=source.mainTexture;
                 m.mainTextureScale=source.mainTextureScale;
                 m.mainTextureOffset=source.mainTextureOffset;
             }
@@ -91,8 +109,9 @@ internal sealed partial class Actor {
             if(e.kind!="texture"||type!=ShaderPropertyType.Texture||shader.GetPropertyTextureDimension(i)!=TextureDimension.Tex2D)continue;
             if(e.image==-2)m.SetTexture(key,null);
             else if(e.image>=0&&e.image<images.Count){
-                var map=DraftTexture(images[e.image],NativeWardrobe.AzColour(key));
-                m.SetTexture(key,AzNormal(key,map,true));
+                var map=DraftTexture(images[e.image],NativeWardrobe.ProfileColour(name,key));
+                m.SetTexture(key,key=="_MainTex"&&name.StartsWith("KKLT/",StringComparison.Ordinal)&&edited.meAlbedo?
+                    KkltAtlas(map,true):PackedNormal(key,map,true));
             }
             if(e.scale?.Length==2)m.SetTextureScale(key,new Vector2(e.scale[0],e.scale[1]));
             if(e.offset?.Length==2)m.SetTextureOffset(key,new Vector2(e.offset[0],e.offset[1]));

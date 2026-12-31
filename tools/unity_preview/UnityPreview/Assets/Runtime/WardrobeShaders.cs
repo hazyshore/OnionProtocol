@@ -54,9 +54,9 @@ using Obj=UnityEngine.Object;
             int index=material.shader.FindPropertyIndex(entry.name);
             if(index<0||material.shader.GetPropertyType(index)!=UnityEngine.Rendering.ShaderPropertyType.Texture||
                material.shader.GetPropertyTextureDimension(index)!=UnityEngine.Rendering.TextureDimension.Tex2D)continue;
-            var map=shader.StartsWith("Az/",StringComparison.Ordinal)&&NativeWardrobe.AzColour(entry.name)?
+            var map=NativeWardrobe.ProfileColour(shader,entry.name)?
                 actor.Albedo(entry.index,entry.linear):NativeWardrobe.NativeMap(actor,entry);
-            if(shader.StartsWith("Az/",StringComparison.Ordinal))map=actor.AzNormal(entry.name,map,false);
+            if(WardrobeShaders.Profiled(shader))map=actor.PackedNormal(entry.name,map,false);
             if(!map)continue;
             material.SetTexture(entry.name,map);
             if(entry.uv?.Length!=4)continue;
@@ -79,6 +79,12 @@ using Obj=UnityEngine.Object;
 // Per-player shader sources. Never use a card value as a file path, assembly
 // name or shader source. Each shader must also match its actual Unity name.
 internal sealed partial class WardrobeShaders : IDisposable {
+    // NightOwlZzz.KKLT 1.6.4 is a KK shader pack. No executable shader
+    // data or arbitrary bundle path is ever taken from a character card.
+    const string KkltBundle="shader/kklt/kklt.unity3d";
+    const string KkltDigest="91fa44f1f3f3759e1a1f80a2573487c637f87c534c82e26cb34a67b21e163c76";
+    const string KkltManifest="683e33dd8ceb933e734b6b11054232f3723e93d4be3c11dcb28e3debb74cafca";
+    public static bool Profiled(string name)=>name!=null&&(name.StartsWith("Az/",StringComparison.Ordinal)||name.StartsWith("KKLT/",StringComparison.Ordinal));
     readonly string root,game;
     string alternate;
     readonly Assembly editor;
@@ -146,10 +152,19 @@ internal sealed partial class WardrobeShaders : IDisposable {
         using(var input=(zip.GetEntry("abdata/"+name)??throw new InvalidDataException("Shader asset absent")).Open()){
             byte[] data=Read(input,8<<20);
             if(CardDigest.Hex(data)!=digest)throw new InvalidDataException(key+" version mismatch");
-            Register(key,Read(xml,2<<20),data,name);
+            var manifest=Read(xml,2<<20);
+            if(key=="KKLT"&&CardDigest.Hex(manifest)!=KkltManifest)throw new InvalidDataException("KKLT manifest mismatch");
+            Register(key,manifest,data,name);
         }
     }
     public void Probe(){
+        if(game=="KK"){
+            OpenPackage("KKLT",KkltBundle,KkltDigest);
+            foreach(var id in names.Keys.Where(k=>k.StartsWith("KKLT|",StringComparison.Ordinal)).ToArray()){
+                var name=id.Substring(5);
+                Debug.Log("PROBE shader "+name+" supported="+(Resolve(name)!=null));
+            }
+        }
         foreach(var name in sources.Where(s=>s.game==game).Select(s=>s.target).Distinct()
             .Concat(azPackages.Where(s=>s.game==game).SelectMany(s=>s.targets))
             .Concat(new[]{"xukmi/HairPlus","xukmi/EyePlus","Shader Forge/main_opaque","Shader Forge/main_alpha"})){
@@ -253,7 +268,10 @@ internal sealed partial class WardrobeShaders : IDisposable {
                     var pack=AzSource(target);
                     if(pack==null)return null;
                     key=pack.key;
-                    OpenAz(pack);
+                    OpenPackage(pack.key,pack.bundle,pack.hash,pack);
+                }else if(game=="KK"&&target.StartsWith("KKLT/",StringComparison.Ordinal)){
+                    key="KKLT";
+                    OpenPackage(key,KkltBundle,KkltDigest);
                 }else{
                     if(!sources.Any(s=>s.target==target&&s.game==game))return null;
                     key=target;

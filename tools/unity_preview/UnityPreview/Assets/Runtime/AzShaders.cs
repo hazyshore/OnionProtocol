@@ -23,20 +23,22 @@ internal sealed partial class WardrobeShaders {
         if(!string.IsNullOrEmpty(sources.shaderPack))alternate=sources.shaderPack;
     }
     AzPack AzSource(string target)=>Array.Find(azPackages,p=>p.game==game&&Array.IndexOf(p.targets,target)>=0);
-    void OpenAz(AzPack pack){
-        if(!attempted.Add(pack.key))return;
+    // Each package is opened at most once per player, even if many
+    // replacement materials refer to different programs in the same bundle.
+    void OpenPackage(string key,string bundle,string digest,AzPack az=null){
+        if(!attempted.Add(key))return;
         foreach(var file in azFiles){
             try{
                 if(!File.Exists(file)||new FileInfo(file).Length>32<<20)continue;
                 using(var zip=ZipFile.OpenRead(file)){
-                    if(zip.GetEntry("abdata/"+pack.bundle)==null)continue;
+                    if(zip.GetEntry("abdata/"+bundle)==null)continue;
                 }
-                LoadPinned(pack.key,file,pack.bundle,pack.hash);
-                if(pack.cookie!="")LoadCookie(file,pack);
+                LoadPinned(key,file,bundle,digest);
+                if(az!=null&&az.cookie!="")LoadCookie(file,az);
                 return;
-            }catch(Exception e){Debug.LogWarning("AZ source "+pack.key+" "+e.Message);}
+            }catch(Exception e){Debug.LogWarning("WARDROBE source "+key+" "+e.Message);}
         }
-        Debug.LogWarning("AZ missing compatible "+game+" "+pack.key);
+        Debug.LogWarning("WARDROBE missing compatible "+game+" "+key);
     }
     void LoadCookie(string file,AzPack pack){
         try{

@@ -20,7 +20,7 @@ internal sealed partial class Actor {
         foreach(var (view,slot,s) in azEyes){
             if(s.gazeSide==0)continue;
             var m=BoundEye(view,slot);
-            if(!m||m.shader.name!="Az/StandardEye")continue;
+            if(!m||(m.shader.name!="Az/StandardEye"&&m.shader.name!="KKLT/Hitomi"))continue;
             var move=s.gazeSide==1?new Vector2(gaze.x,gaze.y):new Vector2(gaze.z,gaze.w);
             if(!azOffsets.TryGetValue((view,slot),out var state)||state.mat!=m){
                 state=(m,m.mainTextureOffset,m.GetTextureOffset("_overtex1"),m.GetTextureOffset("_overtex2"));

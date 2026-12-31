@@ -1,10 +1,11 @@
-import {previewMaterial,shaderFamily,hasTextureOverride,textureID} from "./model-materials.js";
+import {previewMaterial,shaderFamily,hasTextureOverride,textureID,packageProfile} from "./model-materials.js";
 import {objectInspector} from "./model-object-editor.js";
 import {accessoryLink} from "./model-slot-material.js";
 import {inspectorPanel} from "./model-inspector.js";
 import {colorDialog,textureDialog,paintChip} from "./model-material-dialogs.js";
 import {shaderProfiles} from "./model-shader-profiles.js";
-import {azNames,azProfile} from "./model-az-profiles.js";
+import {azNames} from "./model-az-profiles.js";
+import {kkltNames} from "./model-kklt-profiles.js";
 const get=id=>document.getElementById("me-"+id);
 const colorNames={_Color:"主色",_Color2:"副色",_Color3:"第三色",_ShadowColor:"阴影色",_shadowcolor:"阴影色",_LineColor:"描边色",_EmissionColor:"发光色",_SpecularColor:"高光色",_RimColor:"边缘光"};
 const floatNames={_ShadowExtend:"阴影范围",_ShadowPower:"阴影强度",_rimpower:"边缘光",_LineWidthS:"描边宽度",_Metallic:"金属度",_Glossiness:"光泽",_Smoothness:"光滑度",_SpecularPower:"高光强度",_Emission:"发光强度",_Cutoff:"透明裁切",_NormalScale:"法线强度",_BumpScale:"凹凸强度",_DetailNormalMapScale:"细节法线强度",_DetailMaskScale:"细节遮罩强度",_DetailRLineR:"细节红通道",_DetailBLineG:"细节蓝通道",_linetexon:"材质线条",_linewidth:"原生描边宽度",_outline:"原生描边",_ShadowExtendAnother:"第二层阴影范围"};
@@ -16,7 +17,7 @@ const round=x=>Number(x.toFixed(5));
 const option=(node,key,text)=>node.append(new Option(text,key));
 // Put the original and common replacements in the first screenful. The
 // browser filters datalist suggestions by the entire current shader name.
-export function shaderChoices(original,cardNames) {
+export function shaderChoices(original,cardNames,game) {
   const choices=new Map(),seen=new Set();
   function add(group,name){
     if(!name||seen.has(name))return;
@@ -27,7 +28,7 @@ export function shaderChoices(original,cardNames) {
   add("",original);
   for(const name of ["KKUTS","KKUSS","KKUTSalpha","KKUSSalpha"])add("常用",name);
   for(const name of cardNames)add("卡内着色器",name);
-  for(const name of [...shaderProfiles.keys(),...azNames,"Standard","Unlit/Texture"])
+  for(const name of [...shaderProfiles.keys(),...azNames,...(game==="kks"?[]:kkltNames),"Standard","Unlit/Texture"])
     add(name.startsWith("Shader Forge/")?"Shader Forge":shaderFamily(name),name);
   return choices;
 }
@@ -121,7 +122,7 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     pickColor,viewTexture,paintChip,
     edited:delta,texture:session.texture,hex,status,copy:parameters,paste:pasteParameters,
     uv:textureValues,setUV,replace:replacePNG,exportPNG,removeTexture,syncRemove,textureID,
-    range:key=>azProfile(fieldSource?.shader,info.game)?.ranges[key],
+    range:key=>packageProfile(fieldSource?.shader,info.game)?.ranges[key],
     value:(kind,key)=>delta(kind,key)?.value??baseFor(kind,key),
     set(kind,key,value){
       const original=baseFor(kind,key);
@@ -287,7 +288,7 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     const key=get("float").value;
     const value=delta("float",key)?.value[0]??fieldSource.floats?.[key]??0;
     const bar=get("slider");
-    const range=azProfile(fieldSource.shader,info.game)?.ranges[key];
+    const range=packageProfile(fieldSource.shader,info.game)?.ranges[key];
     bar.min=Math.min(range?.[0]??0,value);
     bar.max=Math.max(range?.[1]??(/Power|Scale|Emission|Width|rimpower/.test(key)?2:1),value);
     bar.step="any";
@@ -344,8 +345,8 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     const {mesh,index}=active.bindings[0];
     const slot=mesh.material[index].userData.textureSlots?.get(key);
     const edit=comparing?null:delta("texture",key),file=edit?.file,id=textureID(textureBase(),edit);
-    const azMap=azProfile(fieldSource?.shader,info.game)?.textures.includes(key);
-    const status=azMap&& (file||id)?"AZ 贴图已指定":slot?.status || (id||file?"当前预览未使用":"未绑定贴图");
+    const mapped=packageProfile(fieldSource?.shader,info.game)?.textures.includes(key);
+    const status=mapped&&(file||id)?shaderFamily(fieldSource.shader)+" 贴图已指定":slot?.status || (id||file?"当前预览未使用":"未绑定贴图");
     const dimensions=slot?.width?" · "+slot.width+" × "+slot.height:"";
     get("size").textContent=(file?file.name+" · ":"")+status+dimensions;
   }
@@ -442,7 +443,7 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   const cardShaders=new Set([...groups.values()].map(g=>g.source.shader));
   function loadShaders(){
     const list=document.createDocumentFragment();
-    for(const [label,names] of shaderChoices(active.source.shader,cardShaders)){
+    for(const [label,names] of shaderChoices(active.source.shader,cardShaders,info.game)){
       const group=label?document.createElement("optgroup"):list;
       if(label){group.label=label;list.append(group);}
       for(const name of names)option(group,name,name);
@@ -608,10 +609,10 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     get("target").textContent=targets.length>1?"共享材质 · 修改将作用于 "+targets.length+" 个渲染器":targets[0];
     get("target").title=targets.join(" · ");
     const more=custom.get(active.key)||{};
-    const az=azProfile(source.shader,info.game);
-    properties("color",[...Object.keys(source.colors||{}),...more.color||[]],colorNames,az?.defaults._BaseColor?"_BaseColor":"_Color");
+    const profile=packageProfile(source.shader,info.game);
+    properties("color",[...Object.keys(source.colors||{}),...more.color||[]],colorNames,profile?.defaults._BaseColor?"_BaseColor":"_Color");
     properties("float",[...Object.keys(source.floats||{}).filter(k=>Number.isFinite(source.floats[k])),...more.float||[]],floatNames);
-    const maps=[...source.textures.map(t=>t.property),...az?.textures||[],...more.texture||[]];
+    const maps=[...source.textures.map(t=>t.property),...profile?.textures||[],...more.texture||[]];
     properties("texture",maps,mapNames,maps.includes("_BaseMap")&&!maps.includes("_MainTex")?"_BaseMap":"_MainTex");
     for(const [id,key] of prior)if([...get(id).options].some(o=>o.value===key))get(id).value=key;
     advanced();

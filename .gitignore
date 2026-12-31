@@ -63,6 +63,7 @@ build_logs/wtf_dll_inspect_tmp/
 /tools/unity_preview/offline/*
 !/tools/unity_preview/offline/bindings.py
 !/tools/unity_preview/offline/core_audit.py
+!/tools/unity_preview/offline/kklt_profiles.py
 !/tools/unity_preview/offline/build-bindings.ps1
 !/tools/unity_preview/offline/index_image_calls.ps1
 !/tools/unity_preview/offline/LiveRigProbe.cs

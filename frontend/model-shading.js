@@ -688,8 +688,9 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
   }
 
   async function material(input, part, meshName="", live=false) {
-    const family=shaderFamily(input.shader);
-    const hair=(part.role==="hair"&&!input.hairDecoration) || /kk(?:uts|uss)hair|main.hair|hair\w*plus|hair_main_sun/i.test(input.shader);
+    const family=shaderFamily(input.shader,info.game);
+    const hair=(part.role==="hair"&&!input.hairDecoration) || /kk(?:uts|uss)hair|main.hair|hair\w*plus|hair_main_sun/i.test(input.shader) ||
+      family==="KKLT"&&/^KKLT\/Hair(?:Front)?$/.test(input.shader);
     const accessory=hair && part.role==="accessory" ? info.hairAccessories?.[part.partIndex] : null;
     if (accessory) hairSlots.add(part.partIndex);
     const irisMaterial=/hitomi|^legacy-eye$/i.test(input.name) || input.sourceProfile==="legacy-eye" || /eyeplus|^kkutseye$/i.test(input.shader);

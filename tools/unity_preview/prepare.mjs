@@ -1,6 +1,5 @@
 import {unityMaterial,liningSurface,alignedReason,nativeSurfacePlan,resolveBodyCopyQueue,
   nativeBodyLayers,inheritBodyLayers,plusGarmentAtlas,duplicateDetail,legacyUtsAtlas} from "../../frontend/model-unity-material.js";
-import {azProfile} from "../../frontend/model-az-profiles.js";
 // Build a Unity-readable scene from the same card packet used by the V3 viewer.
 // This step runs under Node, without a browser or GPU. All offsets are bytes.
 import fs from "node:fs";
@@ -17,7 +16,7 @@ import {faceShapes,restoreEyeMaterials} from "../../frontend/model-expression.js
 import {planCharacter} from "../../frontend/model-character.js";
 import {applyObjImport} from "../../frontend/model-objimport.js";
 import {createPoseEffects} from "../../frontend/model-compat.js";
-import {deferredTopEdits,faceMaterial,useTessellatedFabric} from "../../frontend/model-materials.js";
+import {deferredTopEdits,faceMaterial,useTessellatedFabric,packageProfile} from "../../frontend/model-materials.js";
 
 const dir=path.resolve(process.argv[2]);
 // Cold launches can import the renderer while the card reader is running.
@@ -117,9 +116,9 @@ if(hierarchy)rig.nodes.forEach(boneID);
 // Only serialize data here. The player decides which local bundles to open.
 function materialOverride(item,source,portrait=false,plan=null,body=false) {
   const part=item.previewPart;
-  const az=azProfile(source.shader,info.game);
-  if(az&&portrait)return null;
-  if(!part||!az&&(item.objImport||source.copied||source.insideFringe))return null;
+  const profile=packageProfile(source.shader,info.game);
+  if(profile&&portrait)return null;
+  if(!part||!profile&&(item.objImport||source.copied||source.insideFringe))return null;
   // Only switch a surface set to native fabric when the author requests
   // amplified normal shading. Keep metallic trim and stones on the same
   // renderer in that lighting model, including shared submesh materials.
@@ -141,7 +140,7 @@ function materialOverride(item,source,portrait=false,plan=null,body=false) {
     source.sourceProfile==="main-alpha"&&!source.edited?.has("shader")&&source.edited?.has("_MainTex")&&
     source.textures.some(t=>t.property==="_MainTex"&&t.texture)&&!source.textures.some(t=>t.property==="_AlphaMask"&&t.texture)&&
     !["_ZWrite","_ZTest","_Cull","_SrcBlend","_DstBlend","_alpha","_Cutoff"].some(k=>source.edited.has(k));
-  if(!az&&!portrait&&!fabric&&!atlas&&!body&&!plan&&(!["clothes","clothesPart"].includes(part.role)||
+  if(!profile&&!portrait&&!fabric&&!atlas&&!body&&!plan&&(!["clothes","clothesPart"].includes(part.role)||
     !source.edited?.has("shader")||[107,108].includes(part.categoryNo)))return null;
   const props=[],maps=[],base=[];
   const validProperty=name=>/^_[a-zA-Z0-9_]{1,80}$/.test(name);
@@ -155,6 +154,10 @@ function materialOverride(item,source,portrait=false,plan=null,body=false) {
       if(validProperty(name)&&color?.length===4&&color.every(Number.isFinite)&&!source.edited?.has(name))base.push({name,color});
   }
   const keys=new Set([...(source.shaderDefaults||[]),...(source.edited||[])]);
+  for(const name of profile?.inherited||[]){
+    const color=source.colors?.[name];
+    if(!inherited&&!keys.has(name)&&color?.length===4&&color.every(Number.isFinite))base.push({name,color});
+  }
   if(body)for(const k of ["_overcolor1","_overcolor2","_overcolor3","_tex1mask","_nip","_nipsize"])keys.add(k);
   if(info.game==="kks"&&body&&!inherited){
     for(const [name,scalar] of Object.entries({_DetailMaskScale:0,_Use_BaseAs1st:1,_Use_1stAs2nd:1,
@@ -177,7 +180,7 @@ function materialOverride(item,source,portrait=false,plan=null,body=false) {
   }
   for(const t of source.textures){
     if(!t.texture||!validProperty(t.property))continue;
-    if(az&&!az.textures.includes(t.property))continue;
+    if(profile&&!profile.textures.includes(t.property))continue;
     const entry=images.get(t.texture);
     const img=entry?.imageRef?images.get(entry.imageRef):entry;
     if(!img)continue;
@@ -222,7 +225,7 @@ function materialID(mat,item,source,repeated) {
   data.alignedReason=alignedReason(info.game,item.previewPart,source,data);
   const route=nativeSurfacePlan(info.game,item.previewPart,source,data,data.alignedReason,repeated);
   const keepAligned=data.alignedReason&&!route;
-  data.replacement=keepAligned||route?.contour||route?.cutout||mat.defines.OP_GARMENT_LAYER&&!azProfile(source.shader,info.game)?null:
+  data.replacement=keepAligned||route?.contour||route?.cutout||mat.defines.OP_GARMENT_LAYER&&!packageProfile(source.shader,info.game)?null:
     materialOverride(item,source,false,route,nativeBodyLayers(item.previewPart,source,data));
   if(auditMaterials)data.audit={
     shader:source.shader,edited:[...(source.edited||[])],keywords:source.keywords||"",
@@ -325,7 +328,7 @@ for(const {mesh,item,ids} of geometry){
     }
   }
   const skinChannels=!item.objImport&&ids.some(i=>materials[i].kind===2&&!materials[i].face&&
-    materials[i].replacement?.shader==="KKUTS")?[2,3].map(n=>{
+    ["KKUTS","KKLT/Skin"].includes(materials[i].replacement?.shader))?[2,3].map(n=>{
       const channel=item.geometry.uv?.[n];
       return channel?.[1]===a.position.count*8?write(new Float32Array(geo,channel[0],a.position.count*2)):-1;
     }):undefined;
