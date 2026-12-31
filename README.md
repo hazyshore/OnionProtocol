@@ -12,6 +12,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/hazyshore/OnionProtocol/releases"><strong>下载与版本记录</strong></a> ·
   <a href="#quick-start"><strong>快速开始</strong></a> ·
   <a href="#features">功能一览</a> ·
   <a href="#build">从源码构建</a> ·
