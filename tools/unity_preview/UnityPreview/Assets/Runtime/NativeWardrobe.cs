@@ -18,7 +18,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
     sealed class Pair {
         public Renderer renderer;
         public int slot;
-        public bool custom,recovered,az;
+        public bool custom,recovered,az,skin;
         public Material original,stock,coverage,contactDepth;
         public Texture raw;
         public float spec;
@@ -99,16 +99,17 @@ internal sealed partial class NativeWardrobe:IDisposable {
         }
         return coverageCommands;
     }
-    readonly Dictionary<(Texture,bool),RenderTexture> gradedMaps=new Dictionary<(Texture,bool),RenderTexture>();
+    readonly Dictionary<(Texture,bool,bool),RenderTexture> gradedMaps=new Dictionary<(Texture,bool,bool),RenderTexture>();
     readonly Dictionary<(int,int,int,bool),Texture> skinMaps=new Dictionary<(int,int,int,bool),Texture>();
     public int Count=>pairs.Count;
     public bool NeedsOpaqueCoverage{get;private set;}
     public int Overrides=>pairs.Count(x=>x.custom);
+    public bool HasWardrobeOverride=>pairs.Any(x=>x.custom&&!x.skin);
     public int Requested{get;private set;}
     public bool Vanilla=>pairs.Any(x=>x.custom&&x.stock.shader.name.StartsWith("xukmi/",StringComparison.Ordinal));
     public int Properties{get;private set;}
     public static int Bundles=>pool.Count;
-    Pair First=>pairs.OrderByDescending(x=>x.renderer.name.Contains("jacket"))
+    Pair First=>pairs.Where(x=>!x.skin).OrderByDescending(x=>x.renderer.name.Contains("jacket"))
         .ThenByDescending(x=>x.stock.shader.name.EndsWith("ItemPlus",StringComparison.Ordinal))
         .ThenByDescending(x=>!x.stock.shader.name.Contains("alpha")).ThenByDescending(x=>x.raw.width*x.raw.height).FirstOrDefault();
     public Material Primary=>First?.stock;
@@ -232,7 +233,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
             if(skin){
                 // The portrait compositor owns the atlas. Never run skin
                 // through the cloth dye curve or release it with the garment.
-                pairs.Add(new Pair{renderer=r,slot=slot,original=original,stock=m,raw=raw,custom=true});
+                pairs.Add(new Pair{renderer=r,slot=slot,original=original,stock=m,raw=raw,custom=true,skin=true});
                 Properties+=written;
                 Debug.Log($"WARDROBE skin {r.name}[{slot}] {spec.shader} {original.name} values={written}");
                 m=null;
@@ -241,18 +242,20 @@ internal sealed partial class NativeWardrobe:IDisposable {
             if(spec.maskDye&&(!m.HasProperty("_ColorMask")||!m.GetTexture("_ColorMask")))return;
             bool footwear=actor.data.game=="kk"&&part.role=="clothes"&&(part.slot==7||part.slot==8)&&
                 spec.shader=="xukmi/MainOpaquePlus"&&surface.edits==0;
-            var key=(raw,footwear);
+            bool legacy=spec.legacyAtlas&&actor.data.game=="kk"&&QualitySettings.activeColorSpace==ColorSpace.Linear;
+            var key=(raw,footwear,legacy);
             if(!gradedMaps.TryGetValue(key,out var graded)){
                 graded=new RenderTexture(raw.width,raw.height,0,RenderTextureFormat.ARGB32){useMipMap=true,autoGenerateMips=true,wrapMode=raw.wrapMode};
                 var old=RenderTexture.active;
                 try{
                     if(!graded.Create())return;
                     dye.SetFloat("_Footwear",footwear?1:0);
+                    dye.SetFloat("_LegacyAtlas",legacy?1:0);
                     dye.SetFloat("_Blend",QualitySettings.activeColorSpace==ColorSpace.Linear?0:.22f);
                     Graphics.Blit(raw,graded,dye);
                     gradedMaps.Add(key,graded);
                 }finally{
-                    dye.SetFloat("_Footwear",0);
+                    dye.SetFloat("_Footwear",0);dye.SetFloat("_LegacyAtlas",0);
                     RenderTexture.active=old;dye.SetFloat("_Blend",1);
                     if(!gradedMaps.ContainsKey(key))Obj.Destroy(graded);
                 }
@@ -263,8 +266,9 @@ internal sealed partial class NativeWardrobe:IDisposable {
             if(spec.fabric){
                 graded.anisoLevel=4;
                 graded.mipMapBias=-.8f;
-                if(m.HasProperty("_BaseMap")&&m.GetTexture("_BaseMap")==raw)m.SetTexture("_BaseMap",graded);
             }
+            if((spec.fabric||legacy)&&m.HasProperty("_BaseMap")&&m.GetTexture("_BaseMap")==raw&&
+                (!legacy||spec.maps?.Any(x=>x.name=="_BaseMap")!=true))m.SetTexture("_BaseMap",graded);
             var entry=new Pair{renderer=r,slot=slot,original=original,stock=m,raw=raw,adjusted=graded,custom=true};
             if(coverage){
                 var pass=new Material(coverage){mainTexture=graded,mainTextureScale=m.mainTextureScale,mainTextureOffset=m.mainTextureOffset};

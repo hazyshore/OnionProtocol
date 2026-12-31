@@ -564,7 +564,8 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
             RenderSettings.ambientIntensity=1.3f;
         }
         var wardrobe=current?.wardrobe;
-        keyLight.intensity=wardrobe?.Overrides>0?(wardrobe.Vanilla?.93f:.72f):
+        // A native skin and its clothing patches do not need fabric lighting.
+        keyLight.intensity=wardrobe?.HasWardrobeOverride==true?(wardrobe.Vanilla?.93f:.72f):
             game=="KKS"?1.15f:1.07f;
         keyLight.transform.rotation=Quaternion.Euler(20,sideLight?65:0,0);
         current?.wardrobe?.Apply();dirty=true;
@@ -644,7 +645,7 @@ public sealed partial class PreviewPlayer : MonoBehaviour {
                 yaw=0;Pose(0);
             }
         }
-        if(cards.Length>1&&plugins?.materialReady==true&&current.wardrobe?.Count>0){
+        if(cards.Length>1&&plugins?.materialReady==true&&current.wardrobe?.Primary){
             int last=slot;
             var resident=current;
             var original=current.wardrobe.Primary.GetTexture("_MainTex");

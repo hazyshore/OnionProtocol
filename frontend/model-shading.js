@@ -889,7 +889,18 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       mat.defines.OP_NATIVE_BODY=1;
       if(plusBody)mat.defines.OP_PLUS_BODY=1;
       u.opSkinShadowGain=opSkinShadowGain;
-      u.opSkinShadow=value(color(input.colors?._skinshadow,[1,.82,.76]));
+      // Both stock skin programs can carry a stale _skinshadow value in
+      // the prefab. Do not multiply it into the controller's own ramp.
+      const sunshine=input.shader==="Koikano/main_skin"&&info.game==="kks";
+      const kkExtent=info.game==="kk"&&input.shader==="Shader Forge/main_skin"&&
+        changed("_ShadowExtend")&&!changed("_rampshift");
+      const controllerRamp=sunshine?1:kkExtent?Math.max(0,u.opThreshold.value)/.55:0;
+      const skinTint=color(input.colors?._skinshadow,[1,.82,.76]);
+      if(controllerRamp&&!changed("_skinshadow"))skinTint.lerp(color([1,1,1]),controllerRamp);
+      u.opSkinShadow=value(skinTint);
+      // Both renderers add .35 for the skin ramp. Avoid shifting the
+      // terminator again when the controller already supplied its extent.
+      if(Number.isFinite(input.floats?._ShadowExtend))u.opThreshold.value-=.35*controllerRamp;
       u.opSkinGloss=value(color(input.colors?._SpecularColor,[.88,.88,.88]));
       u.opSkinPower=value(Math.max(0,Math.min(1,input.floats?._SpecularPower??.2)));
       u.opSkinHeight=value(Math.max(.5,Math.min(.9999,input.floats?._SpeclarHeight??.985)));

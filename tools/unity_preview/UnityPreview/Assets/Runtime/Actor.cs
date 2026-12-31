@@ -94,7 +94,7 @@ using Obj=UnityEngine.Object;
     public ShapeData[] shapes;
     public string name,bundle,prefab,role,instance;
     public int slot,eyeLayer;
-    public int[] bones,eyeChannels;
+    public int[] bones,eyeChannels,skinChannels;
     public Sub[] groups;
     public int bind,count,position,normal,uv,uv2,skin,weight,indices,indexCount,tangent;
 }
@@ -571,6 +571,12 @@ internal sealed partial class Actor: IDisposable {
         mesh.vertices=Positions(p.position);
         if(p.normal>=0)mesh.normals=Positions(p.normal);
         mesh.uv=UV(p.uv);if(p.uv2>=0)mesh.uv2=UV(p.uv2);
+        if(p.skinChannels?.Length==2){
+            // Skin detail maps use local UV islands. A copied garment
+            // patch with no nail UV must not implicitly sample its atlas.
+            if(p.uv2<0)mesh.uv2=UV(-1);
+            mesh.uv3=UV(p.skinChannels[0]);mesh.uv4=UV(p.skinChannels[1]);
+        }
         if(p.eyeChannels!=null&&p.eyeChannels.Length>=2){
             mesh.uv2=UV(p.eyeChannels[0]);mesh.uv3=UV(p.eyeChannels[1]);
         }else if(Array.Exists(p.groups,g=>data.materials[g.material].irisProfile>0)){

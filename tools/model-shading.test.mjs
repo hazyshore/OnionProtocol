@@ -704,6 +704,43 @@ test("missing skin maps leave the fallback usable and are identified separately 
   assert.ok(!mat.userData.textureSlots.has("_NormalMapDetail"));
 });
 
+test("Koikano skin avoids the inherited KK tint and preserves a deliberate shadow edit",async t=>{
+  const {input,images}=fixture(t);
+  const sh=createShading(images,{game:"kks"},{},true);
+  t.after(()=>sh.dispose());
+  const read=async(id,shader,keys=[])=>{
+    const src={...input,id,shader,game:"kks",floats:{_ShadowExtend:.3},edited:new Set(keys)};
+    const mat=await sh.material(src,{role:"body"});
+    return unityMaterial(mat,src,0,()=>0).aligned;
+  };
+  const stock=await read("base","Koikano/main_skin");
+  const edited=await read("edit","Koikano/main_skin",["_skinshadow"]);
+  const legacy=await read("legacy","Shader Forge/main_skin");
+  assert.deepEqual(stock.skinShadow,[1,1,1]);
+  assert.notDeepEqual(stock.skinShadow,edited.skinShadow);
+  assert.deepEqual(edited.skinShadow,legacy.skinShadow);
+  assert.ok(Math.abs(stock.band[0]+.35-legacy.band[0])<1e-6);
+});
+
+test("KK body shadow control preserves custom ramp shifts and explicit skin colours",async t=>{
+  const {input,images}=fixture(t);
+  const sh=createShading(images,{game:"kk"},{},true);
+  t.after(()=>sh.dispose());
+  const read=async(id,extent,keys)=>{
+    const src={...input,id,game:"kk",floats:{_ShadowExtend:extent},edited:new Set(keys)};
+    return unityMaterial(await sh.material(src,{role:"body"}),src,0,()=>0).aligned;
+  };
+  const base=await read("original",.3,[]);
+  const narrow=await read("narrow",.3,["_ShadowExtend"]);
+  const tinted=await read("tinted",.3,["_ShadowExtend","_skinshadow"]);
+  const shifted=await read("shifted",.3,["_ShadowExtend","_rampshift"]);
+  const broad=await read("broad",.9,["_ShadowExtend"]);
+  assert.ok(narrow.band[0]<base.band[0]);
+  assert.deepEqual(narrow.skinShadow,[1,1,1]);
+  assert.deepEqual(shifted.band,base.band);
+  for(const s of [shifted,tinted,broad])assert.deepEqual(s.skinShadow,base.skinShadow);
+});
+
 test("skin cast shadows are adjustable independently of ramp depth and gloss",async t=>{
   const {shading,input}=fixture(t);
   const u=uniforms(await shading.material(input,{role:"body"}));

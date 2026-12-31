@@ -1,11 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {alignedReason,nativeSurfacePlan,paintedHairTint,garmentShaderDraft,
-  nativeBodyLayers,inheritBodyLayers,plusGarmentAtlas,duplicateDetail} from "../frontend/model-unity-material.js";
+  nativeBodyLayers,inheritBodyLayers,plusGarmentAtlas,duplicateDetail,legacyUtsAtlas} from "../frontend/model-unity-material.js";
 import {faceMaterial,previewMaterial} from "../frontend/model-materials.js";
 import {createMaterialSession} from "../frontend/model-material-session.js";
 
 const garment={role:"clothes",categoryNo:109,guid:"sample"};
+test("only KK UTS garments with ME colour atlases use the old upload transfer",()=>{
+  const source={shader:"KKUTS",edited:new Set(["_MainTex"]),textures:[{property:"_MainTex",texture:"me:12"}]};
+  for(const role of ["clothes","clothesPart"]){
+    for(const shader of ["KKUTS","KKUTSalpha","KKUTS_Tess","KKUTSalpha_Tess"])
+      assert.equal(legacyUtsAtlas("kk",{role},{...source,shader}),true);
+  }
+  for(const role of ["body","head","accessory","hair"])assert.ok(!legacyUtsAtlas("kk",{role},source));
+  assert.ok(!legacyUtsAtlas("kks",garment,source));
+  for(const patch of [{shader:"KKUTSitem"},{shader:"KKUSS"},{copied:true},{edited:new Set()},
+    {textures:[{property:"_MainTex",texture:"generated"}]},{textures:[{property:"_NormalMap",texture:"me:12"}]}])
+    assert.ok(!legacyUtsAtlas("kk",garment,{...source,...patch}));
+});
 test("ME skin layers keep masks and skin overlays on a single opaque body pass",()=>{
   const data={kind:2,main:0,mask:2,over:1,under:3,opacity:1,depthWrite:true,draw:{zTest:4,write:0,comp:8}};
   for(const property of ["_Set_HighColorMask","_Outline_Sampler","_NormalMask","_overtex1","_overtex2","_overtex3"]){
@@ -48,6 +60,11 @@ test("skin copies share native body maps only for matching atlases and coverage"
   assert.deepEqual(check().maps,body.replacement.maps);
   assert.deepEqual(check().props,[{name:"_rimV",scalar:.4}]);
   assert.deepEqual(body.replacement.props,[]);
+  body.replacement.maps.push({name:"_Set_HighColorMask",index:30});
+  body.replacement.props.push({name:"_HighColor",color:[.4,.5,.6,1]});
+  assert.deepEqual(check().props,[{name:"_HighColor",color:[0,0,0,1]},{name:"_rimV",scalar:.4}]);
+  assert.deepEqual(body.replacement.props[0].color,[.4,.5,.6,1]);
+  assert.equal(check({},{edited:new Set(["_HighColor"])}),undefined);
   for(const change of [{name:"shirt"},{mask:-1},{main:1},{under:0},{over:4},{copied:true},{garmentBit:2}])
     assert.equal(check(change),undefined);
   for(const src of [{edited:new Set(["_MainTex"])},{explicitQueue:true},{shader:"KKUTSalpha"}])

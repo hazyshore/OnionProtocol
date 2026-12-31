@@ -7,9 +7,10 @@ Shader "Onion/ClothDye" {
  #pragma fragment frag
  #include "UnityCG.cginc"
  sampler2D _MainTex;
- float _Curve,_Blend,_Footwear;
+ float _Curve,_Blend,_Footwear,_LegacyAtlas;
  fixed4 frag(v2f_img i):SV_Target{
     float4 col=tex2D(_MainTex,i.uv);
+    if(_LegacyAtlas>.5)return float4(GammaToLinearSpace(col.rgb),col.a);
     float3 c=col.rgb;
     float low=min(min(c.r,c.g),c.b),high=max(max(c.r,c.g),c.b);
     float3 dye=lerp(lerp(c,smoothstep(.267,.832,c),.88),lerp(c,smoothstep(.285,.987,c),.95),smoothstep(.2,.5,high-low));

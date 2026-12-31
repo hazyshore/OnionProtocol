@@ -66,6 +66,15 @@ export function plusGarmentAtlas(game,part,source){
     /^xukmi\/MainOpaquePlus(?:Tess)?$/.test(source.shader)&&source.edited?.has("shader")&&
     source.edited.has("_MainTex")&&source.textures.some(t=>t.property==="_MainTex"&&t.texture?.startsWith("me:"));
 }
+
+// KK's MaterialEditor uploads replacement PNGs through a colour render
+// texture. Only its clothing albedo needs that extra transfer. Controller
+// dyes, data masks and the KKS upload path retain their original encoding.
+export function legacyUtsAtlas(game,part,source){
+  return game==="kk"&&["clothes","clothesPart"].includes(part?.role)&&
+    /^KKUTS(?:alpha)?(?:_Tess)?$/.test(source.shader)&&!source.copied&&
+    !!source.edited?.has("_MainTex")&&source.textures.some(t=>t.property==="_MainTex"&&t.texture?.startsWith("me:"));
+}
 export function duplicateDetail(source,maps){
   if(source.edited?.has("_DetailMask")||source.edited?.has("_NormalMap"))return -1;
   const normal=maps.find(m=>m.name==="_NormalMap");
@@ -74,8 +83,8 @@ export function duplicateDetail(source,maps){
     m.uv.every((v,i)=>v===normal.uv[i]));
 }
 
-// A skin patch on tight clothing can share triangles with the body. Both
-// passes must shade the same pixels identically even at equal depth.
+// A skin patch on tight clothing can share triangles with the body.
+// Keep the same coverage and diffuse layers across their boundary.
 export function inheritBodyLayers(body,patch,source){
   if(body?.replacement?.shader!=="KKUTS"||!/^c[fm]_m_body$/.test(body.name)||
      patch.name!=="DoNotEdit_"+body.name||patch.kind!==2||patch.copied||patch.replacement||
@@ -90,7 +99,13 @@ export function inheritBodyLayers(body,patch,source){
     if(!["_rimV","_rimpower","_SpecularPower"].includes(name)||!Number.isFinite(source.floats?.[name]))return;
     props.push({name,scalar:source.floats[name]});
   }
-  patch.replacement={...body.replacement,props:[...body.replacement.props,...props]};
+  // ChaCopyBodyMaterial copies the controller skin before ME applies the
+  // body's extra KKUTS highlight. Repeating that highlight on the patch
+  // creates a bright streak which stops abruptly at the garment edge.
+  const spec=body.replacement;
+  const inherited=spec.maps.some(m=>m.name==="_Set_HighColorMask")?
+    [...spec.props.filter(p=>p.name!=="_HighColor"),{name:"_HighColor",color:[0,0,0,1]}]:spec.props;
+  patch.replacement={...spec,props:[...inherited,...props]};
 }
 
 // ChaCopyBodyMaterial adds a second patch of skin to some garments.

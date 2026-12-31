@@ -13,7 +13,7 @@ using Obj=UnityEngine.Object;
 [Serializable] internal class WardrobeMap {public string name; public float[] uv; public int index; public bool linear;}
 [Serializable] internal class WardrobeKeyword {public string name; public bool on;}
 [Serializable] internal class WardrobeOverride {
-    public bool oldHair,fabric,contour,faceEdge,restoreAlpha,maskDye,cutout;
+    public bool oldHair,fabric,contour,faceEdge,restoreAlpha,maskDye,cutout,legacyAtlas;
     public string shader;
     public WardrobeProperty[] @base;
     public string[] initialKeywords;
