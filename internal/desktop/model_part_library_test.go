@@ -35,6 +35,68 @@ func TestPartLibrarySlotLimits(t *testing.T) {
 	}
 }
 
+func TestLocalShoeDefaultColors(t *testing.T) {
+	clothes, parts := mpEditorMap(), &editorMP{kind: 'a'}
+	clothes.set("parts", parts)
+	for range garmentNames {
+		p, layers := mpEditorMap(), &editorMP{kind: 'a'}
+		p.set("colorInfo", layers)
+		for range 4 {
+			layer, color := mpEditorMap(), &editorMP{kind: 'a'}
+			for range 4 {
+				color.items = append(color.items, mpEditorValue(float32(1)))
+			}
+			layer.set("baseColor", color)
+			layer.set("pattern", mpEditorValue(0))
+			layers.items = append(layers.items, layer)
+		}
+		parts.items = append(parts.items, p)
+	}
+	c := &editorCard{}
+	records, err := sculptResolverInfo(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := sculptModRow("old", "outfit0.ChaFileClothes.ShoesOuter", 42, 112)
+	records.items = append(records.items, mpEditorValue(row.append(nil)))
+	test := func(edit ModelGarmentEdit, want bool) {
+		t.Helper()
+		result := requestedShoeColors(c, 0, clothes, []ModelGarmentEdit{edit})
+		if _, ok := result[edit.Index]; ok != want {
+			t.Fatalf("%+v: %v", edit, result)
+		}
+	}
+	test(ModelGarmentEdit{Index: 8, ID: 42, GUID: "OLD"}, false)
+	test(ModelGarmentEdit{Index: 7, ID: 42, GUID: "old"}, true)
+	test(ModelGarmentEdit{Index: 8, ID: 42, Path: "suit.png"}, false)
+	test(ModelGarmentEdit{Index: 6, ID: 42, GUID: "new"}, false)
+	edit := ModelGarmentEdit{Index: 8, ID: 42, GUID: "new"}
+	layers := parts.items[8].at("colorInfo")
+	layers.items[1].set("pattern", mpEditorValue(5))
+	test(edit, false)
+	layers.items[1].set("pattern", mpEditorValue(0))
+	test(edit, true)
+	dyes := [][]float32{{.2, .3, .4, 1}, {.7, .4, .1, 1}, {.9, .8, .7, 1}}
+	if err := applyShoeColors(clothes, 8, dyes); err != nil {
+		t.Fatal(err)
+	}
+	test(edit, false)
+	if !plainShoePalette(parts.items[7].at("colorInfo")) {
+		t.Fatal("changed indoor shoes")
+	}
+	for i, layer := range layers.items {
+		for j, v := range layer.at("baseColor").items {
+			want := float32(1)
+			if i < 3 {
+				want = dyes[i][j]
+			}
+			if v.value != want {
+				t.Fatalf("layer %d channel %d: %v", i, j, v.value)
+			}
+		}
+	}
+}
+
 // Optional local round trip through the existing reader. No game or desktop
 // process is needed, and the output goes into the temporary test directory.
 func TestLocalPartLibraryShoes(t *testing.T) {

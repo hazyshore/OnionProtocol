@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import gc
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -30,7 +31,11 @@ def select(assets,character):
     for p in character["pieces"]:
         if custom_top and p["role"]=="clothesPart":continue
         role,slot=p["role"],p["index"]
-        if role=="clothes" and slot in (7,8) and slot!=shoe:continue
+        if role=="clothes" and slot in (7,8) and slot!=shoe:
+            if not p.get("shoeDefaults"):continue
+            # An outfit export includes both shoes. Only read the inactive
+            # prefab's palette, never export a second pair of meshes.
+            p=dict(p,paletteOnly=True)
         spec=assets.piece(p)
         if spec is None:
             if role=="head" and not (p.get("asset")=="p_cf_head_00" and p.get("guid")=="deathweasel.nohead"):
@@ -39,6 +44,23 @@ def select(assets,character):
             continue
         rows.append((p,spec))
     return rows
+
+
+def shoe_palette(tree):
+    """Read the three dye channels from the selected clothing controller."""
+    for _,_,data in tree.scripts({"ChaClothesComponent"}):
+        if not data.get("m_Enabled",True):continue
+        colors=[]
+        for channel in ("01","02","03"):
+            color=data.get("defMainColor"+channel)
+            if not (data.get("useColorN"+channel) or data.get("useColorA"+channel)):
+                colors.append([1,1,1,1])
+                continue
+            if not isinstance(color,dict):return None
+            rgb=[color.get(k) for k in "rgb"]
+            if not all(type(v) in (float,int) and math.isfinite(v) and 0<=v<=1 for v in rgb):return None
+            colors.append(rgb+[1])
+        if any(c!=[1,1,1,1] for c in colors):return colors
 
 
 def prefab_signature(tree):
@@ -238,11 +260,20 @@ def character(root,ch,encoder=None,feed=None):
     roots={}
     parts=[]
     meshes=[]
+    shoe_colors={}
     for p,spec in rows:
         role=p["role"]
         check_cancel()
         try:
             model=tree if role=="head" else tree_for(a,p,spec)[1]
+            if p.get("shoeDefaults") and role=="clothes" and p["index"] in (7,8):
+                colors=shoe_palette(model)
+                if colors:
+                    shoe_colors[str(p["index"])]=colors
+                    snapshot=p["cardMaterialSnapshot"]
+                    layers=[dict(layer,baseColor=color) for layer,color in zip(snapshot["clothesColors"],colors)]
+                    p=dict(p,cardMaterialSnapshot=dict(snapshot,clothesColors=layers))
+                if p.get("paletteOnly"):continue
             batch=list(export_part(rig,model,p,spec,out,mats,face))
             if not batch and role not in ("body","head"):continue
             if role=="accessory" and p["index"] in slots:
@@ -269,6 +300,7 @@ def character(root,ch,encoder=None,feed=None):
               faceEditor=dict(eyes=(ch.get("status") or {}).get("eyesPtn",0),mouth=0,open=0,
                               eyeSets=eye_sets(mats,meshes),eyeControl=face.control,browControl=face.brow),
               boneRoots=list(roots.values()),bodyDynamics=body_components(rig.body),hairColliders=colliders(rig.body),bustDynamics=body_profile(ch),topKind=ch["clothes"]["parts"][0].get("id",0))
+    if shoe_colors:view["shoeColors"]=shoe_colors
     settings=ch.get("graphics") or {}
     ramps,ramp=lighting_choices(mats,settings)
     globals_=dict(ramps=ramps,values=dict(_ambientshadowG=[.019,.027,.039,settings.get("shadowDepth",.26)],

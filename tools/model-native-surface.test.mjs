@@ -110,6 +110,19 @@ test("KK Plus accessory cutouts use native reflections only with an explicit ear
   assert.equal(plan(part,src,s,false,"kks"),undefined);
 });
 
+test("dyed Plus shoes retain their native normal and reflection maps without overriding edits",()=>{
+  const shoes={role:"clothes",categoryNo:112,partIndex:8};
+  const source={shader:"xukmi/MainOpaquePlus",runtimeClothes:{useColor:true},
+    textures:[texture,{property:"_NormalMap",texture:"normal"}]};
+  const s={...surface,kind:0,draw:{...surface.draw,queue:2450}};
+  assert.deepEqual(plan(shoes,source,s),{direct:true});
+  assert.equal(plan(garment,source,s),undefined);
+  assert.equal(plan(shoes,{...source,edited:new Set(["_MainTex"])},s),undefined);
+  assert.equal(plan(shoes,source,{...s,mask:1}),undefined);
+  assert.equal(plan(shoes,source,{...s,opacity:.7}),undefined);
+  assert.equal(plan(shoes,source,s,false,"kks"),undefined);
+});
+
 test("native coverage is limited to unmasked depth-writing alpha with the known blend equation",()=>{
   assert.deepEqual(plan(),{restoreAlpha:true});
   assert.equal(plan(garment,material,surface,true),undefined);

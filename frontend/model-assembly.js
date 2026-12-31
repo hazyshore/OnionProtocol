@@ -89,7 +89,8 @@ export function assemblyPanel(api,change,actions){
   restore.disabled=target<0?!items.some(Boolean):!items[target];
   by("clear").hidden=target<0;
   by("clear").disabled=!(items[target]?.id??base?.[target]);
-  by("status").textContent=feedback||status||(!clothing()?picker.hint():mods?"单件沿用原卡配色，应用后可在「材质」调整。":
+  const dyeHint=target===7||target===8?"原鞋为纯白且无图案时，新鞋采用 Mod 默认配色。":"单件沿用原卡配色，应用后可在「材质」调整。";
+  by("status").textContent=feedback||status||(!clothing()?picker.hint():mods?dyeHint:
    target<0?"选择服装卡替换九个衣装槽，保留原发型和饰品。":"选择服装卡只取"+label(target)+"，其余部位保持不变。");
   by("status").title=by("status").textContent;
   document.getElementById("model-file").textContent=target<0?"从文件选整套":"从文件选"+label(target);

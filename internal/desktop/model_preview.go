@@ -663,6 +663,11 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	for _, piece := range character["pieces"].([]modelFields) {
 		if piece["role"] == "clothes" && piece["categoryNo"] == 112 {
 			hasShoes = true
+			if sculpt != nil {
+				if _, ok := sculpt.shoeColors[piece["index"].(int)]; ok {
+					piece["shoeDefaults"] = true
+				}
+			}
 		}
 		if piece["role"] == "clothes" && piece["index"] == 0 {
 			id, ok := mpEditorValue(piece["fields"].(modelFields)["emblemeId"]).integer()
@@ -729,6 +734,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		Meshes           []accessoryMesh
 		Materials        []previewEyeMaterial
 		CharacterPreview struct {
+			ShoeColors map[int][][]float32
 			SculptPose json.RawMessage
 			BoneRoots  []modelBoneRoot
 			Motion     struct {
@@ -800,6 +806,11 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		}
 		warm.retained = m.session.tagOutfit(packet, group, outfit)
 		return info, nil
+	}
+	if sculpt != nil {
+		for slot := range sculpt.shoeColors {
+			sculpt.shoeColors[slot] = reply.CharacterPreview.ShoeColors[slot]
+		}
 	}
 	var heel *previewHeel
 	for _, part := range reply.CharacterPreview.Parts {

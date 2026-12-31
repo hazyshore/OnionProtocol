@@ -7,7 +7,7 @@ Shader "Onion/ClothDye" {
  #pragma fragment frag
  #include "UnityCG.cginc"
  sampler2D _MainTex;
- float _Curve,_Blend;
+ float _Curve,_Blend,_Footwear;
  fixed4 frag(v2f_img i):SV_Target{
     float4 col=tex2D(_MainTex,i.uv);
     float3 c=col.rgb;
@@ -16,6 +16,9 @@ Shader "Onion/ClothDye" {
     float saturation=smoothstep(.06,.23,high-low);
     float3 tuned=max(0,dye-(1-dye)*float3(.095,.069,.012)*_Curve);
     col.rgb=lerp(c,lerp(lerp(dye,tuned,saturation),c,.91*smoothstep(.59,.89,low)),_Blend);
+    // Leave headroom for the additive leather reflection before the KK LUT.
+    // Scale the three channels together to preserve the painted hue.
+    col.rgb*=1-.34*_Footwear*smoothstep(.14,.78,high);
     return col;
  }
  ENDCG

@@ -137,6 +137,13 @@ export function nativeSurfacePlan(game,part,source,surface,reason,repeated=false
   if(reason==="cutoutHair"&&!repeated&&surface.depthWrite&&shader==="Shader Forge/main_hair"&&
      surface.main>=0&&!changed("shader"))return {cutout:true};
   if(reason==="cutoutHair"||surface.kind===1||!["clothes","clothesPart","accessory"].includes(part.role))return;
+  // The clothing controller has already baked the dye mask into MainTex.
+  // Keep the original leather reflection and normal response on footwear.
+  if(game==="kk"&&part.role==="clothes"&&part.categoryNo===112&&shader==="xukmi/MainOpaquePlus"&&
+     source.runtimeClothes?.useColor&&!reason&&!changed("shader")&&!changed("_MainTex")&&
+     surface.opacity===1&&surface.depthWrite&&surface.main>=0&&surface.draw?.zTest===4&&
+     surface.draw.queue<=2500&&!surface.aligned?.sheer&&!surface.aligned?.depthFirst&&
+     mapped("_MainTex")&&mapped("_NormalMap")&&!mapped("_AlphaMask"))return {direct:true};
   if(surface.opacity!==1||!surface.depthWrite||surface.aligned?.depthFirst||surface.aligned?.sheer||
      surface.draw?.zTest!==4||source.runtimeClothes?.useColor)return;
   if(part.role==="accessory"&&!surface.blend&&shader==="Shader Forge/main_item"&&surface.aligned?.itemMask&&

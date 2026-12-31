@@ -38,6 +38,8 @@ type sculptRequest struct {
 	trial *trialEdit
 	token string
 	draft ModelSculptDraft
+	// Resolved locally for a new shoe selection, never supplied by the UI.
+	shoeColors map[int][][]float32
 }
 
 var errSculpt = errors.New("卡内形态或饰品槽数据不完整，已停止编辑")
@@ -265,6 +267,15 @@ func (req *sculptRequest) applyWithTrial(c *editorCard, outfit int, effects **mo
 		b.raw = raw
 	}
 	if len(d.Garments) > 0 {
+		if effects != nil {
+			req.shoeColors = requestedShoeColors(c, outfit, r.segments[0], d.Garments)
+		} else {
+			for slot, colors := range req.shoeColors {
+				if err := applyShoeColors(r.segments[0], slot, colors); err != nil {
+					return err
+				}
+			}
+		}
 		if err := r.writeGarments(c, outfit, d.Garments); err != nil {
 			return err
 		}

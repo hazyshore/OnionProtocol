@@ -7,6 +7,88 @@ import (
 	"strings"
 )
 
+// A direct shoe pick can inherit an unused all-white palette from the old
+// slot. Keep authored dyes and patterns, and never recolor a card on open.
+func requestedShoeColors(c *editorCard, outfit int, clothes *editorMP, edits []ModelGarmentEdit) map[int][][]float32 {
+	var result map[int][][]float32
+	parts := clothes.at("parts")
+	for _, e := range edits {
+		if (e.Index != 7 && e.Index != 8) || e.Path != "" || e.GUID == "" || e.ID <= 0 || parts == nil || e.Index >= len(parts.items) {
+			continue
+		}
+		slot := parts.items[e.Index]
+		if !plainShoePalette(slot.at("colorInfo")) {
+			continue
+		}
+		records, err := garmentRecords(c)
+		if err != nil {
+			continue
+		}
+		property := fmt.Sprintf("outfit%d.ChaFileClothes.%s", outfit, garmentNames[e.Index])
+		same := false
+		for _, record := range records {
+			row := editorUnwrap(record)
+			id, _ := row.at("Slot").integer()
+			if row.at("Property").text() == property && strings.EqualFold(row.at("ModID").text(), e.GUID) && id == e.ID {
+				same = true
+				break
+			}
+		}
+		if !same {
+			if result == nil {
+				result = make(map[int][][]float32)
+			}
+			result[e.Index] = nil
+		}
+	}
+	return result
+}
+
+func plainShoePalette(layers *editorMP) bool {
+	if layers == nil || len(layers.items) < 3 {
+		return false
+	}
+	for _, layer := range layers.items[:3] {
+		pattern, valid := layer.at("pattern").integer()
+		color := layer.at("baseColor")
+		if !valid || pattern != 0 || color == nil || len(color.items) != 4 {
+			return false
+		}
+		for _, channel := range color.items {
+			if n, ok := modelNumber(channel); !ok || n != 1 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func applyShoeColors(clothes *editorMP, slot int, colors [][]float32) error {
+	if len(colors) == 0 {
+		return nil
+	}
+	parts := clothes.at("parts")
+	if (slot != 7 && slot != 8) || parts == nil || slot >= len(parts.items) || len(colors) != 3 {
+		return errGarment
+	}
+	layers := parts.items[slot].at("colorInfo")
+	if !plainShoePalette(layers) {
+		return errGarment
+	}
+	for i, color := range colors {
+		if len(color) != 4 {
+			return errGarment
+		}
+		for j, v := range color[:3] {
+			if !(v >= 0 && v <= 1) {
+				return errGarment
+			}
+			layers.items[i].at("baseColor").items[j] = mpEditorValue(v)
+		}
+	}
+	return nil
+}
+
 // Each garment is relative to the original character. Re-read imported cards
 // on save and require the same content used to construct the preview.
 type ModelGarmentEdit struct {

@@ -99,7 +99,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
         }
         return coverageCommands;
     }
-    readonly Dictionary<Texture,RenderTexture> gradedMaps=new Dictionary<Texture,RenderTexture>();
+    readonly Dictionary<(Texture,bool),RenderTexture> gradedMaps=new Dictionary<(Texture,bool),RenderTexture>();
     public int Count=>pairs.Count;
     public bool NeedsOpaqueCoverage{get;private set;}
     public int Overrides=>pairs.Count(x=>x.custom);
@@ -176,7 +176,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
             return null;
         }finally{if(m)Obj.Destroy(m);}
     }
-    void OverrideSlot(Actor actor,SkinnedMeshRenderer r,int slot,Surface surface,PluginLab plugins,Material dye){
+    void OverrideSlot(Actor actor,SkinnedMeshRenderer r,int slot,Surface surface,PluginLab plugins,Material dye,Part part){
         var spec=surface.replacement;
         if(spec?.shader?.StartsWith("Az/",StringComparison.Ordinal)==true){
             ApplyAz(actor,r,slot,surface,plugins);
@@ -217,16 +217,22 @@ internal sealed partial class NativeWardrobe:IDisposable {
             int written=plugins.SetWardrobeValues(m,spec.props);
             spec.ApplyKeywords(m);
             if(spec.maskDye&&(!m.HasProperty("_ColorMask")||!m.GetTexture("_ColorMask")))return;
-            if(!gradedMaps.TryGetValue(raw,out var graded)){
+            bool footwear=actor.data.game=="kk"&&part.role=="clothes"&&(part.slot==7||part.slot==8)&&
+                spec.shader=="xukmi/MainOpaquePlus"&&surface.edits==0;
+            var key=(raw,footwear);
+            if(!gradedMaps.TryGetValue(key,out var graded)){
                 graded=new RenderTexture(raw.width,raw.height,0,RenderTextureFormat.ARGB32){useMipMap=true,autoGenerateMips=true,wrapMode=raw.wrapMode};
                 var old=RenderTexture.active;
                 try{
                     if(!graded.Create())return;
-                    dye.SetFloat("_Blend",QualitySettings.activeColorSpace==ColorSpace.Linear?0:.22f);Graphics.Blit(raw,graded,dye);
-                    gradedMaps.Add(raw,graded);
+                    dye.SetFloat("_Footwear",footwear?1:0);
+                    dye.SetFloat("_Blend",QualitySettings.activeColorSpace==ColorSpace.Linear?0:.22f);
+                    Graphics.Blit(raw,graded,dye);
+                    gradedMaps.Add(key,graded);
                 }finally{
+                    dye.SetFloat("_Footwear",0);
                     RenderTexture.active=old;dye.SetFloat("_Blend",1);
-                    if(!gradedMaps.ContainsKey(raw))Obj.Destroy(graded);
+                    if(!gradedMaps.ContainsKey(key))Obj.Destroy(graded);
                 }
             }
             // Imported UTS fabric supplies both dye and a tangent-space map.
@@ -312,7 +318,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
                     if(string.IsNullOrEmpty(candidate.replacement?.shader))continue;
                     overridden=true;
                     Requested++;
-                    try{OverrideSlot(actor,r,j,candidate,plugins,dye);}
+                    try{OverrideSlot(actor,r,j,candidate,plugins,dye,part);}
                     catch(Exception ex){Debug.LogWarning("WARDROBE slot fallback "+ex.Message);}
                 }
                 if(overridden)continue;

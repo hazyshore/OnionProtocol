@@ -321,6 +321,15 @@ class CoreTests(unittest.TestCase):
         geometry.set_hair_length(tree,0)
         self.assertAlmostEqual(tree.nodes[0]["position"][1],-.13)
 
+    def test_shoe_palette_only_uses_enabled_valid_channels(self):
+        component=dict(useColorN01=1,useColorA03=1,defMainColor01=dict(r=.2,g=.3,b=.4,a=0),
+                       defMainColor03=dict(r=1,g=.6,b=.2,a=1))
+        tree=Obj(scripts=lambda _: [(0,"ChaClothesComponent",component)])
+        self.assertEqual(reader.shoe_palette(tree),[[.2,.3,.4,1],[1,1,1,1],[1,.6,.2,1]])
+        for bad in (None,dict(r=float("nan"),g=0,b=1),dict(r=1.1,g=1,b=1)):
+            component["defMainColor01"]=bad
+            self.assertIsNone(reader.shoe_palette(tree))
+
     def test_cloth_groups_follow_renderer_not_slot_or_order(self):
         ref=lambda i:dict(m_FileID=0,m_PathID=i)
         controller=dict(rendNormal01=[ref(7)],rendAlpha01=[ref(4)],rendNormal02=[ref(2)],
