@@ -6,6 +6,7 @@ const dns = require('node:dns')
 const fs = require('node:fs')
 const http = require('node:http')
 const Module = require('node:module')
+const { fileURLToPath } = require('node:url')
 
 const originalLoad = Module._load
 const capturedWorkerArgs = []
@@ -1413,9 +1414,9 @@ async function main() {
       send: async (fragment) => {
         const text = String(fragment)
         sentFiles.push(text)
-        const match = text.match(/file:\/\/\/([^"'\s>]+)/)
+        const match = text.match(/file:\/\/\/[^"'\s>]+/)
         if (match && !sentDownloadFilePath) {
-          sentDownloadFilePath = decodeURIComponent(match[1]).replace(/\//g, process.platform === 'win32' ? '\\' : '/')
+          sentDownloadFilePath = fileURLToPath(match[0])
         }
         return ['message-id']
       },
