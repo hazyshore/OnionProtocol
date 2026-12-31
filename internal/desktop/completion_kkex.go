@@ -16,7 +16,7 @@ func completionReadKKEx(block *io.SectionReader) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if value, err := mpDecode(raw); err == nil {
+		if value, err := mpDecodeBorrowed(raw); err == nil {
 			return value, nil
 		}
 	}
@@ -55,7 +55,7 @@ func completionReadKKEx(block *io.SectionReader) (any, error) {
 				if err != nil {
 					return nil, err
 				}
-				if plugin, err := mpDecode(raw); err == nil {
+				if plugin, err := mpDecodeBorrowed(raw); err == nil {
 					result[name] = plugin
 				}
 			}
@@ -73,12 +73,26 @@ var errCompletionKKEx = errors.New("无法解析 KKEx MessagePack")
 type completionMPReader struct {
 	block         *io.SectionReader
 	offset, nodes int64
+	window        [8192]byte
+	windowStart   int64
+	windowSize    int
 }
 
 func (r *completionMPReader) take(p []byte) error {
-	if _, err := r.block.ReadAt(p, r.offset); err != nil {
-		return err
+	// Parse neighboring headers from a single read. Large skipped blobs only
+	// move the cursor; the next header refills the window at its own offset.
+	if len(p) > len(r.window) || int64(len(p)) > r.block.Size()-r.offset {
+		return errCompletionKKEx
 	}
+	start := int(r.offset - r.windowStart)
+	if start+len(p) > r.windowSize {
+		n := min(int64(len(r.window)), r.block.Size()-r.offset)
+		if _, err := r.block.ReadAt(r.window[:n], r.offset); err != nil {
+			return err
+		}
+		r.windowStart, r.windowSize, start = r.offset, int(n), 0
+	}
+	copy(p, r.window[start:start+len(p)])
 	r.offset += int64(len(p))
 	return nil
 }

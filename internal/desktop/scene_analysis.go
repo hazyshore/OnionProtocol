@@ -300,7 +300,7 @@ func (info *sceneAnalysis) collectNotes() {
 
 func discoverSceneCharacters(ctx context.Context, payload *io.SectionReader) ([]sceneEmbeddedCharacter, error) {
 	cards := []sceneEmbeddedCharacter{}
-	err := visitModScenePartsWith(ctx, payload, func(*io.SectionReader) error { return nil }, func(data any) {
+	err := visitModScenePartsWith(ctx, payload, nil, func(data any) {
 		cards = append(cards, data.(sceneEmbeddedCharacter))
 	}, func(r *io.SectionReader, start int64, embedded bool) (any, int64, error) {
 		if len(cards) >= 10000 {

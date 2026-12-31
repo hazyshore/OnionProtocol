@@ -20,7 +20,6 @@ const (
 )
 
 var (
-	modIDMarker      = regexp.MustCompile("(?i)ModID")
 	modIDRecord      = regexp.MustCompile("(?i)^ModID[.\\x00-\\x20]*([^\\x00<>\\r\\n]{3,180}?)[.\\x00-\\x20]*Slot")
 	modGUIDPattern   = regexp.MustCompile("(?i)\\b(?:com|org|net|jp|kk|kks|sideloader|illusionmods)[a-z0-9_.-]{5,}\\b")
 	characterHeader  = regexp.MustCompile("【KoiKatuChara(?:Sun|SP|S)?】")
@@ -82,11 +81,19 @@ func visitModCoordinateKKEx(payload *io.SectionReader, chunk []byte, length int,
 		if size <= 0 || size >= cardMPMaxBlob || size > payload.Size()-begin {
 			continue
 		}
-		raw, err := readModCardRange(payload, begin, size)
-		if err != nil {
-			return err
+		// The visitor consumes the decoded block synchronously. Reuse bytes
+		// already in this chunk, and never copy embedded textures on decode.
+		var raw []byte
+		if size <= int64(len(chunk)-start-8) {
+			raw = chunk[start+8 : start+8+int(size)]
+		} else {
+			var err error
+			raw, err = readModCardRange(payload, begin, size)
+			if err != nil {
+				return err
+			}
 		}
-		if data, err := mpDecode(raw); err == nil {
+		if data, err := mpDecodeBorrowed(raw); err == nil {
 			visit(data)
 		}
 	}
@@ -123,12 +130,15 @@ func collectModIDRecords(raw []byte, length int, guids map[string]bool, formal b
 	if formal {
 		source = modBinaryRecovery
 	}
-	for start := 0; start < length; {
-		location := modIDMarker.FindIndex(raw[start:])
-		if location == nil || start+location[0] >= length {
-			break
+	// The literal ModID only has ASCII case variants. Avoid running a Unicode
+	// regexp over binary textures, but keep the strict record match (including
+	// Slot and the lookahead across chunk boundaries) for every candidate.
+	for start, end := 0, min(length, len(raw)-4); start < end; {
+		if raw[start]|0x20 != 'm' || raw[start+1]|0x20 != 'o' || raw[start+2]|0x20 != 'd' ||
+			raw[start+3]|0x20 != 'i' || raw[start+4]|0x20 != 'd' {
+			start++
+			continue
 		}
-		start += location[0]
 		match := modIDRecord.FindSubmatch(raw[start:min(len(raw), start+modCardLookahead)])
 		if len(match) > 0 {
 			addModGUIDCandidate(guids, string(match[1]), source)
@@ -139,65 +149,13 @@ func collectModIDRecords(raw []byte, length int, guids map[string]bool, formal b
 
 func archiveSceneGUIDs(ctx context.Context, payload *io.SectionReader) (map[string]bool, error) {
 	guids := map[string]bool{}
-	err := visitModSceneParts(ctx, payload, func(outside *io.SectionReader) error {
-		return scanModIDRecords(ctx, outside, guids)
-	}, func(data any) { collectModExtSave(data, guids) })
+	err := scanModSceneDependencies(ctx, payload, guids, guids)
 	for guid := range guids {
 		if scenePluginGUID(guid) {
 			delete(guids, guid)
 		}
 	}
 	return guids, err
-}
-
-func visitModSceneParts(ctx context.Context, payload *io.SectionReader, studio func(*io.SectionReader) error, embedded func(any)) error {
-	return visitModScenePartsWith(ctx, payload, studio, embedded, readModCharacter)
-}
-
-func visitModScenePartsWith(ctx context.Context, payload *io.SectionReader, studio func(*io.SectionReader) error, embedded func(any),
-	read func(*io.SectionReader, int64, bool) (any, int64, error)) error {
-	header, err := readModCardRange(payload, 0, min(64, payload.Size()))
-	if err != nil {
-		return err
-	}
-	if sceneVersion(header) == "" {
-		return errors.New("无法读取场景卡头")
-	}
-	// Discover embedded cards in file order and scan only the surrounding Studio
-	// data for raw ModID records. Inside a character only its KKEx UAR records count.
-	scanFrom := int64(0)
-	err = scanModCard(ctx, payload, func(chunk []byte, length int, offset int64) error {
-		for start := 0; start < length; {
-			index := bytes.Index(chunk[start:], characterMarker)
-			if index < 0 || start+index >= length {
-				break
-			}
-			marker := offset + int64(start+index)
-			start += index + len(characterMarker)
-			cardStart := marker - 5
-			if cardStart < scanFrom {
-				continue
-			}
-			data, cardEnd, err := read(payload, cardStart, true)
-			if err != nil {
-				if cardEnd > 0 {
-					return err
-				}
-				continue
-			}
-			outside := io.NewSectionReader(payload, scanFrom, cardStart-scanFrom)
-			if err := studio(outside); err != nil {
-				return err
-			}
-			embedded(data)
-			scanFrom = cardEnd
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	return studio(io.NewSectionReader(payload, scanFrom, payload.Size()-scanFrom))
 }
 
 func scenePluginGUID(guid string) bool {

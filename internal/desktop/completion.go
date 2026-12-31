@@ -355,56 +355,28 @@ func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ Completio
 		return CompletionReport{}, err
 	}
 	out := CompletionReport{ID: shareID(), Rows: []CompletionRow{}, Warnings: []string{}}
-	seen := map[string]bool{}
-	kkFallback := a.repository.configuredPath("kk_mods") == "" && a.repository.configuredPath("kks_mods") != ""
-	type parsedCompletionCard struct {
-		path, game, kind string
-		requirements     map[string]completionRequirement
-		shaders          map[string]completionShader
+	results, err := a.parseCompletionCards(ctx, db, cards)
+	if err != nil {
+		return CompletionReport{}, err
 	}
-	var parsed []parsedCompletionCard
+	parsed := results[:0]
 	var newCache []completionCacheRecord
 	hasShaders := false
-	for i, card := range cards {
-		if err := ctx.Err(); err != nil {
-			return CompletionReport{}, modErr("检查卡片", err)
+	for _, item := range results {
+		if item.warning != "" {
+			out.Warnings = append(out.Warnings, item.warning)
 		}
-		a.repository.report("正在检查卡片依赖", i, len(cards), filepath.Base(card.Path))
-		file, err := shareSingleFile(card.Path)
-		if err != nil {
-			out.Warnings = append(out.Warnings, filepath.Base(card.Path)+" · "+err.Error())
+		if item.path == "" {
 			continue
 		}
-		key := normalizedModKey(file.path())
-		if seen[key] {
-			continue
+		if item.fresh {
+			newCache = append(newCache, item.completionCacheRecord)
 		}
-		seen[key] = true
-		meta, err := shareCardMeta(file)
-		if err != nil || meta == nil {
-			out.Warnings = append(out.Warnings, card.Name+" · 无法识别卡片")
-			continue
-		}
-		game := a.completionGame(meta, file.path(), card.Game)
-		if game == "kk" && kkFallback {
-			game = "kks"
-		}
-		record, cached := readCompletionCache(ctx, db, file, meta)
-		if !cached {
-			record.requirements, record.shaders, err = completionCardDependencies(ctx, file, meta)
-			if err != nil {
-				if ctx.Err() != nil {
-					return CompletionReport{}, modErr("检查卡片", ctx.Err())
-				}
-				out.Warnings = append(out.Warnings, filepath.Base(file.path())+" · "+err.Error())
-				continue
-			}
-			newCache = append(newCache, record)
-		}
-		parsed = append(parsed, parsedCompletionCard{file.path(), game, meta.Kind, record.requirements, record.shaders})
-		out.Total += len(record.requirements) + len(record.shaders)
-		hasShaders = hasShaders || len(record.shaders) > 0
+		parsed = append(parsed, item)
+		out.Total += len(item.requirements) + len(item.shaders)
+		hasShaders = hasShaders || len(item.shaders) > 0
 	}
+	clear(results[len(parsed):])
 	if len(parsed) == 0 && len(out.Warnings) > 0 {
 		return CompletionReport{}, fmt.Errorf("没有可检查的卡片：%s", out.Warnings[0])
 	}
@@ -431,6 +403,10 @@ func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ Completio
 	// local slots and properties for the same repository file.
 	type lookup struct{ game, guid, category, slot string }
 	resolutions := map[lookup]resolution{}
+	// Initial destinations depend only on the game. File operations still
+	// revalidate the current settings and paths when the user confirms.
+	type destinations struct{ copyRoot, downloadRoot string }
+	roots := map[string]destinations{}
 	out.Rows = make([]CompletionRow, 0, out.Total)
 	for i, card := range parsed {
 		if err := ctx.Err(); err != nil {
@@ -440,10 +416,14 @@ func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ Completio
 		game := card.game
 		gameSource := game + "_mods"
 		baseRow := CompletionRow{Card: filepath.Base(card.path), CardPath: card.path, Game: card.game, Cloud: "unchecked", TargetFolder: completionCharacterFolder, kind: card.kind}
-		copyDest, _ := completionTarget(a.repository, card.game, false)
-		if downloadDest, err := completionDownloadDestination(a.repository, baseRow); err == nil {
-			baseRow.DownloadDirectory = downloadDest.Root
+		dest, known := roots[game]
+		if !known {
+			copyDest, _ := completionTarget(a.repository, game, false)
+			downloadDest, _ := completionDownloadDestination(a.repository, baseRow)
+			dest = destinations{copyDest.Root, downloadDest.Root}
+			roots[game] = dest
 		}
+		baseRow.DownloadDirectory = dest.downloadRoot
 		for _, guid := range slices.Sorted(maps.Keys(card.requirements)) {
 			req := card.requirements[guid]
 			key := lookup{game, guid, req.Category, req.Slot}
@@ -464,8 +444,8 @@ func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ Completio
 				row.TargetFolder = completionSceneFolder
 			}
 			row.Local, row.Name, row.Diagnostic, row.ModPath, row.candidate = resolved.state, resolved.mod.Name, resolved.diagnostic, resolved.mod.Path, resolved.mod
-			if row.copyable() && copyDest.Root != "" {
-				row.CopyDirectory = filepath.Join(copyDest.Root, completionCopyRelative(row.TargetFolder, row.candidate.Author))
+			if row.copyable() && dest.copyRoot != "" {
+				row.CopyDirectory = filepath.Join(dest.copyRoot, completionCopyRelative(row.TargetFolder, row.candidate.Author))
 			}
 			out.Rows = append(out.Rows, row)
 		}
@@ -485,8 +465,8 @@ func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ Completio
 			} else if mods := repoShaders[key]; len(mods) > 0 {
 				row.Local, row.Name, row.ModPath, row.Diagnostic, row.candidate = "shader_repository_available", mods[0].Name, mods[0].Path, "在外部仓库找到 Shader 提供者", &mods[0].shareCatalogMod
 			}
-			if row.copyable() && copyDest.Root != "" {
-				row.CopyDirectory = filepath.Join(copyDest.Root, completionCopyRelative(row.TargetFolder, row.candidate.Author))
+			if row.copyable() && dest.copyRoot != "" {
+				row.CopyDirectory = filepath.Join(dest.copyRoot, completionCopyRelative(row.TargetFolder, row.candidate.Author))
 			}
 			out.Rows = append(out.Rows, row)
 		}

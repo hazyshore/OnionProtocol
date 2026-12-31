@@ -158,7 +158,7 @@ func pluginCardDependencies(ctx context.Context, file shareInputFile, meta *card
 			return visitModCoordinateKKEx(payload, chunk, length, offset, add)
 		})
 	case "scene":
-		err = visitModScenePartsWith(ctx, payload, func(*io.SectionReader) error { return nil }, add, func(block *io.SectionReader, start int64, embedded bool) (any, int64, error) {
+		err = visitModScenePartsWith(ctx, payload, nil, add, func(block *io.SectionReader, start int64, embedded bool) (any, int64, error) {
 			return readModCharacterBlockWith(block, start, embedded, "KKEx", func(block *io.SectionReader) (any, error) {
 				value, _ := pluginKKExForDependencies(block)
 				return value, nil

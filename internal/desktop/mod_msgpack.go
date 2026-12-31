@@ -329,11 +329,22 @@ func (d *cardMPDecoder) mapv(n, depth int) (any, error) {
 }
 func mpDecode(b []byte) (any, error) {
 	d := cardMPDecoder{b: b}
+	return d.decode()
+}
+
+// Binary values alias b. Only use for read-only visitors that finish before
+// the underlying buffer is reused.
+func mpDecodeBorrowed(b []byte) (any, error) {
+	d := cardMPDecoder{b: b, borrowBinary: true}
+	return d.decode()
+}
+
+func (d *cardMPDecoder) decode() (any, error) {
 	v, e := d.value(0)
 	if e != nil {
 		return nil, e
 	}
-	if d.pos != len(b) {
+	if d.pos != len(d.b) {
 		return nil, fmt.Errorf("MessagePack 尾部数据无效")
 	}
 	return v, nil

@@ -46,7 +46,12 @@ func completionCardDependencies(ctx context.Context, file shareInputFile, meta *
 		return nil, nil, err
 	}
 	defer card.Close()
-	data := io.NewSectionReader(card, meta.PNGBytes, file.info.Size()-meta.PNGBytes)
+	return completionOpenDependencies(ctx, card, file.info.Size(), meta)
+}
+
+func completionOpenDependencies(ctx context.Context, card io.ReaderAt, size int64, meta *cardMetadata) (map[string]completionRequirement, map[string]completionShader, error) {
+	var err error
+	data := io.NewSectionReader(card, meta.PNGBytes, size-meta.PNGBytes)
 	reqs, shaders := map[string]completionRequirement{}, map[string]completionShader{}
 	addRaw := func(guids map[string]bool, source string) {
 		for guid := range guids {
@@ -63,17 +68,22 @@ func completionCardDependencies(ctx context.Context, file shareInputFile, meta *
 	case "coordinate":
 		raw := map[string]bool{}
 		err = scanModCard(ctx, data, func(chunk []byte, length int, offset int64) error {
-			collectModIDRecords(chunk, length, raw, false)
-			return visitModCoordinateKKEx(data, chunk, length, offset, func(kkex any) { completionKKEx(kkex, reqs) })
+			if err := visitModCoordinateKKEx(data, chunk, length, offset, func(kkex any) { completionKKEx(kkex, reqs) }); err != nil {
+				return err
+			}
+			// Structured records supersede the raw fallback for this entire
+			// card. Still visit subsequent KKEx blocks for other dependencies.
+			if len(reqs) == 0 {
+				collectModIDRecords(chunk, length, raw, false)
+			}
+			return nil
 		})
 		if len(reqs) == 0 {
 			addRaw(raw, "queue_modid")
 		}
 	case "scene":
 		raw, embedded := map[string]bool{}, map[string]bool{}
-		err = visitModSceneParts(ctx, data, func(part *io.SectionReader) error {
-			return scanModIDRecords(ctx, part, raw)
-		}, func(kkex any) { collectModExtSave(kkex, embedded) })
+		err = scanModSceneDependencies(ctx, data, raw, embedded)
 		addRaw(raw, "scene_modid")
 		addRaw(embedded, "scene_embedded_kkex")
 		maps.DeleteFunc(reqs, func(guid string, _ completionRequirement) bool { return scenePluginGUID(guid) })
