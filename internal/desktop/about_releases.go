@@ -18,7 +18,15 @@ const (
 	maxSetupBytes     = 1 << 30
 )
 
-var releaseVersion = regexp.MustCompile(`^3\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})(-pre\.[1-9][0-9]{0,7})?$`)
+const v3VersionCore = `3\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})`
+
+var releaseVersion = regexp.MustCompile(`^` + v3VersionCore + `(-pre\.[1-9][0-9]{0,7})?$`)
+var devVersion = regexp.MustCompile(`^` + v3VersionCore + `-dev$`)
+
+// Development builds may receive updates, but never serve as release targets.
+func updatableBuild(version string) bool {
+	return releaseVersion.MatchString(version) || devVersion.MatchString(version)
+}
 
 type githubRelease struct {
 	Tag        string `json:"tag_name"`
@@ -55,7 +63,11 @@ func (a *App) fetchGitHubUpdate(ctx context.Context, cfg aboutUpdateConfig, stat
 			break
 		}
 	}
-	return selectRelease(releases, cfg, state)
+	state = selectRelease(releases, cfg, state)
+	if a.about.manualOnly {
+		state.CanInstall = false
+	}
+	return state
 }
 
 func readReleasePage(ctx context.Context, client *http.Client, page int) ([]githubRelease, error) {
@@ -140,8 +152,7 @@ func selectRelease(releases []githubRelease, cfg aboutUpdateConfig, state AboutU
 			continue
 		}
 		state.Total, state.SHA256, state.asset = asset.Size, strings.ToLower(digest), asset.URL
-		// Source builds and legacy manifests never run an installer.
-		state.CanInstall = releaseVersion.MatchString(state.Current)
+		state.CanInstall = updatableBuild(state.Current)
 		break
 	}
 	return state

@@ -35,12 +35,13 @@ type aboutUpdateConfig struct {
 }
 
 type aboutState struct {
-	mu      sync.Mutex
-	file    string
-	client  *http.Client
-	update  AboutUpdate
-	cancel  context.CancelFunc
-	restart bool
+	mu         sync.Mutex
+	file       string
+	manualOnly bool
+	client     *http.Client
+	update     AboutUpdate
+	cancel     context.CancelFunc
+	restart    bool
 }
 
 type AboutUpdate struct {
@@ -155,7 +156,7 @@ func (s *aboutState) config() (aboutUpdateConfig, error) {
 		config.Mode = "notify"
 		if config.GitHub {
 			config.Mode = "download"
-			if !releaseVersion.MatchString(aboutBuildVersion) {
+			if s.manualOnly || !updatableBuild(aboutBuildVersion) {
 				config.Mode = "manual"
 			}
 		}

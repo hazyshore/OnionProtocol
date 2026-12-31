@@ -245,7 +245,11 @@ Go 后端支持解析 KK / KKS 角色卡、校验字段差异、另存或备份�
 
 关于页、软件设置和归档任务共用 WinRAR、7-Zip 检测结果。7-Zip 优先读取命令行版本，WinRAR 使用 Windows 文件版本资源。手动工具版本偏旧时，可暂用检测到的合适版本。赞助、领取、开发者主页和 QQ 群链接会在系统浏览器打开。
 
-V3 更新源独立配置在 `%LOCALAPPDATA%\OnionProtocol\V3\update-check.json` 中。`manifest_url` 填写 V3 发布使用的 HTTPS 清单，`fallback_urls` 可提供备用源。默认在启动时静默检查，有新版时提示窗口标题栏。手动检查会显示结果弹窗。可用 `auto_check: false` 仅保留手动检查，或用 `enabled: false` 关闭检查。忽略非必要版本后，标题栏停止提醒该版本，手动检查仍会显示详情。
+「关于」页可选择更新渠道和更新方式。预览版渠道接收预览版和正式版，正式版渠道只接收正式版。例如，`3.0.0-pre.4` 可直接升级至 `3.0.0`。切换渠道不会降级。
+
+开发版、预览版和正式版的 `OnionProtocol.V3.exe` 默认在启动时检查 GitHub Releases。选择自动下载后，启动检查和点击「检查更新」都会在软件内下载符合条件的安装包，校验大小和 SHA-256。默认点击「重启更新」并确认后安装，也可选择「自动下载，退出时安装」。忽略的版本不会自动下载。「发布页」在浏览器中打开。通过 `go run` 启动的临时程序无法原地更新。
+
+V3 更新设置保存在 `%LOCALAPPDATA%\OnionProtocol\V3\update-check.json`。独立的 HTTPS 清单可通过 `manifest_url` 和 `fallback_urls` 配置，仅提供手动下载链接。可用 `auto_check: false` 仅保留手动检查，或用 `enabled: false` 关闭检查。
 
 开发构建显示 `3.0.0-dev`。发布脚本通过 Go 链接参数设置 `onionprotocol-desktop/internal/desktop` 包中的版本、通道、日期和默认更新源。
 

@@ -266,6 +266,16 @@ func setupArgs(dir string, restart bool) []string {
 	return args
 }
 
+// The installer requires this exact target. In particular, go run uses a
+// temporary executable that cannot be updated in place.
+func updateProgramDir() string {
+	exe, err := os.Executable()
+	if err != nil || !strings.EqualFold(filepath.Base(exe), "OnionProtocol.V3.exe") {
+		return ""
+	}
+	return filepath.Dir(exe)
+}
+
 // Called only after the normal close guards have accepted shutdown.
 func (a *App) finishAboutUpdate() error {
 	a.about.mu.Lock()
@@ -277,11 +287,10 @@ func (a *App) finishAboutUpdate() error {
 	if state.Status != "ready" || (!restart && state.Mode != "exit") {
 		return nil
 	}
-	exe, err := os.Executable()
-	if err != nil || !strings.EqualFold(filepath.Base(exe), "OnionProtocol.V3.exe") || !validUpdateAsset(state) {
+	dir := updateProgramDir()
+	if dir == "" || !validUpdateAsset(state) {
 		return errors.New("当前程序目录无法自动更新")
 	}
-	dir := filepath.Dir(exe)
 	// Run from a fresh private directory, separate from other downloads.
 	folder, err := os.MkdirTemp(a.updateRoot(), "install-")
 	if err != nil {

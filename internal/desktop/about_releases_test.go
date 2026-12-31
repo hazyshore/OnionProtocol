@@ -33,6 +33,8 @@ func TestReleaseChannels(t *testing.T) {
 	bad.Prerelease = false
 	releases := []githubRelease{draft, bad, preview, releaseExample("3.1.0-pre.9", "abc"), stable, releaseExample("2.3.0", "xyz")}
 	for _, tc := range []struct{ channel, current, want, status string }{
+		{"stable", "3.0.0-dev", "3.0.0", "available"},
+		{"stable", "3.0.0-pre.4", "3.0.0", "available"},
 		{"stable", "3.0.0-pre.3", "3.0.0", "available"},
 		{"preview", "3.0.0", "3.1.0-pre.10", "available"},
 		{"stable", "3.1.0-pre.10", "3.0.0", "up_to_date"},
@@ -41,6 +43,13 @@ func TestReleaseChannels(t *testing.T) {
 		s := selectRelease(releases, aboutUpdateConfig{Channel: tc.channel}, AboutUpdate{GitHub: true, Current: tc.current})
 		if s.Status != tc.status || s.Version != tc.want || s.CanInstall != (s.Status == "available") {
 			t.Fatal(s)
+		}
+	}
+	for _, channel := range []string{"preview", "stable"} {
+		s := selectRelease([]githubRelease{releaseExample("3.0.0-pre.4", "old"), stable, releaseExample("3.1.0-dev", "dev")},
+			aboutUpdateConfig{Channel: channel}, AboutUpdate{Current: "3.0.0-pre.4", GitHub: true})
+		if s.Version != "3.0.0" || s.Status != "available" || !validUpdateAsset(s) {
+			t.Fatal(channel, s)
 		}
 	}
 	state := AboutUpdate{Current: "3.0.0-pre.3", GitHub: true}
@@ -59,6 +68,50 @@ func TestReleaseChannels(t *testing.T) {
 		if s.CanInstall || !s.CanDownload || s.asset != "" {
 			t.Fatal(s)
 		}
+	}
+}
+
+func TestReleaseDevUpdate(t *testing.T) {
+	old := aboutBuildVersion
+	aboutBuildVersion = "3.0.0-dev"
+	defer func() { aboutBuildVersion = old }()
+	app := &App{about: aboutState{file: filepath.Join(t.TempDir(), "update-check.json")}}
+	release := releaseExample("3.0.0-pre.4", "fixture")
+	feed, _ := json.Marshal([]githubRelease{release})
+	downloads := 0
+	app.about.client = &http.Client{Transport: releaseTransport(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.String() {
+		case releaseFeed + "&page=1":
+			body = string(feed)
+		case release.Assets[0].URL:
+			downloads++
+			body = "fixture"
+		default:
+			t.Fatalf("unexpected URL %s", req.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), ContentLength: int64(len(body))}, nil
+	})}
+	app.about.manualOnly = true
+	if _, err := app.AboutSetUpdates("preview", "exit"); err != nil {
+		t.Fatal(err)
+	}
+	if s := app.checkAboutUpdate(true); s.CanInstall || downloads != 0 || s.Status != "available" {
+		t.Fatal("temporary executable scheduled an update", s)
+	}
+	app.about.manualOnly = false
+	if err := os.Remove(app.about.file); err != nil {
+		t.Fatal(err)
+	}
+	s := app.checkAboutUpdate(true)
+	if s.Mode != "download" || s.Channel != "preview" || s.Status != "ready" || downloads != 1 || app.about.restart {
+		t.Fatal("dev did not download and wait for confirmation", s)
+	}
+	if err := app.finishAboutUpdate(); err != nil {
+		t.Fatal("unconfirmed download attempted installation", err)
+	}
+	if err := app.AboutInstallUpdate(s.Version); err != nil || !app.about.restart {
+		t.Fatal("verified update could not be scheduled", err)
 	}
 }
 
@@ -220,7 +273,7 @@ func TestReleaseLiveMetadata(t *testing.T) {
 	defer cancel()
 	app := &App{}
 	for _, channel := range []string{"stable", "preview"} {
-		s := app.fetchGitHubUpdate(ctx, aboutUpdateConfig{Channel: channel}, AboutUpdate{GitHub: true, Current: "3.0.0-pre.2", Channel: channel})
+		s := app.fetchGitHubUpdate(ctx, aboutUpdateConfig{Channel: channel}, AboutUpdate{GitHub: true, Current: "3.0.0-dev", Channel: channel})
 		t.Log(channel, s.Status, s.Version, s.Total, s.SHA256)
 		if s.Status == "error" || channel == "preview" && !s.CanInstall {
 			t.Fatal(s.Error)

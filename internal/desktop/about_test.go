@@ -148,9 +148,9 @@ func TestAboutUpdateDisabledRequiredAndOldFeed(t *testing.T) {
 	}))
 	defer server.Close()
 	file := filepath.Join(t.TempDir(), "update-check.json")
-	app := &App{about: aboutState{file: file, client: server.Client()}}
+	app := &App{about: aboutState{file: file, client: server.Client(), manualOnly: true}}
 	if got := app.checkAboutUpdate(true); got.Status != "current" || !got.GitHub || got.Mode != "manual" || requests.Load() != 0 {
-		t.Fatalf("source builds should default to manual GitHub checks: %+v", got)
+		t.Fatalf("temporary executables should default to manual GitHub checks: %+v", got)
 	}
 	disabled := false
 	config := aboutUpdateConfig{ManifestURL: server.URL, Enabled: &disabled}

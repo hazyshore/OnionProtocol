@@ -265,7 +265,12 @@
     return new Promise(resolve => dialog.addEventListener("close", () => resolve(dialog.returnValue === "yes"), {once:true}));
   }
 
+  function shouldAutoDownload(state) {
+    return state.status === "available" && state.canInstall && ["download", "exit"].includes(state.mode);
+  }
+
   async function showManualResult(state) {
+    if (shouldAutoDownload(state)) return downloadSetup(state.version);
     if (state.status === "available" || state.status === "ignored") {
       const version = state.displayVersion || state.version;
       const lines = [message("update.message.latest", "发现新版本：{version}", {version}),
@@ -404,7 +409,7 @@
         publishUpdate(state);
         const result=changed&&mode!=="manual"?await api.AboutCheckUpdate():state;
         if(result!==state)publishUpdate(result);
-        if(result.status==="available"&&result.canInstall&&["download","exit"].includes(mode)){
+        if(shouldAutoDownload(result)){
           publishUpdate(await api.AboutDownloadUpdate(result.version));
         }
       });
