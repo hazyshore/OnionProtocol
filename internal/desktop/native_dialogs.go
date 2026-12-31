@@ -11,17 +11,27 @@ import (
 )
 
 var loadNativeMessages = sync.OnceValue(func() map[string]map[string]string {
-	var messages map[string]map[string]string
-	if data, err := frontend.ReadFile("module-locales.json"); err == nil {
-		_ = json.Unmarshal(data, &messages)
+	messages := make(map[string]map[string]string)
+	for locale := range softwareLanguages {
+		if locale == "zh-CN" || locale == "system" {
+			continue
+		}
+		var catalog map[string]string
+		if data, err := frontend.ReadFile("locales/" + locale + "/legacy.json"); err == nil && json.Unmarshal(data, &catalog) == nil {
+			messages[locale] = catalog
+		}
 	}
 	return messages
 })
 
 func (a *App) uiText(chinese string) string {
-	locale := a.SettingsActiveLanguage()
+	return nativeText(a.SettingsActiveLanguage(), chinese)
+}
+
+func nativeText(locale, chinese string) string {
 	if locale != "zh-CN" {
-		if value := loadNativeMessages()[locale][chinese]; value != "" {
+		catalogs := loadNativeMessages()
+		if value := upgradeFirst(catalogs[locale][chinese], catalogs["en-US"][chinese]); value != "" {
 			return value
 		}
 	}
@@ -37,9 +47,13 @@ func (a *App) uiTemplate(chinese string, values ...string) string {
 }
 
 func (a *App) localDialogFilters(filters []runtime.FileFilter) []runtime.FileFilter {
+	return nativeFilters(a.SettingsActiveLanguage(), filters)
+}
+
+func nativeFilters(locale string, filters []runtime.FileFilter) []runtime.FileFilter {
 	result := slices.Clone(filters)
 	for i := range result {
-		result[i].DisplayName = a.uiText(result[i].DisplayName)
+		result[i].DisplayName = nativeText(locale, result[i].DisplayName)
 	}
 	return result
 }

@@ -1,0 +1,15 @@
+{
+  "repository.mod_cover_grid.aria_label": "Mod 封面",
+  "repository.mod_detail_title": "Mod 详情",
+  "repository.mod_export_actions": "导出",
+  "repository.mod_index_actions": "全局索引",
+  "repository.mod_index_status": "正在载入 Mod 索引…",
+  "repository.mod_manage_actions": "整理与归档",
+  "repository.mod_management_title": "索引与管理",
+  "repository.mod_preview_title": "Mod 预览",
+  "repository.mod_search.aria_label": "搜索 GUID、名称、作者或文件名",
+  "repository.mod_search.placeholder": "搜索 GUID、名称、作者或文件名",
+  "repository.mod_sort.aria_label": "结果排序",
+  "repository.mod_source.aria_label": "Mod 来源",
+  "repository.mod_table_frame.aria_label": "Mod 预览表格"
+}

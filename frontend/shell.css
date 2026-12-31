@@ -183,7 +183,7 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 .page-heading::before, .card-browser-titlebar::before { content: ""; position: absolute; inset: 14px auto 14px 0; width: 1px; background: var(--line); pointer-events: none; }
 .page-heading h1, .page-heading p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-heading h1 { font: 750 17px/1.3 var(--title); color: var(--ink); }
-.page-heading p { font-size: 12px; color: var(--muted); }
+.page-heading p { font-size: 12px; line-height: 1.3; white-space: normal; overflow-wrap: anywhere; color: var(--muted); }
 .window-controls { flex: none; display: flex; align-items: flex-start; }
 .window-control { display: grid; place-items: center; width: 41px; height: 40px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 .window-control:focus-visible { outline-offset: -3px; }
@@ -225,6 +225,7 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 .module-link[data-module="about"] { margin-top: auto; }
 .module-icon { display: block; flex: none; width: 20px; height: 20px; background: currentColor; mask: url("assets/navigation.png") calc(var(--icon) * -20px) 0 / 260px 20px no-repeat; }
 .module-name { white-space: nowrap; transition: visibility 0s; }
+.app-shell:not(.navigation-collapsed) .module-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
 [data-module="unpack"] { --icon: 0; --icon-hover: translateY(-2px) rotate(-6deg); }
 [data-module="cards"] { --icon: 1; --icon-hover: scale(1.12); }
 [data-module="model"] { --icon-hover: rotateY(28deg) rotate(-6deg); }

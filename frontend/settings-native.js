@@ -18,16 +18,13 @@
   let settingsRead = 0;
   let writePending = Promise.resolve();
   const finder = window.onionGameSearch(get("settings-search-games"), "settings", async game => {
-    feedback(get("upgrade-game-settings"), game.toUpperCase() + " 游戏目录已设置。");
+    feedback(get("upgrade-game-settings"), window.onionI18n.t("launcher.configured", {game:game.toUpperCase()}, "{game} 游戏目录已设置。"));
     await readSettings();
   });
   const findOther=get("settings-find-other-game");
   findOther.onclick=()=>{findOther.hidden=true;finder.show()};
   const errorMessage = error => error?.message || String(error);
-  const settingText = (key, fallback, values = {}) => {
-    const source = window.onionSettingText?.(key) || fallback;
-    return source.replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match);
-  };
+  const settingText = (key, fallback, values) => window.onionI18n.t(key, values, fallback);
 
   function confirmSetting(title, note, accepted = "是", rejected = "否") {
     const dialog = get("settings-confirm");
@@ -82,10 +79,12 @@
       const path = current.paths[key];
       const exists = current.pathExists[key];
       const status = path ? exists ? settingText("path.status.found", "已找到") : settingText("path.status.missing", "未找到") : empty;
-      const line = textLine(`${label}：${status}`);
+      const separator = /^(zh|ja)/.test(document.documentElement.lang) ? "：" : ": ";
+      const line = textLine(label + separator + status);
       if (path) {
         const link = document.createElement("a");
         link.className = "settings-path-link";
+        link.dataset.onionLiteral = "";
         link.href = "#";
         link.textContent = path;
         link.onclick = event => {
@@ -144,11 +143,26 @@
     }
   }
 
+  function showLocalizedSettings(snapshot, keepValues = false) {
+    syncSourceOutput();
+    for (const [i, [, select]] of workerFields.entries()) {
+      fillWorkers(select, keepValues ? Number(select.value) : snapshot.workers[i], snapshot.workerLimits[i], window.onionI18n?.lookup("settings.workers.default_suffix"));
+      const label = select.closest("label");
+      const caption = Array.from(label.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+      const keys = ["scan", "regular", "scene"];
+      const fallback = ["扫描线程数", "普通卡检查并发数（系统上限 {limit}）", "场景卡进程上限（系统上限 {limit}）"];
+      if (caption) caption.textContent = settingText(`settings.workers.${keys[i]}`, fallback[i], {limit:snapshot.workerLimits[i]}) + " ";
+    }
+    showGameStatus();
+    showToolDetails();
+    showPathSummary();
+  }
+
   async function readSettings() {
     const id = ++settingsRead;
     try {
       await writePending;
-      await window.onionSettingsLocaleReady;
+      await window.onionI18n.ready;
       const snapshot = await api.SettingsRead();
       if (id !== settingsRead || page.hidden) return;
       current = snapshot;
@@ -158,25 +172,14 @@
         if (input !== document.activeElement) input.value = snapshot.paths[key] || "";
       }
       source.checked = snapshot.unpackToSource;
-      syncSourceOutput();
-      for (const [i, [, select]] of workerFields.entries()) {
-        fillWorkers(select, snapshot.workers[i], snapshot.workerLimits[i], window.onionSettingText?.("settings.workers.default_suffix"));
-        const label = select.closest("label");
-        const caption = Array.from(label.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
-        const keys = ["scan", "regular", "scene"];
-        const fallback = ["扫描线程数", "普通卡检查并发数（系统上限 {limit}）", "场景卡进程上限（系统上限 {limit}）"];
-        if (caption) caption.textContent = settingText(`settings.workers.${keys[i]}`, fallback[i], {limit:snapshot.workerLimits[i]}) + " ";
-      }
+      showLocalizedSettings(snapshot);
       language.value = snapshot.language;
-      showGameStatus();
       const missing=["kk","kks"].filter(game=>snapshot.gameStatus?.[game]!==game.toUpperCase());
       const optional=missing.length===1&&!snapshot.paths[missing[0]+"_root"];
       findOther.hidden=!optional||!api.SearchGameInstalls;
-      if(optional)findOther.textContent="查找 "+missing[0].toUpperCase();
+      if(optional)window.onionI18n.bind(findOther,"launcher.find_game",{game:missing[0].toUpperCase()},"查找 {game}");
       if(missing.length&&!optional)finder.show();
       else finder.hide();
-      showToolDetails();
-      showPathSummary();
     } catch (error) {
       if (id === settingsRead && !page.hidden) {
         loadError.hidden = false;
@@ -328,12 +331,17 @@
     const selected = language.selectedOptions[0].text;
     void save(language, async () => {
       try {
-        await api.SettingsSetLanguage(next);
-        if (current) current.language = next;
-        const target = await window.onionSettingsMessages?.(next);
-        const template = target?.["settings.language.current_pending"] || "已选择 {language}，重启后生效。";
-        feedback(language, template.replace("{language}", selected));
-        await confirmSetting(target?.["common.restart_required.title"] || "需要重启", target?.["common.restart_required.message"] || "语言设置已保存，重启 OnionProtocol 后生效。", target?.["dialog.button.ok"] || "确定", "");
+        if (api.SettingsChangeLanguage) {
+          const locale = await api.SettingsChangeLanguage(next);
+          if (current) current.language = next;
+          await window.onionI18n.activate(locale);
+          feedback(language, settingText("settings.language.applied", "已切换至 {language}", {language:language.selectedOptions[0].text}));
+          if (current) showLocalizedSettings(current, true);
+        } else {
+          await api.SettingsSetLanguage(next);
+          if (current) current.language = next;
+          feedback(language, settingText("settings.language.current_pending", "已选择 {language}，重启后生效。", {language:selected}));
+        }
       } catch (error) {
         language.value = current?.language || "zh-CN";
         throw error;
@@ -354,6 +362,7 @@
     try {
       await window.onionCompletionNative.saveCloudSettings();
       const status = await api.SettingsCloudMember();
+      memberStatus.dataset.checked = "true";
       if (status.failure) {
         const error = settingText(`settings.cloud.error.${status.failure}`, "暂时无法完成会员检查。", {attempts:status.attempts});
         memberStatus.textContent = settingText("settings.cloud.check_failed", "会员状态：检查失败\n{error}", {error});

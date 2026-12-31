@@ -137,8 +137,8 @@
 .archive-field:disabled { color: var(--share-disabled-ink); background-color: var(--share-disabled); }
 .archive-password-book { display: block; min-height: 76px; margin-bottom: 12px; padding: 8px 10px; resize: vertical; }
 .archive-key-group { display: grid; gap: 4px; min-width: 0; }
-.archive-image-row { justify-content: flex-start; }
-.archive-image-row input[readonly] { flex: 1; }
+.archive-image-row { justify-content: flex-start; flex-wrap: wrap; }
+.archive-image-row input[readonly] { flex: 1 1 105px; min-width: 105px; }
 .archive-readonly { background: var(--share-field); }
 .archive-image-thumb {
   position: relative;
@@ -301,6 +301,8 @@
 }
 @container (max-width: 780px) {
   .archive-page { scroll-padding-block-end: 80px; }
+  .archive-pane, .archive-workspace { flex: none; }
+  .archive-workbench { overflow: visible; }
   .archive-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(min-content, 1fr) auto; }
   .archive-queue { padding: 16px; }
   .archive-queue-table { min-height: 155px; }

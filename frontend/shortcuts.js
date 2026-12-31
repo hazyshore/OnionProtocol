@@ -108,7 +108,8 @@
     if(all.includes("1–9"))all.push(...Array.from("123456789"));
     return all.map(key=>({ "←":"ArrowLeft","→":"ArrowRight","↑":"ArrowUp","↓":"ArrowDown" }[key]||key));
   }
-  const display=key=>key.split("+").map(k=>pretty[k]||k).join("+");
+  const keyName = key => window.onionI18n.text(pretty[key] || key);
+  const display=key=>key.split("+").map(keyName).join("+");
   function conflict(c,key,keys=prefs.keys){
     return commands.find(other=>other!==c && (other.group==="global" || other.contexts.some(scope=>c.contexts.includes(scope))) &&
       (keys[other.id]||other.key)===key);
@@ -158,7 +159,7 @@
   }
   function caps(key){
     const group=node("span","sk-caps");
-    for(const k of key.split("+"))group.append(node("kbd","",k.split(" / ").map(v=>pretty[v]||v).join(" / ")));
+    for(const k of key.split("+"))group.append(node("kbd","",k.split(" / ").map(keyName).join(" / ")));
     return group;
   }
   function save(next){
@@ -270,8 +271,8 @@
     get("rb-spot-open").classList.toggle("sk-wide",textFor("spot").length>8);
     get("rt-quick").querySelector("kbd").textContent=textFor("tag");
     const message=get("rt-message");
-    message.dataset.skTip="数字快捷打标 · "+textFor("tagUndo")+" 撤销";
-    message.dataset.skPreview="1–9 打标 · "+textFor("prevCard")+" "+textFor("nextCard")+" 切卡";
+    message.dataset.skTip=window.onionI18n.t("shortcuts.tag_tip",{undo:textFor("tagUndo")}, "按数字键打标签 · {undo} 撤销");
+    message.dataset.skPreview=window.onionI18n.t("shortcuts.tag_preview",{prev:textFor("prevCard"),next:textFor("nextCard")}, "1–9 打标签 · {prev} {next} 切换卡片");
     get("sk-hints").checked=prefs.hints;
     get("sk-hover").checked=prefs.hover;
     hideTip();
@@ -359,10 +360,11 @@
   }
   function prompt(){
     if(resetting)return "确定恢复所有软件快捷键？游戏和标签数字键位将保持不变。";
-    if(recording)return "正在设置「"+recording.name+"」，请按下新组合键。Esc 取消";
+    if(recording)return window.onionI18n.t("shortcuts.record",{name:localized(recording.name)},"正在设置「{name}」，请按下新组合键。Esc 取消");
     if(view==="manage")return selectedKey?"正在筛选 "+(pretty[selectedKey]||selectedKey)+"，再次点击取消":"点击右侧键帽改键，点击键盘筛选功能";
     return "按 F1 或 Esc 关闭指南";
   }
+  const localized = window.onionI18n.text;
   const clean=s=>s.toLowerCase().replace(/[\s+]/g,"");
   function render(keepScroll=false){
     const top=keepScroll?list.scrollTop:0;
@@ -373,7 +375,7 @@
     get("sk-cancel").hidden=!recording&&!resetting;
     for(const button of guide.querySelectorAll("[data-sk-view]"))button.setAttribute("aria-pressed",String(button.dataset.skView===view));
     const q=clean(search.value);
-    const match=(...args)=>args.some(s=>clean(s).includes(q));
+    const match=(...args)=>args.some(s=>clean(s).includes(q) || clean(localized(s)).includes(q));
     const visible=commands.filter(c=>{
       if(view==="current" && c.group!=="global"&&!c.contexts.includes(active))return false;
       if(selectedKey&&!parts(c).includes(selectedKey))return false;
@@ -401,7 +403,7 @@
       else{
         const button=node("button","sk-assign");
         button.dataset.action=cmd.id;
-        button.setAttribute("aria-label","修改 "+name);
+        button.setAttribute("aria-label",window.onionI18n.t("shortcuts.change",{name:localized(name)},"修改 {name}"));
         if(recording===cmd){
           button.classList.add("sk-listening");
           button.textContent="请按键…";
@@ -427,7 +429,7 @@
     }else for(const c of visible)add(c.group,c.name,keyFor(c),c.note,c);
     if(view==="current" && visible.length===1 && !q) {
       const name=labels[active]||"此页面";
-      sections.set("empty",node("p","sk-empty",name+"目前使用通用快捷键。"));
+      sections.set("empty",node("p","sk-empty",window.onionI18n.t("shortcuts.other",{name:localized(name)},"{name}目前使用通用快捷键。")));
     }
     list.replaceChildren(...sections.values());
     if(!sections.size)list.append(node("p","sk-empty","没有匹配的操作，试试其他名称或按键"));
@@ -439,14 +441,14 @@
     const problem=invalid(cmd,key);
     if(problem){message(problem,true);return}
     const other=conflict(cmd,key);
-    if(other){message(display(key)+" 已用于「"+labels[other.group]+" · "+other.name+"」，请换一个组合键",true);return}
+    if(other){message(window.onionI18n.t("shortcuts.conflict",{key:display(key),name:localized(labels[other.group])+" · "+localized(other.name)},"{key} 已用于「{name}」，请换一个组合键"),true);return}
     const keys={...prefs.keys};
     if(key===cmd.key)delete keys[cmd.id];else keys[cmd.id]=key;
     if(!save({...prefs,keys}))return;
     recording=null;
     selectedKey="";
     render(true);
-    message(cmd.name+" 已设为 "+display(key));
+    message(window.onionI18n.t("shortcuts.assigned",{name:localized(cmd.name),key:display(key)},"{name} 已设为 {key}"));
   }
   function switchView(next){
     view=next;selectedKey="";recording=null;resetting=false;
@@ -520,6 +522,11 @@
     if(e.key!==storageKey&&e.key!==null)return;
     load();apply();
     if(guide.open)render(true);
+  });
+  window.addEventListener("onion:locale", () => {
+    delete hintButton.dataset.signature;
+    apply();
+    if (guide.open) render(true);
   });
   load();
   apply();

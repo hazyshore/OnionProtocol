@@ -77,7 +77,7 @@
 
   function report(text, show = true) {
     const feedback = get("editor-report-text");
-    feedback.textContent = text;
+    window.onionI18n.present(feedback, () => window.onionReportText(text));
     feedback.hidden = false;
     get("editor-reading").hidden = true;
     const firstLine = text.trim().split("\n", 1)[0];
@@ -116,13 +116,19 @@
     if (!response.ok) throw new Error("无法加载角色字段选项。");
     const data = await response.json();
     for (const select of form.querySelectorAll("[data-editor-options]")) {
-      for (const [id, text] of data[select.dataset.editorOptions]) select.add(new Option(text, id));
+      const group = select.dataset.editorOptions;
+      for (const [id, text] of data[group]) {
+        const option = new Option(text, id);
+        if (group !== "blood") option.dataset.i18n = "editor.options." + group + "." + id;
+        select.add(option);
+      }
     }
     for (const box of form.querySelectorAll("[data-editor-checks]")) {
       const group = box.dataset.editorChecks;
       for (const [id, text] of data[group]) {
         const label = document.createElement("label");
         label.title = text;
+        label.dataset.i18nTitle = "editor.options." + group + "." + id;
         const control = document.createElement("input");
         control.type = "checkbox";
         control.name = group + "." + id;
@@ -130,6 +136,7 @@
         control.disabled = !current;
         const caption = document.createElement("span");
         caption.textContent = text;
+        caption.dataset.i18n = label.dataset.i18nTitle;
         label.append(control, caption);
         box.append(label);
       }
@@ -200,6 +207,7 @@
     get("editor-context-empty").hidden = Boolean(url);
     const filename = get("editor-context-filename");
     filename.setAttribute("data-onion-literal", "");
+    filename.dataset.onionLiteral = "";
     filename.textContent = filename.title = name;
     get("editor-context-size").textContent = width + " × " + height;
     const format = get("editor-context-game");
@@ -243,6 +251,7 @@
     }
     current = {key, width: probe.naturalWidth, height: probe.naturalHeight};
     showCardPreview(url, {...current, name:file.name});
+    get("editor-summary-title").dataset.onionLiteral = "";
     get("editor-summary-title").textContent = file.name.replace(/\.png$/i, "");
     get("editor-summary-meta").textContent = "PNG 图片预览";
     get("editor-summary-detail").textContent = probe.naturalWidth + " × " + probe.naturalHeight + " · 角色字段未解析";
@@ -316,6 +325,7 @@
       const name = document.createElement("span");
       name.className = "editor-shortcut-name";
       name.setAttribute("data-onion-literal", "");
+      name.dataset.onionLiteral = "";
       name.textContent = file.name;
       const type = document.createElement("span");
       type.className = "editor-shortcut-type";
@@ -614,12 +624,18 @@
     imagePreview(newImage, "editor-image-placeholder");
     const name = view.path.split(/[\\/]/).at(-1);
     showCardPreview(view.preview ? encodedURL(view.preview, "image/png") : null, {name, width:view.width, height:view.height, game:view.game});
+    get("editor-summary-title").dataset.onionLiteral = "";
     get("editor-summary-title").textContent=view.title;
     get("editor-summary-meta").textContent=(view.game==="kks" ? "KKS / Koikatsu Sunshine" : "KK / Koikatu")+"  ·  "+view.version;
+    get("editor-summary-detail").dataset.onionLiteral="";
     get("editor-summary-detail").textContent=view.width+" × "+view.height+" · "+name;
     const personality=get("editor-personality");
-    personality.replaceChildren(new Option("不修改 / 保持原值", ""));
-    for (const option of view.personalities) personality.add(new Option(option.label, String(option.id)));
+    personality.replaceChildren(new Option("保持原值", ""));
+    for (const {label, id} of view.personalities) {
+      const option = new Option(label, String(id));
+      option.dataset.i18n = "editor.options.personality." + id;
+      personality.add(option);
+    }
     for (const field of form.elements) {
       if (!field.name) continue;
       if (field.type === "checkbox") {
@@ -641,8 +657,9 @@
     }
     fullname();
     if (view.fullname || !get("editor-fullname").value) get("editor-fullname").value=view.fullname || view.title;
-    get("editor-detail").querySelector("p").textContent=view.details;
-    get("editor-face").querySelector("p").textContent=view.face;
+    for (const [id, value] of [["editor-detail", view.details], ["editor-face", view.face]]) {
+      window.onionI18n.present(get(id).querySelector("p"), () => window.onionReportText(value));
+    }
     get("editor-json").querySelector("p").textContent="点击 JSON 查看当前角色卡的解析结果。";
     renderQueue();
     report(view.report);

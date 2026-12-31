@@ -37,8 +37,9 @@
   const workspaceHint = workspaceStatus.textContent;
   const gameName = () => game.value.toUpperCase();
   if (!native) {
+  window.onionI18n.bind(get("plugin-path"), "plugins.unread", {game:gameName()}, "尚未读取 {game} 的 BepInEx 目录。");
   game.addEventListener("change", () => {
-    get("plugin-path").textContent = "尚未读取 " + gameName() + " 的 BepInEx 目录。";
+    window.onionI18n.bind(get("plugin-path"), "plugins.unread",{game:gameName()},"尚未读取 {game} 的 BepInEx 目录。");
     workspaceStatus.textContent = workspaceHint;
     if (submissionDirectory.value) {
       submissionDirectory.value = "";

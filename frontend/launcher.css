@@ -144,8 +144,9 @@
   & .gl-sample { display: flex; gap: 4px; }
 }
 .gl-filters {
-  & #gl-plugin { width: 22%; }
-  & #gl-search { flex: 1; min-width: 155px; }
+  & #gl-plugin { width: 22%; min-width: 175px; }
+  & #gl-search { flex: 1 1 170px; }
+  & #gl-search[type=search] { min-width: 165px; }
   & label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
   & input[type=checkbox] { accent-color: var(--accent-dark); height: 16px; width: 16px; }
 }

@@ -1,0 +1,14 @@
+{
+  "shortcuts.assigned": "{name} 已设为 {key}",
+  "shortcuts.change": "修改 {name}",
+  "shortcuts.conflict": "{key} 已用于「{name}」，请换一个组合键",
+  "shortcuts.other": "{name}目前使用通用快捷键。",
+  "shortcuts.record": "正在设置「{name}」，请按下新组合键。Esc 取消",
+  "shortcuts.sk_board.aria_label": "键盘示意图",
+  "shortcuts.sk_close.aria_label": "关闭快捷键指南",
+  "shortcuts.sk_open.aria_label": "快捷键指南",
+  "shortcuts.sk_search.aria_label": "搜索功能或组合键",
+  "shortcuts.sk_search.placeholder": "搜索功能或按键",
+  "shortcuts.tag_preview": "1–9 打标签 · {prev} {next} 切换卡片",
+  "shortcuts.tag_tip": "按数字键打标签 · {undo} 撤销"
+}

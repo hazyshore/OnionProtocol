@@ -130,7 +130,8 @@
     const count=fields+replacements.size;
     const status=get("editor-draft-status");
     status.dataset.dirty=String(dirty);
-    status.textContent=dirty ? count+" 项修改未保存" : count ? "修改已另存" : "当前无修改";
+    if (dirty) window.onionI18n.bind(status,"editor.unsaved_count",{count},"未保存的修改：{count}");
+    else status.textContent=count ? "修改已另存" : "当前无修改";
   }
   form.addEventListener("input",updateDraftStatus);
   function changeText(changes) {
@@ -326,8 +327,8 @@
     const items=paths();
     if (!items.length) return;
     batchSetup={...await working("正在检查编辑队列…",()=>api.EditorBatchPreview(items,game)),game};
-    get("editor-batch-title").textContent="批量转 "+game.toUpperCase()+" 输出设置";
-    get("editor-batch-copy-text").textContent="复制已经是 "+game.toUpperCase()+" 的角色卡";
+    window.onionI18n.bind(get("editor-batch-title"),"editor.batch_settings",{game:game.toUpperCase()},"批量转 {game} 输出设置");
+    window.onionI18n.bind(get("editor-batch-copy-text"),"editor.batch_copy",{game:game.toUpperCase()},"复制已经是 {game} 的角色卡");
     batchFolder.value=batchSetup.folder || "";
     batchCopy.checked=true;
     batchPreserve.checked=true;
@@ -361,6 +362,7 @@
       const row=body.insertRow();
       for (const value of values) {
         const cell=row.insertCell();
+        cell.dataset.onionLiteral="";
         cell.textContent=value;
         cell.title=String(value);
       }
@@ -397,7 +399,8 @@
     get("editor-block-overview").hidden=!blocks.length;
     get("editor-plugin-overview").hidden=!view.plugins.length;
     get("editor-reading-detail").open=false;
-    get("editor-reading-text").textContent=view.report;
+    const reportText = view.report;
+    window.onionI18n.present(get("editor-reading-text"), () => window.onionReportText(reportText));
     get("editor-report-text").hidden=!showFeedback;
     get("editor-feedback").hidden=!showFeedback;
     get("editor-reading").hidden=false;
@@ -406,18 +409,21 @@
   function renderPlugins(plugins,summary) {
     const body=get("editor-plugin-table").tBodies[0];
     body.replaceChildren();
-    get("editor-plugin-detail").textContent=summary || (plugins.length?"选择插件可查看字段。":"当前卡片没有可读取的插件记录。");
+    const info = summary || (plugins.length?"选择插件可查看字段。":"当前卡片没有可读取的插件记录。");
+    window.onionI18n.present(get("editor-plugin-detail"), () => window.onionReportText(info));
     for (const plugin of plugins) {
       const row=body.insertRow();
       row.tabIndex=0;
       for (const value of [plugin.name,plugin.version || "—",plugin.fields,plugin.bytes]) {
         const cell=row.insertCell();
+        cell.dataset.onionLiteral="";
         cell.textContent=value;
         cell.title=String(value);
       }
       const select=()=>run(async()=>{
         for (const item of body.rows) item.toggleAttribute("data-selected",item===row);
-        get("editor-plugin-detail").textContent=await api.EditorInspect(active.path,active.token,"plugin",plugin.name);
+        const description=await api.EditorInspect(active.path,active.token,"plugin",plugin.name);
+        window.onionI18n.present(get("editor-plugin-detail"), () => window.onionReportText(description, true));
       });
       row.addEventListener("click",select);
       row.addEventListener("keydown",(event)=>{if (event.key==="Enter") void select();});
@@ -473,7 +479,7 @@
 
   function textureSummary() {
     const total=Array.from(textures.values()).reduce((sum,record)=>sum+record.info.bytes,0);
-    get("editor-texture-summary").textContent="图片 "+textures.size+" 张 · 待保存替换 "+replacements.size+" 张 · "+total+" bytes";
+    window.onionI18n.bind(get("editor-texture-summary"), "editor.texture_info", {count:textures.size, pending:replacements.size, size:total}, "图片 {count} 张 · 待保存替换 {pending} 张 · {size} 字节");
     controls();
     updateDraftStatus();
   }
@@ -494,11 +500,26 @@
       if (record.raw) { URL.revokeObjectURL(record.raw);textureURLs.delete(record.raw); }
       record.raw=url;
       await displayTexture(record);
-      record.label.textContent=record.info.name+" · 待保存";
+      updateTextureLabels(record);
       textureSummary();
     }),{once:true});
     input.click();
   }
+
+  function updateTextureLabels(record) {
+    const {info:item, preview, label, selected, img, modeControl, caption} = record;
+    const {t, text} = window.onionI18n;
+    const name = ["preview", "face_image"].includes(item.source) ? text(item.name) : item.name;
+    img.alt = label.title = name;
+    label.textContent = replacements.has(item.id) ? t("editor.texture_dirty",{name},"{name} · 待保存") : name;
+    preview.setAttribute("aria-label", t("editor.texture_preview",{name},"查看大图：{name}"));
+    selected.setAttribute("aria-label", t("editor.texture_select",{name},"选择贴图：{name}"));
+    if (modeControl) modeControl.setAttribute("aria-label", t("editor.texture_mode",{name},"预览方式：{name}"));
+    caption.textContent = textureViewer.meta(item) + (item.risks?.length && !item.replaceable ? " · " + text("与其他插件共用") : "");
+  }
+  window.addEventListener("onion:locale", () => {
+    for (const record of textures.values()) updateTextureLabels(record);
+  });
 
   function renderTextures(items) {
     observer.disconnect();
@@ -520,24 +541,18 @@
       const tile=document.createElement("article");
       tile.className="editor-texture-card";
       const image=document.createElement("img");
-      image.alt=item.name;
       const preview=document.createElement("button");
       preview.type="button";
       preview.className="editor-texture-preview";
-      preview.setAttribute("aria-label","查看 "+item.name+" 大图");
       preview.disabled=item.format==="BIN";
       preview.append(image);
       const label=document.createElement("strong");
-      label.textContent=item.name;
-      label.title=item.name;
       const info=document.createElement("p");
-      info.textContent=textureViewer.meta(item);
       const row=document.createElement("div");
       row.className="editor-toolbar";
       const selection=document.createElement("label");
       const selected=document.createElement("input");
       selected.type="checkbox";
-      selected.setAttribute("aria-label","选择 "+item.name);
       selection.append(selected,document.createTextNode(" 选择"));
       row.append(selection);
       selected.addEventListener("change",()=>{
@@ -552,7 +567,6 @@
       let modeControl;
       if (textureViewer.hasNormal(item)) {
         modeControl=document.createElement("select");
-        modeControl.setAttribute("aria-label",item.name+" 的预览方式");
         for (const [text,key] of [["原图","raw"],["法线解码","normal"],["光照预览","lit"]]) modeControl.add(new Option(text,key));
         modeControl.addEventListener("change",()=>run(async()=>{
           record.mode=modeControl.value;
@@ -567,7 +581,10 @@
         replace.textContent="替换";
         replace.addEventListener("click",()=>replaceTexture(record));
         row.append(replace);
-      } else if (item.risks?.length) info.textContent+=" · 与其他插件共用";
+      }
+      for (const literal of [preview, label, selected, info]) literal.dataset.onionLiteral = "";
+      Object.assign(record, {preview, modeControl, caption:info});
+      updateTextureLabels(record);
       tile.append(preview);
       if (modeControl) tile.append(modeControl);
       tile.append(label,info,row);

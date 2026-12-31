@@ -65,7 +65,8 @@
   }
   function note(text,error=false) {
     const panel=get("completion-result-feedback");
-    panel.textContent=text;
+    if (text && text.includes(" · ")) window.onionI18n.present(panel, () => window.onionI18n.status(text));
+    else panel.textContent=text;
     panel.hidden=!text;
     panel.classList.toggle("completion-error",error);
   }
@@ -97,7 +98,11 @@
     note("");
     const heading=element("div",null,"completion-outcome");
     const failed=issues.length || warnings.length;
-    heading.append(element("strong",title,failed && !canceled?"completion-error":""),element("span",stats,"completion-note"));
+    const name = element("strong",null,failed && !canceled?"completion-error":"");
+    const counts = element("span",null,"completion-note");
+    window.onionI18n.present(name, () => window.onionI18n.status(title));
+    window.onionI18n.present(counts, () => window.onionI18n.status(stats));
+    heading.append(name,counts);
     if (issues.some(issue=>settingsIssues.has(issue.kind))) {
       const button=element("button","打开云端设置","completion-button");
       button.type="button";
@@ -127,11 +132,16 @@
       details.append(element("summary","查看详情"));
       details.addEventListener("toggle",()=>{
         if (!details.open || details.querySelector("pre")) return;
-        const lines=issues.map(issue=>[
-          advice(issue),issue.status?"HTTP "+issue.status:"",issue.code,
-          issue.count>1?"共 "+number.format(issue.count)+" 次":"",issue.dependencies?.join("、")
-        ].filter(Boolean).join(" · "));
-        details.append(element("pre",lines.concat(warnings).join("\n")));
+        const output = element("pre");
+        window.onionI18n.present(output, () => {
+          const {text, t} = window.onionI18n;
+          const lines=issues.map(issue=>[
+            text(advice(issue)),issue.status?"HTTP "+issue.status:"",issue.code,
+            issue.count>1?t("completion.attempts",{count:number.format(issue.count)},"共 {count} 次"):"",issue.dependencies?.join(", ")
+          ].filter(Boolean).join(" · "));
+          return lines.concat(warnings.map(text)).join("\n");
+        });
+        details.append(output);
       });
       panel.append(details);
     }
@@ -276,9 +286,17 @@
     badge.hidden=false;
     badge.dataset.tone=index.ready?"installed":"manual";
     badge.textContent=index.ready?"已就绪":index.configured?"待建立":"未配置";
-    const time=index.updated>0 ? new Date(index.updated*1000).toLocaleString("sv-SE").slice(0,16) : "时间未知";
-    get("completion-stage").textContent=index.ready ? number.format(index.count)+" 个 Mod · 更新于 "+time
-      :index.configured?"建立索引后即可检查卡片。":"请先配置游戏 Mods 或 Mod 仓库目录。";
+    const stage = get("completion-stage");
+    if (index.ready) {
+      const {updated, count} = index;
+      window.onionI18n.present(stage, () => {
+        const locale = document.documentElement.lang;
+        const time = updated > 0 ? new Date(updated*1000).toLocaleString(locale, {dateStyle:"short",timeStyle:"short"})
+          : window.onionI18n.text("时间未知");
+        return window.onionI18n.t("completion.stage_ready", {count:count.toLocaleString(locale),time},
+          "索引包含 {count} 个 Mod · 更新于 {time}");
+      });
+    } else stage.textContent=index.configured?"建立索引后即可检查卡片。":"请先配置游戏 Mods 或 Mod 仓库目录。";
     get("completion-build").textContent=index.ready?"重建索引":"建立索引";
     controls();
   }
@@ -361,7 +379,7 @@
           if (canceled || revision!==reportRevision) throw new Error("已停止加载结果，请重新检查卡片。已完成的文件操作会保留。");
           progress.max=total;
           progress.value=loaded;
-          progressStatus.textContent="正在加载依赖记录 · "+number.format(loaded)+" / "+number.format(total);
+          progressStatus.textContent=window.onionI18n.t("completion.progress_dependencies",{done:number.format(loaded),total:number.format(total)},"正在加载依赖记录 · {done} / {total}");
         });
         return result;
       } catch (error) {
@@ -700,7 +718,7 @@
           if(canceled){note("已取消添加，原队列保持不变。");return;}
           cards.push(...batch);
           progress.value=cards.length;
-          progressStatus.textContent="正在添加卡片 · "+number.format(cards.length)+" / "+number.format(ids.length);
+          progressStatus.textContent=window.onionI18n.t("completion.progress_cards",{done:number.format(cards.length),total:number.format(ids.length)},"正在添加卡片 · {done} / {total}");
         }
         return {cards};
       },()=>{canceled=true;});
@@ -944,9 +962,9 @@
     const {count,skipped,warnings=[],cloudIssues:issues=[],canceled,savedFolders=[]}=result;
     const stats=number.format(count)+" 个 Mod"+(skipped?" · 跳过 "+number.format(skipped)+" 个":"");
     const failures=issues.reduce((sum,item)=>sum+item.count,0);
-    if (!failures && !warnings.length && !canceled && !savedFolders.length) return note(label+"完成 · "+stats);
+    if (!failures && !warnings.length && !canceled && !savedFolders.length) return note(label+" · 完成 · "+stats);
     const state=canceled?"已取消":failures?(count?"部分完成":"失败"):warnings.length?"有提示":"完成";
-    showOutcome(label+state,stats+(failures?" · "+number.format(failures)+" 个文件下载失败":"")+
+    showOutcome(label+" · "+state,stats+(failures?" · "+number.format(failures)+" 个文件下载失败":"")+
       (warnings.length?" · "+number.format(warnings.length)+" 条提示":""),{issues,warnings,canceled,savedFolders});
   }
   function confirmReport(snapshot) {

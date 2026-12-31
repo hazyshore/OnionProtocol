@@ -260,7 +260,8 @@
       visibleLocal.sort((a,b) => collator.compare(value(a) ?? "", value(b) ?? "") * order);
     }
     if (!visibleLocal.some(p=>p.id===pickedLocal)) pickedLocal = (visibleLocal.find(problem) || visibleLocal[0])?.id;
-    get("plugin-local-total").textContent = inventory?.scanned ? all.length + " 项" : "";
+    if (inventory?.scanned) window.onionI18n.bind(get("plugin-local-total"),"plugins.total",{count:all.length},"共 {count} 项");
+    else get("plugin-local-total").textContent = "";
     for (const button of get("plugin-local-filters").querySelectorAll("[data-filter]")) {
       const key = button.dataset.filter;
       button.setAttribute("aria-pressed", String(key === localMode));

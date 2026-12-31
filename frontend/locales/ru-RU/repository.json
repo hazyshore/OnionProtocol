@@ -1,0 +1,15 @@
+{
+  "repository.mod_cover_grid.aria_label": "Мод-обложка",
+  "repository.mod_detail_title": "Подробности Мода",
+  "repository.mod_export_actions": "Экспорт",
+  "repository.mod_index_actions": "Общий индекс",
+  "repository.mod_index_status": "Включается в индекс Mod...",
+  "repository.mod_manage_actions": "Сортировка и архивация",
+  "repository.mod_management_title": "Управление индексом",
+  "repository.mod_preview_title": "Просмотр мода",
+  "repository.mod_search.aria_label": "Поисковый GUID, имя, автор или файл",
+  "repository.mod_search.placeholder": "Поисковый GUID, имя, автор или файл",
+  "repository.mod_sort.aria_label": "Результаты сортировки",
+  "repository.mod_source.aria_label": "Источник Mod",
+  "repository.mod_table_frame.aria_label": "Таблица Mod"
+}

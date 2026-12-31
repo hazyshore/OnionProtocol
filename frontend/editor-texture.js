@@ -19,12 +19,13 @@
     return texture.properties?.some((name)=>name==="NormalMap" || name==="NormalMap2");
   }
   function meta(texture,size=texture.bytes) {
-    const bits=[texture.width && texture.height ? texture.width+" × "+texture.height : "尺寸未知",sizeLabel(size),texture.format];
+    const {t, text:translate} = window.onionI18n;
+    const bits=[texture.width && texture.height ? texture.width+" × "+texture.height : translate("尺寸未知"),sizeLabel(size),texture.format];
     if (texture.texId!==undefined) bits.unshift("TexID "+texture.texId);
-    if (texture.group!=="embedded") bits.push("使用 "+texture.usage+" 次");
-    if (texture.risks?.length) bits.push("风险 "+texture.risks.join("、"));
+    if (texture.group!=="embedded") bits.push(t("editor.texture_usage",{count:texture.usage},"使用次数：{count}"));
+    if (texture.risks?.length) bits.push(t("editor.texture_risks",{notes:texture.risks.map(translate).join(", ")},"风险：{notes}"));
     let text=bits.join(" · ");
-    if (texture.properties?.length) text+="\n用途 "+texture.properties.join("、");
+    if (texture.properties?.length) text+="\n"+t("editor.texture_properties",{names:texture.properties.join(", ")},"用途：{names}");
     return text;
   }
 
@@ -67,7 +68,7 @@
     const fit=Math.min(viewport.clientWidth/natural.width,viewport.clientHeight/natural.height,1);
     image.style.width=(natural.width*fit*zoom/100)+"px";
     image.style.height=(natural.height*fit*zoom/100)+"px";
-    get("editor-viewer-zoom").textContent="滚轮缩放，拖动贴图查看细节。当前 "+zoom+"%";
+    window.onionI18n.bind(get("editor-viewer-zoom"),"editor.texture_zoom",{zoom},"滚轮缩放，拖动查看细节。当前 {zoom}%");
   }
 
   async function refresh() {
@@ -95,7 +96,7 @@
 
   function show(texture,url,mode="raw") {
     detail={texture,url};
-    get("editor-viewer-info").textContent=meta(texture);
+    window.onionI18n.present(get("editor-viewer-info"),()=>meta(texture));
     get("editor-viewer-mode-row").hidden=!hasNormal(texture);
     modePicker.value=hasNormal(texture)?mode:"raw";
     zoom=100;

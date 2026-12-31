@@ -1,0 +1,18 @@
+{
+  "unpack.archive_compression_tab": "압축",
+  "unpack.archive_credentials_tab": "복호화 키",
+  "unpack.archive_encryption_tab": "암호화",
+  "unpack.archive_media_options_tab": "미디어 및 출력",
+  "unpack.archive_pack_image_name.placeholder": "이미지 없음",
+  "unpack.archive_pack_output": "출력 폴더",
+  "unpack.archive_pack_password.placeholder": "압축 암호",
+  "unpack.archive_pack_queue_title": "압축 대기열",
+  "unpack.archive_pack_selection_title": "현재 항목",
+  "unpack.archive_unpack_image_name.placeholder": "이미지 없음",
+  "unpack.archive_unpack_options_tab": "작업 옵션",
+  "unpack.archive_unpack_output": "출력 폴더",
+  "unpack.archive_unpack_passwords.aria_label": "압축 해제 암호 목록",
+  "unpack.archive_unpack_passwords.placeholder": "한 줄에 암호 하나씩 입력",
+  "unpack.archive_unpack_queue_title": "압축 해제 대기열",
+  "unpack.archive_unpack_selection_title": "현재 항목"
+}

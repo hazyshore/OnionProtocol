@@ -38,7 +38,7 @@
     element.setAttribute("aria-hidden", "true");
     element.innerHTML = icon(element.dataset.sceneIcon);
   });
-  const text = value => window.onionModuleText?.(value) || value;
+  const {text, t, bind} = window.onionI18n;
   const escape = value => String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
   const details = () => result?.details;
   const characters = () => details()?.characters || [];
@@ -368,7 +368,7 @@
     const panel = get("scene-overview");
     const info = details();
     if (!info) { panel.innerHTML = awaiting("layers"); return; }
-    const warnings = (info.warnings || []).map(escape).join("&#10;");
+    const warnings = (info.warnings || []).map(line => escape(window.onionReportText(line))).join("&#10;");
     const note = warnings ? '<p class="scene-warning">' + warnings + '</p>' : "";
     if (!info.isScene) {
       panel.innerHTML = empty("scene", "未识别为场景卡", "请确认文件是 KK/KKS Studio 保存的场景卡 PNG。") + note;
@@ -390,7 +390,7 @@
         '<div class="scene-tree-scroll" id="scene-object-tree"></div>' : '<p class="scene-note">未展开 Studio 对象树。</p>') +
       (guids.length ? '<details class="scene-disclosure"><summary>查看角色 Mod 依赖线索</summary><ul class="scene-mono" data-onion-literal>' +
         guids.map(guid => '<li>' + escape(guid) + '</li>').join("") + '</ul>' +
-        (info.modCount > guids.length ? '<p class="scene-note">仅显示前 ' + guids.length + ' 条线索。</p>' : '') + '</details>' : '') +
+        (info.modCount > guids.length ? '<p class="scene-note">' + escape(t("scenes.hints_limit",{count:guids.length},"仅显示前 {count} 条线索。")) + '</p>' : '') + '</details>' : '') +
       environment + note;
     if (objects.length) mountObjectTree(objects);
   }
@@ -480,7 +480,7 @@
         const keys = duration > 0 && times.length ? times.map(at =>
           '<span aria-hidden="true" class="scene-keyframe" data-time="' + at + '"></span>').join("") :
           '<span class="scene-mono">' + row.keyframes + '</span>';
-        return trackLabel(row, index, objects) + '<div class="scene-track-lane" title="' + row.keyframes + ' 个关键帧">' + keys + '</div>';
+        return trackLabel(row, index, objects) + '<div class="scene-track-lane" title="' + escape(t("scenes.keyframes", {count:row.keyframes}, "关键帧：{count}")) + '">' + keys + '</div>';
       }).join("");
       for (const keyframe of plot.querySelectorAll(".scene-keyframe")) {
         keyframe.style.left = Math.min(99.5, Math.max(.5, Number(keyframe.dataset.time) / duration * 100)) + "%";
@@ -546,7 +546,7 @@
     }
     const hasDuration = data.duration_known && data.duration_seconds > 0;
     const scale = hasTimes ? (hasDuration ? data.duration_seconds : last) : 0;
-    const warnings = [data.parse_error, ...(data.warnings || [])].filter(Boolean).map(escape).join("&#10;");
+    const warnings = [data.parse_error, ...(data.warnings || [])].filter(Boolean).map(line => escape(window.onionReportText(line))).join("&#10;");
     const canExport = data.timeline_present && !data.parse_error && data.interpolable_count > 0;
     panel.innerHTML = '<div class="scene-panel-head"><h2>Timeline 动画信息</h2><div class="scene-actions"><span class="scene-tag">' +
       classification[data.classification] + '</span>' + (canExport ?
@@ -607,7 +607,7 @@
     if (!cards.length) { panel.innerHTML = empty("people", "没有可提取的内嵌角色", "分析结果未发现可提取的角色卡。"); return; }
     const first = characterPage * pageSize;
     const last = Math.min(first + pageSize, cards.length);
-    panel.innerHTML = '<div class="scene-panel-head"><h2>内嵌角色</h2><span class="scene-note scene-tabular">' + cards.length + ' 张</span></div>' +
+    panel.innerHTML = '<div class="scene-panel-head"><h2>内嵌角色</h2><span class="scene-note scene-tabular">' + escape(t("scenes.card_count", {count:cards.length}, "{count} 张")) + '</span></div>' +
       '<div class="scene-character-scroll"><ul class="scene-character-list">' +
       cards.slice(first, last).map((card, index) => {
         const at = first + index;
@@ -666,18 +666,19 @@
     for (const box of get("scene-characters").querySelectorAll("[data-scene-check]")) {
       box.checked = checked.has(Number(box.dataset.sceneCheck));
     }
-    get("scene-extract-label").textContent = checked.size ? "提取所选（" + checked.size + "）" : "提取全部（" + count + "）";
+    if (checked.size) bind(get("scene-extract-label"), "scenes.extract_selected", {count:checked.size}, "提取所选（{count}）");
+    else bind(get("scene-extract-label"), "scenes.extract_all", {count}, "提取全部（{count}）");
   }
 
   function confirmExtraction(direct) {
     const count = checked.size || characters().length;
     pendingExtraction = {source, id: result?.id, indices: [...checked], direct};
-    get("scene-extract-note").textContent = direct ? "读取当前场景并提取其中的全部角色卡。" : "将提取 " + count + " 张角色卡为 PNG。";
+    get("scene-extract-note").textContent = direct ? "读取当前场景并提取其中的全部角色卡。" : t("scenes.extract_note", {count}, "将提取 {count} 张角色卡为 PNG。");
     const files = get("scene-extract-files");
     const selected = checked.size ? pendingExtraction.indices.map(at => characters()[at]) : characters();
     files.hidden = !selected.length;
     files.innerHTML = selected.slice(0, 10).map(card => '<li data-onion-literal>' + escape(card.name) + '</li>').join("") +
-      (count > 10 ? '<li>另有 ' + (count - 10) + ' 张角色卡</li>' : "");
+      (count > 10 ? '<li>' + escape(t("scenes.more_cards", {count:count-10}, "另有 {count} 张角色卡")) + '</li>' : "");
     extractDialog.returnValue = "";
     extractDialog.showModal();
   }
@@ -690,7 +691,8 @@
       '<button type="button" id="scene-export" class="scene-button" data-scene-operation>' + symbol("download") +
       '导出场景 JSON</button></div></div><textarea class="scene-report scene-mono" id="scene-report" aria-labelledby="scene-report-title" spellcheck="false" readonly></textarea>';
     const report = get("scene-report");
-    report.value = result.report;
+    const raw = result.report;
+    window.onionI18n.present(report, () => window.onionReportText(raw));
     get("scene-copy").addEventListener("click", async () => {
       try {
         if (window.runtime?.ClipboardSetText) await window.runtime.ClipboardSetText(report.value);
@@ -749,7 +751,7 @@
     const files = output.files || [];
     if (!files.length) { notify(output.warning || "未发现可提取的内嵌角色卡。", "warning"); return; }
     const count = files.length;
-    const caption = text("已提取 " + count + " 张角色卡。");
+    const caption = t("scenes.extract_done",{count},"已提取 {count} 张角色卡。");
     showDialog("提取完成", [caption, output.folder, output.warning].filter(Boolean).join("\n"));
     notify([caption, output.warning].filter(Boolean).join(" "), output.warning ? "warning" : "");
     try { await api.ShareOpenFolder(output.folder); }

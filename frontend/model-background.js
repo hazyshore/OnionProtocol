@@ -236,7 +236,7 @@ window.onionModelBackground=(get,refresh)=>{
     ++fileTicket;
     if(local)URL.revokeObjectURL(local);
     local=null;image.hidden=true;image.removeAttribute("src");
-    get("bg-filename").textContent="支持 PNG、JPG、WebP";
+    window.onionI18n.bind(get("bg-filename"), "model.background_formats", {}, "支持 PNG、JPG、WebP");
   }
   get("scene-file").onclick=()=>{
     const input=document.createElement("input");

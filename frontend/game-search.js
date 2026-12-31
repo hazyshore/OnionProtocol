@@ -78,17 +78,17 @@ window.onionGameSearch = (host, page, onUse) => {
         description.append(element("p", item.problem, "game-search-problem"));
       } else {
         const choose = element("button", item.previous ? "替换失效路径" : "使用此目录", "share-button share-primary");
-        choose.title = item.previous ? "替换 " + item.previous : item.path;
+        choose.title = item.previous ? window.onionI18n.t("launcher.replace",{path:item.previous},"替换 {path}") : item.path;
         choose.onclick = () => use(item);
         row.append(choose);
       }
       results.append(row);
     }
     count = data.matches.length;
-    const summary = count ? "找到 " + count + " 个候选目录" : "未找到游戏";
-    if (data.stopped) status.textContent = "搜索已停止 · " + summary;
+    const summary = count ? window.onionI18n.t("launcher.found", {count}, "找到 {count} 个候选目录") : "未找到游戏";
+    if (data.stopped) status.textContent = window.onionI18n.t("launcher.stopped",{summary:window.onionI18n.text(summary)},"搜索已停止 · {summary}");
     else if (done) status.textContent = count ? summary : "未找到游戏，可手动选择包含游戏主程序的文件夹。";
-    else if (data.drive) status.textContent = "正在搜索 " + data.drive + " · 已检查 " + data.visited.toLocaleString() + " 个目录";
+    else if (data.drive) status.textContent = window.onionI18n.t("launcher.searching", {drive:data.drive, count:data.visited.toLocaleString(document.documentElement.lang)}, "正在搜索 {drive} · 已检查 {count} 个目录");
   }
 
   async function search(full) {

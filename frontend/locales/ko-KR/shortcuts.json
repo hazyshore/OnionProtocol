@@ -1,0 +1,14 @@
+{
+  "shortcuts.assigned": "{name}의 단축키가 {key}(으)로 변경됨",
+  "shortcuts.change": "{name} 변경",
+  "shortcuts.conflict": "{key}은(는) {name}에 할당되어 있습니다. 다른 키를 선택하세요",
+  "shortcuts.other": "{name}에서는 공통 단축키를 사용합니다.",
+  "shortcuts.record": "{name}의 새 단축키를 누르세요. Esc로 취소",
+  "shortcuts.sk_board.aria_label": "키보드 레이아웃",
+  "shortcuts.sk_close.aria_label": "단축키 안내 닫기",
+  "shortcuts.sk_open.aria_label": "단축키 안내",
+  "shortcuts.sk_search.aria_label": "검색 액션 또는 핵심 조합",
+  "shortcuts.sk_search.placeholder": "단축키 검색",
+  "shortcuts.tag_preview": "1–9 태그 지정 · {prev} {next} 카드 전환",
+  "shortcuts.tag_tip": "숫자 키로 태그 지정 · {undo} 실행 취소"
+}

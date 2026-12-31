@@ -88,7 +88,11 @@
 .editor-form input:not([type="checkbox"]), .editor-form select { width: 100%; min-width: 0; min-height: 32px; padding: 3px 7px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background-color: var(--editor-field); font-size: 13px; }
 .editor-form input::placeholder { color: var(--muted); opacity: 1; }
 .editor-form input[readonly] { color: var(--muted); background-color: var(--paper); }
-.editor-birthday { display: grid; grid-template-columns: auto minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 4px; }
+.editor-birthday { display: grid; grid-template-columns: auto minmax(52px,1fr) auto minmax(52px,1fr); align-items: center; gap: 4px; }
+.editor-identity { container: editor-identity / inline-size; }
+@container editor-identity (max-width: 325px) {
+  .editor-birthday { grid-template-columns: auto minmax(48px, 1fr); }
+}
 .editor-birthday input[type="number"] { text-align: center; padding-inline: 2px; }
 .editor-profile { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding-inline-start: 16px; border-inline-start: 1px solid var(--line); }
 .editor-profile-extra { display: grid; gap: 5px; }

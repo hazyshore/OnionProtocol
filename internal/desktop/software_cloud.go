@@ -121,7 +121,7 @@ func classifySoftwareMemberError(err error) (string, bool) {
 func (a *App) SettingsOpenCloudClaim() {
 	<-a.ready
 	page := "kofi"
-	if a.software.startLanguage == "zh-CN" || a.software.startLanguage == "zh-TW" || a.software.startLanguage == "" {
+	if locale := a.SettingsActiveLanguage(); locale == "zh-CN" || locale == "zh-TW" {
 		page = "afdian"
 	}
 	runtime.BrowserOpenURL(a.ctx, defaultCompletionEndpoint+page+"/claim")

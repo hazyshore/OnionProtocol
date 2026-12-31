@@ -1,5 +1,7 @@
 # OnionProtocol localization catalogs
 
+For the V3 desktop app, see [the runtime catalog guide](../frontend/locales/README.md). This directory contains the shared catalogs used by older versions and translation tools.
+
 Catalogs are split by product area. `zh-CN` is the source catalog and every
 shipped locale must contain the same keys and placeholders.
 

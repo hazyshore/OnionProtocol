@@ -45,6 +45,7 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
+      - run: python3 tools/check_locales.py
       - run: node --test tools/model-*.test.mjs
 
   readers:

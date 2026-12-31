@@ -1,0 +1,14 @@
+{
+  "shortcuts.assigned": "「{name}」を {key} に変更しました",
+  "shortcuts.change": "{name} を変更",
+  "shortcuts.conflict": "{key} は「{name}」に使用中です。別のキーを選んでください",
+  "shortcuts.other": "{name} では共通ショートカットが使えます。",
+  "shortcuts.record": "「{name}」の新しいキーを押してください。Esc でキャンセル",
+  "shortcuts.sk_board.aria_label": "キーボードのレイアウト",
+  "shortcuts.sk_close.aria_label": "ショートカット一覧を閉じる",
+  "shortcuts.sk_open.aria_label": "ショートカット一覧",
+  "shortcuts.sk_search.aria_label": "検索アクションまたはキー組み合わせ",
+  "shortcuts.sk_search.placeholder": "キーを検索",
+  "shortcuts.tag_preview": "1–9 でタグ付け · {prev} {next} でカード切り替え",
+  "shortcuts.tag_tip": "数字キーでタグ付け · {undo} で元に戻す"
+}

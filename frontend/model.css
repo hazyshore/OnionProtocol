@@ -680,7 +680,7 @@
 #me-properties section > div:first-child { display:flex; align-items:center; justify-content:space-between; }
 #me-properties section > div:first-child button { background:none; border:none; color:var(--accent-dark); font-size:12px; padding:3px; }
 #me-properties section > div:first-child button:disabled { color:var(--muted); opacity:.6; }
-#me-properties section[data-edited] strong::after { content:" · 已修改"; font-size:11px; color:var(--accent-dark); }
+#me-properties section[data-edited] strong::after { content: var(--model-css_edited, " · 已修改"); font-size:11px; color:var(--accent-dark); }
 #model-material input,#model-material select { font-size:13px; min-height:30px; }
 #me-target,#me-hex,#me-shader,#me-shader-name,#model-material input[type="number"] { font-family:Consolas,monospace; }
 .me-swatch,.me-range,.me-map,.me-values { display:grid; align-items:center; gap:7px; grid-template-columns:minmax(0,1fr) 88px; }
@@ -704,7 +704,7 @@
 }
 
 .model-page[data-unity-pending]:not([data-unity-frame]) .model-stage::after {
-  content:"正在准备 Unity 预览…"; position:absolute; pointer-events:none;
+  content: var(--model-css_unity, "正在准备 Unity 预览…"); position:absolute; pointer-events:none;
   left:50%; top:50%; transform:translate(-50%,-50%); color:var(--muted);
   background:var(--frost); backdrop-filter:var(--frost-filter); padding:10px 16px;
   border-radius:14px; border:1px solid var(--rim);
@@ -764,7 +764,7 @@
 #model-trust-files span {font-weight:600;overflow-wrap:anywhere;line-height:1.4;min-width:0}
 #model-trust-files small {display:block;font-size:11px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 #model-trust-files small:first-child {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#model-plugin-trust[open] summary::after {content:"收起";float:right;font-weight:400;color:var(--accent-dark)}
+#model-plugin-trust[open] summary::after {content: var(--model-css_collapse, "收起");float:right;font-weight:400;color:var(--accent-dark)}
 #model-trust-clear {margin:6px 0;font-size:12px}
 @container (width < 790px){
  .model-page[data-panel="addons"] .model-panel {width:min(345px,calc(100% - var(--rail) - 42px))}

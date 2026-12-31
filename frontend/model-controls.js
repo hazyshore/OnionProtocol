@@ -399,7 +399,7 @@
     cancelPoll();
     scan++;clearImages();library=null;
     current=model=null;
-    get("outfits").textContent="载入角色卡后显示衣装方案";
+    window.onionI18n.bind(get("outfits"), "model.empty_outfits", {}, "载入角色卡后显示衣装方案");
     get("count").textContent="";
     for(const key of ["accessories","trial","footwear"]) get(key).hidden=true;
     tab("");busy(false);notice();

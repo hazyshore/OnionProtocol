@@ -9,9 +9,6 @@ if (cardWindow) {
     ChooseCardIntakeFolder:()=>cardWindow.ChooseCardIntakeFolder()}, {
     get: (target, name) => target[name] ?? ((...args) => cardWindow.Call(name, JSON.stringify(args)))
   });
-  window.onionSettingsLocaleReady = api.SettingsActiveLanguage().then(lang => {
-    document.documentElement.lang = lang;
-  }).catch(() => {});
   Object.defineProperty(window, "onionDesktopApp", {value:api});
 } else Object.defineProperty(window, "onionDesktopApp", {
   get: () => window.go?.desktop?.App ?? window.go?.main?.App,

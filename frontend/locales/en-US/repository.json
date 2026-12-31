@@ -1,0 +1,15 @@
+{
+  "repository.mod_cover_grid.aria_label": "Mod cover",
+  "repository.mod_detail_title": "Mod details",
+  "repository.mod_export_actions": "Export",
+  "repository.mod_index_actions": "Global index",
+  "repository.mod_index_status": "Loading Mod index…",
+  "repository.mod_manage_actions": "Organize and archive",
+  "repository.mod_management_title": "Index management",
+  "repository.mod_preview_title": "Mod preview",
+  "repository.mod_search.aria_label": "Search GUID, name, author or file",
+  "repository.mod_search.placeholder": "Search GUID, name, author or file",
+  "repository.mod_sort.aria_label": "Sort results",
+  "repository.mod_source.aria_label": "Mod source",
+  "repository.mod_table_frame.aria_label": "Mod preview table"
+}

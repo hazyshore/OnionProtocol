@@ -361,14 +361,24 @@ func (w *CardWindow) Call(method, raw string) (json.RawMessage, error) {
 	return json.RawMessage(result), err
 }
 
+func (w *CardWindow) language() string {
+	raw, err := w.Call("SettingsActiveLanguage", "[]")
+	var locale string
+	if err != nil || json.Unmarshal(raw, &locale) != nil || !softwareLanguages[locale] {
+		return "zh-CN"
+	}
+	return locale
+}
+
 func (w *CardWindow) ChooseCardIntakeFiles() ([]string, error) {
-	return wr.OpenMultipleFilesDialog(w.ctx, wr.OpenDialogOptions{Title: "选择卡片或压缩包", Filters: cardIntakeFilters()})
+	locale := w.language()
+	return wr.OpenMultipleFilesDialog(w.ctx, wr.OpenDialogOptions{Title: nativeText(locale, "选择卡片或压缩包"), Filters: nativeFilters(locale, cardIntakeFilters())})
 }
 func (w *CardWindow) ChooseCardIntakeFolder() (string, error) {
-	return wr.OpenDirectoryDialog(w.ctx, wr.OpenDialogOptions{Title: "选择文件夹"})
+	return wr.OpenDirectoryDialog(w.ctx, wr.OpenDialogOptions{Title: nativeText(w.language(), "选择文件夹")})
 }
 func (w *CardWindow) ChooseFolder() (bool, error) {
-	path, err := wr.OpenDirectoryDialog(w.ctx, wr.OpenDialogOptions{Title: "选择卡片文件夹"})
+	path, err := wr.OpenDirectoryDialog(w.ctx, wr.OpenDialogOptions{Title: nativeText(w.language(), "选择卡片文件夹")})
 	if err != nil || path == "" {
 		return false, err
 	}
@@ -420,7 +430,7 @@ func browserWindowHTML() string {
 			continue
 		}
 		switch strings.Split(line, "\"")[1] {
-		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "module-locale.js", "card-interaction.js", "card-depth.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js", "card-network.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
+		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "i18n.js", "card-interaction.js", "card-depth.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js", "card-network.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
 		default:
 			lines[i] = ""
 		}

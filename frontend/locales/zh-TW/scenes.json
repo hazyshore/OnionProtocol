@@ -1,0 +1,19 @@
+{
+  "scenes.card_count": "{count} 張",
+  "scenes.extract_all": "提取全部（{count}）",
+  "scenes.extract_done": "已提取 {count} 張角色卡。",
+  "scenes.extract_note": "將提取 {count} 張角色卡為 PNG。",
+  "scenes.extract_selected": "提取所選（{count}）",
+  "scenes.hints_limit": "僅顯示前 {count} 條線索。",
+  "scenes.keyframes": "關鍵幀：{count}",
+  "scenes.more_cards": "另有 {count} 張角色卡",
+  "scenes.scene_analyze_label": "分析場景",
+  "scenes.scene_drop_label": "拖入場景卡",
+  "scenes.scene_expand.aria_label": "放大場景預覽",
+  "scenes.scene_expand.title": "放大場景預覽",
+  "scenes.scene_file_info_title": "檔案資訊",
+  "scenes.scene_image.alt": "場景卡預覽",
+  "scenes.scene_progress_label": "正在準備場景分析…",
+  "scenes.scene_source_hint": "選擇或拖入一張 KK/KKS Studio 場景卡 PNG。",
+  "scenes.scene_zoom_image.alt": "放大的場景卡預覽"
+}

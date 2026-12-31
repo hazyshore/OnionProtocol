@@ -1,0 +1,19 @@
+{
+  "scenes.card_count": "Cards: {count}",
+  "scenes.extract_all": "Extract all ({count})",
+  "scenes.extract_done": "Character cards extracted: {count}.",
+  "scenes.extract_note": "Character cards to extract as PNG: {count}.",
+  "scenes.extract_selected": "Extract selected ({count})",
+  "scenes.hints_limit": "Showing the first {count} references.",
+  "scenes.keyframes": "Keyframes: {count}",
+  "scenes.more_cards": "Additional cards: {count}",
+  "scenes.scene_analyze_label": "Analyze scene",
+  "scenes.scene_drop_label": "Drop a scene card",
+  "scenes.scene_expand.aria_label": "Enlarge scene preview",
+  "scenes.scene_expand.title": "Enlarge scene preview",
+  "scenes.scene_file_info_title": "File information",
+  "scenes.scene_image.alt": "Scene card preview",
+  "scenes.scene_progress_label": "Preparing scene analysis…",
+  "scenes.scene_source_hint": "Choose or drop a single KK/KKS Studio scene card PNG.",
+  "scenes.scene_zoom_image.alt": "Enlarged scene card preview"
+}

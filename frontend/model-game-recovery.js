@@ -51,6 +51,7 @@ window.onionPreviewRecovery=(api,get,page)=>{
       const row=document.createElement("div"),name=document.createElement("strong");
       const path=document.createElement("code"),problem=document.createElement("span");
       name.textContent=item.game.toUpperCase();
+      path.dataset.onionLiteral="";
       path.textContent=item.path;
       problem.textContent=item.problem;
       row.append(name,path,problem);issues.append(row);

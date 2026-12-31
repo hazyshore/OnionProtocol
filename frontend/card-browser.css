@@ -264,7 +264,7 @@
 .rb-duplicate-bar { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin: 8px 12px 0; padding: 5px 8px; border: 1px solid var(--accent-line); border-radius: 8px; background: var(--accent-soft); }
 .rb-duplicate-bar span { flex: 1; }
 .rb-tile[data-duplicate="keep"] .rb-tile-art::after, .rb-tile[data-duplicate="copy"] .rb-tile-art::after {
-  content: "保留";
+  content: var(--cards-css_keep, "保留");
   position: absolute;
   top: 4px;
   left: 4px;
@@ -273,7 +273,7 @@
   color: var(--accent-dark);
   background: var(--accent-soft);
 }
-.rb-tile[data-duplicate="copy"] .rb-tile-art::after { content: "副本"; color: var(--accent-dark); background: var(--accent-soft); }
+.rb-tile[data-duplicate="copy"] .rb-tile-art::after { content: var(--cards-css_copy, "副本"); color: var(--accent-dark); background: var(--accent-soft); }
 
 .rb-inspector { display: none; grid-area: 2 / 4; width: 100%; flex-direction: column; gap: 10px; padding: 14px; border-inline-start: 1px solid var(--line); background: var(--paper); }
 .rb-inspector.is-open { display: flex; }
@@ -335,6 +335,16 @@
 #rb-next { grid-column: 3; }
 #rb-places p { color: var(--muted); padding: 8px; }
 #rb-places button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Translated card types and five-digit counts also need room for the search box. */
+@container (max-width: 1390px) {
+  :is(:lang(en), :lang(ja), :lang(ko), :lang(ru)) .rb-toolbar { gap: 7px; padding-inline: 10px; }
+  :is(:lang(en), :lang(ja), :lang(ko), :lang(ru)) #rb-import span { display: none; }
+  :is(:lang(en), :lang(ja), :lang(ko), :lang(ru)) .rb-kinds button { padding-inline: 7px; }
+}
+@container (max-width: 1240px) {
+  :is(:lang(en), :lang(ja), :lang(ko), :lang(ru)) .rb-kinds [data-count] { display: none; }
+  :is(:lang(en), :lang(ja), :lang(ko), :lang(ru)) .rb-toolbar { flex-wrap: wrap; }
+}
 @container (max-width: 1140px) {
   .rb-kinds [data-count] { display: none; }
   .rb-toolbar { gap: 7px; padding-inline: 10px; }
@@ -498,6 +508,7 @@
 #rb-tabs { display: flex; min-width: 0; align-items: center; overflow-x: auto; scrollbar-width: none; gap: 4px; }
 .rb-tab, .rb-tab-tool { display: inline-flex; align-items: center; flex: none; color: var(--muted); border-radius: 9px; }
 .rb-tab { position: relative; width: clamp(116px, 13vw, 174px); height: 35px; border: 1px solid transparent; background: var(--paper); touch-action: none; transition: background 130ms, border-color 130ms; }
+.rb-tab:is(:lang(ja), :lang(ru)) { min-width: 158px; }
 .rb-tab > button, .rb-tab-tool { display: flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; padding: 0; }
 .rb-tab > [role=tab] { flex: 1; min-width: 0; height: 100%; padding-left: 10px; gap: 7px; justify-content: start; border-radius: inherit; font-size: 13px; }
 .rb-tab [role=tab] span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -1281,13 +1281,14 @@
     }
     const total = showingDuplicates ? listing.cards.length : listing.total;
     const location = get("rb-location");
+    location.toggleAttribute("data-onion-literal", Boolean(folder || filter.startsWith("tag:") || hasRule()));
     location.textContent = showingDuplicates ? "重复卡片" : folder ? gameFolderLabels.get(folderPathKey(absolute(folder))) || folderName(folder) :
       kinds[filter] || ({all:"全部卡片",tags:"标签管理",kk:"恋活 · KK",kks:"恋活 Sunshine"})[filter] || filter.replace(/^tag:/,"");
     if (hasRule()) location.textContent += " · " + (tagRule.untagged ? "未打标签" : [...(tagRule.include||[]),...(tagRule.exclude||[]).map(t=>"−"+t)].join("、"));
     if(ratingFilter && filter!=="tags")location.textContent+=" · "+ratings.label(ratingFilter);
     if(genderFilter)location.textContent+=" · "+(genderFilter==="unknown"?"性别未识别":genders[genderFilter]+"角色");
     location.title = folder ? absolute(folder) : location.textContent;
-    cardTabs?.sync({title:location.textContent,folder,search:get("search").value});
+    cardTabs?.sync({title:location.textContent,folder,filter,search:get("search").value});
     get("rb-total").textContent = filter === "tags" ? `${Object.keys(tagSettings.counts).length} 个标签` :
       scan.candidates && listing.counts.pending && filter === "all" ? `${total.toLocaleString()} 个文件` : `${total.toLocaleString()} 张卡片`;
     renderEmpty();
@@ -1884,14 +1885,16 @@
       placeMenu(menu, origin.right - menu.offsetWidth, top);
     });
   }
+  window.addEventListener("onion:locale", renderSort);
   function renderSort() {
+    const translate = window.onionI18n.text;
     get("rb-sort-mark").textContent = sortNames[sort].slice(1);
     get("sort").dataset.descending = String(descending);
-    get("sort").title = `${sortNames[sort]} · ${descending ? "降序" : "升序"}`;
+    get("sort").title = `${translate(sortNames[sort])} · ${translate(descending ? "降序" : "升序")}`;
     for (const option of get("rb-sort-menu").children) {
       const value = option.dataset.rbSort;
       const order = value === sort ? descending : value !== "name";
-      option.textContent = `${sortNames[value]}（${order ? "降序" : "升序"}）`;
+      option.textContent = `${translate(sortNames[value])}（${translate(order ? "降序" : "升序")}）`;
       option.setAttribute("aria-pressed", String(value === sort));
     }
   }

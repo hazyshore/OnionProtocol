@@ -344,7 +344,8 @@
   let importVersion=0;
   function showProfile(){
     const item=importedProfiles.get(profileSelect.value);
-    presetResult.textContent=item?"已映射 "+item.supported+" / "+item.total+" 项参数，仅本次运行有效。":"";
+    if (item) window.onionI18n.bind(presetResult,"model.mapped",{done:item.supported,total:item.total},"已映射 {done} / {total} 项参数，仅本次运行有效。");
+    else presetResult.textContent="";
   }
   profileSelect.onchange=showProfile;
   get("preset-import").onclick=()=>presetFile.click();
@@ -419,7 +420,8 @@
     get("blink").disabled=get("eyes").disabled=!viewer.hasEyelids;
     get("inertia").disabled=!moving;
     get("wind").disabled=!physics||![...viewer.physicsRoles].some(role=>role!=="chest" && physicsGroups[role]);
-    get("chains").textContent=viewer.chains ? viewer.chains+" 条骨链" : "无动态骨链";
+    if (viewer.chains) window.onionI18n.bind(get("chains"),"model.chains_count",{count:viewer.chains},"骨链：{count}");
+    else get("chains").textContent="无动态骨链";
     get("collision-settings").disabled=get("native-tab").hidden||!get("plugin-now-colliders");
     get("face-eyes").value=get("eyes").value;
     const gamut=get("gamut");
@@ -510,13 +512,15 @@
   });
 
   function status(text) {
-    get("status").title=get("status").textContent=text;
+    const statusNode = get("status");
+    window.onionI18n.present(statusNode, () => statusNode.title = window.onionI18n.status(text));
   }
   const missing=get("missing"),missingDialog=get("missing-dialog");
   function showMissingMods(info){
     const mods=Object.entries(info?.unresolvedMods||{});
     missing.hidden=!mods.length;
-    missing.querySelector("span").textContent=mods.length?"未找到 "+mods.length+" 个 Mod":"";
+    if (mods.length) window.onionI18n.bind(missing.querySelector("span"),"model.missing_count",{count:mods.length},"未找到 {count} 个 Mod");
+    else missing.querySelector("span").textContent="";
     get("missing-rows").replaceChildren();
     missing.removeAttribute("title");
     if(!mods.length)return;
@@ -524,7 +528,7 @@
     missing.title=summary.slice(0,4).join("\n");
     for(const [guid,parts] of mods){
       const row=document.createElement("li"),part=document.createElement("strong"),id=document.createElement("code");
-      part.textContent=parts.join("、");
+      window.onionI18n.present(part, () => parts.map(window.onionI18n.text).join(" / "));
       id.textContent=guid;
       row.append(part,id);
       get("missing-rows").append(row);
@@ -567,7 +571,7 @@
     if (!viewer) {
       get("notes").hidden=true;
       status(busy?"正在读取本地资源":error?"加载失败":"支持 KK / KKS");
-      get("current").textContent="加载角色后显示游戏动作";
+      window.onionI18n.bind(get("current"), "model.empty_motion", {}, "载入后显示动作");
       actions.replaceChildren();
     }
   }
@@ -604,6 +608,7 @@
     if(!keep){motionKind.value="editor";currentLabel="";}
     motionRefresh.hidden=motionNote.hidden=true;
     card=null;
+    delete get("name").dataset.onionLiteral;
     get("name").textContent="未载入角色卡";
   }
   get("stop").onclick=async()=>{
@@ -764,7 +769,7 @@
       const matches=q?items.filter(c=>[type,c.label,c.id,c.sourceName].join(" ").toLowerCase().includes(q)):items;
       if(!matches.length)continue;
       const section=document.createElement("details"),title=document.createElement("summary");
-      title.textContent=type+" · "+matches.length;
+      window.onionI18n.present(title,()=>window.onionI18n.text(type)+" · "+matches.length);
       section.append(title);
       let end=0;
       const more=document.createElement("button");
@@ -801,7 +806,7 @@
         }
         section.append(fragment);
         if(end<matches.length){
-          more.textContent="继续显示 · 还有 "+(matches.length-end)+" 个";
+          window.onionI18n.bind(more,"model.more_motions",{count:matches.length-end},"继续显示 · 还有 {count} 个");
           more.onclick=pageOfRows;section.append(more);
         }
       }
@@ -836,7 +841,7 @@
       let source=item.source||clips.get(item.id);
       if (item!==tPose && !source) {
         setPendingMotion(item.id);
-        get("current").textContent="正在读取 "+(item.label||item.id);
+        window.onionI18n.bind(get("current"),"model.load_motion",{name:item.label||item.id},"正在读取 {name}");
         const raw=await api.ModelMotion(card.id,item.id);
         if(serial!==motionTicket)return;
         const data=JSON.parse(raw);
@@ -855,7 +860,7 @@
       get("current").textContent=currentLabel;
       for (const button of actions.querySelectorAll("button[aria-pressed]")) button.setAttribute("aria-pressed",String(button.dataset.motionId===active));
     } catch(e) {
-      if(serial===motionTicket)get("current").textContent="动作读取失败 · "+e;
+      if(serial===motionTicket)window.onionI18n.present(get("current"),()=>window.onionI18n.t("model.motion_failed",{error:window.onionI18n.text(e?.message||String(e))},"动作读取失败 · {error}"));
     } finally {
       if(serial===motionTicket)setPendingMotion(null);
     }
@@ -919,7 +924,7 @@
     const other=obj.outfits.find(n=>n!==info.outfit);
     get("obj-outfit").hidden=available||other==null;
     if (!available&&other!=null) {
-      get("obj-outfit").textContent="查看方案 "+(other+1)+" 的自定义模型";
+      window.onionI18n.bind(get("obj-outfit"),"model.outfit_objects",{number:other+1},"查看方案 {number} 的自定义模型");
       get("obj-outfit").onclick=()=>open(path,other,null,-1,"");
     }
     const label=get("obj-status");
@@ -956,6 +961,7 @@
       get("loading").textContent=coordinate?"正在试穿服装卡…":"正在更新预览…";
     } else {
       release(false,true);display(true);
+      get("name").dataset.onionLiteral="";
       get("name").textContent=file.split(/[\\/]/).pop();
     }
     path=file;
@@ -1027,13 +1033,14 @@
       const hiddenParts=viewer.materialReport.clothingHides;
       const clothingNote=hiddenParts?.length?" · "+(state.clothingHides?"卡内隐藏":"已忽略隐藏设置")+
         "「"+hiddenParts.slice(0,3).join("、")+(hiddenParts.length>3?"等":"")+"」（可在「插件」调整）":"";
-      get("material-report").textContent=report+clothingNote;
+      window.onionI18n.present(get("material-report"),()=>window.onionI18n.status(report+clothingNote));
       showObjImport(info,useObj,useEdits);
       if (!keep) get("addon-details").open=false;
       renderPlugins(info,viewer,state,changePlugins);
       showSelector(info,packet);
       get("compare").hidden=!info.hasPortrait&&!info.maker?.length;
       get("compare").textContent=info.maker?.length?"游戏对照":"卡面参照";
+      get("name").dataset.onionLiteral="";
       get("name").title=get("name").textContent=info.title;
       if (info.hasPortrait) {
         get("avatar").onerror=()=>{get("avatar").hidden=true;};
@@ -1079,19 +1086,20 @@
       if (families.length) notes.push("部分 Mod Shader 使用兼容着色，反射、细分曲面和插件特效可能与游戏不同。");
       get("notes").hidden=!notes.length;
       get("notes").open=false;
-      get("notes").querySelector("div").textContent=notes.join("\n");
+      window.onionI18n.present(get("notes").querySelector("div"),() => notes.map(window.onionI18n.status).join("\n"));
       if(info.game==="kks"&&useEdits){
         const {reconcileTopEdits}=await import("./model-materials.js");
         if(serial!==ticket)return;
         result.onTopEdits=indices=>{
           if(result!==viewer||!reconcileTopEdits(result.materialReport,indices))return;
           const r=result.materialReport;
-          get("material-report").textContent=[`当前匹配 ${r.matched} / ${r.total} 条`,`含 Unity 补载 ${r.recovered} 条`,...families].join(" · ")+clothingNote;
+          const updatedReport = [`当前匹配 ${r.matched} / ${r.total} 条`,`含 Unity 补载 ${r.recovered} 条`,...families].join(" · ")+clothingNote;
+          window.onionI18n.present(get("material-report"),()=>window.onionI18n.status(updatedReport));
           get("audit").hidden=!r.rows.length;
           const updated=notes.filter(s=>!/^有 \d+ 条材质或渲染器记录未定位/.test(s));
           if(r.skipped)updated.push("有 "+r.skipped+" 条材质或渲染器记录未定位，可查看匹配明细。");
           get("notes").hidden=!updated.length;
-          get("notes").querySelector("div").textContent=updated.join("\n");
+          window.onionI18n.present(get("notes").querySelector("div"),() => updated.map(window.onionI18n.status).join("\n"));
           renderPlugins(info,result,state,changePlugins);
         };
       }

@@ -1,0 +1,18 @@
+{
+  "unpack.archive_compression_tab": "壓縮",
+  "unpack.archive_credentials_tab": "解密金鑰",
+  "unpack.archive_encryption_tab": "加密",
+  "unpack.archive_media_options_tab": "素材與輸出",
+  "unpack.archive_pack_image_name.placeholder": "未選圖片",
+  "unpack.archive_pack_output": "輸出資料夾",
+  "unpack.archive_pack_password.placeholder": "壓縮密碼",
+  "unpack.archive_pack_queue_title": "待打包清單",
+  "unpack.archive_pack_selection_title": "目前項目",
+  "unpack.archive_unpack_image_name.placeholder": "未選圖片",
+  "unpack.archive_unpack_options_tab": "操作選項",
+  "unpack.archive_unpack_output": "輸出資料夾",
+  "unpack.archive_unpack_passwords.aria_label": "解壓縮密碼清單",
+  "unpack.archive_unpack_passwords.placeholder": "每行輸入一個解壓縮密碼",
+  "unpack.archive_unpack_queue_title": "待解壓縮清單",
+  "unpack.archive_unpack_selection_title": "目前項目"
+}

@@ -11,14 +11,21 @@ window.createCardTabs = function({get, api, capture, restore, run, tell, action}
     return state.title || "全部卡片";
   }
   function label(tab, state) {
-    const text = state.search?.trim() || title(state);
+    const {t, text:translate} = window.onionI18n;
+    const literal = state.folder || state.filter?.startsWith("tag:");
+    const caption = literal ? title(state) : translate(title(state));
+    const text = state.search?.trim() || caption;
+    tab.displayState = {title:title(state), search:state.search, folder:state.folder, filter:state.filter};
     if (tab.label.textContent !== text) tab.label.textContent = text;
-    tab.button.title = [title(state),state.search,state.folder].filter(Boolean).join(" · ");
-    tab.close.setAttribute("aria-label", "关闭 " + text);
+    tab.button.title = [caption,state.search,state.folder].filter(Boolean).join(" · ");
+    tab.close.setAttribute("aria-label", t("cards.close_tab", {name:text}, "关闭标签页「{name}」"));
     if (state.folder) tab.node.dataset.folderId = state.folder;
     else delete tab.node.dataset.folderId;
-    if (child && tab === active) window.runtime?.WindowSetTitle?.(text + " · 卡片浏览器");
+    if (child && tab === active) window.runtime?.WindowSetTitle?.(text + " · " + translate("卡片浏览器"));
   }
+  window.addEventListener("onion:locale", () => {
+    for (const tab of tabs) label(tab, tab.displayState || tab.state);
+  });
   function sync(state) {
     if (active) label(active,state);
   }
@@ -48,6 +55,7 @@ window.createCardTabs = function({get, api, capture, restore, run, tell, action}
     node.className="rb-tab";
     node.innerHTML='<button type="button" role="tab" aria-controls="cards-page"><svg class="rb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span data-onion-literal></span></button><button type="button" class="rb-tab-close" title="关闭标签页"><svg class="rb-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7m0-7-7 7"/></svg></button>';
     const button=node.firstElementChild, close=node.lastElementChild;
+    button.dataset.onionLiteral = "";
     window.onionKeys.decorate(close,"closeTab");
     const tab={node,button,close,label:button.lastElementChild,state};
     tabs.push(tab);

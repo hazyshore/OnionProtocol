@@ -1,0 +1,14 @@
+{
+  "shortcuts.assigned": "Для «{name}» назначено {key}",
+  "shortcuts.change": "Изменить {name}",
+  "shortcuts.conflict": "{key} уже назначено для «{name}». Выберите другое сочетание",
+  "shortcuts.other": "В разделе «{name}» действуют общие сочетания клавиш.",
+  "shortcuts.record": "Нажмите новое сочетание для «{name}». Esc для отмены",
+  "shortcuts.sk_board.aria_label": "Дизайн клавиатуры",
+  "shortcuts.sk_close.aria_label": "Закрыть справку по клавишам",
+  "shortcuts.sk_open.aria_label": "Горячие клавиши",
+  "shortcuts.sk_search.aria_label": "Поисковые действия или ключевые комбинации",
+  "shortcuts.sk_search.placeholder": "Поиск клавиш",
+  "shortcuts.tag_preview": "1–9 — метки · {prev} {next} — смена карты",
+  "shortcuts.tag_tip": "Цифры — метки · {undo} — отмена"
+}

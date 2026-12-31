@@ -153,7 +153,7 @@ export function inspectModel({meshes,info,report,settings,viewer,warnings,engine
 }
 
 export function displayDiagnostics(root,report){
-  const el=(tag,value)=>{const node=document.createElement(tag);if(value!=null)node.textContent=value;return node;};
+  const el=(tag,value)=>{const node=document.createElement(tag);if(value!=null)window.onionI18n.present(node,()=>window.onionI18n.status(String(value)));return node;};
   const previous=new Set([...root.querySelectorAll("details[open]")].map(d=>d.dataset.section));
   const title=el("div");title.className="model-check-title";
   title.append(el("strong",report.issues.length?report.issues.length+" 项需核对":"未发现已知异常"),

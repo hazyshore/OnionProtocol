@@ -287,7 +287,7 @@
     pageInput.value = page;
     previousPage.disabled = page <= 1;
     nextPage.disabled = page >= pages;
-    get("share-organize-page-total").textContent = "共 " + number.format(pages) + " 页";
+    window.onionI18n.bind(get("share-organize-page-total"), "share.pages", {count:number.format(pages)}, "共 {count} 页");
     const move = plan?.kind === "cleanup" ? options.move_source_files : plan?.move;
     const rows = entries.map(item => {
       let operation = statuses[item.status] || item.status;

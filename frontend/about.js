@@ -23,9 +23,7 @@
   let informationRevision = 0;
   let actionBusy = false;
 
-  function message(key, fallback, values = {}) {
-    return (window.onionSettingText?.(key) || fallback).replace(/\{(\w+)\}/g, (match, id) => values[id] ?? match);
-  }
+  const message = (key, fallback, values) => window.onionI18n.t(key, values, fallback);
 
   function channelName(channel) {
     if (channel === "preview") return message("about.update.preview", "预览版");
@@ -43,10 +41,6 @@
   }
 
   function localize() {
-    for (const node of page.querySelectorAll("[data-about-text]")) {
-      const text = window.onionSettingText?.(node.dataset.aboutText);
-      if (text) node.textContent = text;
-    }
     const name = message("app.display_name", "洋葱协议（OnionProtocol）").replace(/\s*[（(]OnionProtocol[）)]$/i, "");
     get("about-app-title").textContent = name;
     get("about-app-wordmark").hidden = name.toLowerCase() === "onionprotocol";
@@ -445,5 +439,5 @@
       }
     }
   });
-  void Promise.resolve(window.onionSettingsLocaleReady).then(localize);
+  if (!window.onionI18n.ready || window.onionI18n.lookup("app.display_name")) localize();
 })();

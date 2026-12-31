@@ -259,7 +259,7 @@
   .settings-card { padding-block: 16px; }
 }
 
-@container settings-controls (max-width: 765px) {
+@container settings-controls (max-width: 925px) {
   .settings-cloud-key { grid-template-columns: var(--settings-label-width) minmax(0, 1fr); }
   .settings-cloud-key > .settings-actions { grid-column: 2; }
 }

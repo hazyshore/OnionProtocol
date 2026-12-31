@@ -1,0 +1,19 @@
+{
+  "scenes.card_count": "{count} 枚",
+  "scenes.extract_all": "全 {count} 枚を抽出",
+  "scenes.extract_done": "キャラカード {count} 枚を抽出しました。",
+  "scenes.extract_note": "キャラカード {count} 枚を PNG として抽出します。",
+  "scenes.extract_selected": "選択した {count} 枚を抽出",
+  "scenes.hints_limit": "先頭 {count} 件のみ表示しています。",
+  "scenes.keyframes": "キーフレーム：{count} 件",
+  "scenes.more_cards": "ほか {count} 枚",
+  "scenes.scene_analyze_label": "シーンを解析",
+  "scenes.scene_drop_label": "シーンのカードが落ちた",
+  "scenes.scene_expand.aria_label": "拡大シーンプレビュー",
+  "scenes.scene_expand.title": "拡大シーンプレビュー",
+  "scenes.scene_file_info_title": "ファイル情報",
+  "scenes.scene_image.alt": "シーンカードのプレビュー",
+  "scenes.scene_progress_label": "シーン分析を準備しています…",
+  "scenes.scene_source_hint": "KK/KKS Studio のシーンカード PNG を1枚選択するかドロップしてください。",
+  "scenes.scene_zoom_image.alt": "拡大シーンカードのプレビュー"
+}

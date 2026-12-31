@@ -83,10 +83,10 @@
 #sk-page { font-size: 12px; padding: 3px 9px; color: var(--accent-dark); background: var(--accent-soft); border-radius: 6px; }
 #sk-guide #sk-close { width: 32px; height: 32px; font-size: 22px; padding: 0; }
 #sk-guide #sk-close:hover { color: var(--danger); background: var(--danger-soft); }
-.sk-tools { padding: 4px 24px 14px; border-bottom: 1px solid var(--line); }
-.sk-tools nav { flex: none; display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--sunken); }
+.sk-tools { flex-wrap: wrap; padding: 4px 24px 14px; border-bottom: 1px solid var(--line); }
+.sk-tools nav { min-width: 0; max-width: 100%; flex: none; display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 10px; background: var(--sunken); }
 #sk-guide nav [aria-pressed=true] { color: var(--accent-dark); background: var(--white); box-shadow: 0 2px 5px #13426b12; }
-#sk-search { flex: 1; min-width: 0; height: 35px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-size: 13px; }
+#sk-search { flex: 1 1 165px; min-width: 0; height: 35px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-size: 13px; }
 #sk-items { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 23px 14px; }
 .sk-group h3 { margin: 14px 0 4px; font: 700 13px/1.6 var(--title); color: var(--accent-dark); }
 .sk-row { min-height: 40px; border-bottom: 1px solid color-mix(in srgb,var(--line) 68%,transparent); padding: 6px 4px; }
@@ -107,6 +107,7 @@
 .sk-keyline + .sk-keyline { margin-top: 4px; }
 #sk-guide .sk-key { flex: 1; min-width: 0; height: 24px; padding: 0 2px; border-radius: 5px; color: var(--muted); font-size: 11px; background: var(--white); border-color: var(--line); }
 #sk-guide .sk-key[data-key="Space"] { flex: 5; }
+#sk-guide .sk-key[data-key="Backspace"] { flex: 1.7; min-width: 65px; }
 #sk-guide .sk-key.sk-used { background: var(--accent-soft); color: var(--accent-dark); border-color: var(--accent-line); }
 #sk-guide .sk-key:is(.sk-lit,[aria-pressed=true]) { background: var(--accent-dark); color: var(--white); }
 @media(max-width:675px) {

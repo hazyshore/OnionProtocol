@@ -1,0 +1,18 @@
+{
+  "unpack.archive_compression_tab": "Compression",
+  "unpack.archive_credentials_tab": "Decryption key",
+  "unpack.archive_encryption_tab": "Encryption",
+  "unpack.archive_media_options_tab": "Media and output",
+  "unpack.archive_pack_image_name.placeholder": "No image",
+  "unpack.archive_pack_output": "Output folder",
+  "unpack.archive_pack_password.placeholder": "Archive password",
+  "unpack.archive_pack_queue_title": "Pack queue",
+  "unpack.archive_pack_selection_title": "Current item",
+  "unpack.archive_unpack_image_name.placeholder": "No image",
+  "unpack.archive_unpack_options_tab": "Options",
+  "unpack.archive_unpack_output": "Output folder",
+  "unpack.archive_unpack_passwords.aria_label": "Archive passwords",
+  "unpack.archive_unpack_passwords.placeholder": "Enter one password per line",
+  "unpack.archive_unpack_queue_title": "Unpack queue",
+  "unpack.archive_unpack_selection_title": "Current item"
+}

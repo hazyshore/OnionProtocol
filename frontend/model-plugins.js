@@ -109,8 +109,8 @@ export function renderPlugins(info,viewer,state,change) {
   list.replaceChildren(...rows.filter(row=>row.available||row.fallback).map(row=>{
     const label=document.createElement("label"), text=document.createElement("span");
     const title=document.createElement("strong"), note=document.createElement("small");
-    title.textContent=row.name;
-    note.textContent=row.label;
+    window.onionI18n.present(title, () => window.onionI18n.status(row.name));
+    window.onionI18n.present(note, () => window.onionI18n.status(row.label));
     text.append(title,note);
     const toggle=document.createElement("input");
     toggle.type="checkbox";
@@ -132,14 +132,17 @@ export function renderPlugins(info,viewer,state,change) {
     list.append(note);
   }
   const entries=info.plugins||[];
-  get("summary").textContent="卡内插件记录 · "+entries.length;
+  const {bind, t, text:translate} = window.onionI18n;
+  bind(get("summary"),"model.plugin_count",{count:entries.length},"卡内插件记录 · {count}");
   get("details").hidden=!entries.length;
   get("records").replaceChildren(...entries.map(entry=>{
     const item=document.createElement("div"), sub=document.createElement("small");
     const supported=recordSummary(entry,info,viewer,state);
+    item.dataset.onionLiteral="";
     item.textContent=entry.id;
-    sub.textContent=[entry.coordinate?"试穿卡":"角色卡",supported||"仅识别记录","本机"+entry.local].join(" · ");
-    if (entry.version) item.title="存档格式版本 "+entry.version;
+    window.onionI18n.present(sub, () => [translate(entry.coordinate?"试穿卡":"角色卡"),window.onionI18n.status(supported||"仅识别记录"),
+      t("model.plugin_local",{state:translate(entry.local)},"本机状态：{state}")].join(" · "));
+    if (entry.version) item.title=t("model.plugin_version",{version:entry.version},"存档格式版本 {version}");
     item.append(sub);
     return item;
   }));

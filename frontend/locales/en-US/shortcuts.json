@@ -1,0 +1,14 @@
+{
+  "shortcuts.assigned": "{name} is now set to {key}",
+  "shortcuts.change": "Change {name}",
+  "shortcuts.conflict": "{key} is assigned to {name}. Choose another shortcut.",
+  "shortcuts.other": "{name} uses the global shortcuts.",
+  "shortcuts.record": "Press a new shortcut for {name}. Press Esc to cancel.",
+  "shortcuts.sk_board.aria_label": "Keyboard layout",
+  "shortcuts.sk_close.aria_label": "Close shortcut guide",
+  "shortcuts.sk_open.aria_label": "Shortcut guide",
+  "shortcuts.sk_search.aria_label": "Search actions or key combinations",
+  "shortcuts.sk_search.placeholder": "Search shortcuts",
+  "shortcuts.tag_preview": "1–9 to tag · {prev} {next} to switch cards",
+  "shortcuts.tag_tip": "Number keys to tag · {undo} to undo"
+}

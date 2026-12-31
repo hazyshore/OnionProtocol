@@ -1,0 +1,18 @@
+{
+  "unpack.archive_compression_tab": "圧縮",
+  "unpack.archive_credentials_tab": "復号キー",
+  "unpack.archive_encryption_tab": "暗号化",
+  "unpack.archive_media_options_tab": "素材と出力",
+  "unpack.archive_pack_image_name.placeholder": "画像なし",
+  "unpack.archive_pack_output": "出力先",
+  "unpack.archive_pack_password.placeholder": "圧縮パスワード",
+  "unpack.archive_pack_queue_title": "圧縮待ち",
+  "unpack.archive_pack_selection_title": "現在の項目",
+  "unpack.archive_unpack_image_name.placeholder": "画像なし",
+  "unpack.archive_unpack_options_tab": "オプション",
+  "unpack.archive_unpack_output": "出力先",
+  "unpack.archive_unpack_passwords.aria_label": "解凍パスワード一覧",
+  "unpack.archive_unpack_passwords.placeholder": "パスワードを 1 行に 1 つずつ入力",
+  "unpack.archive_unpack_queue_title": "展開待ち",
+  "unpack.archive_unpack_selection_title": "現在の項目"
+}

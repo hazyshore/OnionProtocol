@@ -121,11 +121,16 @@
       delete key.dataset.revealed;
     }
     key.type = show ? "text" : "password";
-    const label = window.onionSettingText?.(show ? "settings.cloud.hide_key" : "settings.cloud.show_key") || (show ? "隐藏会员 Key" : "显示会员 Key");
+    updateVisibilityLabel();
+  }
+  function updateVisibilityLabel() {
+    const show = key.type === "text";
+    const label = window.onionI18n?.lookup(show ? "settings.cloud.hide_key" : "settings.cloud.show_key") || (show ? "隐藏会员 Key" : "显示会员 Key");
     visibility.title = label;
     visibility.setAttribute("aria-label", label);
     visibility.setAttribute("aria-pressed", String(show));
   }
+  window.addEventListener("onion:locale", updateVisibilityLabel);
   visibility.onclick = async () => {
     if (key.type === "text") {
       showKey(false);

@@ -41,7 +41,7 @@ type SoftwareSettings struct {
 	ActiveLanguage string            `json:"activeLanguage"`
 }
 
-var softwareLanguages = map[string]bool{"zh-CN": true, "zh-TW": true, "en-US": true, "ja-JP": true, "ko-KR": true, "ru-RU": true}
+var softwareLanguages = map[string]bool{"system": true, "zh-CN": true, "zh-TW": true, "en-US": true, "ja-JP": true, "ko-KR": true, "ru-RU": true}
 
 var softwarePathLabels = map[string]string{
 	"kk_root": "KK 游戏根目录", "kks_root": "KKS 游戏根目录", "kk_mods": "KK Mods", "kks_mods": "KKS Mods",
@@ -108,6 +108,10 @@ func (s *softwareState) preferences() (softwarePreferences, error) {
 func (a *App) updateSoftwarePreferences(update func(*softwarePreferences)) error {
 	a.software.mu.Lock()
 	defer a.software.mu.Unlock()
+	return a.updateSoftwarePreferencesLocked(update)
+}
+
+func (a *App) updateSoftwarePreferencesLocked(update func(*softwarePreferences)) error {
 	prefs, err := a.software.preferencesLocked()
 	if err != nil {
 		return err
@@ -177,7 +181,7 @@ func (a *App) SettingsRead() (SoftwareSettings, error) {
 	return SoftwareSettings{Paths: paths, PathExists: exists, GameStatus: games, UnpackToSource: archive.Source, IndexActive: active,
 		DetectedTools: detected, ManualTools: manual,
 		Workers: [3]int{prefs.ScanWorkers, rules.Workers, rules.SceneWorkers}, WorkerLimits: [3]int{8, limits[0], limits[1]},
-		Language: prefs.Language, ActiveLanguage: upgradeFirst(a.software.startLanguage, prefs.Language)}, nil
+		Language: prefs.Language, ActiveLanguage: a.SettingsActiveLanguage()}, nil
 }
 
 func settingsDirectory(path string, create bool) (string, error) {
@@ -540,5 +544,7 @@ func (a *App) SettingsSetLanguage(language string) error {
 }
 
 func (a *App) SettingsActiveLanguage() string {
+	a.software.mu.Lock()
+	defer a.software.mu.Unlock()
 	return upgradeFirst(a.software.startLanguage, "zh-CN")
 }

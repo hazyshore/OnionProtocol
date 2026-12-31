@@ -26,7 +26,7 @@
   let logsFromRepository = false;
   const pageKeys = {launcher:"launcher", unpack:"unpack_pack", cards:"card_browser", model:"model", editor:"koi_editor", share:"koi_share", repository:"koi_zipmod",
     completion:"mod_completion", upgrade:"mod_upgrade", plugins:"plugin_manager", scenes:"koi_scene", logs:"log", settings:"settings", about:"about"};
-  const pageText = (id, part, fallback) => window.onionSettingText?.(`page.${pageKeys[id]}.${part}`) || fallback;
+  const pageText = (id, part, fallback) => window.onionI18n?.lookup(`page.${pageKeys[id]}.${part}`) || fallback;
 
   document.addEventListener("click", (event) => {
     const target = event.target;
@@ -40,9 +40,9 @@
   function setCollapsed(next) {
     collapsed = next;
     shell.classList.toggle("navigation-collapsed", collapsed);
-    const action = collapsed ? "展开" : "收起";
+    const action = window.onionI18n?.lookup(collapsed ? "nav.expand" : "nav.toggle") || (collapsed ? "展开" : "收起");
     toggle.setAttribute("aria-expanded", String(!collapsed));
-    toggle.setAttribute("aria-label", `${action}功能导航`);
+    toggle.setAttribute("aria-label", window.onionI18n?.lookup(collapsed ? "nav.expand_label" : "nav.collapse_label") || action + "功能导航");
     toggle.title = toggle.getAttribute("aria-label");
     toggle.querySelector(".module-name").textContent = action;
   }
@@ -114,6 +114,7 @@
     if (!activePage) void showPage("cards");
   }, {once:true});
   window.addEventListener("onion:locale", () => {
+    setCollapsed(collapsed);
     for (const [id, title] of pages) {
       const button = navigation.querySelector(`[data-module="${id}"]`);
       const name = pageText(id, "title", title);
@@ -121,6 +122,7 @@
       button.setAttribute("aria-label", name);
       button.querySelector(".module-name").textContent = name;
     }
+    positionModuleMarker();
     const [id, title, subtitle] = pages.find(([key]) => key === activePage) || pages[0];
     get("page-title").textContent = pageText(id, "title", title);
     get("page-subtitle").textContent = pageText(id, "subtitle", subtitle);
@@ -146,13 +148,16 @@
   function confirmClose(previewOnly) {
     if (closeDialog.open) return false;
     const labels = [];
-    if (drafts.has("model") || drafts.has("materials")) labels.push("角色预览");
-    if (!previewOnly && drafts.has("editor")) labels.push("角色卡编辑");
+    if (drafts.has("model") || drafts.has("materials")) labels.push(pageText("model", "title", "角色预览"));
+    if (!previewOnly && drafts.has("editor")) labels.push(pageText("editor", "title", "角色卡编辑"));
     if (!labels.length) return true;
-    const action = previewOnly ? "结束预览" : "退出";
-    get("unsaved-description").textContent = labels.map(name => "「"+name+"」").join("和")+
-      "中有未保存的修改。"+action+"后，这些修改会丢失。";
-    get("unsaved-discard").textContent = "放弃修改并"+action;
+    const pages = new Intl.ListFormat(document.documentElement?.lang || "zh-CN").format(labels);
+    const t = window.onionI18n?.t ?? ((_key, _args, fallback) => fallback.replace("{pages}", () => pages));
+    get("unsaved-description").textContent = previewOnly
+      ? t("shell.unsaved_preview", {pages}, "「{pages}」中有未保存的修改。结束预览后，这些修改会丢失。")
+      : t("shell.unsaved", {pages}, "「{pages}」中有未保存的修改。退出后，这些修改会丢失。");
+    get("unsaved-discard").textContent = previewOnly
+      ? t("shell.discard_preview", {}, "放弃修改并结束预览") : t("shell.discard", {}, "放弃修改并退出");
     closeDialog.returnValue = "cancel";
     closeDialog.showModal();
     return new Promise(resolve => closeDialog.addEventListener("close",

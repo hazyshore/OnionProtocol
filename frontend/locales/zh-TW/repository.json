@@ -1,0 +1,15 @@
+{
+  "repository.mod_cover_grid.aria_label": "Mod 封面",
+  "repository.mod_detail_title": "Mod 詳情",
+  "repository.mod_export_actions": "匯出",
+  "repository.mod_index_actions": "全域性索引",
+  "repository.mod_index_status": "正在載入 Mod 索引…",
+  "repository.mod_manage_actions": "整理與封存",
+  "repository.mod_management_title": "管理索引",
+  "repository.mod_preview_title": "Mod 預覽",
+  "repository.mod_search.aria_label": "搜尋 GUID、名稱、作者或檔名",
+  "repository.mod_search.placeholder": "搜尋 GUID、名稱、作者或檔名",
+  "repository.mod_sort.aria_label": "結果排序",
+  "repository.mod_source.aria_label": "Mod 來源",
+  "repository.mod_table_frame.aria_label": "Mod 預覽表格"
+}

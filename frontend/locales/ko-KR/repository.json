@@ -1,0 +1,15 @@
+{
+  "repository.mod_cover_grid.aria_label": "모드 표지",
+  "repository.mod_detail_title": "모드 세부사항",
+  "repository.mod_export_actions": "내보내기",
+  "repository.mod_index_actions": "전역 인덱스",
+  "repository.mod_index_status": "Mod 지표가 로드되고 있습니다.",
+  "repository.mod_manage_actions": "정리 및 보관",
+  "repository.mod_management_title": "인덱스 관리",
+  "repository.mod_preview_title": "Mod 미리보기",
+  "repository.mod_search.aria_label": "검색 GUID, 이름, 저자 또는 파일",
+  "repository.mod_search.placeholder": "검색 GUID, 이름, 저자 또는 파일",
+  "repository.mod_sort.aria_label": "분류 결과",
+  "repository.mod_source.aria_label": "Mod 출처",
+  "repository.mod_table_frame.aria_label": "Mod 미리보기 표"
+}

@@ -213,7 +213,8 @@
     clear.disabled = exportButton.disabled = !records.length || clearing || exporting;
     source.disabled = !sources.size;
     setText(get("count"), hasQuery || source.value ?
-      "显示 " + shown.length + " 条，共 " + records.length + " 条" : "共 " + records.length + " 条日志");
+      window.onionI18n.t("logs.filtered",{shown:shown.length,count:records.length},"显示 {shown} 条，共 {count} 条") :
+      window.onionI18n.t("logs.total",{count:records.length},"共 {count} 条日志"));
     const error = get("read-error");
     error.hidden = !records.length || !readError;
     setText(error, error.hidden ? "" : readError);
@@ -559,6 +560,7 @@
     timer = setInterval(updateLog, 350);
   }
 
+  window.addEventListener("onion:locale", renderStatus);
   renderStatus();
   for (const button of document.querySelectorAll("[data-task-logs]")) {
     button.hidden = !native;

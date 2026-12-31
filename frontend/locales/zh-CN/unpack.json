@@ -1,0 +1,18 @@
+{
+  "unpack.archive_compression_tab": "压缩",
+  "unpack.archive_credentials_tab": "解包密钥",
+  "unpack.archive_encryption_tab": "加密",
+  "unpack.archive_media_options_tab": "素材与输出",
+  "unpack.archive_pack_image_name.placeholder": "未选择图片密钥",
+  "unpack.archive_pack_output": "输出目录",
+  "unpack.archive_pack_password.placeholder": "普通模式为压缩密码",
+  "unpack.archive_pack_queue_title": "待打包队列",
+  "unpack.archive_pack_selection_title": "当前项目",
+  "unpack.archive_unpack_image_name.placeholder": "未选择图片密钥",
+  "unpack.archive_unpack_options_tab": "操作选项",
+  "unpack.archive_unpack_output": "输出目录",
+  "unpack.archive_unpack_passwords.aria_label": "解包密码本",
+  "unpack.archive_unpack_passwords.placeholder": "每行输入一个解包密码",
+  "unpack.archive_unpack_queue_title": "待解包队列",
+  "unpack.archive_unpack_selection_title": "当前项目"
+}

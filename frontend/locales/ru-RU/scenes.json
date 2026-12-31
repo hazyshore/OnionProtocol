@@ -1,0 +1,19 @@
+{
+  "scenes.card_count": "Карт: {count}",
+  "scenes.extract_all": "Извлечь все ({count})",
+  "scenes.extract_done": "Извлечено карт персонажей: {count}.",
+  "scenes.extract_note": "Будет извлечено карт персонажей в PNG: {count}.",
+  "scenes.extract_selected": "Извлечь выбранные ({count})",
+  "scenes.hints_limit": "Показаны первые {count} ссылок.",
+  "scenes.keyframes": "Ключевых кадров: {count}",
+  "scenes.more_cards": "Ещё карт: {count}",
+  "scenes.scene_analyze_label": "Анализ сцены",
+  "scenes.scene_drop_label": "Карта сцены выпала",
+  "scenes.scene_expand.aria_label": "Увеличить предварительный показ сцены",
+  "scenes.scene_expand.title": "Увеличить предварительный показ сцены",
+  "scenes.scene_file_info_title": "Информация о файле",
+  "scenes.scene_image.alt": "Просмотр карты сцены",
+  "scenes.scene_progress_label": "Подготовка анализа сцены…",
+  "scenes.scene_source_hint": "Выберите или перетащите одну PNG-карточку сцены KK/KKS Studio.",
+  "scenes.scene_zoom_image.alt": "Увеличенный просмотр карты сцены"
+}

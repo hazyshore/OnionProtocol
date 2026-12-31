@@ -34,7 +34,7 @@
 
   function status(mode, message) {
     const node = field(mode + "-status");
-    const text = window.onionModuleText?.(message) || message;
+    const text = window.onionI18n.text(message);
     if (node.textContent !== text) node.textContent = text;
   }
 
@@ -189,6 +189,12 @@
   const level = field("pack-level");
   const levelText = {0:"仅存储",1:"极速压缩",3:"快速压缩",5:"标准压缩",7:"最大压缩",9:"极限压缩"};
   fill(level, Array.from({length:10}, (_, i) => [i, levelText[i] ? i + " - " + levelText[i] : String(i)]));
+  window.addEventListener("onion:locale", () => {
+    for (const option of level.options) {
+      const label = levelText[option.value];
+      if (label) option.text = option.value + " - " + window.onionI18n.text(label);
+    }
+  });
   fill(dictionary, [
     "64 KB","256 KB",
     ...[1,2,3,4,6,8,12,16,24,32,48,64,96,128,192,256,384,512,768].map(n => n + " MB"),
@@ -908,7 +914,7 @@
           const selected = queue.rows.get(queue.selected);
           if (selected) {
             const state = entryStates[selected.dataset.state];
-            const label = window.onionModuleText?.(state) || state;
+            const label = window.onionI18n.text(state);
             if (queue.selectionFields.state.textContent !== label) queue.selectionFields.state.textContent = label;
           }
           if (mode === "unpack" && api.ArchiveAnswerPassword) showPasswordRequest(current.password);

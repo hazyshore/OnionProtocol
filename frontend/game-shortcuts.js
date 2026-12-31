@@ -1,4 +1,5 @@
 window.onionGameShortcuts = (get, save, reveal) => {
+  const {t, text:translate} = window.onionI18n;
   const labels = {
     Escape:"Esc", BackQuote:"`", Minus:"-", Equals:"=", Backspace:"退格", LeftBracket:"[", RightBracket:"]",
     Backslash:"\\", CapsLock:"Caps", Semicolon:";", Quote:"'", Return:"Enter", Comma:",", Period:".", Slash:"/",
@@ -20,11 +21,11 @@ window.onionGameShortcuts = (get, save, reveal) => {
   const pad = ["Numlock KeypadDivide KeypadMultiply KeypadMinus", "Keypad7 Keypad8 Keypad9 KeypadPlus",
     "Keypad4 Keypad5 Keypad6", "Keypad1 Keypad2 Keypad3 KeypadEnter", "Keypad0 KeypadPeriod"];
   const modifiers = ["LeftControl","RightControl","LeftShift","RightShift","LeftAlt","RightAlt","LeftWindows","RightWindows"];
-  const label = key => labels[key] || key.replace(/^(Alpha|Keypad)(\d)$/, "$2");
-  const display = key => key.startsWith("Keypad") ? "小键盘 " + label(key) : label(key);
+  const label = key => translate(labels[key]) || key.replace(/^(Alpha|Keypad)(\d)$/, "$2");
+  const display = key => key.startsWith("Keypad") ? t("launcher.numpad", {key:label(key)}, "小键盘 {key}") : label(key);
   const parse = value => !value || value === "None" ? [] : value.split(/\s*\+\s*/);
   const signature = keys => [...keys].sort().join("+");
-  const pretty = keys => keys.length ? [...keys.slice(1).sort(), keys[0]].map(display).join(" + ") : "未绑定";
+  const pretty = keys => keys.length ? [...keys.slice(1).sort(), keys[0]].map(display).join(" + ") : translate("未绑定");
   const title = row => row.plugin + " · " + row.name;
   const node = (tag, text, cls) => {
     const el = document.createElement(tag);
@@ -107,7 +108,14 @@ window.onionGameShortcuts = (get, save, reveal) => {
     get(id).oninput = () => { group = ""; render(id !== "search"); };
   }
 
+  let lastData;
+  window.addEventListener("onion:locale", () => {
+    for (const [code, button] of buttons) button.firstChild.textContent = label(code);
+    if (lastData) load(lastData, false);
+    if (dialog.open && !recording) setDraft(draft);
+  });
   function load(data, reset) {
+    lastData = data;
     if (reset) { clear(); get("disabled").checked = false; }
     rows = data.rows.map(row => {
       const keys = parse(row.value);
@@ -126,14 +134,14 @@ window.onionGameShortcuts = (get, save, reveal) => {
     const plugins = [...new Set(rows.map(row => row.plugin))].sort((a,b) => a.localeCompare(b));
     const filter = get("plugin");
     const last = filter.value;
-    filter.replaceChildren(new Option("全部插件",""), ...plugins.map(p => new Option(p,p)));
+    filter.replaceChildren(new Option(t("launcher.all_plugins", {}, "全部插件"),""), ...plugins.map(p => new Option(p,p)));
     filter.value = plugins.includes(last) ? last : "";
     get("disabled").disabled = !rows.some(row => row.disabled);
     if (get("disabled").disabled) get("disabled").checked = false;
-    get("note").textContent = [data.problem, data.inventory ? "已停用插件不参与冲突比对。" : "插件启停状态未核实，按配置文件比对。",
-      data.skipped?.length ? "未能读取 " + data.skipped.join("、") : ""].filter(Boolean).join(" ");
+    get("note").textContent = [translate(data.problem), translate(data.inventory ? "已停用插件不参与冲突比对。" : "插件启停状态未核实，按配置文件比对。"),
+      data.skipped?.length ? t("launcher.skipped",{files:data.skipped.join(", ")},"无法读取：{files}") : ""].filter(Boolean).join(" ");
     const count = rows.filter(r => !r.disabled && r.combo).length;
-    get("stats").textContent = data.problem || (count + " 条已绑定 · " + groups.size + " 组可能冲突");
+    get("stats").textContent = data.problem || t("launcher.bindings", {count,groups:groups.size}, "{count} 条已绑定 · {groups} 组可能冲突");
     renderGroups();
     render();
   }
@@ -160,30 +168,30 @@ window.onionGameShortcuts = (get, save, reveal) => {
       btn.classList.toggle("gl-chord", chord.includes(code));
       btn.setAttribute("aria-pressed", code === selected);
       btn.lastChild.textContent = count ? count + (warning ? " !" : "") : "";
-      btn.title = display(code) + " · " + count + " 条绑定" + (warning ? " · 可能冲突" : "");
+      btn.title = t("launcher.key_title",{key:display(code),count},"{key} · {count} 条绑定") + (warning ? " · " + t("launcher.conflict",{},"可能冲突") : "");
       btn.setAttribute("aria-label", btn.title);
     }
     const extra = [...counts.keys()].filter(key => !buttons.has(key));
-    get("extra").replaceChildren(new Option("其他按键 (" + extra.length + ")", ""),
+    get("extra").replaceChildren(new Option(t("launcher.extra",{count:extra.length},"其他按键 ({count})"), ""),
       ...extra.map(key => new Option(display(key) + " · " + counts.get(key), key)));
     get("extra").value = extra.includes(selected) ? selected : "";
     get("extra").disabled = !extra.length;
 
     const visible = group ? groups.get(group) : filtered.filter(row => !selected || row.keys.includes(selected));
-    const heading = group ? pretty(visible[0].keys) + " · 全部冲突项" : selected ? display(selected) : "快捷键";
-    get("count").textContent = heading + " · " + visible.length + " 条";
+    const heading = group ? t("launcher.conflicts_for",{keys:pretty(visible[0].keys)},"{keys} · 全部冲突项") : selected ? display(selected) : t("launcher.shortcut",{},"快捷键");
+    get("count").textContent = t("launcher.count",{heading,count:visible.length},"{heading} · {count} 条");
     const items = document.createDocumentFragment();
     for (const row of visible) {
       const item = node("div","","gl-row");
       const text = node("div");
       const action = node("b", title(row));
       action.dataset.onionLiteral = "";
-      const info = node("small", (row.disabled ? "已停用 · " : "") + "[" + row.section + "]  " + row.file + ":" + row.line);
+      const info = node("small", (row.disabled ? translate("已停用 · ") : "") + "[" + row.section + "]  " + row.file + ":" + row.line);
       info.dataset.onionLiteral = "";
       text.append(action,info);
       const key = node("kbd", pretty(row.keys) + (conflict(row) ? "  !" : ""), conflict(row) ? "collision" : "");
       const edit = node("button", "编辑");
-      edit.setAttribute("aria-label","编辑 " + title(row));
+      edit.setAttribute("aria-label",t("launcher.edit",{action:title(row)},"编辑 {action}"));
       edit.onclick = () => openEditor(row);
       item.append(text, key, edit);
       items.append(item);
@@ -198,12 +206,12 @@ window.onionGameShortcuts = (get, save, reveal) => {
   }
 
   function renderGroups() {
-    get("groups").textContent = "可能冲突 · " + groups.size + " 组";
+    get("groups").textContent = t("launcher.groups",{count:groups.size},"可能冲突 · {count} 组");
     const duplicates = get("duplicates");
     duplicates.replaceChildren();
     for (const [key, same] of groups) {
       const btn = node("button");
-      btn.append(node("b",pretty(same[0].keys)),node("span",same.length+" 条"));
+      btn.append(node("b",pretty(same[0].keys)),node("span",t("launcher.binding_count",{count:same.length},"绑定数：{count}")));
       btn.dataset.combo = key;
       btn.onclick = () => {
         const next = group === key ? "" : key;
@@ -234,7 +242,7 @@ window.onionGameShortcuts = (get, save, reveal) => {
     editing = row;
     get("action").textContent = title(row);
     get("file").textContent = "[" + row.section + "]  " + row.file + ":" + row.line +
-      (row.kind === "KeyCode" ? " · 仅支持单键" : "");
+      (row.kind === "KeyCode" ? " · " + translate("仅支持单键") : "");
     const choices = new Set([...buttons.keys(), ...Array.from({length:7},(_,i) => "Mouse"+i),
       "F13","F14","F15", ...rows.flatMap(r => r.keys), ...parse(row.default)]);
     primary.replaceChildren(new Option("未绑定",""),...[...choices].map(key => new Option(display(key),key)));
@@ -249,7 +257,7 @@ window.onionGameShortcuts = (get, save, reveal) => {
     recording = false;
     draft = keys;
     primary.value = keys[0] || "";
-    record.textContent = pretty(keys) + "　·　点击录制";
+    record.textContent = t("launcher.record",{keys:pretty(keys)},"{keys} · 点击录制");
     record.setAttribute("aria-pressed",false);
     for (const [key,btn] of toggles) {
       btn.disabled = !keys.length || keys[0] === key;
@@ -261,8 +269,12 @@ window.onionGameShortcuts = (get, save, reveal) => {
     warning.replaceChildren();
     warning.hidden = !matches.length;
     if (matches.length) {
-      warning.append(node("b","可能与以下 " + matches.length + " 项冲突"));
-      for (const match of matches) warning.append(node("div",title(match)));
+      warning.append(node("b",t("launcher.conflicting",{count:matches.length},"可能与以下 {count} 项冲突")));
+      for (const match of matches) {
+        const action = node("div",title(match));
+        action.dataset.onionLiteral = "";
+        warning.append(action);
+      }
       if (dialog.open) reveal(warning, "0 -4px");
     }
     if (captured) reveal(record, "0 3px");

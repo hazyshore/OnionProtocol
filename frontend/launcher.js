@@ -1,4 +1,5 @@
 (() => {
+  const {t, text} = window.onionI18n;
   const get = id => document.getElementById("gl-" + id);
   const api = window.onionDesktopApp;
   const page = document.getElementById("launcher-page");
@@ -6,7 +7,7 @@
   const finder = window.onionGameSearch(get("search-games"), "launcher", async selected => {
     game.value = selected;
     switchView(false);
-    await reload(selected.toUpperCase() + " 游戏目录已设置。");
+    await reload(window.onionI18n.t("launcher.configured", {game:selected.toUpperCase()}, "{game} 游戏目录已设置。"));
   });
   const banner = get("banner");
   const scenery = get("scenery");
@@ -114,7 +115,12 @@
 
   function populate(d, monitors) {
     get("problem").hidden = !!d;
-    get("problem").textContent = menu.problem;
+    const setupError = "无法读取 UserData/setup.xml，请先打开原启动器保存一次设置。";
+    const problem = menu.problem || "";
+    if (problem.startsWith(setupError)) {
+      window.onionI18n.present(get("problem"), () => t("launcher.game_config",
+        {reason:text(problem.slice(setupError.length))}, setupError + "{reason}"));
+    } else get("problem").textContent = problem;
     get("fields").hidden = !d;
     if (d) {
       get("width").value = d.width;
@@ -126,7 +132,7 @@
       get("mode").value = Number(d.fullScreen);
       get("quality").value = d.quality;
       get("monitor").replaceChildren(...Array.from({length: Math.max(1, monitors, d.display + 1)},
-        (_, i) => new Option("显示器 " + (i + 1), i)));
+        (_, i) => new Option(t("launcher.monitor", {number:i + 1}, "显示器 {number}"), i)));
       get("monitor").value = d.display;
     }
     updateDraft();
@@ -146,7 +152,8 @@
     get("monitor").closest("label").classList.toggle("gl-changed", changed("display"));
     get("reset").disabled = get("save").disabled = !dirty;
     for (const btn of get("targets").children) {
-      btn.querySelector("b").textContent = (dirty && ["main","studio"].includes(btn.dataset.target) ? "保存并" : "") + btn.dataset.name;
+      btn.querySelector("b").textContent = dirty && ["main","studio"].includes(btn.dataset.target)
+        ? t(btn.dataset.target === "main" ? "launcher.save_main" : "launcher.save_studio", {}, "保存并" + btn.dataset.name) : text(btn.dataset.name);
     }
   }
   get("resolution").onchange = () => {
@@ -205,7 +212,7 @@
       shortcuts.load(bindings, changed);
       get("content").hidden = false;
       if (!menu.targets.main) finder.show();
-      const busy = menu.busy && "修改配置前，" + menu.busy;
+      const busy = menu.busy && t("launcher.before_changes",{error:text(menu.busy)},"修改设置前请先处理以下问题：{error}");
       message([notice, busy].filter(Boolean).join("　"), !!busy);
       if (changed) {
         const offset = current === "kk" ? "-9px 0" : "9px 0";
@@ -235,14 +242,14 @@
       }
       if (target) {
         await api.LaunchGame(current, menu.root, target);
-        notice += "已启动 " + menu.targets[target];
+        notice = [text(notice), t("launcher.start", {file:menu.targets[target]}, "已启动 {file}")].filter(Boolean).join(" ");
       }
     } catch (e) {
       if (!notice) return message(reason(e), true);
-      notice += "启动失败，" + reason(e);
+      notice = text(notice) + " " + t("launcher.launch_failed",{error:text(reason(e))},"启动失败：{error}");
     } finally { lock(false); }
     if (!dirty) await reload(notice);
-    else message(notice + "。当前显示设置尚未保存。");
+    else message(notice + " " + text("当前显示设置尚未保存。"));
   }
   async function saveShortcut(row, value) {
     await api.SaveGameShortcut(current, row.file, row.revision, row.line, value);
@@ -255,11 +262,18 @@
       get("backups").hidden = !menu.backups;
       message("快捷键已保存，原文件已备份。");
     } catch (e) {
-      message("快捷键已保存，重新读取失败。" + reason(e), true);
+      message(t("launcher.shortcut_reload_failed",{error:text(reason(e))},"快捷键已保存，重新读取失败：{error}"), true);
     }
   }
+  window.addEventListener("onion:locale", () => {
+    if (!menu?.settings) return;
+    for (const option of get("monitor").options) {
+      option.text = t("launcher.monitor", {number:Number(option.value)+1});
+    }
+    updateDraft();
+  });
   function requestReload() {
-    if (dirty && !window.confirm("放弃尚未保存的显示设置并重新读取？")) {
+    if (dirty && !window.confirm(text("放弃尚未保存的显示设置并重新读取？"))) {
       game.value = current;
       return;
     }

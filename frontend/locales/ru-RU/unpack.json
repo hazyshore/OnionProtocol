@@ -1,0 +1,18 @@
+{
+  "unpack.archive_compression_tab": "Сжатие",
+  "unpack.archive_credentials_tab": "Ключ расшифровки",
+  "unpack.archive_encryption_tab": "Шифрование",
+  "unpack.archive_media_options_tab": "Медиа и вывод",
+  "unpack.archive_pack_image_name.placeholder": "Не выбрано",
+  "unpack.archive_pack_output": "Папка вывода",
+  "unpack.archive_pack_password.placeholder": "Пароль архива",
+  "unpack.archive_pack_queue_title": "Очередь упаковки",
+  "unpack.archive_pack_selection_title": "Текущий элемент",
+  "unpack.archive_unpack_image_name.placeholder": "Не выбрано",
+  "unpack.archive_unpack_options_tab": "Параметры",
+  "unpack.archive_unpack_output": "Папка вывода",
+  "unpack.archive_unpack_passwords.aria_label": "Пароли архивов",
+  "unpack.archive_unpack_passwords.placeholder": "По одному паролю в строке",
+  "unpack.archive_unpack_queue_title": "Очередь распаковки",
+  "unpack.archive_unpack_selection_title": "Текущий элемент"
+}

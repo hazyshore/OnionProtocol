@@ -81,7 +81,7 @@ func Run() {
 	}
 	app.library.logs, app.repository.logs, app.share.logs = &app.logs, &app.logs, &app.logs
 	preferences, _ := app.software.preferences()
-	app.software.startLanguage = preferences.Language
+	app.software.startLanguage = resolveLanguage(preferences.Language, systemLanguage())
 	app.library.configureScan(preferences.BrowserCache, preferences.ScanWorkers)
 	mux := http.NewServeMux()
 	mux.Handle("/media/", app.library)

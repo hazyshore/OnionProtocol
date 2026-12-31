@@ -1,0 +1,15 @@
+{
+  "repository.mod_cover_grid.aria_label": "モッドの表紙",
+  "repository.mod_detail_title": "モッドの詳細",
+  "repository.mod_export_actions": "エクスポート",
+  "repository.mod_index_actions": "グローバルインデックス",
+  "repository.mod_index_status": "Modのインデックスが読み込まれています...",
+  "repository.mod_manage_actions": "整理とアーカイブ",
+  "repository.mod_management_title": "インデックス管理",
+  "repository.mod_preview_title": "Mod プレビュー",
+  "repository.mod_search.aria_label": "GUID,名前,作者,またはファイル名を検索する",
+  "repository.mod_search.placeholder": "GUID,名前,作者,またはファイル名を検索する",
+  "repository.mod_sort.aria_label": "排序結果",
+  "repository.mod_source.aria_label": "Mod源",
+  "repository.mod_table_frame.aria_label": "Mod プレビュー表"
+}
