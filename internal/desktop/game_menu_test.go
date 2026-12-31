@@ -134,6 +134,12 @@ func TestGameMenuInstalled(t *testing.T) {
 		if err := a.repository.setConfiguredPath(game+"_root", root); err != nil {
 			t.Fatal(err)
 		}
+		if host := os.Getenv("ONION_TEST_PLUGIN_HOST"); host != "" {
+			a.plugins.host = host
+			if _, err := a.PluginScan(game); err != nil {
+				t.Fatal(err)
+			}
+		}
 		menu, err := a.GameMenu(game)
 		if err != nil || menu.Settings == nil {
 			t.Fatalf("%+v %v", menu, err)
@@ -152,5 +158,18 @@ func TestGameMenuInstalled(t *testing.T) {
 			}
 		}
 		t.Log(game, menu.Targets, menu.Busy, len(keys.Rows), count, keys.Skipped)
+		t.Log(game, menu.Manuals)
+		health, err := a.GameDiagnostics(game, menu.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log, err := a.GameLatestLog(game, menu.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Log(game, "folders", len(health.Folders), "version", health.Version, "BepInEx", health.BepInEx, "plugins", health.Enabled, health.Plugins, "Sideloader", health.Sideloader, "issues", len(health.Issues), "log", filepath.Base(log.File), log.Errors, log.Warnings)
+		for id, option := range menu.Options {
+			t.Log(game, id, option.Enabled)
+		}
 	}
 }

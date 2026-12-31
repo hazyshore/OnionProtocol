@@ -1026,6 +1026,19 @@
     paintLocal();paintCloud();
     void readInventory().catch(error=>report(failure(error)));
   };
+  page.addEventListener("onion:launcher-review", ({detail}) => {
+    // Switching game normally discards a prepared upload. Preserve that draft.
+    if (busy || runningToggle || draft || !["kk","kks"].includes(detail.game)) return;
+    if (game.value !== detail.game) {
+      game.value = detail.game;
+      game.dispatchEvent(new Event("change"));
+    }
+    get("plugin-tab-local").click();
+    localMode = detail.issues ? "problem" : "all";
+    get("plugin-local-search").value = "";
+    get("plugin-local-filter").value = "all";
+    paintLocal();
+  });
   page.addEventListener("onion:plugin-tab",({detail:tab})=>{
     if(tab==="plugin-tab-cloud") {
       if (!catalog && !busy && !runningToggle) void loadCloud(false).catch(error=>report(failure(error),get("plugin-cloud-status")));

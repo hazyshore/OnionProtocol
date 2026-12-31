@@ -6,7 +6,7 @@
   const game = get("game");
   const finder = window.onionGameSearch(get("search-games"), "launcher", async selected => {
     game.value = selected;
-    switchView(false);
+    switchView("home");
     await reload(window.onionI18n.t("launcher.configured", {game:selected.toUpperCase()}, "{game} 游戏目录已设置。"));
   });
   const banner = get("banner");
@@ -100,15 +100,21 @@
     get("content").inert = value;
     game.disabled = get("refresh").disabled = value;
   }
-  function switchView(keys) {
-    get("home").setAttribute("aria-pressed", !keys);
-    get("keys").setAttribute("aria-pressed", keys);
-    get("launch").hidden = keys;
-    get("shortcuts").hidden = !keys;
+  const tools = window.onionLauncherTools(get, () => ({menu, current, loading, dirty}), {
+    lock, message, reload, refreshOptions, readDraft
+  });
+  function switchView(view) {
+    for (const [id, panel] of Object.entries({home:"launch", keys:"shortcuts", presets:"profiles", health:"diagnostics"})) {
+      get(id).setAttribute("aria-pressed", id === view);
+      get(panel).hidden = id !== view;
+    }
     page.scrollTop = 0;
+    if (view === "health") tools.inspect();
+    if (view === "presets") tools.profiles();
   }
-  get("home").onclick = () => switchView(false);
-  get("keys").onclick = get("overview").onclick = () => switchView(true);
+  for (const btn of get("tabs").children) btn.onclick = () => switchView(btn.id.slice(3));
+  get("overview").onclick = () => switchView("keys");
+  get("summary").onclick = () => switchView("health");
   get("path").onclick = () => document.querySelector('[data-module="settings"]').click();
   get("folder").onclick = () => api.ShareOpenFolder(menu.root).catch(e => message(reason(e), true));
   get("backups").onclick = () => api.ShareOpenFolder(menu.backups).catch(e => message(reason(e), true));
@@ -171,11 +177,75 @@
     event.preventDefault();
     void saveOrLaunch();
   };
+  for (const button of get("manuals").children) {
+    button.onclick = async () => {
+      if (loading) return;
+      lock(true, button);
+      try {
+        await api.OpenGameManual(current, menu.root, button.dataset.manual);
+      } catch (e) {
+        message(t("launcher.manual_failed", {error:text(reason(e))}), true);
+      } finally { lock(false); }
+    };
+  }
+  function renderOptions() {
+    const options = menu.options || {};
+    get("options").hidden = !menu.canScan && !Object.keys(options).length;
+    get("scan").hidden = !menu.canScan;
+    for (const button of get("switches").children) {
+      const option = options[button.dataset.option];
+      button.hidden = !option;
+      button.disabled = !!menu.busy;
+      button.setAttribute("aria-checked", !!option?.enabled);
+    }
+  }
+  // Options are saved independently. Keep the display draft and its original
+  // revision even if the plugin manager refreshes the shortcut inventory.
+  async function refreshOptions() {
+    const [updated, bindings] = await Promise.all([
+      api.GameMenu(current), api.GameShortcuts(current).catch(e => ({rows:[], problem:reason(e)})),
+    ]);
+    if (updated.root !== menu.root) throw new Error(text("游戏目录已改变，请重新读取"));
+    menu.options = updated.options;
+    menu.canScan = updated.canScan;
+    menu.busy = updated.busy;
+    menu.backups = updated.backups;
+    get("backups").hidden = !menu.backups;
+    renderOptions();
+    shortcuts.load(bindings, false);
+    tools.refresh();
+  }
+  async function changeOption(button) {
+    if (loading) return;
+    const id = button.dataset.option;
+    const option = menu.options?.[id];
+    if (id === "experimental" && !option.enabled && !window.confirm(t("launcher.experimental_confirm"))) return;
+    const confirm = !!(option?.enabled && option.depends);
+    if (confirm && !window.confirm(t("launcher.dependency_confirm", {name:button.textContent}))) return;
+    lock(true, button);
+    let saved = false;
+    try {
+      if (id) {
+        await api.SaveGameOption(current, menu.root, id, option.revision, !option.enabled, confirm);
+        saved = true;
+      } else await api.PluginScan(current);
+      await refreshOptions();
+      message(menu.busy ? text(menu.busy) : "", !!menu.busy);
+    } catch (e) {
+      message(saved ? t("launcher.option_reload_failed", {error:text(reason(e))}) : reason(e), true);
+    } finally { lock(false); }
+  }
+  for (const button of [...get("switches").children, get("scan")]) {
+    button.onclick = () => changeOption(button);
+  }
   function renderLaunch(monitors) {
     void showBanner(menu.banner, current);
     get("title").textContent = current === "kk" ? "恋活" : "恋活 Sunshine";
     get("folder").textContent = menu.root;
     get("backups").hidden = !menu.backups;
+    for (const button of get("manuals").children) button.hidden = !menu.manuals?.[button.dataset.manual];
+    get("manuals").hidden = !get("manuals").querySelector("button:not([hidden])");
+    renderOptions();
     get("targets").replaceChildren();
     const labels = {main:"启动游戏",studio:"启动工作室",vr:"启动 VR",theater:"VR 剧场",init:"打开原启动器"};
     for (const [id, name] of Object.entries(labels)) {
@@ -211,6 +281,7 @@
       renderLaunch(screens?.length || 1);
       shortcuts.load(bindings, changed);
       get("content").hidden = false;
+      tools.refresh();
       if (!menu.targets.main) finder.show();
       const busy = menu.busy && t("launcher.before_changes",{error:text(menu.busy)},"修改设置前请先处理以下问题：{error}");
       message([notice, busy].filter(Boolean).join("　"), !!busy);
@@ -220,6 +291,7 @@
         for (const id of areas) reveal(get(id), offset);
       }
     } catch (error) {
+      tools.reset();
       void showBanner("", current);
       menu = null;
       dirty = false;
@@ -256,10 +328,7 @@
     // Editing shortcuts must not discard pending display changes.
     if (!dirty) return reload("快捷键已保存，原文件已备份。");
     try {
-      const [data, refreshed] = await Promise.all([api.GameShortcuts(current), api.GameMenu(current)]);
-      shortcuts.load(data, false);
-      menu.backups = refreshed.backups;
-      get("backups").hidden = !menu.backups;
+      await refreshOptions();
       message("快捷键已保存，原文件已备份。");
     } catch (e) {
       message(t("launcher.shortcut_reload_failed",{error:text(reason(e))},"快捷键已保存，重新读取失败：{error}"), true);
@@ -284,6 +353,11 @@
     if (detail === "launcher" && !dirty) void reload();
   });
   window.runtime?.EventsOn?.("onion:plugin-startup-scan", id => {
-    if (!page.hidden && id === current && !dirty && !get("editor").open) void reload();
+    if (page.hidden || id !== current || get("editor").open || loading) return;
+    if (!dirty) void reload();
+    else {
+      lock(true);
+      refreshOptions().catch(e => message(reason(e), true)).finally(() => lock(false));
+    }
   });
 })();

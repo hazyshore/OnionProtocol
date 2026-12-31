@@ -121,6 +121,19 @@
   & small { color: inherit; font-weight: 400; opacity: .87; font-family: "Cascadia Mono", Consolas, monospace; }
   & .gl-primary b::before { content: "▶"; margin-right: 10px; font-size: 12px; }
 }
+#gl-manuals {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: 0 18px 16px;
+  border-top: 1px solid var(--line); padding-top: 12px;
+  & button {
+    flex: 1 1 90px; padding: 6px; display: flex; align-items: center; justify-content: center;
+    gap: 6px; font-weight: 600; color: var(--accent-dark); background: var(--paper);
+    border-color: transparent; overflow-wrap: anywhere;
+  }
+  & button::before {
+    content: ""; flex: none; width: 17px; height: 17px; background: currentColor;
+    mask: url("assets/launcher-book.svg") center / contain no-repeat;
+  }
+}
 .gl-display {
   padding: 22px 24px; gap: 16px;
   & .gl-bar { justify-content: space-between; }
@@ -133,7 +146,34 @@
   & #gl-custom input { width: 44%; }
   & p { margin-top: auto; }
   & #gl-problem { color: var(--warning); }
-  & .gl-bar:last-child { justify-content: flex-end; }
+  & .gl-actions { justify-content: flex-end; }
+  &:has(#gl-options:not([hidden])) {
+    gap: 12px; padding-block: 18px;
+    & label { padding-block: 8px; }
+  }
+}
+#gl-options {
+  border-top: 1px solid var(--line); padding-top: 14px;
+  & #gl-scan { width: 100%; margin-top: 6px; color: var(--accent-dark); }
+}
+#gl-switches {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  column-gap: 14px; row-gap: 3px; margin-top: 8px;
+  & button {
+    position: relative; text-align: left; padding: 6px 40px 6px 5px; font-weight: 600;
+    border-color: transparent; overflow-wrap: anywhere;
+  }
+  & button::before, & button::after {
+    content: ""; position: absolute; top: 50%; translate: 0 -50%; border-radius: 12px;
+  }
+  & button::before { width: 30px; height: 17px; right: 4px; background: var(--muted); }
+  & button::after { width: 13px; height: 13px; right: 19px; background: var(--white); }
+  & button[aria-checked=true]::before { background: var(--accent-dark); }
+  & button[aria-checked=true]::after { translate: 13px -50%; }
+  & button[aria-busy=true] { opacity: .6; cursor: progress; }
+  @media (prefers-reduced-motion: no-preference) {
+    & button::after { transition: translate 150ms ease; }
+  }
 }
 #launcher-page #gl-overview {
   display: flex; align-items: center; gap: 20px; text-align: left; width: 100%; margin-top: 16px;
@@ -228,4 +268,83 @@
   #launcher-page #gl-overview .gl-sample { display: none; }
   #gl-duplicates { max-height: 180px; }
   .gl-filters #gl-plugin { flex: 1; }
+}
+
+/* Keep the launcher tools aligned with the launch and display columns. */
+#gl-tabs {
+  display: flex; flex-wrap: wrap; gap: 2px; background: var(--sunken); border-radius: 10px; padding: 3px;
+  & button { flex: auto; font-weight: 600; color: var(--muted); min-height: 30px; padding: 4px 12px; background: transparent; border-color: transparent; }
+  & button[aria-pressed=true], & button:enabled:hover { color: var(--accent-dark); background: var(--white); border-color: transparent; box-shadow: 0 1px 3px #192e421f; }
+}
+#gl-tools { margin-top: 14px; padding: 4px 14px 12px; }
+#gl-tools #gl-summary {
+  display: flex; width: 100%; align-items: center; flex-wrap: wrap; gap: 6px 18px; text-align: left;
+  padding: 9px 6px; border-color: transparent;
+  &:enabled:hover { background: var(--stage); }
+  & b { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  & b::before { content: ""; width: 9px; height: 9px; background: currentColor; border-radius: 50%; }
+  & span { color: var(--muted); }
+  & strong { color: var(--accent-dark); margin-left: auto; }
+}
+#gl-summary[data-state=warn] b, .gl-fact[data-status=warn] b { color: var(--warning); }
+#gl-summary[data-state=ok] b, .gl-fact[data-status=ok] b { color: var(--success); }
+#gl-summary[data-state=unknown] b, .gl-fact[data-status=unknown] b { color: var(--muted); }
+#gl-folders {
+  display: flex; gap: 6px; flex-wrap: wrap; padding-top: 9px; border-top: 1px solid var(--line);
+  & button {
+    flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 5px 9px; font-weight: 600; color: var(--accent-dark); background: var(--paper); border-color: transparent;
+  }
+  & button::before {
+    content: ""; width: 16px; height: 16px; background: currentColor;
+    mask: url("assets/launcher-folder.svg") center / contain no-repeat;
+  }
+}
+#launcher-page #gl-tools:not([hidden]) + #gl-overview { margin-top: 14px; padding-block: 12px; }
+.gl-work {
+  width: min(100%,1140px); margin: 0 auto; display: grid; align-items: start; gap: 16px;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.12fr);
+  & > section { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px; min-width: 0; overflow-wrap: anywhere; }
+  & .gl-bar > h2 { flex: 1; min-width: 120px; }
+  & #gl-apply { margin-left: auto; }
+  & #gl-log-actions label { margin-right: auto; }
+  & :is(#gl-profile-note,#gl-issues,#gl-log-lines,#gl-log-file):empty { display: none; }
+}
+.gl-fact {
+  border-top: 1px solid var(--line); padding: 10px 2px; display: flex; justify-content: space-between; gap: 14px;
+  & span { color: var(--muted); }
+  & b { text-align: right; }
+  &[data-status=changed] b { color: var(--accent-dark); }
+}
+#gl-issues, #gl-log-lines, #gl-profile-list { max-height: 54vh; overflow: auto; scrollbar-gutter: stable; }
+#gl-issues {
+  max-height: 28vh;
+  & details { border-top: 1px solid var(--line); padding: 8px 0; }
+  & summary { cursor: pointer; font-weight: 600; color: var(--warning); }
+  & p { margin: 5px 0 0 14px; }
+}
+#gl-log-file { user-select: text; }
+.gl-record {
+  border-top: 1px solid var(--line); padding: 10px 0; user-select: text;
+  & strong { color: var(--danger); }
+  &[data-level=warn] strong { color: var(--warning); }
+  & code { display: block; margin-top: 5px; font: 12px/1.55 Consolas, monospace; overflow-wrap: anywhere; }
+}
+#gl-profiles { grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); }
+#gl-profile-list {
+  display: grid; gap: 7px;
+  & button { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; text-align: left; }
+  & small { white-space: nowrap; font-weight: 400; }
+  & button[aria-pressed=true] { box-shadow: inset 3px 0 var(--accent); }
+}
+#gl-create-profile {
+  display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px;
+  & input { flex: 1 1 140px; }
+}
+@container (max-width: 880px) {
+  .gl-work > section { padding: 14px; }
+  #gl-tabs button { padding-inline: 7px; }
+}
+@container (max-width: 760px) {
+  #gl-profiles, #gl-diagnostics { grid-template-columns: minmax(0,1fr); }
 }

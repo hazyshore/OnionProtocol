@@ -75,6 +75,7 @@
   <script src="plugins.js" defer></script>
   <script src="plugins-native.js" defer></script>
   <script src="game-shortcuts.js" defer></script>
+  <script src="launcher-tools.js" defer></script>
   <script src="launcher.js" defer></script>
   <script src="scene.js" defer></script>
   <script src="logs.js" defer></script>
@@ -130,8 +131,10 @@
     <main class="app-content" id="app-content">
       <section id="launcher-page" aria-labelledby="page-title" hidden>
         <div class="gl-bar">
-          <div class="gl-switch">
+          <div id="gl-tabs">
             <button id="gl-home" aria-pressed="true" data-i18n="launcher.gl_home">启动与设置</button>
+            <button id="gl-presets" aria-pressed="false" data-gl-label="profiles"></button>
+            <button id="gl-health" aria-pressed="false" data-gl-label="diagnostics"></button>
             <button id="gl-keys" aria-pressed="false" data-i18n="launcher.gl_keys">游戏快捷键</button>
           </div>
           <select id="gl-game" aria-label="游戏版本" data-i18n-aria-label="launcher.gl_game.aria_label"><option value="kk">KK · 恋活</option><option value="kks">KKS · 恋活 Sunshine</option></select>
@@ -166,6 +169,12 @@
                   <button id="gl-motion" type="button" aria-label="暂停横幅动效" title="暂停横幅动效" hidden data-i18n-aria-label="launcher.gl_motion.aria_label" data-i18n-title="launcher.gl_motion.title"></button>
                 </div>
                 <div id="gl-targets"></div>
+                <div id="gl-manuals" hidden>
+                  <button data-manual="main" data-i18n="launcher.manual_game">游戏手册</button>
+                  <button data-manual="studio" data-i18n="launcher.manual_studio">工作室手册</button>
+                  <button data-manual="vr" data-i18n="launcher.manual_vr">VR 手册</button>
+                  <button data-manual="theater" data-i18n="launcher.manual_theater">VR 剧场手册</button>
+                </div>
               </section>
               <form class="surface gl-display" id="gl-form">
                 <div class="gl-bar"><h2>显示设置</h2><small>UserData / setup.xml</small></div>
@@ -181,13 +190,76 @@
                   <label>显示器<select id="gl-monitor"></select></label>
                 </fieldset>
                 <p>保存前自动备份。下次启动主游戏或工作室时应用。</p>
-                <div class="gl-bar"><button type="button" id="gl-reset" data-i18n="launcher.gl_reset">撤销更改</button><button type="submit" class="gl-primary" id="gl-save" data-i18n="launcher.gl_save">保存设置</button></div>
+                <div class="gl-bar gl-actions"><button type="button" id="gl-reset" data-i18n="launcher.gl_reset">撤销更改</button><button type="submit" class="gl-primary" id="gl-save" data-i18n="launcher.gl_save">保存设置</button></div>
+                <section id="gl-options" aria-labelledby="gl-options-title" hidden>
+                  <div class="gl-bar">
+                    <h2 id="gl-options-title" data-i18n="launcher.options">启动选项</h2>
+                    <small data-i18n="launcher.instant">切换即保存，下次启动生效</small>
+                  </div>
+                  <div id="gl-switches">
+                    <button type="button" role="switch" data-option="sfw" data-i18n="launcher.sfw">禁用成人内容</button>
+                    <button type="button" role="switch" data-option="console" data-i18n="launcher.console">启用控制台</button>
+                    <button type="button" role="switch" data-option="experimental" data-i18n="launcher.experimental">实验模式</button>
+                    <button type="button" role="switch" data-option="rim" data-i18n="launcher.rim">RimRemover</button>
+                    <button type="button" role="switch" data-option="autosave" data-i18n="launcher.autosave">自动保存</button>
+                    <button type="button" role="switch" data-option="post" data-i18n="launcher.post">后处理效果</button>
+                  </div>
+                  <button type="button" id="gl-scan" data-i18n="launcher.scan" hidden>扫描插件以加载更多选项</button>
+                </section>
               </form>
             </div>
+            <section id="gl-tools" class="surface" hidden>
+              <button id="gl-summary"><b></b><span></span><strong data-gl-label="details"></strong></button>
+              <div id="gl-folders"></div>
+            </section>
             <button id="gl-overview" class="surface">
               <span class="gl-sample" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>1</kbd></span>
               <span><b>游戏快捷键</b><span id="gl-stats"></span></span><span>查看键盘图 →</span>
             </button>
+          </div>
+          <div id="gl-diagnostics" class="gl-work" hidden>
+            <section class="surface">
+              <div class="gl-bar"><h2 data-gl-label="checks"></h2><button id="gl-recheck" data-gl-label="recheck"></button></div>
+              <div id="gl-checks"></div>
+              <div class="gl-bar">
+                <button data-module-link="plugins" data-gl-label="plugin_manager"></button>
+                <button data-module-link="repository" data-gl-label="repository"></button>
+                <button id="gl-rescan" data-gl-label="rescan"></button>
+              </div>
+              <div id="gl-issues"></div>
+            </section>
+            <section class="surface">
+              <div class="gl-bar"><h2 data-gl-label="log"></h2><button id="gl-log-refresh" data-gl-label="recheck"></button></div>
+              <p id="gl-log-file" data-onion-literal></p>
+              <div id="gl-log-count" role="status"></div>
+              <div class="gl-bar" id="gl-log-actions" hidden>
+                <label><input type="checkbox" id="gl-errors-only"> <span data-gl-label="errors_only"></span></label>
+                <button id="gl-log-folder" data-gl-label="log_folder"></button>
+              </div>
+              <div id="gl-log-lines" data-onion-literal></div>
+            </section>
+          </div>
+          <div id="gl-profiles" class="gl-work" hidden>
+            <section class="surface">
+              <div class="gl-bar"><h2 data-gl-label="profiles"></h2><button id="gl-import" data-gl-label="import"></button></div>
+              <input type="file" accept=".json" hidden id="gl-import-file">
+              <div id="gl-profile-list"></div>
+              <form id="gl-create-profile">
+                <label for="gl-name" data-gl-label="save_current"></label>
+                <div class="gl-bar"><input id="gl-name" maxlength="64" required autocomplete="off"><button data-gl-label="save_as"></button></div>
+              </form>
+            </section>
+            <section class="surface">
+              <div class="gl-bar"><h2 id="gl-selected" data-onion-literal></h2><button id="gl-export" data-gl-label="export"></button></div>
+              <p data-gl-label="profile_hint"></p>
+              <div id="gl-profile-detail"></div>
+              <p id="gl-profile-note" role="status"></p>
+              <div class="gl-bar">
+                <button id="gl-copy-profile" data-gl-label="copy"></button>
+                <button id="gl-delete-profile" data-gl-label="delete"></button>
+                <button id="gl-apply" class="gl-primary" data-gl-label="apply"></button>
+              </div>
+            </section>
           </div>
           <div id="gl-shortcuts" hidden>
             <div class="gl-bar gl-filters">

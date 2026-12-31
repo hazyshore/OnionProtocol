@@ -156,14 +156,21 @@ func (a *App) PluginChange(game, operation string, ids []string, configs, confir
 		return PluginActionResult{}, err
 	}
 	defer done()
-	if !slices.Contains([]string{"enable", "disable", "archive"}, operation) || len(ids) == 0 {
+	if !slices.Contains([]string{"enable", "disable", "archive"}, operation) {
 		return PluginActionResult{}, errors.New("插件操作无效")
 	}
-	inv := a.PluginInventory(game)
+	return a.changePlugins(ctx, a.PluginInventory(game), operation, ids, configs, confirm)
+}
+
+// Caller owns the repository job for the whole operation.
+func (a *App) changePlugins(ctx context.Context, inv PluginInventory, operation string, ids []string, configs, confirm bool) (PluginActionResult, error) {
+	if !slices.Contains([]string{"enable", "disable", "archive", "profile"}, operation) || len(ids) == 0 {
+		return PluginActionResult{}, errors.New("插件操作无效")
+	}
 	if !inv.Scanned {
 		return PluginActionResult{}, errors.New("请先扫描插件")
 	}
-	if err = a.repository.gamesClosed(); err != nil {
+	if err := a.repository.gamesClosed(); err != nil {
 		return PluginActionResult{}, err
 	}
 	byID := map[string]PluginRecord{}
@@ -184,7 +191,7 @@ func (a *App) PluginChange(game, operation string, ids []string, configs, confir
 		if operation == "enable" && p.Enabled || operation == "disable" && !p.Enabled {
 			continue
 		}
-		if operation != "enable" && len(p.UsedBy) > 0 && !confirm {
+		if (operation == "archive" || p.Enabled) && len(p.UsedBy) > 0 && !confirm {
 			return PluginActionResult{}, errors.New("所选 DLL 仍被其他插件使用，请确认后继续")
 		}
 		file, err := pluginInside(inv.BepInEx, p.Path)
@@ -256,7 +263,7 @@ func (a *App) PluginChange(game, operation string, ids []string, configs, confir
 			}
 		} else {
 			name := pluginEnabledName(p.File)
-			if operation == "disable" {
+			if p.Enabled {
 				name = name[:len(name)-4] + ".dl_"
 			}
 			dst, e := pluginInside(inv.BepInEx, filepath.Join(filepath.Dir(p.Path), name))
@@ -458,7 +465,8 @@ func pluginRestoreItem(ctx context.Context, b *PluginBatch, p *PluginOperationIt
 		return nil
 	}
 	moveFrom := p.Backup
-	if b.Operation == "enable" || b.Operation == "disable" {
+	toggle := b.Operation == "enable" || b.Operation == "disable" || b.Operation == "profile"
+	if toggle {
 		moveFrom, err = pluginInside(b.BepInEx, p.Target)
 	} else if p.Backup != "" {
 		moveFrom, err = pluginInside(filepath.Dir(b.Manifest), p.Backup)
@@ -466,7 +474,7 @@ func pluginRestoreItem(ctx context.Context, b *PluginBatch, p *PluginOperationIt
 	if err != nil {
 		return err
 	}
-	if b.Operation == "archive" || b.Operation == "enable" || b.Operation == "disable" {
+	if b.Operation == "archive" || toggle {
 		if state.Exists {
 			return errors.New("原位置已有文件")
 		}

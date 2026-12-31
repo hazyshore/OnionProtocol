@@ -30,13 +30,16 @@ type GameDisplay struct {
 }
 
 type GameMenuState struct {
-	Root     string            `json:"root"`
-	Banner   string            `json:"banner"`
-	Targets  map[string]string `json:"targets"`
-	Settings *GameDisplay      `json:"settings"`
-	Problem  string            `json:"problem"`
-	Busy     string            `json:"busy"`
-	Backups  string            `json:"backups"`
+	Root     string                `json:"root"`
+	Banner   string                `json:"banner"`
+	Targets  map[string]string     `json:"targets"`
+	Manuals  map[string]bool       `json:"manuals"`
+	Options  map[string]GameOption `json:"options"`
+	CanScan  bool                  `json:"canScan"`
+	Settings *GameDisplay          `json:"settings"`
+	Problem  string                `json:"problem"`
+	Busy     string                `json:"busy"`
+	Backups  string                `json:"backups"`
 }
 
 const gameBackupDir = "OnionProtocol_Backups/Launcher"
@@ -128,6 +131,14 @@ func (a *App) GameMenu(game string) (GameMenuState, error) {
 		return GameMenuState{}, err
 	}
 	menu := GameMenuState{Root: root, Targets: gameTargets(game, root)}
+	menu.Manuals = make(map[string]bool)
+	language := a.SettingsActiveLanguage()
+	for id := range gameManualDirs {
+		if gameManual(root, id, language) != "" {
+			menu.Manuals[id] = true
+		}
+	}
+	menu.Options, menu.CanScan = gameOptions(a.PluginInventory(game))
 	_, menu.Banner = gameBanner(game, root)
 	if err := gameWritable(root); err != nil {
 		menu.Busy = err.Error()
@@ -360,14 +371,7 @@ func (a *App) SaveGameDisplay(game string, d GameDisplay) (err error) {
 	return replaceGameConfig(root, "UserData/setup.xml", raw, data)
 }
 
-func replaceGameConfig(root, relative string, old, next []byte) error {
-	if err := gameWritable(root); err != nil {
-		return err
-	}
-	path, err := upgradeTarget(root, relative, false)
-	if err != nil {
-		return err
-	}
+func backupGameConfig(root, path string, old []byte) error {
 	backup, err := upgradeTarget(root, gameBackupDir+"/"+time.Now().Format("20060102-150405.000000000")+"/"+filepath.Base(path), true)
 	if err != nil {
 		return err
@@ -377,6 +381,20 @@ func replaceGameConfig(root, relative string, old, next []byte) error {
 	}
 	if err = shareWriteNew(backup, func(f *os.File) error { _, err := f.Write(old); return err }); err != nil {
 		return fmt.Errorf("备份失败：%w", err)
+	}
+	return nil
+}
+
+func replaceGameConfig(root, relative string, old, next []byte) error {
+	if err := gameWritable(root); err != nil {
+		return err
+	}
+	path, err := upgradeTarget(root, relative, false)
+	if err != nil {
+		return err
+	}
+	if err = backupGameConfig(root, path, old); err != nil {
+		return err
 	}
 	temp, err := os.CreateTemp(filepath.Dir(path), ".onion-game-*")
 	if err != nil {

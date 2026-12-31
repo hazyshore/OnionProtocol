@@ -718,6 +718,15 @@
     if (detail === "repository" && !loaded) run(() => browse());
     if (detail === "settings" && api?.ModRepositorySources && !api.SettingsRead) run(actions.settings);
   });
+  page.addEventListener("onion:launcher-review", ({detail}) => {
+    if (!el("mod-workspace").hidden || !["kk","kks"].includes(detail.game)) return;
+    const key = detail.game + "_mods";
+    if (![...source.options].some(o => o.value === key)) source.add(new Option(detail.game.toUpperCase()+" Mods", key));
+    source.value = key;
+    search.value = status = "";
+    updateStatus();
+    run(() => browse(0));
+  });
   window.addEventListener("onion:mod-index-changed", () => {
     loaded = false;
     selected = undefined;

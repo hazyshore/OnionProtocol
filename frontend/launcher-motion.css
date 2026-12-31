@@ -42,7 +42,7 @@
     & #gl-fields label { transition: color 150ms; }
     & #gl-save:enabled { animation: gl-ready 280ms var(--gl-snap); }
     & button[aria-busy=true], & #gl-commit, & .game-search-header button { position: relative; overflow: hidden; }
-    & button[aria-busy=true]::after,
+    & button[aria-busy=true]:not([role=switch])::after,
     & #gl-editor[aria-busy=true] #gl-commit::after,
     & .game-search-header button:last-child:not([hidden])::after {
       content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 48%;
