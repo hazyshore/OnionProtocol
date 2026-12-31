@@ -30,6 +30,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/hazyshore/OnionProtocol/actions/workflows/tests.yml"><img src="https://github.com/hazyshore/OnionProtocol/actions/workflows/tests.yml/badge.svg?branch=main" alt="自动测试"></a>
+  <a href="https://github.com/hazyshore/OnionProtocol/actions/workflows/windows-build.yml"><img src="https://github.com/hazyshore/OnionProtocol/actions/workflows/windows-build.yml/badge.svg?branch=main" alt="Windows x64 构建"></a>
+  <a href="https://github.com/hazyshore/OnionProtocol/actions/workflows/security.yml"><img src="https://github.com/hazyshore/OnionProtocol/actions/workflows/security.yml/badge.svg?branch=main" alt="密钥与依赖检查"></a>
+</p>
+
+<p align="center">
   <a href="resources/readme/onionprotocol-v3-card-browser.png?raw=true"><img src="resources/readme/onionprotocol-v3-card-browser.png" width="950" alt="卡片浏览器按修改时间排列角色卡，左侧列出 KK、KKS 分类和文件夹，顶部可搜索、筛选和调整缩略图大小"></a>
   <br><strong>卡片浏览器</strong> · 按游戏、文件夹或标签缩小范围，用缩略图挑选卡片，再将选中的卡片导入游戏。
 </p>
@@ -293,6 +299,10 @@ if (!$bin) { $bin = Join-Path (go env GOPATH) 'bin' }
 ```
 
 安装包、免安装 ZIP 和 SHA-256 校验文件输出到 `build/pre2-release/`。每次重建请换用新的 `-Batch` 名称。可通过 `-Aria2Archive` 指定固定版本的本地归档。脚本只在本地构建，不上传文件。游戏资源、角色卡和用户安装的插件不随包分发。
+
+向 `main` 推送代码或提交 PR 时，[GitHub Actions](https://github.com/hazyshore/OnionProtocol/actions) 会运行自动测试、Windows x64 编译和安全检查。也可以在各工作流页面手动运行。完整 Unity 预览版和安装包仍在本地构建。
+
+安全检查会扫描提交历史中的凭据，并在任务摘要列出依赖安全公告。PR 引入新的依赖与公告组合时，检查会失败。
 
 以下检查无需启动游戏。
 
