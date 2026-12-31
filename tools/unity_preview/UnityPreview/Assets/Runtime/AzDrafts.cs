@@ -91,14 +91,7 @@ internal sealed partial class Actor {
             if(e.kind!="texture"||type!=ShaderPropertyType.Texture||shader.GetPropertyTextureDimension(i)!=TextureDimension.Tex2D)continue;
             if(e.image==-2)m.SetTexture(key,null);
             else if(e.image>=0&&e.image<images.Count){
-                var map=images[e.image];
-                if(NativeWardrobe.AzColour(key)&&QualitySettings.activeColorSpace==ColorSpace.Linear){
-                    var colour=new Texture2D(map.width,map.height,map.format,map.mipmapCount>1,false);
-                    draftResources.Add(colour);
-                    colour.Apply(false,true);
-                    Graphics.CopyTexture(map,colour);
-                    map=colour;
-                }
+                var map=DraftTexture(images[e.image],NativeWardrobe.AzColour(key));
                 m.SetTexture(key,AzNormal(key,map,true));
             }
             if(e.scale?.Length==2)m.SetTextureScale(key,new Vector2(e.scale[0],e.scale[1]));

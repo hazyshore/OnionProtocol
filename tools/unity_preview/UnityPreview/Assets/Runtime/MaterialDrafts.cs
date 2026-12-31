@@ -18,12 +18,24 @@ internal sealed partial class Actor {
     // Preserve the active native program when all edits are properties of
     // that program. Atlas changes and paired coverage passes use the existing
     // aligned draft path. Never change the shared original material.
-    Material NativeDraft(Material source,Surface s,FieldEdit[] fields){
+    Material NativeDraft(Material source,Surface s,FieldEdit[] fields,List<Texture2D> images){
         if(fields==null||fields.Length==0||!source||s.eye!=0||s.portrait?.contour==true||
            s.portrait?.cutout==true||s.replacement?.restoreAlpha==true||
            source.shader.name.StartsWith("Onion/"))return null;
         foreach(var e in fields){
-            if(e==null||string.IsNullOrEmpty(e.property)||e.property.Length>160||e.value==null)return null;
+            if(e==null||string.IsNullOrEmpty(e.property)||e.property.Length>160)return null;
+            if(e.kind=="texture"&&s.kind==2&&!s.face&&source.shader.name=="KKUTS"){
+                // Only independent ME layers can be changed without rebuilding
+                // the composited body atlas and its garment coverage.
+                switch(e.property){
+                    case "_overtex1":case "_overtex2":case "_overtex3":
+                    case "_Set_HighColorMask":case "_Outline_Sampler":
+                    case "_LineMask":case "_DetailMask":
+                        if(!source.HasProperty(e.property)||e.image>=images.Count||e.image< -2)return null;
+                        continue;
+                }
+            }
+            if(e.value==null)return null;
             if(e.kind=="keyword"){
                 if(!source.shader.keywordSpace.FindKeyword(e.property).isValid||e.value.Length!=1)return null;
                 continue;
@@ -39,12 +51,25 @@ internal sealed partial class Actor {
         draftResources.Add(m);
         foreach(var e in fields){
             var v=e.value;
-            if(e.kind=="color")m.SetColor(e.property,new Color(v[0],v[1],v[2],v[3]));
+            if(e.kind=="texture"){
+                if(e.image==-2)m.SetTexture(e.property,null);
+                else if(e.image>=0)m.SetTexture(e.property,DraftTexture(images[e.image],e.property.StartsWith("_overtex",StringComparison.Ordinal)));
+                if(e.scale?.Length==2)m.SetTextureScale(e.property,new Vector2(e.scale[0],e.scale[1]));
+                if(e.offset?.Length==2)m.SetTextureOffset(e.property,new Vector2(e.offset[0],e.offset[1]));
+            }else if(e.kind=="color")m.SetColor(e.property,new Color(v[0],v[1],v[2],v[3]));
             else if(e.kind=="float")m.SetFloat(e.property,v[0]);
             else if(v[0]>0)m.EnableKeyword(e.property);
             else m.DisableKeyword(e.property);
         }
         return m;
+    }
+    Texture2D DraftTexture(Texture2D map,bool colour){
+        if(!colour||QualitySettings.activeColorSpace!=ColorSpace.Linear)return map;
+        var copy=new Texture2D(map.width,map.height,map.format,map.mipmapCount>1,false);
+        draftResources.Add(copy);
+        copy.Apply(false,true);
+        Graphics.CopyTexture(map,copy);
+        return copy;
     }
     public void ClearDrafts(){
         foreach(var v in azOffsets.Values)if(v.mat){
@@ -94,7 +119,7 @@ internal sealed partial class Actor {
             int id=part.groups[slot].material;
             var src=data.materials[id];var s=edit.data;var a=s.aligned;var old=src.aligned;
             var original=originals[edit.part][slot];
-            var direct=AzDraft(original,src,s,edit.fields,images)??NativeDraft(original,src,edit.fields);
+            var direct=AzDraft(original,src,s,edit.fields,images)??NativeDraft(original,src,edit.fields,images);
             if(!direct&&s.replacement!=null&&(part.role=="clothes"||part.role=="clothesPart")){
                 direct=wardrobe?.SwapDraft(this,original,src,s);
                 if(direct){

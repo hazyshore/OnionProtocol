@@ -1046,11 +1046,19 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
         mat.polygonOffsetUnits=2;
       }
     }
+    // Stock skin exposes both a prefab normal and the controller's packed
+    // _NormalMask. An explicit mask replaces the prefab, not a second ME edit.
+    const maskSlot=slot("_NormalMask");
+    const maskNormal=body&&changed("_NormalMask")&&!changed("_NormalMap")&&!changed("_BumpMap")&&
+      (maskSlot?.texture?.startsWith("me:")||maskSlot?.draft?.bitmap);
     const normal=[slot("_NormalMap"),slot("_BumpMap"),slot("_NormalMap2")].find(t=>t?.texture);
     if (body || (!skin && !hair && !eye) || changed("_NormalMap") || changed("_BumpMap") || changed("_NormalMapDetail") || changed("_DetailNormalMapScale")) {
-      const custom=normal?.texture?.startsWith("me:");
-      mat.normalMap=await texture(normal?.texture,false,normal);
+      const mask=maskNormal&&await texture(maskSlot.texture,true,maskSlot);
+      const packed=mask&&!failed.has(maskSlot.texture);
+      const custom=!packed&&normal?.texture?.startsWith("me:");
+      mat.normalMap=packed?mask:await texture(normal?.texture,false,normal);
       if (mat.normalMap) {
+        if(packed&&mat.normalMap.colorSpace===T.SRGBColorSpace)mat.defines.OP_SRGB_NORMAL=1;
         // Unity's packed DXT5nm normals store X in alpha and Y in green.
         const intensity=Math.max(-3,Math.min(3,input.floats?._NormalScale??input.floats?._NormalMapScale??
           (cloth ? input.floats?._BumpScale??1 : body && !custom ? .68 : family==="KKUTS" && !skin && !eye && !hair && custom && input.floats?._Is_NormalMapToBase>1 ? input.floats._Is_NormalMapToBase : .32)));
@@ -1075,7 +1083,7 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     }
     // A late queue and alpha blending do not imply ZWrite Off. Keep the
     // prefab's depth-writing pass for overlapping panels on the same atlas.
-    if(info.game==="kk"&&part.guid&&(cloth||part.role==="accessory")&&
+    if((info.game==="kk"&&(cloth||part.role==="accessory")||info.game==="kks"&&cloth&&replaced)&&part.guid&&
        mat.transparent&&!mat.depthWrite&&mat.opacity===1&&!input.copied&&!mat.defines.OP_SHEER&&
        /^Shader Forge\/main_(?:alpha|item_studio_alpha)$/.test(input.shader)&&
        !["_ZWrite","_AlphaOptionZWrite","_SrcBlend","_DstBlend"].some(changed)&&

@@ -55,7 +55,7 @@ using Obj=UnityEngine.Object;
     public float alphaReduction;
     public bool insideFringe,depthFirst;
     public float fringeAlpha;
-    public bool clothOverride,linearAlpha,srgbDetail;
+    public bool clothOverride,linearAlpha,srgbDetail,srgbNormal;
     public float[] captureMaskST,utsCapture;
     public int[] highMaps;
     public float[] highST,highMaskST;
@@ -506,6 +506,7 @@ internal sealed partial class Actor: IDisposable {
         m.SetTexture("_TrimRamp",Texture(a.trimRamp,Texture2D.whiteTexture));
         m.SetTexture("_Lines",Texture(a.lines,Texture2D.blackTexture));
         m.SetTexture("_NormalTex",Texture(a.normal,Texture2D.normalTexture));
+        m.SetFloat("_SrgbNormal",a.srgbNormal?1:0);
         MapUV("_NormalTex",a.normalST);MapUV("_Detail",a.detailST);MapUV("_Lines",a.linesST);
         MapUV("_Gradient",a.gradientST);MapUV("_Gloss",a.glossST);
         m.SetVector("_Band",Vec(a.band));

@@ -1,10 +1,58 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {alignedReason,nativeSurfacePlan,paintedHairTint,garmentShaderDraft} from "../frontend/model-unity-material.js";
+import {alignedReason,nativeSurfacePlan,paintedHairTint,garmentShaderDraft,
+  nativeBodyLayers,inheritBodyLayers,plusGarmentAtlas,duplicateDetail} from "../frontend/model-unity-material.js";
 import {faceMaterial,previewMaterial} from "../frontend/model-materials.js";
 import {createMaterialSession} from "../frontend/model-material-session.js";
 
 const garment={role:"clothes",categoryNo:109,guid:"sample"};
+test("ME skin layers keep masks and skin overlays on a single opaque body pass",()=>{
+  const data={kind:2,main:0,mask:2,over:1,under:3,opacity:1,depthWrite:true,draw:{zTest:4,write:0,comp:8}};
+  for(const property of ["_Set_HighColorMask","_Outline_Sampler","_NormalMask","_overtex1","_overtex2","_overtex3"]){
+    const source={shader:"KKUTS",textures:[{property,texture:"me:7"}],edited:new Set([property])};
+    const check=(patch={},part={role:"body"},src=source)=>nativeBodyLayers(part,src,{...data,...patch});
+    assert.ok(check());
+    for(const patch of [{main:-1},{blend:true},{depthWrite:false},{face:true},{opacity:.4},{draw:{zTest:4,write:32}}])
+      assert.ok(!check(patch));
+    for(const role of ["head","accessory","clothes"])assert.ok(!check({},{role}));
+    for(const patch of [{copied:true},{textures:[]},{textures:[{property,texture:"stock"}]},{edited:new Set()},{shader:"Az/StandardSkin"}])
+      assert.ok(!check({},undefined,{...source,...patch}));
+  }
+});
+test("painted KKS Plus swaps do not tint the atlas with a duplicate, unedited prefab normal",()=>{
+  const src={shader:"xukmi/MainOpaquePlusTess",edited:new Set(["shader","_MainTex"]),
+    textures:[{property:"_MainTex",texture:"me:3"}]};
+  assert.ok(plusGarmentAtlas("kks",garment,src));
+  assert.ok(plusGarmentAtlas("kks",{role:"clothesPart"},{...src,shader:"xukmi/MainOpaquePlus"}));
+  assert.ok(!plusGarmentAtlas("kk",garment,src));
+  assert.ok(!plusGarmentAtlas("kks",{role:"accessory"},src));
+  for(const patch of [{edited:new Set(["shader"])},{textures:[]},{shader:"xukmi/MainAlphaPlus"}])
+    assert.ok(!plusGarmentAtlas("kks",garment,{...src,...patch}));
+  const detail={name:"_DetailMask",index:8,uv:[1,1,0,0]},normal={...detail,name:"_NormalMap"};
+  assert.equal(duplicateDetail(src,[detail,normal]),0);
+  assert.equal(duplicateDetail(src,[detail]),-1);
+  for(const patch of [{index:7},{uv:[2,1,0,0]}])
+    assert.equal(duplicateDetail(src,[detail,{...normal,...patch}]),-1);
+  for(const name of ["_NormalMap","_DetailMask"])
+    assert.equal(duplicateDetail({...src,edited:new Set([name])},[detail,normal]),-1);
+});
+test("skin copies share native body maps only for matching atlases and coverage",()=>{
+  const body={name:"cf_m_body",main:11,mask:2,over:1,under:-1,garmentBit:1,
+    replacement:{shader:"KKUTS",props:[],maps:[{name:"_overtex2",index:23}]}};
+  const check=(changes={},src={})=>{
+    const patch={name:"DoNotEdit_cf_m_body",kind:2,main:11,mask:2,over:1,under:-1,garmentBit:1,
+      depthWrite:true,opacity:1,draw:{zTest:4,write:0,comp:8},...changes};
+    inheritBodyLayers(body,patch,{shader:"Koikano/main_skin",edited:new Set(["_rimV"]),floats:{_rimV:.4},...src});
+    return patch.replacement;
+  };
+  assert.deepEqual(check().maps,body.replacement.maps);
+  assert.deepEqual(check().props,[{name:"_rimV",scalar:.4}]);
+  assert.deepEqual(body.replacement.props,[]);
+  for(const change of [{name:"shirt"},{mask:-1},{main:1},{under:0},{over:4},{copied:true},{garmentBit:2}])
+    assert.equal(check(change),undefined);
+  for(const src of [{edited:new Set(["_MainTex"])},{explicitQueue:true},{shader:"KKUTSalpha"}])
+    assert.equal(check({},src),undefined);
+});
 const head={role:"head"},face={defines:{OP_FACE:1},userData:{eyePass:0}};
 const skin={id:"skin",name:"cf_m_face_00",shader:"KKUTS",textures:[{property:"_overtex2",texture:"blush"}],
   colors:{_overcolor2:[1,.7,.7,1]},edited:new Set(["shader","_MainTex"])};

@@ -114,7 +114,7 @@ Shader "Onion/AlignedToon" {
    float4 _IrisProfile,_HighlightA,_HighlightB;
    float4 _Flags,_Band,_Maps,_Hair,_Skin,_Cloth,_ClothSpec,_Mod,_ModRim;
    float _EdgeExtend,_DyedCloth,_TintedCloth,_PlusHosiery;
-   float _PlusBody,_PlusAlbedo,_AlphaRimV;
+   float _PlusBody,_PlusAlbedo,_AlphaRimV,_SrgbNormal;
    Texture2D _DyeTex,_EmitTex,_MatCap,_MatCapMask,_expression;
    float _exppower;
    float4 _OpEyeTiles,_OpEyeAnim,_expression_ST;
@@ -152,6 +152,9 @@ Shader "Onion/AlignedToon" {
     if(_Maps.z==0)return n;
     float2 uv=TRANSFORM_TEX(i.uv,_NormalTex);
     float4 packed=tex2D(_NormalTex,uv);
+    // ME exports the green component of a packed skin normal as colour.
+    // X is stored in alpha and must not undergo a transfer function.
+    if(_SrgbNormal>.5)packed.g=linearRGB(packed.rgb).g;
     float red=lerp(1,packed.r,_Maps.w);
     // In packed AG maps with G repeated across RGB, alpha already holds X.
     if(_PlusHosiery>.5&&packed.a<.999&&max(abs(packed.r-packed.g),abs(packed.b-packed.g))<.002)red=1;

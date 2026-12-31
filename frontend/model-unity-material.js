@@ -48,6 +48,51 @@ export function unityDrawState(draw,source,eye){
   return Number.isInteger(queue)&&queue>=1000&&queue<=5000?{...draw,queue}:draw;
 }
 
+// Body overlays are independent of the controller's composited skin atlas.
+// Keep the aligned surface for ordinary skin, split passes and custom depth.
+export function nativeBodyLayers(part,source,surface){
+  return part?.role==="body"&&source.shader==="KKUTS"&&!source.copied&&surface.kind===2&&
+    !surface.face&&!surface.eye&&!surface.blend&&surface.depthWrite&&surface.opacity===1&&
+    surface.main>=0&&surface.draw?.zTest===4&&surface.draw.comp===8&&!surface.draw.write&&
+    source.textures.some(t=>t.texture?.startsWith("me:")&&source.edited?.has(t.property)&&
+      ["_Set_HighColorMask","_Outline_Sampler","_NormalMask","_overtex1","_overtex2","_overtex3"].includes(t.property));
+}
+
+// KKS Plus swaps keep the controller's shadow and specular settings. A
+// packed prefab normal sometimes occupies both texture slots. Do not also
+// use it as a colour mask unless the card assigned it or changed its UV.
+export function plusGarmentAtlas(game,part,source){
+  return game==="kks"&&["clothes","clothesPart"].includes(part?.role)&&
+    /^xukmi\/MainOpaquePlus(?:Tess)?$/.test(source.shader)&&source.edited?.has("shader")&&
+    source.edited.has("_MainTex")&&source.textures.some(t=>t.property==="_MainTex"&&t.texture?.startsWith("me:"));
+}
+export function duplicateDetail(source,maps){
+  if(source.edited?.has("_DetailMask")||source.edited?.has("_NormalMap"))return -1;
+  const normal=maps.find(m=>m.name==="_NormalMap");
+  if(!normal)return -1;
+  return maps.findIndex(m=>m.name==="_DetailMask"&&m.index===normal.index&&
+    m.uv.every((v,i)=>v===normal.uv[i]));
+}
+
+// A skin patch on tight clothing can share triangles with the body. Both
+// passes must shade the same pixels identically even at equal depth.
+export function inheritBodyLayers(body,patch,source){
+  if(body?.replacement?.shader!=="KKUTS"||!/^c[fm]_m_body$/.test(body.name)||
+     patch.name!=="DoNotEdit_"+body.name||patch.kind!==2||patch.copied||patch.replacement||
+     patch.blend||!patch.depthWrite||patch.opacity!==1||patch.draw?.zTest!==4||patch.draw.comp!==8||patch.draw.write||
+     !["main","under","over","mask","garmentBit"].every(k=>patch[k]===body[k])||
+     !["Shader Forge/main_skin","Koikano/main_skin"].includes(source?.shader)||
+     source.explicitQueue||source.makerQueue!=null)return;
+  const props=[];
+  for(const name of source.edited||[]){
+    // Preserve independent scalar edits, but never replace an authored map,
+    // colour, program or render state with the body's binding.
+    if(!["_rimV","_rimpower","_SpecularPower"].includes(name)||!Number.isFinite(source.floats?.[name]))return;
+    props.push({name,scalar:source.floats[name]});
+  }
+  patch.replacement={...body.replacement,props:[...body.replacement.props,...props]};
+}
+
 // ChaCopyBodyMaterial adds a second patch of skin to some garments.
 // At equal depth Unity can draw it over the body or under it depending
 // on allocation order. Give the original body the last equal-depth pass.
@@ -206,7 +251,7 @@ export function unityMaterial(mat,source,eye,tex){
     ramp:tex(get("opRamp")),trimRamp:tex(get("opTrimRamp")),lines:tex(get("opLines")),normal:tex(mat.normalMap),
     detailST:st(get(kind===1?"opDetail":"opClothDetail")),linesST:st(get("opLines")),normalST:st(mat.normalMap),
     gradientST:st(get("opColourMask")),glossST:st(get("opGloss")),
-    normalScale:mat.normalScale?.x??0,customNormal:!!flags.OP_ME_NORMAL,
+    normalScale:mat.normalScale?.x??0,customNormal:!!flags.OP_ME_NORMAL,srgbNormal:!!flags.OP_SRGB_NORMAL,
     native:!!(flags.OP_NATIVE_HAIR||flags.OP_NATIVE_BODY||flags.OP_NATIVE_FACE),
     balance:!!flags.OP_BALANCE_SHADE,unlit:!!flags.OP_UNLIT,sheer:!!flags.OP_SHEER,linearMain:!!flags.OP_LINEAR_MAIN,
     paintedCloth:!!flags.OP_PAINTED_CLOTH,itemMask:!!flags.OP_ITEM_MASK,

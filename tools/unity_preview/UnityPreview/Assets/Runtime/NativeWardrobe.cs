@@ -100,6 +100,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
         return coverageCommands;
     }
     readonly Dictionary<(Texture,bool),RenderTexture> gradedMaps=new Dictionary<(Texture,bool),RenderTexture>();
+    readonly Dictionary<(int,int,int,bool),Texture> skinMaps=new Dictionary<(int,int,int,bool),Texture>();
     public int Count=>pairs.Count;
     public bool NeedsOpaqueCoverage{get;private set;}
     public int Overrides=>pairs.Count(x=>x.custom);
@@ -182,8 +183,13 @@ internal sealed partial class NativeWardrobe:IDisposable {
             ApplyAz(actor,r,slot,surface,plugins);
             return;
         }
-        if(spec==null||string.IsNullOrEmpty(spec.shader)||surface.copied||surface.over>=0||surface.under>=0)return;
-        var shader=plugins?.wardrobeShaders?.Resolve(spec.shader);
+        if(spec==null||string.IsNullOrEmpty(spec.shader)||surface.copied)return;
+        bool bodyPatch=part.role=="clothes"&&(surface.name=="DoNotEdit_cf_m_body"||surface.name=="DoNotEdit_cm_m_body");
+        bool skin=(part.role=="body"||bodyPatch)&&surface.kind==2&&!surface.face&&spec.shader=="KKUTS"&&
+            !surface.blend&&surface.depthWrite&&surface.opacity==1&&actor.portrait!=null;
+        if(part.role=="body"&&!skin)return;
+        if(!skin&&(surface.over>=0||surface.under>=0))return;
+        var shader=plugins?.wardrobeShaders?.Resolve(spec.shader,skin);
         if(!shader||!shader.isSupported)return;
         Shader coverage=null;
         if(spec.restoreAlpha){
@@ -194,7 +200,14 @@ internal sealed partial class NativeWardrobe:IDisposable {
             if(!coverage||!coverage.isSupported)return;
         }
         var original=r.sharedMaterials[slot];
-        var raw=actor.Albedo(surface.main,surface.aligned?.linearMain==true);
+        // Skin overlays belong on the base atlas. The shader's own _overtex
+        // layers are independent ME inputs and must remain separate.
+        bool linear=surface.aligned?.linearMain==true;
+        Texture raw;
+        if(skin){
+            var atlas=(surface.main,surface.under,surface.over,linear);
+            if(!skinMaps.TryGetValue(atlas,out raw))skinMaps[atlas]=raw=actor.portrait.FaceMap(actor,surface);
+        }else raw=actor.Albedo(surface.main,linear);
         // The stock item shader defaults to a white albedo; many tint-only
         // accessories intentionally supply only a three-channel colour mask.
         if(!raw&&spec.maskDye&&surface.main<0&&surface.aligned?.itemMask==true&&
@@ -216,6 +229,15 @@ internal sealed partial class NativeWardrobe:IDisposable {
             SetAlbedo(m,surface,spec,raw);
             int written=plugins.SetWardrobeValues(m,spec.props);
             spec.ApplyKeywords(m);
+            if(skin){
+                // The portrait compositor owns the atlas. Never run skin
+                // through the cloth dye curve or release it with the garment.
+                pairs.Add(new Pair{renderer=r,slot=slot,original=original,stock=m,raw=raw,custom=true});
+                Properties+=written;
+                Debug.Log($"WARDROBE skin {r.name}[{slot}] {spec.shader} {original.name} values={written}");
+                m=null;
+                return;
+            }
             if(spec.maskDye&&(!m.HasProperty("_ColorMask")||!m.GetTexture("_ColorMask")))return;
             bool footwear=actor.data.game=="kk"&&part.role=="clothes"&&(part.slot==7||part.slot==8)&&
                 spec.shader=="xukmi/MainOpaquePlus"&&surface.edits==0;
@@ -356,7 +378,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
     }
     public void Apply(){
         foreach(var pair in pairs){
-            if(!pair.az)pair.stock.SetTexture("_MainTex",pair.adjusted);
+            if(!pair.az&&pair.adjusted)pair.stock.SetTexture("_MainTex",pair.adjusted);
             if(pair.spec>0)pair.stock.SetFloat("_SpecularPower",0);
             if(pair.spec>0&&pair.stock.HasProperty("_SpecularColor"))
                 pair.stock.SetColor("_SpecularColor",Color.black);
@@ -380,7 +402,7 @@ internal sealed partial class NativeWardrobe:IDisposable {
         contactPairs.Clear();contactCommands?.Release();contactCommands=null;
         coveragePairs.Clear();liveSlots.Clear();coverageCommands?.Release();coverageCommands=null;
         foreach(var map in gradedMaps.Values)if(map){map.Release();Obj.Destroy(map);}
-        gradedMaps.Clear();
+        gradedMaps.Clear();skinMaps.Clear();
         pairs.Clear();
         foreach(var obj in extras)if(obj){if(obj is RenderTexture rt)rt.Release();Obj.Destroy(obj);}
         recovered.Clear();stockMasks.Clear();
