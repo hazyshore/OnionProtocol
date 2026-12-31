@@ -30,9 +30,54 @@
 </p>
 
 <p align="center">
-  <a href="resources/readme/onionprotocol-v3-card-browser.png"><img src="resources/readme/onionprotocol-v3-card-browser.png" width="950" alt="洋葱协议 V3 卡片浏览器界面预览，左侧是功能导航和文件夹分类，右侧是卡片详情"></a>
-  <br><sub>V3 卡片浏览器界面预览。添加卡片文件夹后，可在中间列表筛选和整理资源。</sub>
+  <a href="resources/readme/onionprotocol-v3-card-browser.png?raw=true"><img src="resources/readme/onionprotocol-v3-card-browser.png" width="950" alt="卡片浏览器按修改时间排列角色卡，左侧列出 KK、KKS 分类和文件夹，顶部可搜索、筛选和调整缩略图大小"></a>
+  <br><strong>卡片浏览器</strong> · 按游戏、文件夹或标签缩小范围，用缩略图挑选卡片，再将选中的卡片导入游戏。
 </p>
+
+## 界面速览
+
+从卡片浏览器打开一张角色卡，就能检查它用到了哪些 Mod。装有完整预览组件时，还可以直接试穿衣装、调整材质，无需启动游戏。点击截图可查看原图。
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="resources/readme/onionprotocol-v3-card-details.png?raw=true"><img src="resources/readme/onionprotocol-v3-card-details.png" alt="角色卡详情，右侧列出 5 项所需 Mod，其中 4 项已安装、1 项 GUID 重复"></a>
+      <br><strong>卡片详情 · 核对依赖</strong><br>
+      打开卡面大图，在「所需 MOD」里查看安装状态。遇到重复 GUID，点开对应条目就能比较候选文件。
+    </td>
+    <td width="50%" valign="top">
+      <a href="resources/readme/onionprotocol-v3-mod-library.png?raw=true"><img src="resources/readme/onionprotocol-v3-mod-library.png" alt="Mod 仓库的全局索引、启用状态筛选和右侧文件详情"></a>
+      <br><strong>Mod 仓库 · 找到对应文件</strong><br>
+      用 GUID、名称或作者搜索本地 Mod。选中一项，就能核对来源、版本和路径，也能直接启用或禁用。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="resources/readme/onionprotocol-v3-outfit-preview.png?raw=true"><img src="resources/readme/onionprotocol-v3-outfit-preview.png" alt="换装面板选中室外鞋，从本机 Mod 搜索鞋款并在角色模型上试穿"></a>
+      <br><strong>换装 · 单独试穿一件</strong><br>
+      只想换双鞋？在「编辑搭配」里选中「室外鞋」，从本机 Mod 挑一双试穿。满意后可以导出服装卡。
+    </td>
+    <td width="50%" valign="top">
+      <a href="resources/readme/onionprotocol-v3-material-editor.png?raw=true"><img src="resources/readme/onionprotocol-v3-material-editor.png" alt="角色头饰以橙色轮廓高亮，右侧显示材质层级、主色和主贴图设置"></a>
+      <br><strong>饰品与材质 · 对比修改效果</strong><br>
+      在层级里选中头饰，模型会高亮对应部位。调整主色或替换贴图后，点击「对比原材质」查看变化。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="resources/readme/onionprotocol-v3-card-editor.png?raw=true"><img src="resources/readme/onionprotocol-v3-card-editor.png" alt="角色卡编辑器显示基本资料、角色设定、卡面缩略图和写回差异预览入口"></a>
+      <br><strong>角色卡编辑 · 保存前核对改动</strong><br>
+      修改昵称、性格或角色设定后，先点「预览写回差异」核对变更，再选「另存为新卡」保留原件。
+    </td>
+    <td width="50%" valign="top">
+      <a href="resources/readme/onionprotocol-v3-scene-characters.png?raw=true"><img src="resources/readme/onionprotocol-v3-scene-characters.png" alt="场景卡工具左侧显示场景预览，右侧列出 3 个内嵌角色和提取选项"></a>
+      <br><strong>场景卡工具 · 提取内嵌角色</strong><br>
+      打开 Studio 场景卡，在「内嵌角色」里逐个查看卡面和 Mod 线索。可以勾选需要的角色，也可以一次提取全部。
+    </td>
+  </tr>
+</table>
+
+<sub>截图中的卡片、场景和 Mod 仅作功能演示，不随软件分发。</sub>
 
 <a name="features"></a>
 
