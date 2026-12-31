@@ -157,7 +157,8 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 
 .app-shell {
   --titlebar-height: 60px;
-  --rail-width: 183px;
+  --rail-open: 183px;
+  --rail-width: var(--rail-open);
   --brand-width: 186px;
   --navigation-motion: 240ms;
   --navigation-feedback: 150ms;
@@ -171,13 +172,16 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 
 .titlebar { grid-column: 1 / -1; display: flex; align-items: stretch; border-bottom: 1px solid var(--line); background: var(--white); user-select: none; }
 .drag-region { --wails-draggable: drag; }
-.product { display: flex; flex: none; align-items: center; gap: 12px; width: var(--brand-width); min-width: 0; overflow: hidden; padding-inline: 12px; transition: width var(--navigation-motion) var(--motion-out-cubic); }
+.product { container: brand / inline-size; display: flex; flex: none; align-items: center; gap: 12px; width: var(--brand-width); min-width: 0; overflow: hidden; padding-inline: 12px; transition: width var(--navigation-motion) var(--motion-out-cubic); }
 .product-icon { width: 43px; height: 43px; flex: none; object-fit: contain; pointer-events: none; }
 .product div, .product strong, .product span, .page-heading h1, .page-heading p { pointer-events: none; }
 .product strong, .product span { display: block; white-space: nowrap; }
 .product strong { font-size: 15px; font-weight: 750; }
 .product span { color: var(--accent-dark); font-weight: 600; font-size: 12px; }
-.navigation-collapsed .product > div { visibility: hidden; }
+.product > div { flex: none; transition: opacity var(--navigation-feedback); }
+@container brand (width < 155px) {
+  .product > div { visibility: hidden; opacity: 0; }
+}
 .page-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 12px 0 17px; }
 .page-heading, .card-browser-titlebar { position: relative; }
 .page-heading::before, .card-browser-titlebar::before { content: ""; position: absolute; inset: 14px auto 14px 0; width: 1px; background: var(--line); pointer-events: none; }
@@ -197,9 +201,14 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 #window-close span::before, #window-close span::after { content: ""; position: absolute; top: 5px; inset-inline: -1px; border-top: 1.5px solid; transform: rotate(45deg); }
 #window-close span::after { transform: rotate(-45deg); }
 
-.app-sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; padding: 11px 9px; background: var(--sidebar-bg); border-right: 1px solid var(--line); }
-/* Keep the scrollbar in the collapsed rail's right margin on short windows. */
-.navigation-collapsed .app-sidebar { padding-inline-end: 0; scrollbar-width: thin; }
+.app-sidebar {
+  container: rail / inline-size;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  overflow: hidden auto; scrollbar-width: thin; padding: 11px 0 11px 9px;
+  background: var(--sidebar-bg); border-right: 1px solid var(--line);
+}
+/* The right gutter doubles as space for the scrollbar on short windows. */
+:where(#navigation-toggle, #module-navigation) { min-width: 40px; max-width: calc(var(--rail-open) - 19px); }
 .navigation-collapsed .module-link { max-width: 40px; }
 #module-navigation { position: relative; display: flex; flex: 1; flex-direction: column; gap: 2px; }
 #module-navigation:has([aria-current="page"])::after {
@@ -224,8 +233,19 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 .module-link[aria-current] { background: var(--accent-soft); color: var(--accent-dark); border-color: var(--accent-line); }
 .module-link[data-module="about"] { margin-top: auto; }
 .module-icon { display: block; flex: none; width: 20px; height: 20px; background: currentColor; mask: url("assets/navigation.png") calc(var(--icon) * -20px) 0 / 260px 20px no-repeat; }
-.module-name { white-space: nowrap; transition: visibility 0s; }
-.app-shell:not(.navigation-collapsed) .module-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+/* Wrap long translations at their final width, never at an animation frame's width. */
+.module-name {
+  flex: none; max-width: calc(var(--rail-open) - 71px);
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.25;
+  transition: opacity var(--navigation-feedback), translate var(--navigation-feedback) var(--motion-out-cubic);
+}
+.navigation-collapsed .module-name { display: none; }
+@container rail (width < 158px) {
+  .module-name { visibility: hidden; opacity: 0; }
+}
+.navigation-collapsed #module-navigation [data-module="about"][data-update-alert]::after {
+  position: absolute; top: 4px; right: 4px;
+}
 [data-module="unpack"] { --icon: 0; --icon-hover: translateY(-2px) rotate(-6deg); }
 [data-module="cards"] { --icon: 1; --icon-hover: scale(1.12); }
 [data-module="model"] { --icon-hover: rotateY(28deg) rotate(-6deg); }
@@ -241,7 +261,6 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
 [data-module="about"] { --icon: 10; --icon-hover: scale(1.1) rotate(-8deg); }
 .nav-toggle-icon { --icon: 11; --icon-hover: translateX(-2px); }
 .navigation-collapsed .nav-toggle-icon { --icon: 12; --icon-hover: translateX(2px); }
-.navigation-collapsed .module-name { visibility: hidden; transition-delay: var(--navigation-motion); }
 
 .module-link {
   &:is(:hover, :focus-visible):not([aria-current], :active) {
@@ -261,9 +280,6 @@ dialog progress { block-size: 10px; flex-shrink: 0; }
   &:active .module-icon { transform: scale(.86); transition-duration: 65ms; }
   .has-switched-module &[aria-current="page"] .module-icon { animation: module-icon-select 280ms var(--motion-out-cubic); }
 
-  .app-shell:not(.navigation-collapsed) & .module-name {
-    transition: translate var(--navigation-feedback) var(--motion-out-cubic);
-  }
   .app-shell:not(.navigation-collapsed) &:is(:hover, :focus-visible):not(:active) .module-name {
     translate: 3px 0;
   }
@@ -464,8 +480,11 @@ button:is(.primary, .secondary, .share-button, .mod-button, .completion-button, 
 #unsaved-discard:hover { background:var(--danger-soft); border-color:var(--danger); }
 
 @media (max-width: 720px) {
-  .app-shell { --titlebar-height: 55px; --brand-width: 159px; }
+  .app-shell { --titlebar-height: 55px; --brand-width: 174px; }
   .product { gap: 8px; }
+  @container brand (width >= 144px) {
+    .product > div { visibility: visible; opacity: 1; }
+  }
   .product-icon { width: 35px; height: 35px; }
   .page-heading { padding-inline: 11px 6px; }
   .page-heading p { display: none; }
