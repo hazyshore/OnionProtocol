@@ -10,13 +10,13 @@
   & p, & small { color: var(--muted); overflow-wrap: anywhere; }
   & small { font-size: 12px; }
   & button, & select, & input:not([type=checkbox]) {
-    background: var(--white); color: var(--ink); border: 1px solid var(--line);
+    background: var(--surface); color: var(--ink); border: 1px solid var(--line);
     padding: 6px 12px; border-radius: var(--control-radius); min-height: 34px; min-width: 0;
   }
   & button:enabled:hover { color: var(--accent-dark); border-color: var(--accent-line); background: var(--stage); }
   & button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-dark); border-color: var(--accent-line); font-weight: 650; }
-  & .gl-primary { background: var(--accent-dark); color: var(--white); font-weight: 650; border-color: var(--accent-dark); }
-  & .gl-primary:enabled:hover { background: var(--accent-hover); color: var(--white); }
+  & .gl-primary { background: var(--accent-dark); color: var(--on-accent); font-weight: 650; border-color: var(--accent-dark); }
+  & .gl-primary:enabled:hover { background: var(--accent-hover); color: var(--on-accent); }
   & kbd {
     font: 600 13px/1.35 var(--body); display: inline-block; background: var(--stage); color: var(--accent-dark);
     padding: 4px 8px; border: 1px solid var(--accent-line); border-bottom-width: 2px; border-radius: 6px;
@@ -25,7 +25,7 @@
     display: grid; grid-template-columns: 1fr 1fr; position: relative; gap: 2px; background: var(--sunken); border-radius: 10px; padding: 3px;
     &::before {
       content: ""; position: absolute; inset: 3px auto 3px 3px; width: calc(50% - 4px);
-      background: var(--white); border-radius: var(--control-radius); box-shadow: 0 1px 3px rgb(25 46 66 / 12%);
+      background: var(--surface); border-radius: var(--control-radius); box-shadow: 0 1px 3px rgb(25 46 66 / 12%);
     }
     &:has(button:last-child[aria-pressed=true])::before { translate: calc(100% + 2px) 0; }
     & button { position: relative; background: transparent; border-color: transparent; font-weight: 600; color: var(--muted); min-height: 30px; padding: 4px 12px; }
@@ -35,7 +35,7 @@
   & > .gl-bar { flex: none; margin-bottom: 12px; }
   & > .gl-bar > :first-child { margin-right: auto; }
   & .gl-message { padding: 7px 12px; background: var(--success-soft); color: var(--success); border-radius: 8px; overflow-wrap: anywhere; }
-  & .gl-alert, & .collision, & #gl-warning { background: var(--warning-soft); border-color: color-mix(in srgb,var(--warning) 49%,var(--white)); color: var(--warning); }
+  & .gl-alert, & .collision, & #gl-warning { background: var(--warning-soft); border-color: color-mix(in srgb,var(--warning) 49%,var(--surface)); color: var(--warning); }
 }
 #gl-launch { width: min(100%, 1140px); margin: 0 auto; }
 .gl-columns { display: grid; grid-template-columns: 1fr 1.1fr; gap: 16px; }
@@ -59,19 +59,19 @@
   & img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 }
 .gl-banner[data-scene] {
-  background: #12293b;
-  &::before { content: ""; background: linear-gradient(93deg, #071c32dd, #0b223681 41%, transparent 88%); }
+  background: var(--dark-surface);
+  &::before { content: ""; background: linear-gradient(93deg, color-mix(in srgb,var(--overlay-ink) 87%,transparent), color-mix(in srgb,var(--overlay-ink) 51%,transparent) 41%, transparent 88%); }
   & svg { display: none; }
   & #gl-title, & #gl-folder { max-width: 85%; color: white; text-shadow: 0 1px 6px #05182db3; }
-  & #gl-folder, & #gl-folder:enabled:hover { color: #e1f3ff; background: transparent; }
+  & #gl-folder, & #gl-folder:enabled:hover { color: var(--light-canvas); background: transparent; }
 }
 #gl-scenery img[data-game="kk"] { filter: brightness(1.62) saturate(1.18); }
 #gl-banner #gl-motion {
   position: absolute; right: 12px; bottom: 12px; width: 30px; height: 30px; min-height: 0;
   padding: 0; display: grid; place-items: center; border-radius: 50%;
-  border: 1px solid #ffffff66; background: #081d3480; color: white;
+  border: 1px solid #ffffff66; background: color-mix(in srgb,var(--overlay-ink) 50%,transparent); color: white;
   &::before { content: ""; width: 4px; height: 10px; border-inline: 2px solid; }
-  &:hover, &:focus-visible { background: #081d34cb; color: white; }
+  &:hover, &:focus-visible { background: color-mix(in srgb,var(--overlay-ink) 80%,transparent); color: white; }
 }
 #gl-banner.is-paused #gl-motion::before {
   width: 0; height: 0; margin-left: 3px; border: 6px solid transparent; border-right: 0; border-left: 9px solid;
@@ -167,7 +167,7 @@
     content: ""; position: absolute; top: 50%; translate: 0 -50%; border-radius: 12px;
   }
   & button::before { width: 30px; height: 17px; right: 4px; background: var(--muted); }
-  & button::after { width: 13px; height: 13px; right: 19px; background: var(--white); }
+  & button::after { width: 13px; height: 13px; right: 19px; background: var(--surface); }
   & button[aria-checked=true]::before { background: var(--accent-dark); }
   & button[aria-checked=true]::after { translate: 13px -50%; }
   & button[aria-busy=true] { opacity: .6; cursor: progress; }
@@ -217,9 +217,9 @@
     border-radius: 6px; border-bottom-width: 2px; background: var(--paper); color: var(--muted);
   }
   & button.bound { color: var(--accent-hover); background: var(--accent-soft); border-color: var(--accent-line); }
-  & button.collision { background: var(--warning-soft); color: var(--warning); border-color: color-mix(in srgb,var(--warning) 49%,var(--white)); }
-  #launcher-page & button[aria-pressed=true] { color: var(--white); background: var(--accent-dark); border-color: var(--accent-hover); }
-  #launcher-page & button.gl-chord { color: var(--white); background: var(--warning); border-color: var(--warning); }
+  & button.collision { background: var(--warning-soft); color: var(--warning); border-color: color-mix(in srgb,var(--warning) 49%,var(--surface)); }
+  #launcher-page & button[aria-pressed=true] { color: var(--on-accent); background: var(--accent-dark); border-color: var(--accent-hover); }
+  #launcher-page & button.gl-chord { color: var(--on-accent); background: var(--warning); border-color: var(--warning); }
   & button:hover { outline: 1px solid var(--accent-dark); }
   & small { color: inherit; font-size: 10px; font-weight: 500; }
 }
@@ -241,7 +241,7 @@
 #gl-note { font-size: 12px; }
 #gl-editor {
   width: min(480px, 94vw); border: 1px solid var(--line); border-radius: 14px; color: var(--ink);
-  padding: 22px; background: var(--white); box-shadow: 0 18px 55px rgb(25 46 66 / 20%); overflow-wrap: anywhere;
+  padding: 22px; background: var(--surface); box-shadow: 0 18px 55px rgb(25 46 66 / 20%); overflow-wrap: anywhere;
   &::backdrop { background: rgb(20 40 60 / 32%); }
   & strong { display: block; margin-top: 12px; }
   & #gl-record { width: 100%; background: var(--stage); min-height: 74px; margin-block: 16px; border: 1px dashed var(--accent); color: var(--accent-dark); font-size: 16px; font-weight: 650; }
@@ -274,7 +274,7 @@
 #gl-tabs {
   display: flex; flex-wrap: wrap; gap: 2px; background: var(--sunken); border-radius: 10px; padding: 3px;
   & button { flex: auto; font-weight: 600; color: var(--muted); min-height: 30px; padding: 4px 12px; background: transparent; border-color: transparent; }
-  & button[aria-pressed=true], & button:enabled:hover { color: var(--accent-dark); background: var(--white); border-color: transparent; box-shadow: 0 1px 3px #192e421f; }
+  & button[aria-pressed=true], & button:enabled:hover { color: var(--accent-dark); background: var(--surface); border-color: transparent; box-shadow: 0 1px 3px #192e421f; }
 }
 #gl-tools { margin-top: 14px; padding: 4px 14px 12px; }
 #gl-tools #gl-summary {

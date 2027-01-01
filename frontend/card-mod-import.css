@@ -17,7 +17,7 @@
 #rb-focus #cf-mod-list .cf-supply-match button:hover { border-color:currentColor; }
 .cf-supply-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 #rb-focus #cf-supply button { flex:1; font-size:12px; min-height:30px; padding-inline:5px; }
-#rb-focus :is(#cf-supply-open,#cf-supply-apply) { color:var(--white); border-color:var(--accent-dark); background:var(--accent-dark); }
+#rb-focus :is(#cf-supply-open,#cf-supply-apply) { color:var(--on-accent); border-color:var(--accent-dark); background:var(--accent-dark); }
 #rb-focus :is(#cf-supply-open,#cf-supply-apply):enabled:hover { background:var(--accent-hover); }
 .cf-dependencies:has(#cf-supply:not([hidden])) #cf-mod-list { max-height:clamp(76px,calc(66vh - 390px),208px); }
 #cf-import-review {
@@ -28,11 +28,11 @@
 }
 #cf-import-review[open] { display:flex; flex-direction:column; animation:cf-unfold .18s var(--motion-out-cubic); }
 #cf-import-review::backdrop { background:rgb(15 35 55 / 32%); backdrop-filter:blur(4px); }
-#cf-import-review header,#cf-import-review footer { flex:none; padding:16px 20px; background:var(--white); }
+#cf-import-review header,#cf-import-review footer { flex:none; padding:16px 20px; background:var(--surface); }
 #cf-import-review header { display:flex; align-items:center; justify-content:space-between; gap:10px; padding-bottom:6px; }
 #cf-supply-title { font:720 18px/1.35 var(--title); margin:0; }
 #cf-supply-dest,#cf-supply-summary { padding:0 20px 10px; overflow-wrap:anywhere; }
-#cf-supply-dest { background:var(--white); color:var(--accent-dark); user-select:text; max-height:10vh; overflow:auto; }
+#cf-supply-dest { background:var(--surface); color:var(--accent-dark); user-select:text; max-height:10vh; overflow:auto; }
 #cf-supply-summary { padding-block:10px; background:var(--stage); font-weight:600; }
 #cf-supply-list { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
 #cf-supply-list > p { margin:16px 20px; color:var(--muted); }
@@ -40,7 +40,7 @@
 #cf-supply-list h3 { font:650 13px/1.5 var(--title); margin:0 0 6px; user-select:text; overflow-wrap:anywhere; }
 .cf-supply-item {
   display:grid; grid-template-columns:16px minmax(0,1fr); align-items:start; gap:10px; margin-top:6px;
-  border:1px solid var(--line); padding:10px 12px; border-radius:var(--radius); background:var(--white);
+  border:1px solid var(--line); padding:10px 12px; border-radius:var(--radius); background:var(--surface);
   font-size:12px; color:var(--muted); cursor:pointer; overflow-wrap:anywhere;
 }
 .cf-supply-item:has(:checked) { border-color:var(--accent-line); box-shadow:inset 3px 0 var(--accent); }

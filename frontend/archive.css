@@ -73,7 +73,7 @@
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr) clamp(265px, 27cqw, 322px);
-  background: var(--white);
+  background: var(--panel);
 }
 .archive-workspace h2 { color: var(--ink); font-size: 16px; line-height: 1.4; }
 .archive-card-header { flex-wrap: wrap; margin-bottom: 16px; }
@@ -85,7 +85,7 @@
   min-width: 0;
   min-height: 0;
   padding: 24px;
-  background: var(--white);
+  background: var(--surface);
   --wails-drop-target: drop;
 }
 .archive-queue-toolbar { margin-bottom: 10px; }
@@ -241,9 +241,9 @@
   min-height: 64px;
   padding: 10px 20px;
   border-top: 1px solid var(--line);
-  background: var(--white);
+  background: var(--surface);
 }
-.archive-output { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 42px; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--control-radius); color: var(--accent-dark); background: var(--white); text-align: start; }
+.archive-output { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 42px; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--control-radius); color: var(--accent-dark); background: var(--surface); text-align: start; }
 .archive-output:hover:not(:disabled) { border-color: var(--share-field-border); background: var(--canvas); }
 .archive-output-copy { flex: 1; min-width: 0; }
 .archive-output-copy span { color: var(--muted); font-size: 11px; }
@@ -265,7 +265,7 @@
   overflow: hidden;
   border: 1px solid var(--accent-dark);
   border-radius: var(--control-radius);
-  color: var(--white);
+  color: var(--on-accent);
   background: var(--accent-dark);
   text-align: start;
   touch-action: none;

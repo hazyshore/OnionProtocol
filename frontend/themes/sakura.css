@@ -1,0 +1,36 @@
+:root[data-palette="sakura"],
+.palette-choice input[value="sakura"] {
+  --light-canvas: #f9f5f7;
+  --light-surface: #ffffff;
+  --light-paper: #fcf9fa;
+  --light-sunken: #f6edf1;
+  --light-stage: #f9f1f5;
+  --light-ink: #2c2630;
+  --light-muted: #6f606d;
+  --light-line: #eae0e6;
+  --light-control-line: #998391;
+  --light-accent: #de5283;
+  --light-accent-dark: #b52d60;
+  --light-accent-hover: #93204b;
+  --light-accent-soft: #fde4ee;
+  --light-accent-line: #f1b3cb;
+  --light-scroll-thumb: #bfa4b3;
+  --light-on-accent: #ffffff;
+
+  --dark-canvas: #19161b;
+  --dark-surface: #27232b;
+  --dark-paper: #221e25;
+  --dark-sunken: #1e1920;
+  --dark-stage: #211c23;
+  --dark-ink: #f6eef3;
+  --dark-muted: #c3b3bf;
+  --dark-line: #3e3540;
+  --dark-control-line: #816b7a;
+  --dark-accent: #f77eaa;
+  --dark-accent-dark: #ff9fbf;
+  --dark-accent-hover: #ffc2d5;
+  --dark-accent-soft: #502638;
+  --dark-accent-line: #84435e;
+  --dark-scroll-thumb: #725867;
+  --dark-on-accent: #431329;
+}

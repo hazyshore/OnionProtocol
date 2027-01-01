@@ -1,0 +1,36 @@
+:root[data-palette="apricot"],
+.palette-choice input[value="apricot"] {
+  --light-canvas: #faf6f1;
+  --light-surface: #ffffff;
+  --light-paper: #fdfaf7;
+  --light-sunken: #f6ede3;
+  --light-stage: #f9f0e8;
+  --light-ink: #332b27;
+  --light-muted: #70635b;
+  --light-line: #e9dfd4;
+  --light-control-line: #9d8b7c;
+  --light-accent: #e47332;
+  --light-accent-dark: #ad4712;
+  --light-accent-hover: #8e360c;
+  --light-accent-soft: #ffe9d9;
+  --light-accent-line: #f8bd95;
+  --light-scroll-thumb: #c1a890;
+  --light-on-accent: #ffffff;
+
+  --dark-canvas: #1a1816;
+  --dark-surface: #292624;
+  --dark-paper: #24211f;
+  --dark-sunken: #1f1c1a;
+  --dark-stage: #221f1d;
+  --dark-ink: #f7f0e9;
+  --dark-muted: #c7bbb0;
+  --dark-line: #423b35;
+  --dark-control-line: #827363;
+  --dark-accent: #fa9557;
+  --dark-accent-dark: #ffb17c;
+  --dark-accent-hover: #ffcfa9;
+  --dark-accent-soft: #50311f;
+  --dark-accent-line: #895131;
+  --dark-scroll-thumb: #765e4c;
+  --dark-on-accent: #40210d;
+}

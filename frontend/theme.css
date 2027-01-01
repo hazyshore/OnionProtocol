@@ -1,0 +1,107 @@
+/* Palette and window material are independent. Keep controls and dialogs opaque. */
+:root, #pe-window {
+  color-scheme: light;
+  --canvas: var(--light-canvas);
+  --paper: var(--light-paper);
+  --surface: var(--light-surface);
+  --sunken: var(--light-sunken);
+  --stage: var(--light-stage);
+  --ink: var(--light-ink);
+  --muted: var(--light-muted);
+  --line: var(--light-line);
+  --control-line: var(--light-control-line);
+  --accent: var(--light-accent);
+  --accent-dark: var(--light-accent-dark);
+  --accent-hover: var(--light-accent-hover);
+  --accent-soft: var(--light-accent-soft);
+  --accent-line: var(--light-accent-line);
+  --success: #236349;
+  --success-soft: #e5f3eb;
+  --warning: #8b4900;
+  --warning-soft: #fff0dc;
+  --danger: #a82b35;
+  --danger-soft: #fcebed;
+  --sidebar-bg: var(--sunken);
+  --nav-hover: var(--paper);
+  --scroll-thumb: var(--light-scroll-thumb);
+  --on-accent: var(--light-on-accent);
+  --shadow: var(--light-ink);
+  --overlay-ink: var(--dark-sunken);
+  --frost-muted: color-mix(in srgb, var(--muted) 40%, var(--ink));
+  --frost-action: color-mix(in srgb, var(--accent-dark) 65%, var(--ink));
+  --rating: #b56b00;
+  --check-bg: var(--light-accent-dark);
+  --titlebar-bg: var(--surface);
+  --workspace: var(--canvas);
+  --panel: var(--surface);
+  --toolbar: var(--paper);
+  --veil: 66%;
+  --panel-opacity: 86%;
+}
+
+:root[data-theme="dark"], #pe-window[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: var(--dark-canvas);
+  --surface: var(--dark-surface);
+  --paper: var(--dark-paper);
+  --sunken: var(--dark-sunken);
+  --stage: var(--dark-stage);
+  --ink: var(--dark-ink);
+  --muted: var(--dark-muted);
+  --line: var(--dark-line);
+  --control-line: var(--dark-control-line);
+  --accent: var(--dark-accent);
+  --accent-dark: var(--dark-accent-dark);
+  --accent-hover: var(--dark-accent-hover);
+  --accent-soft: var(--dark-accent-soft);
+  --accent-line: var(--dark-accent-line);
+  --on-accent: var(--dark-on-accent);
+  --success: #8ee4c0;
+  --success-soft: #163d36;
+  --warning: #ffc77c;
+  --warning-soft: #463425;
+  --danger: #ffa0ac;
+  --danger-soft: #492936;
+  --sidebar-bg: color-mix(in srgb, var(--sunken) 48%, var(--paper));
+  --nav-hover: color-mix(in srgb, var(--surface), var(--accent-soft));
+  --scroll-thumb: var(--dark-scroll-thumb);
+  --shadow: color-mix(in srgb, var(--canvas) 45%, black);
+  --frost-muted: var(--muted);
+  --frost-action: var(--accent-dark);
+  --rating: #ffce58;
+  --crumb-opacity: 84%;
+  --veil: 80%;
+  --panel-opacity: 91%;
+}
+
+/* The native backdrop is already blurred. Tint each part of the shell once.
+   Keep the web canvas transparent even when Chromium prefers a dark canvas. */
+@media (forced-colors: none) {
+  :root[data-material="glass"], #pe-window[data-material="glass"] {
+    background: transparent;
+    color-scheme: only light;
+    --workspace: color-mix(in srgb, var(--canvas) var(--veil), transparent);
+    --sidebar-bg: color-mix(in srgb, var(--sunken) var(--veil), transparent);
+    --titlebar-bg: color-mix(in srgb, var(--surface) calc(var(--veil) + 6%), transparent);
+    --panel: color-mix(in srgb, var(--surface) var(--panel-opacity), transparent);
+    --toolbar: color-mix(in srgb, var(--paper) var(--panel-opacity), transparent);
+  }
+  :root[data-material="glass"][data-theme="dark"] { --muted: color-mix(in srgb, var(--dark-muted) 78%, var(--dark-ink)); }
+  :root[data-material="glass"][data-theme="dark"] body { color-scheme: dark; }
+  :root[data-material="glass"][data-theme="light"] { --muted: color-mix(in srgb, var(--light-ink) 65%, var(--light-muted)); --ink: color-mix(in srgb, var(--light-ink) 82%, black); }
+  :root[data-material="glass"] .app-content { background: var(--workspace); }
+  :root[data-material="glass"] .card-browser { background: transparent; }
+  @container (width > 560px) {
+    :root[data-material="glass"] .rb-sidebar { background: transparent; }
+  }
+}
+
+/* Standalone browser preview only. Native windows use the system compositor. */
+:root[data-preview][data-material="glass"] {
+  background: radial-gradient(ellipse at 0 0, #64e0ed, transparent 48%),
+    radial-gradient(ellipse at 100% 90%, #feb78d, transparent 48%),
+    linear-gradient(135deg, #4961da, #9286e6 49%, #e07eb9);
+}
+
+:root[data-theme="dark"] dialog::backdrop { background-color: rgb(0 7 17 / 55%); }
+:root[data-theme="dark"] input::placeholder, :root[data-theme="dark"] textarea::placeholder { color: var(--muted); }

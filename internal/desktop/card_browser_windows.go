@@ -20,7 +20,6 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	wr "github.com/wailsapp/wails/v2/pkg/runtime"
 	win "golang.org/x/sys/windows"
 )
@@ -198,11 +197,30 @@ func (p *browserPeer) Ready(_ int, _ *int) error {
 	})
 	return nil
 }
-func (p *browserPeer) Wait(_ int, state *string) error {
+
+// Use the existing long poll for changes, without waking or activating the window.
+type BrowserWindowUpdate struct {
+	Tab        string
+	Appearance AppearancePreset
+}
+
+func (p *browserPeer) Appearance(_ int, preset *AppearancePreset) error {
+	*preset, _ = p.owner.appearance.watch()
+	return nil
+}
+
+func (p *browserPeer) Wait(current AppearancePreset, update *BrowserWindowUpdate) error {
+	preset, changed := p.owner.appearance.watch()
+	if current != preset {
+		update.Appearance = preset
+		return nil
+	}
 	select {
 	case <-p.done:
 		return io.EOF
-	case *state = <-p.incoming:
+	case update.Tab = <-p.incoming:
+	case <-changed:
+		update.Appearance, _ = p.owner.appearance.watch()
 	case <-time.After(2 * time.Second):
 	}
 	return nil
@@ -345,9 +363,10 @@ func (p *browserPeer) Media(path string, reply *BrowserWindowMedia) error {
 }
 
 type CardWindow struct {
-	client *rpc.Client
-	ctx    context.Context
-	start  sync.Once
+	appearance windowAppearance
+	client     *rpc.Client
+	ctx        context.Context
+	start      sync.Once
 }
 
 func (w *CardWindow) Call(method, raw string) (json.RawMessage, error) {
@@ -397,12 +416,17 @@ func (w *CardWindow) Ready() error {
 }
 func (w *CardWindow) listen() {
 	for {
-		var state string
-		if err := w.client.Call("Browser.Wait", 0, &state); err != nil {
+		var update BrowserWindowUpdate
+		preset, _ := w.appearance.watch()
+		if err := w.client.Call("Browser.Wait", preset, &update); err != nil {
 			wr.Quit(w.ctx)
 			return
 		}
-		if state != "" {
+		if update.Appearance.Name != "" {
+			effective := w.appearance.apply(w.ctx, update.Appearance)
+			wr.EventsEmit(w.ctx, "onion:appearance", update.Appearance.Name, effective, update.Appearance.Palette, update.Appearance.Custom)
+		}
+		if state := update.Tab; state != "" {
 			wr.WindowUnminimise(w.ctx)
 			wr.WindowShow(w.ctx)
 			wr.EventsEmit(w.ctx, "card-window-action", "tab", state)
@@ -423,14 +447,13 @@ func (w *CardWindow) media(res http.ResponseWriter, r *http.Request) {
 }
 
 func browserWindowHTML() string {
-	html, _ := frontend.ReadFile("index.html")
-	lines := strings.Split(string(html), "\n")
+	lines := strings.Split(mainWindowHTML(), "\n")
 	for i, line := range lines {
 		if !strings.Contains(line, "<script src=") {
 			continue
 		}
 		switch strings.Split(line, "\"")[1] {
-		case "bridge.js", "shortcuts.js", "shell.js", "motion.js", "i18n.js", "card-interaction.js", "card-depth.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js", "card-network.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
+		case "palette.js", "bridge.js", "theme-motion.js", "theme.js", "shortcuts.js", "shell.js", "motion.js", "i18n.js", "card-interaction.js", "card-depth.js", "card-ratings.js", "mod-comparison.js", "card-mod-comparison.js", "card-mod-import.js", "card-intake.js", "card-network.js", "card-focus.js", "card-tabs.js", "card-tags.js", "app.js":
 		default:
 			lines[i] = ""
 		}
@@ -448,24 +471,22 @@ func runCardWindow() {
 	client := rpc.NewClient(browserPipes{input, output})
 	defer client.Close()
 	w := &CardWindow{client: client}
-	html := browserWindowHTML()
+	var preset AppearancePreset
+	if err := client.Call("Browser.Appearance", 0, &preset); err != nil {
+		return
+	}
+	w.appearance.init(preset)
 	_ = wails.Run(&options.App{
 		Title: "卡片浏览器 · 洋葱协议", Width: 1100, Height: 780, MinWidth: 580, MinHeight: 440, Frameless: true,
 		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true},
-		BackgroundColour: &options.RGBA{R: 239, G: 248, B: 255, A: 255},
+		BackgroundColour: &options.RGBA{},
 		AssetServer: &assetserver.Options{Assets: frontend, Handler: http.HandlerFunc(w.media),
-			Middleware: func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
-					if r.URL.Path == "/" || r.URL.Path == "/index.html" {
-						res.Header().Set("Content-Type", "text/html; charset=utf-8")
-						_, _ = io.WriteString(res, html)
-						return
-					}
-					next.ServeHTTP(res, r)
-				})
-			}},
-		OnStartup:  func(ctx context.Context) { w.ctx = ctx },
-		OnDomReady: func(ctx context.Context) { w.start.Do(func() { go w.listen() }) },
-		Windows:    &windows.Options{Theme: windows.Light}, Bind: []interface{}{w},
+			Middleware: w.appearance.middleware(browserWindowHTML())},
+		OnStartup: func(ctx context.Context) { w.ctx = ctx },
+		OnDomReady: func(ctx context.Context) {
+			w.appearance.ready(ctx)
+			w.start.Do(func() { go w.listen() })
+		},
+		Windows: w.appearance.options(), Bind: []interface{}{w},
 	})
 }

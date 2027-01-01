@@ -1,0 +1,124 @@
+/* One pair of composited surfaces for an application-wide color change. */
+:root[data-theme-motion]::view-transition { pointer-events: none; }
+:root[data-theme-motion]::view-transition-group(root) { animation: none; }
+:root[data-theme-motion]::view-transition-image-pair(root) { isolation: isolate; }
+:root[data-theme-motion]::view-transition-old(root),
+:root[data-theme-motion]::view-transition-new(root) {
+  animation: theme-crossfade 250ms cubic-bezier(.3,0,.2,1) both;
+  mix-blend-mode: plus-lighter;
+}
+:root[data-theme-motion]::view-transition-old(root) { animation-direction: reverse; animation-timing-function: cubic-bezier(.8,0,.7,1); }
+:root[data-theme-motion="material"]::view-transition-old(root),
+:root[data-theme-motion="material"]::view-transition-new(root) { animation-duration: 280ms; }
+@keyframes theme-crossfade { from { opacity: 0; } to { opacity: 1; } }
+/* The new snapshot needs final colors, without intermediate hover tints. */
+:root[data-theme-motion] :is(.module-link,button,input:not([type=radio]),select,textarea,.palette-choice,summary) {
+  transition-property: transform, scale, translate, opacity;
+}
+
+/* Local color changes and the fallback for hosts without window snapshots. */
+:root[data-theme-blend],
+:root[data-theme-blend] :is(.app-content,.app-sidebar,.titlebar,.module-link,.card-browser,.rb-toolbar,.rb-sidebar,.rb-browser,.rb-statusbar,.settings-sheet,.settings-card,.palette-choice,.settings-controls button,.settings-field),
+#palette-editor[data-blend] :is(.pe-preview,.theme-mini,.theme-mini i,.theme-mini b,.theme-mini em,.pe-title,.pe-view aside,.pe-view b,.pe-main,.pe-button,.pe-items,.pe-items > div,.pe-items small) {
+  transition: background-color 265ms var(--motion-out-cubic), color 230ms ease, border-color 230ms ease;
+}
+#palette-editor[data-blend] .pe-color input[type=color] { transition: background-color 220ms ease; }
+#palette-editor .pe-color input[type=color] { border-radius: 4px; }
+#palette-editor .pe-color input::-webkit-color-swatch { background: transparent !important; }
+
+.theme-mini {
+  position: relative;
+  isolation: isolate;
+  transition: translate 180ms var(--motion-out-cubic), scale 220ms cubic-bezier(.2,.9,.32,1.35), box-shadow 160ms ease;
+}
+.theme-choice:hover .theme-mini {
+  translate: 0 -3px;
+  box-shadow: 0 0 0 1px var(--accent), 0 6px 14px color-mix(in srgb,var(--shadow) 16%,transparent);
+}
+.theme-choice:active .theme-mini { scale: .97; transition-duration: 85ms; }
+.theme-choice:has(:checked)::after {
+  content: "";
+  grid-area: 1 / 1 / 2 / -1;
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 8px;
+  outline: 2px solid var(--accent-dark);
+  outline-offset: 2px;
+  animation: theme-indicator 220ms var(--motion-out-cubic);
+  transition: translate 180ms var(--motion-out-cubic);
+}
+.theme-choice:hover:has(:checked)::after { translate: 0 -3px; }
+.theme-choice input:checked + .theme-mini { outline: none; }
+@keyframes theme-indicator {
+  from { transform: translate(var(--choice-x,0),var(--choice-y,0)); }
+  to { transform: none; }
+}
+
+/* The light lives behind the tinted panes and runs only while hovered. */
+.theme-choice input[value^="glass-"] + .theme-mini::before {
+  content: "";
+  position: absolute;
+  inset: -45%;
+  z-index: -1;
+  opacity: 0;
+  background: radial-gradient(ellipse at 27% 40%, #fff 0, #77fff5 16%, transparent 43%),
+    radial-gradient(ellipse at 72% 60%, #ffca91, #ff90da 18%, transparent 46%);
+  transition: opacity 260ms ease;
+}
+.theme-choice:hover input[value^="glass-"] + .theme-mini::before {
+  opacity: .85;
+  animation: theme-shimmer 3.8s ease-in-out infinite alternate;
+}
+@keyframes theme-shimmer {
+  from { transform: translate3d(-18%,-8%,0) rotate(-10deg); }
+  to { transform: translate3d(18%,8%,0) rotate(15deg); }
+}
+
+#settings-palettes { position: relative; }
+.palette-choice { transition: background-color 170ms ease, border-color 160ms ease; }
+.palette-choice input { transition: scale 200ms var(--motion-out-cubic); }
+.palette-choice:hover input { scale: 1.15; }
+.palette-choice:active input { scale: .94; transition-duration: 75ms; }
+.palette-choice input:checked::before {
+  animation: theme-tick 220ms ease-out;
+}
+@keyframes theme-tick {
+  0% { clip-path: inset(100% 100% 0 0); }
+  38% { clip-path: inset(78% 0 0 0); }
+  100% { clip-path: inset(0); }
+}
+
+#palette-editor {
+  scale: .98;
+  --overlay-enter: 230ms;
+  transition: opacity var(--overlay-duration, 120ms) var(--overlay-easing, ease),
+    scale var(--overlay-duration, 120ms) var(--overlay-easing, ease),
+    translate var(--overlay-duration, 120ms) var(--overlay-easing, ease),
+    display var(--overlay-duration, 120ms) allow-discrete, overlay var(--overlay-duration, 120ms) allow-discrete;
+}
+#palette-editor[open] { scale: 1; }
+@starting-style { #palette-editor[open] { scale: .98; } }
+#palette-editor .pe-ratios span { transition: color 160ms ease; }
+@supports selector(details::details-content) and (interpolate-size: allow-keywords) {
+  #pe-more { interpolate-size: allow-keywords; }
+  #pe-more::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition: block-size 235ms var(--motion-out-cubic), opacity 180ms ease, content-visibility 235ms allow-discrete;
+  }
+  #pe-more[open]::details-content { block-size: auto; opacity: 1; }
+}
+#palette-notice[data-saved]:not([hidden]) { color: var(--success); }
+#palette-notice[data-saved]::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 10px;
+  margin: 0 10px 0 4px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+  animation: theme-tick 260ms 90ms ease-out backwards;
+}

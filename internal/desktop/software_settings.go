@@ -13,11 +13,14 @@ import (
 )
 
 type softwarePreferences struct {
-	Language       string            `json:"language"`
-	BrowserCache   string            `json:"resource_browser_cache_dir"`
-	AutoCleanStale bool              `json:"auto_clean_stale_cards,omitempty"`
-	ScanWorkers    int               `json:"resource_browser_scan_workers"`
-	Tools          map[string]string `json:"tool_paths"`
+	Palettes       map[string]json.RawMessage `json:"custom_palettes,omitempty"`
+	Appearance     string                     `json:"appearance"`
+	Palette        string                     `json:"palette"`
+	Language       string                     `json:"language"`
+	BrowserCache   string                     `json:"resource_browser_cache_dir"`
+	AutoCleanStale bool                       `json:"auto_clean_stale_cards,omitempty"`
+	ScanWorkers    int                        `json:"resource_browser_scan_workers"`
+	Tools          map[string]string          `json:"tool_paths"`
 }
 
 type softwareState struct {
@@ -37,6 +40,8 @@ type SoftwareSettings struct {
 	IndexActive    string            `json:"indexActive"`
 	Workers        [3]int            `json:"workers"`
 	WorkerLimits   [3]int            `json:"workerLimits"`
+	Appearance     string            `json:"appearance"`
+	Palette        string            `json:"palette"`
 	Language       string            `json:"language"`
 	ActiveLanguage string            `json:"activeLanguage"`
 }
@@ -61,7 +66,7 @@ var settingsGameSubdirs = []struct{ key, path string }{
 }
 
 func (s *softwareState) preferencesLocked() (softwarePreferences, error) {
-	prefs := softwarePreferences{Language: "zh-CN", ScanWorkers: 6, Tools: map[string]string{}}
+	prefs := softwarePreferences{Appearance: "light", Palette: "glacier", Language: "zh-CN", ScanWorkers: 6, Tools: map[string]string{}}
 	if s.file == "" {
 		return prefs, nil
 	}
@@ -88,6 +93,10 @@ func (s *softwareState) preferencesLocked() (softwarePreferences, error) {
 	}
 	if prefs.Tools == nil {
 		prefs.Tools = map[string]string{}
+	}
+	prefs.Palette = prefs.preset().Palette
+	if !validAppearance(prefs.Appearance) {
+		prefs.Appearance = "light"
 	}
 	if !softwareLanguages[prefs.Language] {
 		prefs.Language = "zh-CN"
@@ -181,7 +190,7 @@ func (a *App) SettingsRead() (SoftwareSettings, error) {
 	return SoftwareSettings{Paths: paths, PathExists: exists, GameStatus: games, UnpackToSource: archive.Source, IndexActive: active,
 		DetectedTools: detected, ManualTools: manual,
 		Workers: [3]int{prefs.ScanWorkers, rules.Workers, rules.SceneWorkers}, WorkerLimits: [3]int{8, limits[0], limits[1]},
-		Language: prefs.Language, ActiveLanguage: a.SettingsActiveLanguage()}, nil
+		Appearance: prefs.Appearance, Palette: prefs.Palette, Language: prefs.Language, ActiveLanguage: a.SettingsActiveLanguage()}, nil
 }
 
 func settingsDirectory(path string, create bool) (string, error) {

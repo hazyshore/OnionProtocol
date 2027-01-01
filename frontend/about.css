@@ -12,7 +12,7 @@
   padding: 0 var(--sheet-gutter);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--share-surface);
+  background: var(--panel);
 }
 .about-sheet h2 { color: var(--ink); font-size: 16px; font-weight: 700; }
 .about-sheet h3 { font-size: 14px; font-weight: 670; }

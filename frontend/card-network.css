@@ -67,7 +67,7 @@
 #cn-message:empty { display:none; }
 #cn-tip {
   position:absolute; pointer-events:none; transform:translateX(-50%); max-width:170px; white-space:nowrap;
-  overflow:hidden; text-overflow:ellipsis; background:#173955ed; color:white; font-size:12px;
+  overflow:hidden; text-overflow:ellipsis; background:color-mix(in srgb,var(--dark-surface) 93%,transparent); color:white; font-size:12px;
   border-radius:7px; padding:4px 9px;
 }
 #cn-tip img { display:block; width:62px; height:82px; margin:3px auto 5px; object-fit:contain; border-radius:5px; }
@@ -80,7 +80,7 @@
   --size:clamp(22px,2vw,30px); top:0; left:0;
   position:absolute; transform:translate(-50%,-50%); pointer-events:auto; display:grid; place-items:center;
   width:var(--size); height:var(--size); border-radius:30%; padding:2px;
-  background:var(--white); border:1px solid var(--accent-line);
+  background:var(--surface); border:1px solid var(--accent-line);
   box-shadow:0 3px 9px #30577821,0 1px 2px #30577812;
 }
 #cn-icons .cn-icon:empty::after {
@@ -91,7 +91,7 @@
 #rb-network .cn-node {
   top:0; left:0; position:absolute;
   pointer-events:auto; width:var(--w); height:calc(var(--w) * 1.36); display:block; border-radius:calc(var(--w)*.12);
-  padding:2px; border:1px solid white; background:var(--white); box-shadow:0 5px 15px #22476c30,0 1px 3px #22476c22;
+  padding:2px; border:1px solid var(--line); background:var(--surface); box-shadow:0 5px 15px #22476c30,0 1px 3px #22476c22;
   transition:box-shadow .18s; color:var(--ink); font-family:var(--body);
 }
 #rb-network .cn-node.cn-root {
@@ -106,7 +106,7 @@
 }
 #rb-network .cn-node span {
   position:absolute; top:calc(100% + 5px); left:50%; transform:translateX(-50%); overflow:hidden; text-overflow:ellipsis;
-  white-space:nowrap; max-width:104px; color:var(--ink); background:#f6fbffed;
+  white-space:nowrap; max-width:104px; color:var(--ink); background:color-mix(in srgb,var(--paper) 94%,transparent);
   border-radius:7px; padding:2px 6px; font-size:12px; font-weight:550; box-shadow:0 1px 4px #1c37520c;
 }
 #rb-network .cn-root span { color:var(--accent-dark); font-weight:700; font-size:14px; }
@@ -123,7 +123,7 @@
 #cn-file,#rb-network aside p { font-size:12px; color:var(--muted); }
 #rb-network .cn-actions { display:flex; gap:8px; margin:16px 0 0; border-bottom:1px solid var(--frost-divider); padding-bottom:19px; }
 #rb-network .cn-actions button { flex:1; background:var(--frost-field); border:1px solid var(--rim); color:var(--accent-dark); }
-#rb-network #cn-preview { background:var(--accent-dark); color:var(--white); font-weight:650; }
+#rb-network #cn-preview { background:var(--accent-dark); color:var(--on-accent); font-weight:650; }
 #rb-network #cn-preview:hover { background:var(--accent-hover); }
 #rb-network h3 { font-size:15px; margin:17px 0 0; color:inherit; }
 #rb-network aside p { margin:3px 0 12px; }

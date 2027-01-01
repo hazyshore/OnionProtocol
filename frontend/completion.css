@@ -1,5 +1,5 @@
 .completion-page, .completion-dialog, .completion-source-menu {
-  --completion-panel: var(--white);
+  --completion-panel: var(--surface);
   --completion-field: var(--paper);
   --completion-disabled: var(--sunken);
   font-size: 12px;
@@ -20,7 +20,7 @@
   padding: 9px 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--completion-panel);
+  background: var(--panel);
 }
 .completion-panel h2, .completion-dialog h2 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; }
 .completion-row, .completion-actions, .completion-pager, .completion-index-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
@@ -36,14 +36,14 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--ink);
-  background: var(--white);
+  background: var(--surface);
   font: inherit;
   font-weight: 650;
   white-space: nowrap;
 }
 .completion-button:hover:not(:disabled) { background: var(--accent-soft); }
-.completion-button.completion-primary { background: var(--accent-dark); color: var(--white); border-color: var(--accent-dark); }
-.completion-button.completion-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--white); }
+.completion-button.completion-primary { background: var(--accent-dark); color: var(--on-accent); border-color: var(--accent-dark); }
+.completion-button.completion-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
 .completion-button:disabled { border-color: var(--line); color: var(--muted); background: var(--completion-disabled); }
 .completion-quiet { border-color: transparent; color: var(--muted); background: transparent; }
 .completion-menu-button::after { content: "▾"; margin-inline-start: 6px; font-size: 10px; }
@@ -103,7 +103,7 @@
 .completion-queue-overview { flex-wrap: wrap; gap: 3px 12px; padding-inline: 9px; }
 #completion-queue-breakdown { font-weight: 650; font-variant-numeric: tabular-nums; }
 .completion-items { display: flex; gap: 5px; flex: 1; min-width: 0; overflow: auto hidden; margin: 0; padding: 0 2px; list-style: none; }
-.completion-item { display: flex; align-items: center; flex: 1 0 145px; max-width: 192px; min-height: 43px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); }
+.completion-item { display: flex; align-items: center; flex: 1 0 145px; max-width: 192px; min-height: 43px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .completion-item:has([aria-pressed="true"]), #completion-all-cards[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); }
 .completion-card-filter { flex: 1; min-width: 0; padding: 3px 4px 3px 7px; border: 0; text-align: left; background: transparent; color: var(--ink); font: inherit; }
 .completion-card-filter span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -148,7 +148,7 @@
   padding: 3px 7px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: var(--white);
+  background: var(--surface);
   color: var(--ink);
 }
 #completion-search { flex: 1 1 170px; max-width: 245px; margin-left: auto; }

@@ -1,19 +1,19 @@
 #rb-intake-open {
   --wails-drop-target:drop; margin:8px 4px 0; width:calc(100% - 8px); flex:none;
-  font-size:13px; color:var(--accent-dark); background:var(--white); border-color:var(--accent-line);
+  font-size:13px; color:var(--accent-dark); background:var(--surface); border-color:var(--accent-line);
 }
 #rb-intake-open:hover,#rb-intake-open.wails-drop-target-active { background:var(--accent-soft); }
 #rb-intake {
   --wails-drop-target:drop; margin:auto; padding:0; width:min(960px,95vw); height:min(740px,92dvh);
   max-width:none; max-height:none; color:var(--ink); font:13px/1.5 var(--body);
-  background:var(--white); border:1px solid var(--line); border-radius:16px;
+  background:var(--surface); border:1px solid var(--line); border-radius:16px;
   box-shadow:0 26px 72px -18px rgb(15 35 55 / 30%); overflow:hidden;
 }
 #rb-intake[open] { display:flex; flex-direction:column; }
 #rb-intake::backdrop { background:rgb(15 35 55 / 32%); backdrop-filter:blur(6px); }
 #rb-intake :is(button,select,input:not([type=checkbox])) {
   min-width:0; padding:6px 10px; min-height:32px; border-radius:var(--control-radius); color:var(--ink);
-  border:1px solid var(--line); background:var(--white); font:inherit;
+  border:1px solid var(--line); background:var(--surface); font:inherit;
 }
 #rb-intake button { cursor:pointer; font-weight:600; color:var(--accent-dark); white-space:nowrap; }
 #rb-intake button:enabled:hover { background:var(--accent-soft); border-color:var(--accent-line); }
@@ -52,12 +52,12 @@
 .ri-settings :is(select,button) { display:block; width:100%; margin:6px 0; }
 .ri-settings label { font-weight:600; margin-top:18px; }
 .ri-settings p { font-size:12px; margin:9px 0; line-height:1.65; color:var(--muted); overflow-wrap:anywhere; }
-#ri-example:not(:empty) { padding:10px; background:var(--white); border-radius:8px; white-space:pre-line; color:var(--accent-dark); user-select:text; }
+#ri-example:not(:empty) { padding:10px; background:var(--surface); border-radius:8px; white-space:pre-line; color:var(--accent-dark); user-select:text; }
 #ri-mods summary { cursor:pointer; color:var(--accent-dark); font-weight:600; }
 #ri-mods div { max-height:160px; overflow:auto; }
 #rb-intake footer { border:0; border-top:1px solid var(--line); }
 #ri-notice { flex:1; white-space:pre-line; overflow-wrap:anywhere; max-height:12vh; overflow:auto; font-size:12px; color:var(--muted); user-select:text; }
-#rb-intake #ri-apply { color:var(--white); background:var(--accent-dark); padding-inline:18px; }
+#rb-intake #ri-apply { color:var(--on-accent); background:var(--accent-dark); padding-inline:18px; }
 #rb-intake #ri-apply:enabled:hover { background:var(--accent-hover); }
 @media(max-width:820px){
   .ri-body { grid-template-columns:minmax(0,1fr) 220px; }

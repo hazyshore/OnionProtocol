@@ -1,0 +1,36 @@
+:root,
+.palette-choice input[value="glacier"] {
+  --light-canvas: #eff8ff;
+  --light-surface: #ffffff;
+  --light-paper: #f7fbff;
+  --light-sunken: #e2f2fd;
+  --light-stage: #eaf6ff;
+  --light-ink: #192e42;
+  --light-muted: #50697d;
+  --light-line: #d4e7f5;
+  --light-control-line: #6c8ea8;
+  --light-accent: #1c86c5;
+  --light-accent-dark: #126b9e;
+  --light-accent-hover: #0b5683;
+  --light-accent-soft: #d9efff;
+  --light-accent-line: #a6d5f2;
+  --light-scroll-thumb: #82abc8;
+  --light-on-accent: #ffffff;
+
+  --dark-canvas: #11151d;
+  --dark-surface: #1d2430;
+  --dark-paper: #191f2a;
+  --dark-sunken: #141a24;
+  --dark-stage: #171e29;
+  --dark-ink: #e8eef8;
+  --dark-muted: #a9b6c9;
+  --dark-line: #313d4f;
+  --dark-control-line: #63758e;
+  --dark-accent: #72a5ff;
+  --dark-accent-dark: #95bcff;
+  --dark-accent-hover: #b8d4ff;
+  --dark-accent-soft: #203c66;
+  --dark-accent-line: #385c91;
+  --dark-scroll-thumb: #52647e;
+  --dark-on-accent: #0e2346;
+}

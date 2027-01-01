@@ -24,9 +24,9 @@
 .scene-button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px;
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 11px;
-  background: var(--white); color: var(--ink); font-size: 13px; font-weight: 650; white-space: nowrap;
+  background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 650; white-space: nowrap;
 }
-.scene-button.scene-primary { background: var(--accent-dark); color: var(--white); border-color: var(--accent-dark); }
+.scene-button.scene-primary { background: var(--accent-dark); color: var(--on-accent); border-color: var(--accent-dark); }
 .scene-button.scene-quiet { border-color: transparent; background: transparent; color: var(--accent-dark); }
 .scene-button:disabled { opacity: .62; }
 .scene-button.scene-icon-button { width: 34px; min-height: 34px; padding: 6px; }
@@ -36,7 +36,7 @@
 .scene-source {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
   gap: 10px 18px; min-width: 0; min-height: 75px; padding: 13px 15px;
-  border-radius: var(--radius); border: 1px solid var(--line); background: var(--white);
+  border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel);
 }
 .scene-source-file, .scene-actions { display: flex; align-items: center; }
 .scene-source-file { flex: 1 1 235px; gap: 12px; min-width: 0; }
@@ -53,7 +53,7 @@
 
 .scene-workspace {
   display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr); min-height: 440px;
-  border: 1px solid var(--line); border-radius: var(--radius); background: var(--white);
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
 }
 .scene-preview, .scene-inspect { min-width: 0; }
 .scene-preview { border-inline-end: 1px solid var(--line); }
@@ -129,7 +129,7 @@
 .scene-tree-tools { display: flex; gap: 7px; margin-bottom: 7px; }
 .scene-tree-tools input, .scene-tree-tools select {
   min-height: 33px; min-width: 0; padding-inline: 9px; border: 1px solid var(--control-line);
-  border-radius: 7px; background: var(--white); color: var(--ink);
+  border-radius: 7px; background: var(--surface); color: var(--ink);
 }
 .scene-tree-tools input { flex: 1; }
 .scene-tree-tools select { max-width: 45%; }

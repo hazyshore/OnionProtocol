@@ -340,7 +340,13 @@ window.createCardNetwork=function({get,api,media,networkScope}){
     }catch(e){if(active===s)el("message").textContent=e?.message||String(e)}
   };
   const canvas=el("links"), ctx=canvas.getContext("2d");
-  const palette=["#217bb7","#1e9e9c","#8070c6","#3175aa","#398fca","#429782"];
+  // Resolve once per theme, never during the animation loop.
+  const graphTokens=["--accent","--accent-dark","--accent-hover","--scroll-thumb","--muted","--control-line"];
+  function graphColors(){
+    const style=getComputedStyle(document.documentElement);
+    return graphTokens.map(key=>style.getPropertyValue(key).trim());
+  }
+  let colors=graphColors();
   let yaw=0,pitch=0,spinFrame=0;
   function project(s,w,h){
     const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
@@ -354,7 +360,7 @@ window.createCardNetwork=function({get,api,media,networkScope}){
       p.top=h/2+dy+y*k*ry*zoom;
       p.size=Math.max(1.55,Math.min(9,(2+Math.sqrt(p.links.length)*.75)*k*Math.sqrt(zoom)*Math.min(1,w/640)));
       p.visible=p.left>=0 && p.top>=0 && p.left<=w && p.top<=h;
-      p.color=palette[Math.abs(Math.floor((p.x+1)*4+p.z*2))%palette.length];
+      p.colorIndex=Math.abs(Math.floor((p.x+1)*4+p.z*2))%colors.length;
     }
   }
   function makeCard(s,p){
@@ -483,22 +489,22 @@ window.createCardNetwork=function({get,api,media,networkScope}){
     for(const e of edges){
       if((e.a.left<0 && e.b.left<0)||(e.a.left>w && e.b.left>w)||(e.a.top<0 && e.b.top<0)||(e.a.top>h && e.b.top>h))continue;
       const depth=(e.a.depth+e.b.depth)/2;
-      line(e,e.a.color,.55+e.weight*.64,hot ? .075:Math.max(.1,.25+depth*.18));
+      line(e,colors[e.a.colorIndex],.55+e.weight*.64,hot ? .075:Math.max(.1,.25+depth*.18));
     }
     for(const e of focus.links){
       if(hot){hot.add(e.a);hot.add(e.b)}
-      line(e,"#138bc8",1.65,.88);
+      line(e,colors[0],1.65,.88);
     }
     for(let p=byID.get(s.pick);p!==points[0];){
       const next=byID.get(p.via);
-      line({a:p,b:next},"#0962a1",2.4,.96);
+      line({a:p,b:next},colors[2],2.4,.96);
       hot?.add(p);hot?.add(next);
       p=next;
     }
     for(const p of points){
       if(!p.visible)continue;
       ctx.globalAlpha=hot&&!hot.has(p) ? .32:Math.min(1,.81+p.depth*.36);
-      ctx.fillStyle=p.color;
+      ctx.fillStyle=colors[p.colorIndex];
       ctx.beginPath();ctx.arc(p.left,p.top,p.size,0,Math.PI*2);ctx.fill();
       ctx.strokeStyle="#ffffffcc";ctx.lineWidth=.9;ctx.stroke();
     }
@@ -523,6 +529,7 @@ window.createCardNetwork=function({get,api,media,networkScope}){
       tip.style.top=(focus.top>129?focus.top-123:focus.top+14)+"px";
     }
   }
+  window.addEventListener("onion:theme",()=>{colors=graphColors();schedule()});
   function schedule(){
     if(!frame)frame=requestAnimationFrame(()=>{frame=0;paint()});
   }

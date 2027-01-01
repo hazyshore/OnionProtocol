@@ -586,7 +586,7 @@
         if(!reduced.matches){
           const name=e.key==="Control"?"Ctrl":signature(e).split("+").pop()||e.key;
           keyButtons.get(name)?.animate([
-            {transform:"translateY(2px) scale(.93)",backgroundColor:"var(--accent-dark)",color:"var(--white)"},
+            {transform:"translateY(2px) scale(.93)",backgroundColor:"var(--accent-dark)",color:"var(--on-accent)"},
             {transform:"none"}
           ],{duration:260,easing});
         }

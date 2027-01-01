@@ -1,10 +1,10 @@
 /* A single composited preview above the virtualized gallery. */
 #rb-focus {
   --cf-gap: clamp(24px,3vw,60px);
-  --cf-glass: color-mix(in srgb, var(--white) 93%, transparent);
+  --cf-glass: color-mix(in srgb, var(--surface) 93%, transparent);
   --cf-height: min(64vh, 560px, 42vw);
   --cf-width: calc(var(--cf-height) * .716);
-  --cf-edge: color-mix(in srgb, var(--white) 82%, var(--accent-line));
+  --cf-edge: color-mix(in srgb, var(--surface) 82%, var(--accent-line));
   position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none;
   border: 0; margin: 0; padding: 0; color: var(--ink); font: 13px/1.45 var(--body);
   background: transparent; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
@@ -15,18 +15,18 @@
 #rb-focus:not([open]) { display: none; }
 #rb-focus[open] { display: grid; place-items: center; }
 #rb-focus::backdrop {
-  background: color-mix(in srgb, var(--ink) 38%, transparent);
+  background: color-mix(in srgb, var(--shadow) 38%, transparent);
   backdrop-filter: blur(8px) saturate(.84);
 }
 #rb-focus button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px;
   border-radius: var(--control-radius); color: var(--accent-dark); border: 1px solid var(--line);
-  padding: 0 9px; background: var(--white); font-weight: 600; white-space: nowrap;
+  padding: 0 9px; background: var(--surface); font-weight: 600; white-space: nowrap;
 }
 #rb-focus button:enabled:hover { color: var(--accent-hover); background: var(--accent-soft); border-color: var(--accent-line); }
 #rb-focus .rb-icon { width: 16px; height: 16px; }
 #rb-focus #cf-close { position: fixed; top: 18px; right: 20px; z-index: 4; width: 38px; height: 38px; padding: 0; border-radius: 50%; background: var(--cf-glass); }
-#rb-focus #cf-close:hover { background: var(--white); }
+#rb-focus #cf-close:hover { background: var(--surface); }
 #cf-close .rb-icon { width: 20px; height: 20px; }
 .cf-board {
   display: grid; grid-template-columns: minmax(0,1fr) var(--cf-width) minmax(0,1fr);
@@ -40,7 +40,7 @@
 .cf-box, .cf-navigation {
   background: var(--cf-glass); border: 1px solid var(--cf-edge);
   border-radius: calc(var(--radius) + 5px);
-  box-shadow: 0 12px 32px -10px color-mix(in srgb,var(--ink) 28%,transparent), inset 0 1px var(--white);
+  box-shadow: 0 12px 32px -10px color-mix(in srgb,var(--shadow) 28%,transparent), inset 0 1px var(--surface);
 }
 .cf-box { position: relative; padding: clamp(13px,1.25vw,20px); min-width: 0; }
 .cf-box::after {
@@ -73,7 +73,7 @@
 .cf-actions button:has(span) { flex: 1; }
 #rb-focus #cf-delete { color: var(--danger); }
 #rb-focus #cf-delete:hover { background: var(--danger-soft); }
-#rb-focus #cf-model, #rb-focus .cf-tools:not(:has(#cf-model:not([hidden]))) #cf-scene { background: var(--accent-dark); border-color: var(--accent-dark); color: var(--white); }
+#rb-focus #cf-model, #rb-focus .cf-tools:not(:has(#cf-model:not([hidden]))) #cf-scene { background: var(--accent-dark); border-color: var(--accent-dark); color: var(--on-accent); }
 #rb-focus #cf-model { width: 100%; min-height: 46px; font-size: 15px; border-radius: var(--radius); gap: 10px; }
 #rb-focus #cf-model svg { width: 21px; height: 21px; }
 #rb-focus #cf-model:hover { background: var(--accent-hover); }
@@ -112,7 +112,7 @@
 #rb-focus #rb-hero {
   width: 100%; height: 100%; position: relative; display: block; padding: 0; background: transparent;
   border: 0; border-radius: 18px; transform-style: preserve-3d; cursor: grab;
-  box-shadow: 0 28px 56px -12px color-mix(in srgb,var(--ink) 58%,transparent);
+  box-shadow: 0 28px 56px -12px color-mix(in srgb,var(--shadow) 58%,transparent);
 }
 #rb-hero::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--accent-line); transform: translateZ(-5px) translateY(3px); }
 .cf-face { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: var(--stage); overflow: hidden; transform: translateZ(2px); }

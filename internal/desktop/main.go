@@ -16,7 +16,6 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -32,6 +31,7 @@ type App struct {
 	scene            sceneState
 	archive          archiveState
 	software         softwareState
+	appearance       windowAppearance
 	gameSearch       gameSearchState
 	storage          storageState
 	about            aboutState
@@ -81,6 +81,7 @@ func Run() {
 	}
 	app.library.logs, app.repository.logs, app.share.logs = &app.logs, &app.logs, &app.logs
 	preferences, _ := app.software.preferences()
+	app.appearance.init(preferences.preset())
 	app.software.startLanguage = resolveLanguage(preferences.Language, systemLanguage())
 	app.library.configureScan(preferences.BrowserCache, preferences.ScanWorkers)
 	mux := http.NewServeMux()
@@ -109,8 +110,8 @@ func Run() {
 		MinHeight:        540,
 		Frameless:        true,
 		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true},
-		BackgroundColour: &options.RGBA{R: 239, G: 248, B: 255, A: 255},
-		AssetServer:      &assetserver.Options{Assets: frontend, Handler: mux},
+		BackgroundColour: &options.RGBA{},
+		AssetServer:      &assetserver.Options{Assets: frontend, Handler: mux, Middleware: app.appearance.middleware(mainWindowHTML())},
 		OnStartup: func(ctx context.Context) {
 			app.ctx = ctx
 			app.logs.add("系统", "洋葱协议 V3 已启动（%s/%s，%s）", goruntime.GOOS, goruntime.GOARCH, goruntime.Version())
@@ -119,6 +120,7 @@ func Run() {
 			close(app.ready)
 		},
 		OnDomReady: func(ctx context.Context) {
+			app.appearance.ready(ctx)
 			go app.checkStartupGamePaths()
 			app.startModWatch(ctx)
 			app.startPluginScans(ctx)
@@ -184,7 +186,7 @@ func Run() {
 				app.logs.add("关于", "启动更新安装包失败 · %v", err)
 			}
 		},
-		Windows: &windows.Options{Theme: windows.Light},
+		Windows: app.appearance.options(),
 		Bind:    []interface{}{app},
 	})
 	if err != nil {

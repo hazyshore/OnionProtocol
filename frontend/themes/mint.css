@@ -1,0 +1,36 @@
+:root[data-palette="mint"],
+.palette-choice input[value="mint"] {
+  --light-canvas: #f2f8f6;
+  --light-surface: #ffffff;
+  --light-paper: #f8fbfa;
+  --light-sunken: #e7f3ef;
+  --light-stage: #ebf6f3;
+  --light-ink: #1e3030;
+  --light-muted: #526966;
+  --light-line: #d8e8e3;
+  --light-control-line: #75948e;
+  --light-accent: #109882;
+  --light-accent-dark: #00735f;
+  --light-accent-hover: #005948;
+  --light-accent-soft: #d7f4eb;
+  --light-accent-line: #9adccc;
+  --light-scroll-thumb: #92b9ae;
+  --light-on-accent: #ffffff;
+
+  --dark-canvas: #111a1b;
+  --dark-surface: #1d292a;
+  --dark-paper: #192324;
+  --dark-sunken: #151f20;
+  --dark-stage: #182323;
+  --dark-ink: #e7f4f0;
+  --dark-muted: #abc3bf;
+  --dark-line: #314242;
+  --dark-control-line: #5f807b;
+  --dark-accent: #46c9aa;
+  --dark-accent-dark: #70dfbf;
+  --dark-accent-hover: #9fedda;
+  --dark-accent-soft: #16483d;
+  --dark-accent-line: #326f61;
+  --dark-scroll-thumb: #4d726c;
+  --dark-on-accent: #092f28;
+}

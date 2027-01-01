@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws://127.0.0.1:*; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'">
   <title>洋葱协议 V3</title>
+  <script src="palette.js"></script>
+  <link rel="stylesheet" href="themes/glacier.css">
+  <link rel="stylesheet" href="themes/sakura.css">
+  <link rel="stylesheet" href="themes/lavender.css">
+  <link rel="stylesheet" href="themes/mint.css">
+  <link rel="stylesheet" href="themes/apricot.css">
+  <link rel="stylesheet" href="themes/graphite.css">
+  <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="shell.css">
   <link rel="stylesheet" href="repository.css">
   <link rel="stylesheet" href="share.css">
@@ -18,6 +26,7 @@
   <link rel="stylesheet" href="logs.css">
   <link rel="stylesheet" href="archive.css">
   <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="palette-editor.css">
   <link rel="stylesheet" href="storage.css">
   <link rel="stylesheet" href="about.css">
   <link rel="stylesheet" href="card-browser.css">
@@ -31,7 +40,10 @@
   <link rel="stylesheet" href="model.css">
   <link rel="stylesheet" href="model-sculpt.css">
   <link rel="stylesheet" href="shortcuts.css">
+  <link rel="stylesheet" href="theme-motion.css">
   <script src="bridge.js" defer></script>
+  <script src="theme-motion.js" defer></script>
+  <script src="theme.js" defer></script>
   <script src="shell.js" defer></script>
   <script src="motion.js" defer></script>
   <script src="settings.js" defer></script>
@@ -81,6 +93,7 @@
   <script src="logs.js" defer></script>
   <script src="archive.js" defer></script>
   <script src="settings-native.js" defer></script>
+  <script src="palette-editor.js" defer></script>
   <script src="storage.js" defer></script>
   <script src="about.js" defer></script>
 </head>
@@ -157,7 +170,7 @@
                       <circle cx="32" cy="108" r="5"/><circle cx="179" cy="27" r="3"/>
                       <g transform="rotate(-12 120 72)" stroke-width="3.5" stroke-linejoin="round">
                         <path d="M97 42Q71 27 62 64L51 104Q48 136 75 120L96 99H144L165 120Q192 136 189 104L178 64Q169 27 143 42Z" fill="currentColor"/>
-                        <path d="M97 35Q71 20 62 57L51 97Q48 129 75 113L96 92H144L165 113Q192 129 189 97L178 57Q169 20 143 35Z" fill="var(--white)"/>
+                        <path d="M97 35Q71 20 62 57L51 97Q48 129 75 113L96 92H144L165 113Q192 129 189 97L178 57Q169 20 143 35Z" fill="#fff"/>
                         <path d="M82 48h9v9h9v9h-9v9h-9v-9h-9v-9h9Z" fill="var(--accent-soft)" stroke-width="2.5"/>
                         <circle cx="145" cy="66" r="6" fill="var(--accent-line)"/><circle cx="160" cy="54" r="6" fill="var(--accent)"/>
                         <path d="M113 79h14" stroke-linecap="round"/>
@@ -2919,6 +2932,76 @@
               </form>
             </div>
           </section>
+          <section class="settings-card" aria-labelledby="settings-theme-title">
+            <div class="settings-card-copy">
+              <h3 id="settings-theme-title" data-i18n="settings.appearance.title">界面主题</h3>
+              <p class="share-hint" data-i18n="settings.appearance.hint">切换后立即生效。半透明主题会透出桌面背景的颜色。</p>
+            </div>
+            <div class="settings-controls">
+              <div id="settings-themes" role="radiogroup" aria-labelledby="settings-theme-title">
+                <label class="theme-choice">
+                  <input type="radio" name="appearance" value="light">
+                  <span class="theme-mini" aria-hidden="true"><i></i><b></b><em></em></span>
+                  <span data-i18n="settings.appearance.light">浅色</span>
+                </label>
+                <label class="theme-choice">
+                  <input type="radio" name="appearance" value="dark">
+                  <span class="theme-mini" aria-hidden="true"><i></i><b></b><em></em></span>
+                  <span data-i18n="settings.appearance.dark">深色</span>
+                </label>
+                <label class="theme-choice">
+                  <input type="radio" name="appearance" value="glass-light">
+                  <span class="theme-mini" aria-hidden="true"><i></i><b></b><em></em></span>
+                  <span data-i18n="settings.appearance.glass_light">半透明浅色</span>
+                </label>
+                <label class="theme-choice">
+                  <input type="radio" name="appearance" value="glass-dark">
+                  <span class="theme-mini" aria-hidden="true"><i></i><b></b><em></em></span>
+                  <span data-i18n="settings.appearance.glass_dark">半透明深色</span>
+                </label>
+              </div>
+              <h4 id="settings-palette-title" data-i18n="settings.palette.title">配色方案</h4>
+              <div id="settings-palettes" role="radiogroup" aria-labelledby="settings-palette-title">
+                <label class="palette-choice">
+                  <input type="radio" name="palette" value="glacier">
+                  <span data-i18n="settings.palette.glacier">冰川蓝</span>
+                </label>
+                <label class="palette-choice">
+                  <input type="radio" name="palette" value="sakura">
+                  <span data-i18n="settings.palette.sakura">樱花粉</span>
+                </label>
+                <label class="palette-choice">
+                  <input type="radio" name="palette" value="lavender">
+                  <span data-i18n="settings.palette.lavender">薰衣草紫</span>
+                </label>
+                <label class="palette-choice">
+                  <input type="radio" name="palette" value="mint">
+                  <span data-i18n="settings.palette.mint">薄荷绿</span>
+                </label>
+                <label class="palette-choice">
+                  <input type="radio" name="palette" value="apricot">
+                  <span data-i18n="settings.palette.apricot">暖杏橙</span>
+                </label>
+                <label class="palette-choice">
+                  <input type="radio" name="palette" value="graphite">
+                  <span data-i18n="settings.palette.graphite">石墨灰</span>
+                </label>
+              </div>
+              <div class="palette-actions">
+                <button type="button" id="palette-new"><span data-i18n="settings.studio.new">自定义配色</span></button>
+                <button type="button" id="palette-edit" hidden><span data-i18n="settings.studio.edit">编辑配色</span></button>
+                <button type="button" id="palette-import"><span data-i18n="settings.studio.import">导入配色</span></button>
+                <button type="button" id="palette-export"><span data-i18n="settings.studio.export">导出配色</span></button>
+                <button type="button" id="palette-delete" hidden><span data-i18n="settings.studio.delete">删除配色</span></button>
+                <button type="button" id="palette-reset"><span data-i18n="settings.studio.reset">恢复默认主题</span></button>
+                <input type="file" id="palette-file" accept=".opalette.json,.json" hidden>
+              </div>
+              <p id="palette-notice" class="share-hint" role="status" hidden></p>
+              <p id="palette-load-error" class="share-hint" role="alert" hidden><span data-i18n="settings.studio.load">无法读取个人配色。</span></p>
+              <p id="settings-theme-fallback" class="share-hint" data-i18n="settings.appearance.fallback" role="status" hidden>当前系统无法显示半透明效果，已使用纯色背景。</p>
+              <p id="settings-theme-error" class="share-hint" data-i18n="settings.appearance.error" role="alert" hidden>主题保存失败，已恢复上次的设置。</p>
+            </div>
+          </section>
           <section class="settings-card" aria-labelledby="settings-language-title">
             <div class="settings-card-copy">
               <h3 id="settings-language-title">语言</h3>
@@ -4068,6 +4151,55 @@
       <button type="button" id="sk-reset" hidden>恢复默认键位</button>
       <button type="button" id="sk-cancel" hidden>取消</button>
     </footer>
+  </dialog>
+  <dialog id="palette-editor" aria-labelledby="pe-title">
+    <header><h2 id="pe-title"></h2><button type="button" id="pe-export"><span data-i18n="settings.studio.export">导出配色</span></button></header>
+    <div class="pe-content">
+      <div class="pe-controls">
+        <label id="pe-origin"><span data-i18n="settings.studio.start">起始配色</span><select id="pe-base" data-onion-literal></select></label>
+        <label><span data-i18n="settings.studio.name">配色名称</span><input type="text" id="pe-name" maxlength="40" autocomplete="off" spellcheck="false"></label>
+        <div class="pe-fields pe-head"><span></span><span data-i18n="settings.appearance.light">浅色</span><span data-i18n="settings.appearance.dark">深色</span></div>
+        <div class="pe-fields" id="pe-basic"></div>
+        <details id="pe-more"><summary><span data-i18n="settings.studio.more">更多颜色</span></summary><div class="pe-fields" id="pe-advanced"></div></details>
+        <p class="pe-hint"><span data-i18n="settings.studio.hint">修改强调色会联动按钮、悬停和选中颜色。</span></p>
+        <div class="palette-actions"><button id="pe-undo" type="button"><span data-i18n="settings.studio.undo">撤销</span></button><button id="pe-revert" type="button"><span data-i18n="settings.studio.revert">还原配色</span></button></div>
+      </div>
+      <div class="pe-preview">
+        <h3><span data-i18n="settings.studio.preview">实时预览</span></h3>
+        <div id="pe-modes" role="radiogroup" aria-labelledby="pe-title"></div>
+        <div class="pe-sample">
+          <div id="pe-window">
+            <div class="pe-title"><strong data-i18n="page.card_browser.title">卡片浏览器</strong><span id="pe-caption" data-onion-literal></span></div>
+            <div class="pe-view">
+              <aside><b><span data-i18n="settings.studio.cards">全部卡片</span></b><span data-i18n="settings.studio.star">我的收藏</span></aside>
+              <div class="pe-main">
+                <div class="pe-bar"><b>Mod</b><span class="pe-button"><span data-i18n="settings.studio.check">检查依赖</span></span></div>
+                <div class="pe-items">
+                  <div><i></i><span>Studio Lights<small>v2.0.1</small></span><em><span data-i18n="settings.studio.ready">已安装</span></em></div>
+                  <div><i></i><span>Ribbon Set<small>v1.2.0</small></span><em><span data-i18n="settings.studio.old">版本过低</span></em></div>
+                  <div><i></i><span>City Rain<small>v1.0.0</small></span><em><span data-i18n="settings.studio.missing">缺少 Mod</span></em></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="pe-ratios"><b><span data-i18n="settings.studio.minimum">最低对比度</span></b><span id="pe-light-score"></span><span id="pe-dark-score"></span></div>
+        <p class="pe-hint"><span data-i18n="settings.studio.local">预览使用模拟桌面，保存后应用到所有窗口。</span></p>
+      </div>
+    </div>
+    <footer>
+      <p id="pe-message" role="status"></p>
+      <button type="button" id="pe-cancel"><span data-i18n="settings.studio.cancel">取消</span></button>
+      <button type="button" id="pe-save"><span data-i18n="settings.studio.save">保存并应用</span></button>
+    </footer>
+  </dialog>
+  <dialog id="palette-confirm" aria-labelledby="pe-delete-title">
+    <form method="dialog">
+      <h2 id="pe-delete-title"><span data-i18n="settings.studio.confirm">确认删除这套配色？</span></h2>
+      <strong id="pe-delete-name" data-onion-literal></strong>
+      <p><span data-i18n="settings.studio.after">删除后改用冰川蓝，保留当前明暗和透明设置。</span></p>
+      <footer><button value="cancel" autofocus><span data-i18n="settings.studio.cancel">取消</span></button><button value="delete"><span data-i18n="settings.studio.delete">删除配色</span></button></footer>
+    </form>
   </dialog>
   <dialog id="unsaved-close" aria-labelledby="unsaved-title" aria-describedby="unsaved-description">
     <form method="dialog">
