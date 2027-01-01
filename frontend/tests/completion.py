@@ -102,6 +102,27 @@ def check(browser, url):
     page.close()
 
 
+def check_candidate_navigation(browser, url):
+    page = candidate_dialog(browser, url, count=20)
+    groups = page.locator("#completion-candidate-list fieldset")
+    jump = page.locator("#completion-candidate-next")
+    for i in range(10):
+        if i not in (1, 8, 9):
+            groups.nth(i).locator("input").first.check()
+    page.locator("#completion-candidate-list").evaluate("list => list.scrollTop=0")
+    for i in (1, 8, 9, 1):
+        jump.click()
+        target = groups.nth(i).locator("input").first
+        expect(target).to_be_focused()
+        expect(target).to_be_in_viewport()
+        expect(target).not_to_be_checked()
+    for i in (1, 8, 9):
+        groups.nth(i).locator("input").first.check()
+    expect(jump).to_be_disabled()
+    expect(page.locator("#completion-candidate-skip")).to_be_hidden()
+    page.close()
+
+
 def check_paged_report(browser, url):
     page = browser.new_page(viewport={"width": 1380, "height": 880})
     errors = []
@@ -420,6 +441,7 @@ if __name__ == "__main__":
         try:
             url = f"http://127.0.0.1:{server.server_port}/"
             check_migration(browser, url)
+            check_candidate_navigation(browser, url)
             check_paged_report(browser, url)
             check_retained_choices(browser, url)
             check_downloads(browser, url)

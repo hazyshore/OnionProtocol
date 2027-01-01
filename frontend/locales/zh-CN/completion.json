@@ -27,6 +27,7 @@
   "completion.index_title": "准备 Mod 索引",
   "completion.inspector_title": "依赖详情",
   "completion.manage": "查看队列",
+  "completion.candidate_next": "下一处未选",
   "completion.more": "更多操作",
   "completion.more_filters": "筛选",
   "completion.candidate_progress": "多候选组已选 {done} / {total}",

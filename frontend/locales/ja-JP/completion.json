@@ -27,6 +27,7 @@
   "completion.index_title": "Mod インデックスの準備",
   "completion.inspector_title": "依存性詳細",
   "completion.manage": "列表示",
+  "completion.candidate_next": "次の未選択項目",
   "completion.more": "もっと多くの行動",
   "completion.more_filters": "フィルター",
   "completion.candidate_progress": "選択済みの候補グループ：{done} / {total}",
