@@ -4,6 +4,7 @@
   "completion.all_cards": "Все карты",
   "completion.attempts": "Попыток: {count}",
   "completion.build": "Создать индекс",
+  "completion.candidate_conflict": "Выбор в папках различается. Выберите файлы заново.",
   "completion.check": "Проверить карты",
   "completion.clear": "Очистить",
   "completion.clear_card_filter": "Просмотреть все результаты",

@@ -4,6 +4,7 @@
   "completion.all_cards": "全カード",
   "completion.attempts": "試行回数：{count}",
   "completion.build": "インデックス作成",
+  "completion.candidate_conflict": "フォルダーごとに選択内容が異なります。選び直してください。",
   "completion.check": "カードを確認",
   "completion.clear": "すべてクリア",
   "completion.clear_card_filter": "すべての結果を表示する",
