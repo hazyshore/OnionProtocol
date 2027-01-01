@@ -176,6 +176,28 @@ test("direct Unity canvas never acquires a WebGL context or paints stale resized
   next.dispose();
 });
 
+test("faint particle colour reuse requires a matching byte canvas",t=>{
+  const prev=Object.getOwnPropertyDescriptor(globalThis,"matchMedia");
+  Object.defineProperty(globalThis,"matchMedia",{configurable:true,value:()=>({matches:true})});
+  t.after(()=>prev?Object.defineProperty(globalThis,"matchMedia",prev):delete globalThis.matchMedia);
+  const make=(colorSpace,colorType)=>unityCanvas({getContext:()=>({
+    getContextAttributes:()=>({colorSpace,colorType})
+  })});
+  const p3=make("display-p3","unorm8");
+  p3.configure({gamut:"srgb"});
+  assert.equal(p3.byteCanvas,false);
+  p3.configure({gamut:"display-p3"});
+  assert.equal(p3.byteCanvas,true);
+  assert.equal(make("srgb","float16").byteCanvas,false);
+  assert.equal(make("srgb","unorm8").byteCanvas,true);
+  // Each representative must map to the original Canvas2D premultiplied
+  // byte for every faint channel, including the shader's cutoff.
+  for(let a=1;a<=16;a++)for(let c=0;c<256;c++){
+    const premul=Math.round(c*a/255),straight=Math.round(premul*255/a);
+    assert.equal(Math.round(straight*a/255),premul);
+  }
+});
+
 test("playback presents one frame per refresh, skips stale bursts and cancels hidden frames",t=>{
   let time=0,id=0;
   const shown=[],callbacks=new Map();
@@ -215,6 +237,18 @@ test("playback presents one frame per refresh, skips stale bursts and cancels hi
   presenter.push(()=>order.push(6),()=>order.push(-6));
   presenter.clear();
   assert.deepEqual(order,[-1,-2,-3,-4,5,-6]);
+  const timed=(n,due)=>presenter.push(()=>order.push(n),()=>order.push(-n),due);
+  timed(7,105);timed(8,122);
+  tick(100);
+  assert.equal(order.at(-1),-6);
+  tick(105);tick(121);
+  assert.equal(order.at(-1),7);
+  tick(122);
+  assert.equal(order.at(-1),8);
+  timed(9,139);timed(10,156);tick(160);
+  assert.deepEqual(order.slice(-2),[-9,10],"late deltas stay in order");
+  timed(11,185);timed(12,0);tick(164);
+  assert.deepEqual(order.slice(-2),[-11,12],"direct manipulation bypasses the deadline");
 });
 
 test("delta playback negotiates explicitly and limits queued work on slow transfers",async t=>{

@@ -257,6 +257,11 @@ func TestUnityParticleTrailer(t *testing.T) {
 		}
 	}
 	check(raw, 128)
+	put(47, 8|256|8192|16384|32768|131072)
+	check(raw, 128)
+	put(47, 131072)
+	check(raw[:48*4], 0)
+	put(47, 8|256|8192|16384|32768|131072)
 	check(raw[:len(raw)-4], 0)
 	for i, bad := range [unityParticleFloats]float32{1.1, -1, 1.1, -1, -1e8, float32(math.Inf(-1)), float32(math.NaN()), 0, -1, -1, -1, -1, 1e8, -1, -1, -1, -1, -1, .5} {
 		put(start+i, bad)

@@ -432,8 +432,13 @@ func unityPoseDimensions(raw []byte, size int) (int, int) {
 		return 0, 0
 	}
 	flags := math.Float32frombits(binary.LittleEndian.Uint32(raw[47*4:]))
-	// Bits 11–12 select the sampling mode without adding a trailer.
-	if !(flags >= 0 && flags <= 131071 && flags == float32(int(flags))) {
+	// Bits 11–12 select sampling. Bit 17 indicates a same-gamut byte
+	// canvas for composited particle playback. None adds a trailer.
+	if !(flags >= 0 && flags <= 262143 && flags == float32(int(flags))) {
+		return 0, 0
+	}
+	const particlePost = 8 | 32768
+	if int(flags)&131072 != 0 && int(flags)&particlePost != particlePost {
 		return 0, 0
 	}
 	if int(flags)&1 != 0 {

@@ -432,7 +432,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
   }
   const particleTime=particleClock();
   let photoTime=0;
-  function draw() {
+  function draw(presentAt=0) {
     shading.opSeconds.value=time;
     shading.orientHair(restUp,rig.head.matrixWorld,table.root.matrix);
     // Keep focus on the face when turning the character or changing clips.
@@ -447,7 +447,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       // between solver ticks without speeding up the 60 Hz physics.
       const motionTime=surface.smoothMotion&&sample?.encode?time+elapsed*speed:time;
       surface.request({playing:speed!==0,camera:lens,floor,hairUp:shading.hairUp,root:table.root,eyeShape:shownEye,mouthShape:shownMouth,openness,browOpen,lips:shownLips,lightingOptions,irisShift,time:motionTime,mix:expressionMix,physics:dynamics.stream(),
-        photoTime,particles:particleTime.frame(lightingOptions.particles,lens===camera?camera.position.distanceTo(target):-focusPoint.z),
+        presentAt,photoTime,particles:particleTime.frame(lightingOptions.particles,lens===camera?camera.position.distanceTo(target):-focusPoint.z),
         motion:sample?.encode?sample:null,poseEffects,shoePose});
       if (surface.ready||surface.waiting) return;
     }
@@ -812,17 +812,17 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     camera.position.setFromSphericalCoords(distance,Math.PI/2-pitch,0).add(target);
     camera.lookAt(target);
   }
-  function advance(seconds=tick,redraw=false) {
+  function advance(seconds=tick,redraw=false,presentAt=0) {
     if(speed)particleTime.advance(lightingOptions?.particles,seconds);
     if(speed&&lightingOptions?.photo&&!lightingOptions.photo.frozen)photoTime+=Math.min(.1,Math.max(0,seconds));
     if(player&&speed){
       const next=player.advance(seconds,speed);
       sampleDance(next,next<time||next-time>.25,seconds);
-      draw();return;
+      draw(presentAt);return;
     }
     elapsed+=seconds;
     if (elapsed<tick) {
-      if(redraw||(speed&&sample?.encode&&surface?.smoothMotion&&surface.canSample))draw();
+      if(redraw||(speed&&sample?.encode&&surface?.smoothMotion&&surface.canSample))draw(presentAt);
       return;
     }
     while (elapsed>=tick) {
@@ -837,7 +837,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       dynamics.step(time);
       if(!speed&&!dynamics.turning){elapsed=0;break;}
     }
-    draw();
+    draw(presentAt);
   }
   function wake(){
     if(raf===null&&shown&&!disposed&&(speed||dynamics.turning||framing.moving))
@@ -852,7 +852,10 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     const moving=framing.moving;
     if(!moving&&!pacer.due(now,limit)){wake();return;}
     if(moving)place(framing.sample(performance.now()));
-    if(speed||dynamics.turning)advance(Math.min((now-(last??now))/1000,player ? .5 : .10),moving);
+    // Anchor capped particle playback to the simulation tick, not the
+    // variable transfer time. Never hold a drag or an uncapped frame.
+    const presentAt=!moving&&limit>0&&limit<=60&&speed&&lightingOptions?.particles?now+30:0;
+    if(speed||dynamics.turning)advance(Math.min((now-(last??now))/1000,player ? .5 : .10),moving,presentAt);
     else if(moving)draw();
     last=now;
     if(!speed&&!dynamics.turning&&!framing.moving){last=undefined;pacer.reset();}

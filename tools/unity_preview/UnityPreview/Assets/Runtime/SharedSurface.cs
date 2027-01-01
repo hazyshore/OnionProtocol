@@ -628,6 +628,13 @@ public sealed partial class PreviewPlayer {
                 if(PhotoLens)preLens=RenderTexture.GetTemporary(w,h,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
                 FinishFrame(litPhoto?litPhoto:converted,preLens?preLens:finished,linear);
                 if(preLens)ApplyLens(preLens,finished);
+                // Bit 17 is only set for same-gamut byte canvas playback.
+                // Keep HTTP stills and all intermediate colours untouched.
+                if(input!=surface&&(flags&131072)!=0&&particleMaterial){
+                    if(!preLens)preLens=RenderTexture.GetTemporary(w,h,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
+                    Graphics.Blit(finished,preLens,particleMaterial,1);
+                    (finished,preLens)=(preLens,finished);
+                }
             }
             var frame=finished?finished:converted?converted:target;
             // The normal V3 compositor applies the outline in its final pass.

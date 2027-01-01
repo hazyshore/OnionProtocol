@@ -1,5 +1,6 @@
 Shader "Onion/PreviewParticles" {
  Properties {
+   _MainTex ("Frame",2D)="black"{}
    _SrcBlend ("Source",Float)=1
    _DstBlend ("Destination",Float)=10
  }
@@ -66,6 +67,13 @@ Shader "Onion/PreviewParticles" {
      if(sprite)radius=(.002+.035*_ParticlesLook.x*_ParticlesLook.x)*lerp(1,.4+size,_Variation.x)/max(.52,ratio);
      float pixels=radius*_ParticlesLook.w;
      alpha*=saturate(pixels*1.5)*(1-.53*nearWeight);
+     // Neither sprite alpha nor snow coverage can exceed the vertex alpha.
+     // Cull the entire quad before rasterizing near-camera and wrapped flakes.
+     if(alpha<.003){
+       Particle hidden=(Particle)0;
+       hidden.pos=float4(0,0,0,1);
+       return hidden;
+     }
      float4 clipPos=mul(_ParticlesProjection,float4(view,1));
      float span=max(pixels,1.)*(sprite?1:2.6);
      float angle=phase*_Movement.w+_Movement.x*(.7+.6*random01(seed+9));
@@ -100,6 +108,29 @@ Shader "Onion/PreviewParticles" {
      // A cool edge remains legible against the light daytime sky.
      ice=lerp(ice,lerp(float3(.21,.38,.68),float3(.89,.95,1),core),_ParticlesBox.w);
      return float4(ice*tint*coverage,coverage);
+   }
+   ENDCG
+  }
+  // Diffusion moves RGB over most of the frame, even at zero coverage.
+  // Read the final quantized bytes, after lens effects and target rounding.
+  Pass {
+   Cull Off ZWrite Off ZTest Always
+   CGPROGRAM
+   #pragma target 4.5
+   #pragma vertex vert_img
+   #pragma fragment canvasOutput
+   #include "UnityCG.cginc"
+   Texture2D<float4> _MainTex;
+   float4 canvasOutput(v2f_img i):SV_Target{
+     float4 c=_MainTex.Load(int3(i.pos.xy,0));
+     if(c.a==0)return 0;
+     // Same-gamut Canvas2D stores premultiplied bytes. Use one straight
+     // RGB representation per equivalent faint colour for delta encoding.
+     if(c.a<=16.5/255){
+       float a=round(c.a*255);
+       c.rgb=round(c.rgb*a)/a;
+     }
+     return c;
    }
    ENDCG
   }

@@ -50,17 +50,22 @@ export function playbackPresenter(clock=()=>performance.now()){
     const wall=clock();
     // Pace a burst already waiting at the previous refresh. A new frame
     // delivered since then needn't wait an extra refresh at 200+ Hz.
-    while(queue.length>1&&wall-queue[0].arrived>14)discard();
-    if(queue[0].arrived>lastPaint||now-last>=5.4||queue.length===3||wall-queue[0].arrived>=10){
+    // Never age out a scheduled frame while the next one is still early.
+    // An immediate camera update supersedes all waiting timed frames.
+    const scheduled=queue[0].due>0;
+    while(queue.length>1&&queue[1].due<=now&&(queue[0].due||wall-queue[0].arrived>14))discard();
+    const first=queue[0];
+    if(first.due?now>=first.due:
+       scheduled||first.arrived>lastPaint||now-last>=5.4||queue.length===3||wall-first.arrived>=10){
       last=now;lastPaint=wall;
       queue.shift().show();
     }
     if(queue.length)raf=requestAnimationFrame(paint);
   }
   return {
-    push(show,skip){
+    push(show,skip,due=0){
       if(queue.length===3)discard();
-      queue.push({arrived:clock(),show,skip});
+      queue.push({arrived:clock(),show,skip,due});
       if(!raf)raf=requestAnimationFrame(paint);
     },
     clear(){
@@ -357,6 +362,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
           if(stale())return;
         }
         pose[47]+=32768;
+        if(fast&&stream.delta&&present.byteCanvas&&effects[0]&&(effects[2]>0||soft?.[0]>0))pose[47]+=131072;
         extended.set(particles,length);
         length+=particles.length;
         extended[length++]=sprite?spriteRevision:0;
@@ -414,7 +420,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         }catch(e){if(!stale())onError(e);}
       }
       if(stale()){showFrame(true);return;}
-      if(fast&&layout.asyncFrames)playback.push(showFrame,delta?()=>showFrame(true):null);
+      if(fast&&layout.asyncFrames)playback.push(showFrame,delta?()=>showFrame(true):null,state.presentAt);
       else{playback.clear();showFrame();}
     }catch(e){if(!stale())onError(e);}
     finally{

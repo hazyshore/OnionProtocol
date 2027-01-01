@@ -119,7 +119,8 @@ export function unityCanvas(canvas){
   const colorSpace=matchMedia("(color-gamut: p3)").matches?"display-p3":"srgb";
   const ctx=canvas.getContext("2d",{alpha:true,colorSpace})||canvas.getContext("2d");
   if(!ctx)throw Error("无法创建 Unity 画面显示层");
-  const wideTarget=ctx.getContextAttributes?.().colorSpace==="display-p3";
+  const format=ctx.getContextAttributes?.();
+  const wideTarget=format?.colorSpace==="display-p3";
   const quality=playbackResolution();
   const viewport={clientWidth:0,clientHeight:0};
   let fullWidth=0,fullHeight=0,requestedWidth=0,requestedHeight=0,auto=false;
@@ -129,6 +130,8 @@ export function unityCanvas(canvas){
   }
   return {
     viewport,
+    // Gamut conversion must happen before canvas premultiplication.
+    get byteCanvas(){return format?.colorSpace===space&&(!format.colorType||format.colorType==="unorm8");},
     get ratio(){return devicePixelRatio;},
     configure({gamut,wide}){
       space=wideTarget&&(gamut==="display-p3"||(gamut==="auto"&&wide))?"display-p3":"srgb";
