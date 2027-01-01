@@ -19,6 +19,7 @@ type CompletionDownloadRecord struct {
 	Batch        string   `json:"batch"`
 	SavedAt      int64    `json:"savedAt"`
 	Path         string   `json:"path"`
+	SHA256       string   `json:"sha256,omitempty"`
 	Source       string   `json:"source"`
 	GUID         string   `json:"guid"`
 	Version      string   `json:"version,omitempty"`
@@ -33,7 +34,7 @@ type CompletionDownloadPage struct {
 func completionDownloadRecord(batch string, file completionDownloaded, job completionDownloadJob, report *CompletionReport) CompletionDownloadRecord {
 	record := CompletionDownloadRecord{
 		ID: shareID(), Batch: batch, SavedAt: time.Now().UnixMilli(), Path: file.path,
-		Source: job.dest.Key, GUID: file.manifest.GUID, Version: file.manifest.Version,
+		Source: job.dest.Key, GUID: file.manifest.GUID, Version: file.manifest.Version, SHA256: file.manifest.SHA256,
 	}
 	if job.dest.Game == "card" || job.dest.Game == "custom" {
 		record.Source = job.dest.Game
@@ -47,6 +48,22 @@ func completionDownloadRecord(batch string, file completionDownloaded, job compl
 		}
 	}
 	return record
+}
+
+// History is only a lookup hint. Always verify the current file before reuse.
+func (a *App) completionPreviousDownloads() map[string][]string {
+	if a.loadCompletionDownloads() != nil {
+		return nil
+	}
+	paths := make(map[string][]string)
+	for _, record := range a.completion.downloads {
+		if record.SHA256 == "" {
+			continue
+		}
+		key := completionDownloadKey(filepath.Dir(record.Path), record.SHA256)
+		paths[key] = append(paths[key], filepath.Base(record.Path))
+	}
+	return paths
 }
 
 func (a *App) completionDownloadFile() string {

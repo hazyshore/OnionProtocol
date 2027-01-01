@@ -1051,11 +1051,15 @@
 
   async function summarize(result,label) {
     if (!await setReport(result.report)) return;
-    const {count,skipped,warnings=[],cloudIssues:issues=[],canceled,savedFolders=[]}=result;
-    const stats=number.format(count)+" 个 Mod"+(skipped?" · 跳过 "+number.format(skipped)+" 个":"");
+    const {count,reused=0,skipped,warnings=[],cloudIssues:issues=[],canceled,savedFolders=[]}=result;
+    const stats=[
+      (count || !reused) && number.format(count)+" 个 Mod",
+      reused && window.onionI18n.t("completion.reused_files",{count:number.format(reused)},"已复用 {count} 个已有文件"),
+      skipped && "跳过 "+number.format(skipped)+" 个"
+    ].filter(Boolean).join(" · ");
     const failures=issues.reduce((sum,item)=>sum+item.count,0);
     if (!failures && !warnings.length && !canceled && !savedFolders.length) return note(label+" · 完成 · "+stats);
-    const state=canceled?"已取消":failures?(count?"部分完成":"失败"):warnings.length?"有提示":"完成";
+    const state=canceled?"已取消":failures?(count || reused?"部分完成":"失败"):warnings.length?"有提示":"完成";
     showOutcome(label+" · "+state,stats+(failures?" · "+number.format(failures)+" 个文件下载失败":"")+
       (warnings.length?" · "+number.format(warnings.length)+" 条提示":""),{issues,warnings,canceled,savedFolders});
   }
@@ -1168,6 +1172,9 @@
           count++;
           totalSize+=file.size || 0;
         }
+      }
+      if (!targets.size && destination.mode==="custom" && destination.folder) {
+        targets.set(pathKey(destination.folder),{directory:destination.folder,files:new Set()});
       }
       return [number.format(count)+" 个文件 · 涉及 "+number.format(affected.size)+" 张卡片"+(totalSize?" · 预计 "+formatSize(totalSize):""),
         ...Array.from(targets.values(),target=>target.directory+" · "+number.format(target.files.size)+" 个文件")].join("\n");

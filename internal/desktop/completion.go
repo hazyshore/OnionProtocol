@@ -76,6 +76,7 @@ type CompletionReport struct {
 type CompletionResult struct {
 	Report       CompletionReport       `json:"report"`
 	Count        int                    `json:"count"`
+	Reused       int                    `json:"reused,omitempty"`
 	Skipped      int                    `json:"skipped"`
 	Warnings     []string               `json:"warnings"`
 	CloudIssues  []CompletionCloudIssue `json:"cloudIssues,omitempty"`

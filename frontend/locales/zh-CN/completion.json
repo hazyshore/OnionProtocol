@@ -38,6 +38,7 @@
   "completion.candidate_skip": "将跳过 {count} 组未选项",
   "completion.progress_cards": "正在添加卡片 · {done} / {total}",
   "completion.progress_dependencies": "正在加载依赖记录 · {done} / {total}",
+  "completion.reused_files": "已复用 {count} 个已有文件",
   "completion.queue_search.aria_label": "搜索卡名或路径",
   "completion.queue_search.placeholder": "搜索卡名或路径",
   "completion.queue_status": "添加 PNG 卡片或包含卡片的文件夹。",

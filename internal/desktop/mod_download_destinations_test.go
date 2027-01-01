@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 )
 
@@ -174,6 +175,87 @@ func TestCompletionDownloadDestinations(t *testing.T) {
 				t.Fatal(mode, row)
 			}
 		}
+	}
+}
+
+func TestCompletionPartialDownloadReuse(t *testing.T) {
+	r, game, repo, _ := modFixture(t)
+	raw := upgradeFixtureZip(t)
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		requests.Add(1)
+		w.Write(raw)
+	}))
+	defer server.Close()
+	r.legacy["cloud_mirror"] = json.RawMessage(rawModJSON(completionCloudConfig{Endpoint: server.URL, Enabled: true, Token: "fixture", Device: "test"}))
+	entry := completionCloudEntry{GUID: "fixture.valid", Filename: "Test.zipmod", SHA: fmt.Sprintf("%x", sha256.Sum256(raw)), Link: server.URL, Size: int64(len(raw))}
+	other := entry
+	other.SHA = fmt.Sprintf("%064d", 1)
+	row := func(id string) CompletionRow {
+		return CompletionRow{ID: id, Game: "kk", GUID: entry.GUID, Slot: id, Local: "not_found", Cloud: "multiple",
+			Candidates: []CompletionCandidate{{ID: entry.SHA}, {ID: other.SHA}}, cloudCandidates: []completionCloudEntry{entry, other}}
+	}
+	a := &App{repository: r}
+	a.completion.cloudHTTP = server.Client()
+	a.completion.report = CompletionReport{ID: "test", Rows: []CompletionRow{row("1"), row("2"), row("3"), row("4")}}
+	run := func(id, mode, dir string) CompletionResult {
+		t.Helper()
+		result, err := a.CompletionDownloadTo("test", []string{id}, map[string][]string{id: {entry.SHA}}, mode, map[string]string{id: dir})
+		if err != nil || len(result.Warnings) != 0 || len(result.CloudIssues) != 0 {
+			t.Fatal(err, result.Warnings, result.CloudIssues)
+		}
+		return result
+	}
+	// A name collision leaves the actual download under a numbered filename.
+	original := filepath.Join(game, entry.Filename)
+	upgradeText(t, original, "unrelated")
+	path := filepath.Join(game, "Test (1).zipmod")
+	first := run("1", "game", game)
+	if first.Count != 1 || first.Report.Rows[0].ModPath != path || first.Report.Rows[1].Cloud != "multiple" {
+		t.Fatal("unexpected first batch", first)
+	}
+	a.completion.downloads = nil // Reload the saved history from disk.
+	second := run("2", "game", game)
+	if second.Count != 0 || second.Reused != 1 || requests.Load() != 1 || len(a.completion.downloads) != 1 ||
+		len(second.SavedFolders) != 0 || second.Report.Rows[1].ModPath != path || second.Report.Rows[1].Local != "downloaded" {
+		t.Fatal("expected reuse without another request or history record", second, requests.Load())
+	}
+	// Identical content in another destination still needs its own copy.
+	third := run("3", "repository", repo)
+	if third.Count != 1 || third.Reused != 0 || requests.Load() != 2 || third.Report.Rows[2].Local != "downloaded_to_repository" {
+		t.Fatal("wrong destination", third)
+	}
+	// Neither the history nor a matching size proves the file is still intact.
+	changed := append([]byte(nil), raw...)
+	changed[0] ^= 1
+	upgradeText(t, path, string(changed))
+	last := run("4", "game", game)
+	if last.Count != 1 || last.Reused != 0 || requests.Load() != 3 {
+		t.Fatal("reused modified file", last)
+	}
+	upgradeAssertFile(t, original, "unrelated")
+	upgradeAssertFile(t, path, string(changed))
+	upgradeAssertFile(t, filepath.Join(game, "Test (2).zipmod"), string(raw))
+}
+
+func TestCompletionExistingFileWithoutHistory(t *testing.T) {
+	dir := t.TempDir()
+	raw := upgradeFixtureZip(t)
+	entry := completionCloudEntry{Filename: "Test.zipmod", SHA: fmt.Sprintf("%x", sha256.Sum256(raw))}
+	path := filepath.Join(dir, entry.Filename)
+	upgradeText(t, path, string(raw))
+	find := func(guid string) string {
+		name, _ := completionFindExisting(context.Background(), dir, guid, entry, nil)
+		return name
+	}
+	if find("fixture.valid") != path || find("wrong.guid") != "" {
+		t.Fatal("expected a matching manifest and SHA")
+	}
+	if err := os.Rename(path, path+".disabled"); err != nil {
+		t.Fatal(err)
+	}
+	if find("fixture.valid") != "" {
+		t.Fatal("reused disabled file")
 	}
 }
 

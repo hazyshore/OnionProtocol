@@ -821,7 +821,7 @@ func completionStoreDownload(ctx context.Context, item completionCloudEntry, gui
 	return completionStoreDownloadNamed(ctx, item, guid, dest, reader, names)
 }
 
-func completionStoreDownloadNamed(ctx context.Context, item completionCloudEntry, guid string, dest ModSource, reader io.Reader, names *completionDownloadNames) (string, modManifest, error) {
+func completionDownloadName(item completionCloudEntry, guid string) string {
 	name := item.Filename
 	if name == "" {
 		name = item.Name
@@ -836,7 +836,57 @@ func completionStoreDownloadNamed(ctx context.Context, item completionCloudEntry
 	if ext := strings.ToLower(filepath.Ext(name)); ext != ".zipmod" && ext != ".zip" {
 		name += ".zipmod"
 	}
-	target, err := names.reserve(filepath.Join(dest.Root, name))
+	return name
+}
+
+func completionDownloadKey(root, sha string) string {
+	return normalizedModKey(root) + "\x00" + sha
+}
+
+// Check the file on the same handle used for manifest inspection. A previous
+// download may have been replaced, moved or disabled since it was recorded.
+func completionCheckExisting(ctx context.Context, root, path, guid string, item completionCloudEntry) (modManifest, bool) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > completionMaxDownload ||
+		item.Size != 0 && info.Size() != item.Size {
+		return modManifest{}, false
+	}
+	file, err := modOpenIndexed(ModRow{Root: root, Path: path})
+	if err != nil {
+		return modManifest{}, false
+	}
+	defer file.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(shareReader{ctx, file}, info.Size()+1))
+	if err != nil || n != info.Size() || hex.EncodeToString(hash.Sum(nil)) != item.SHA {
+		return modManifest{}, false
+	}
+	manifest, err := inspectMod(file, n)
+	if err != nil || !completionCloudManifestMatches(manifest, guid, item) || ctx.Err() != nil {
+		return modManifest{}, false
+	}
+	manifest.SHA256 = item.SHA
+	return manifest, true
+}
+
+func completionFindExisting(ctx context.Context, root, guid string, item completionCloudEntry, previous []string) (string, modManifest) {
+	// Also handle downloads made before the history stored hashes.
+	names := append(slices.Clone(previous), completionDownloadName(item, guid))
+	for i, name := range names {
+		ext := strings.ToLower(filepath.Ext(name))
+		if (ext != ".zipmod" && ext != ".zip") || slices.Contains(names[:i], name) {
+			continue
+		}
+		path := filepath.Join(root, name)
+		if manifest, ok := completionCheckExisting(ctx, root, path, guid, item); ok {
+			return path, manifest
+		}
+	}
+	return "", modManifest{}
+}
+
+func completionStoreDownloadNamed(ctx context.Context, item completionCloudEntry, guid string, dest ModSource, reader io.Reader, names *completionDownloadNames) (string, modManifest, error) {
+	target, err := names.reserve(filepath.Join(dest.Root, completionDownloadName(item, guid)))
 	if err != nil {
 		return "", modManifest{}, err
 	}
@@ -912,6 +962,7 @@ type completionDownloaded struct {
 	path     string
 	manifest modManifest
 	err      error
+	reused   bool
 }
 
 func (a *App) CompletionDownloadSelection(id string, ids []string, selected bool, choices map[string][]string) (CompletionResult, error) {
@@ -999,7 +1050,7 @@ func (a *App) completionDownloadSelection(id string, ids []string, selected bool
 			if row.Shader != "" && entry.ExpectedShader == "" {
 				entry.ExpectedShader = row.Shader
 			}
-			key := normalizedModKey(dest.Root) + "\x00" + entry.SHA
+			key := completionDownloadKey(dest.Root, entry.SHA)
 			j, exists := byKey[key]
 			if !exists {
 				j = len(jobs)
@@ -1018,6 +1069,7 @@ func (a *App) completionDownloadSelection(id string, ids []string, selected bool
 }
 
 func (a *App) completionDownloadJobs(ctx context.Context, client completionCloudClient, report *CompletionReport, jobs []completionDownloadJob, result *CompletionResult) {
+	previous := a.completionPreviousDownloads()
 	pending := make(chan int, len(jobs))
 	finished := make(chan completionDownloaded)
 	names := &completionDownloadNames{used: map[string]bool{}}
@@ -1035,7 +1087,14 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 			for i := range pending {
 				job := jobs[i]
 				a.repository.report("正在下载云端 Mod", int(done.Load()), len(jobs), label[i])
-				path, manifest, err := client.download(ctx, job.requirements[0].entry, guid[i], job.dest, names, func(read, total int64) {
+				entry := job.requirements[0].entry
+				key := completionDownloadKey(job.dest.Root, entry.SHA)
+				if path, manifest := completionFindExisting(ctx, job.dest.Root, guid[i], entry, previous[key]); path != "" {
+					done.Add(1)
+					finished <- completionDownloaded{job: i, path: path, manifest: manifest, reused: true}
+					continue
+				}
+				path, manifest, err := client.download(ctx, entry, guid[i], job.dest, names, func(read, total int64) {
 					text := fmt.Sprintf("%s · %.1f MiB", label[i], float64(read)/(1<<20))
 					if total > 0 {
 						text += fmt.Sprintf(" / %.1f MiB", float64(total)/(1<<20))
@@ -1043,7 +1102,7 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 					a.repository.report("正在下载云端 Mod", int(done.Load()), len(jobs), text)
 				})
 				done.Add(1)
-				finished <- completionDownloaded{i, path, manifest, err}
+				finished <- completionDownloaded{job: i, path: path, manifest: manifest, err: err}
 			}
 		}()
 	}
@@ -1064,13 +1123,16 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 			}
 			continue
 		}
-		result.Count++
-		// Record the actual reserved filename once per physical file. Several
-		// candidates can satisfy one row, and several rows can share a job.
-		saved = append(saved, completionDownloadRecord(batch, file, job, report))
-		dir := filepath.Dir(file.path)
-		if !slices.Contains(result.SavedFolders, dir) {
-			result.SavedFolders = append(result.SavedFolders, dir)
+		if file.reused {
+			result.Reused++
+		} else {
+			result.Count++
+			// Only newly written files belong in the latest download batch.
+			saved = append(saved, completionDownloadRecord(batch, file, job, report))
+			dir := filepath.Dir(file.path)
+			if !slices.Contains(result.SavedFolders, dir) {
+				result.SavedFolders = append(result.SavedFolders, dir)
+			}
 		}
 		if job.dest.Key != "" {
 			if err := completionRegistered(a.repository, context.Background(), job.dest, file.path, file.manifest); err != nil {

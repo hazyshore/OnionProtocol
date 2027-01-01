@@ -38,6 +38,7 @@
   "completion.candidate_skip": "未選択の {count} グループはスキップします",
   "completion.progress_cards": "カードを追加中 · {done} / {total}",
   "completion.progress_dependencies": "依存関係を読み込み中 · {done} / {total}",
+  "completion.reused_files": "既存のファイルを {count} 件再利用しました",
   "completion.queue_search.aria_label": "検索カードの名前またはパス",
   "completion.queue_search.placeholder": "検索カードの名前またはパス",
   "completion.queue_status": "PNGカードやカードを含むフォルダーを追加します.",

@@ -38,6 +38,7 @@
   "completion.candidate_skip": "Unselected groups to skip: {count}",
   "completion.progress_cards": "Adding cards · {done} / {total}",
   "completion.progress_dependencies": "Loading dependencies · {done} / {total}",
+  "completion.reused_files": "Existing files reused: {count}",
   "completion.queue_search.aria_label": "Search card name or path",
   "completion.queue_search.placeholder": "Search card name or path",
   "completion.queue_status": "Add PNG cards or a folder containing cards.",

@@ -21,10 +21,15 @@ def candidate_dialog(browser, url, count=2, single=False):
       CompletionChooseCards:async()=>cards.map(card=>card.path),
       CompletionQueuePaths:async()=>({cards}),
       CompletionCheck:async()=>({id:"example",rows}),
+      CompletionChooseDownloadFolder:async()=>"D:/custom",
       CompletionPrepareDownloads:async()=>["game","repository","card"].map(mode=>({
         mode,targets:Object.fromEntries(rows.map(r=>[r.id,mode==="card"?r.cardPath.slice(0,4):"D:/"+mode]))
       })),
-      CompletionDownloadTo:async(...args)=>{window.request=args;return {count:1,report:{id:"example",rows}}},
+      CompletionDownloadTo:async(...args)=>{
+        window.request=args;
+        return {count:0,reused:1,report:{id:"example",rows:rows.map(row=>args[1].includes(row.id)
+          ? {...row,local:"downloaded",cloud:"downloaded"} : row)}};
+      },
       ModRepositoryProgress:async()=>({})
     }}};
     """.replace("COUNT", str(count)).replace("SINGLE", str(single).lower()))
@@ -267,6 +272,11 @@ def check_partial_download(browser, url):
             ids, choices = ["solo"], {}
         else:
             expect(submit).to_be_disabled()
+            loc('#completion-destination-options [value="custom"]').check()
+            loc("#completion-destination-note button").click()
+            expect(loc("#completion-action-message")).to_contain_text("D:/custom")
+            expect(submit).to_be_disabled()
+            loc('#completion-destination-options [value="game"]').check()
             loc("#completion-candidate-list button").first.click()
             expect(loc("#completion-candidate-progress")).to_contain_text("1 / 2")
             expect(loc("#completion-candidate-skip")).to_contain_text("跳过 1")
@@ -275,6 +285,8 @@ def check_partial_download(browser, url):
         submit.click()
         expect(loc("#completion-action")).to_be_hidden()
         assert page.evaluate("window.request") == ["example", ids, choices, "game", {i: "D:/game" for i in ids}]
+        expect(loc("#completion-result-feedback")).to_contain_text("已复用 1 个已有文件")
+        expect(loc("#completion-next")).to_be_enabled()
         page.close()
 
 
@@ -378,6 +390,9 @@ def check_downloads(browser, url, custom=False):
       CompletionDownloadTo:async(id,ids,choices,mode,targets)=>{
         window.chosenDestination=[mode,targets["1"]];
         window.downloaded=true;
+        if(mode==="custom") return {count:1,savedFolders:[targets["1"]],report:{id:"example",rows:[
+          {...row,local:"downloaded_to_custom",cloud:"downloaded",downloadDirectory:targets["1"]}
+        ]}};
         return {count:3,report:{id:"example",rows:[{...row,local:"downloaded",cloud:"downloaded"}]},savedFolders:folders};
       },
       CompletionDownloadHistory:async(query,latest,offset)=>{
@@ -422,7 +437,12 @@ def check_downloads(browser, url, custom=False):
         option.check()
         expect(loc("#completion-action-message")).to_contain_text("D:/自选")
         submit.click()
-        expect(loc("#completion-result-feedback")).to_contain_text("D:/Example/Game/mods")
+        feedback = loc("#completion-result-feedback")
+        expect(feedback).to_contain_text("D:/自选")
+        expect(feedback).not_to_contain_text("D:/Example/Game/mods")
+        expect(loc("#completion-result-rows")).to_contain_text("已保存到自定义目录")
+        feedback.get_by_text("打开文件夹").click()
+        assert page.evaluate("openedFolder") == "D:/自选"
         assert page.evaluate("chosenDestination") == ["custom", "D:/自选"]
         assert not errors, errors
         page.close()

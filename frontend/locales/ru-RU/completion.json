@@ -38,6 +38,7 @@
   "completion.candidate_skip": "Будет пропущено групп: {count}",
   "completion.progress_cards": "Добавление карт · {done} / {total}",
   "completion.progress_dependencies": "Загрузка зависимостей · {done} / {total}",
+  "completion.reused_files": "Использовано существующих файлов: {count}",
   "completion.queue_search.aria_label": "Название или путь поиска",
   "completion.queue_search.placeholder": "Название или путь поиска",
   "completion.queue_status": "Добавьте карты PNG или папку с картами.",

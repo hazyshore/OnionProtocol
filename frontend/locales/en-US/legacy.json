@@ -2786,6 +2786,7 @@
   "已复制路径。": "Path copied.",
   "已复制这条日志": "This journal has been copied",
   "已复制颜色与数值 · 粘贴仅应用同名属性。": "Copy color and numeric values; paste only using the same name.",
+  "已复用 {count} 个已有文件": "Existing files reused: {count}",
   "已存在": "Already exists",
   "已存在同名文件 {v0}，未覆盖任何文件": "Document with the same name already exists {v0}No documents are covered.",
   "已安装": "Installed",
