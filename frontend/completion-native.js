@@ -440,6 +440,10 @@
     if (key==="cloud") return cloudLabel(item);
     return nameOf(item);
   }
+  function localLabel(item) {
+    const label=localNames[item.local] || item.local;
+    return item.resolvedGUID?label+" · GUID 迁移":label;
+  }
   function localTone(item) {
     if (localReview(item)) return "manual";
     if (canCopy(item)) return "available";
@@ -481,7 +485,9 @@
     const card=row.insertCell();
     card.title=inGroups?cardLabel(item):item.cardPath;
     card.append(element("span",cardLabel(item)),element("span",item.game.toUpperCase(),"completion-meta"));
-    row.insertCell().append(badge(localNames[item.local] || item.local,localTone(item)));
+    const local=badge(localLabel(item),localTone(item));
+    if (item.resolvedGUID) local.title=item.guid+" → "+item.resolvedGUID;
+    row.insertCell().append(local);
     row.insertCell().append(badge(cloudLabel(item),cloudTone(item)));
     return row;
   }
@@ -527,7 +533,7 @@
     }
     const source=visibleCardRows();
     baseCount=source.length;
-    matches=source.filter(row=>filters[filter](row) && (!query || [row.name,row.guid,row.shader,row.card,row.cardPath].some(value=>value?.toLowerCase().includes(query))));
+    matches=source.filter(row=>filters[filter](row) && (!query || [row.name,row.guid,row.resolvedGUID,row.shader,row.card,row.cardPath].some(value=>value?.toLowerCase().includes(query))));
     groups=inGroups ? groupRows(matches) : matches;
     if (sort) groups.sort((left,right)=>collator.compare(sortValue(left,sort.key),sortValue(right,sort.key))*(sort.direction==="ascending"?1:-1));
     const pages=Math.max(1,Math.ceil(groups.length/pageSize));
@@ -583,7 +589,7 @@
     if (item.shader && item.materials) detail.append(element("p","MaterialEditor Shader · "+item.materials+" 个材质"+(item.samples?.length?" · "+item.samples.join("、"):""),"completion-note"));
 
     const local=element("section");
-    local.append(element("h3","本地匹配"),badge(localNames[item.local] || item.local,localTone(item)));
+    local.append(element("h3","本地匹配"),badge(localLabel(item),localTone(item)));
     if (item.diagnostic) local.append(element("p",item.diagnostic,"completion-note"));
     if (item.modPath) local.append(element("p",item.modPath,"completion-note"));
     if (item.copyDirectory) local.append(element("p","目标目录 · "+item.copyDirectory,"completion-note"));

@@ -10,9 +10,16 @@ import (
 	"strings"
 )
 
-// Keep the V2 JSON shape, but re-read cards cached before short UAR IDs
-// were recognized. An otherwise valid cached list may be missing a head.
-const completionCardCacheVersion = 2
+// Character and coordinate records now retain every UAR slot per GUID.
+// Studio records are GUID-only, so their existing caches remain valid.
+const completionCardCacheVersion = 3
+
+func completionCacheVersion(kind string) int {
+	if kind == "scene" {
+		return 2
+	}
+	return completionCardCacheVersion
+}
 
 type completionCacheRecord struct {
 	key, path, kind string
@@ -34,7 +41,7 @@ func readCompletionCache(ctx context.Context, db *sql.DB, file shareInputFile, m
 	var reqJSON, shaderJSON string
 	err = db.QueryRowContext(ctx, `SELECT requirements_json, shaders_json FROM mod_check_card_cache
 		WHERE path_key=? AND file_size=? AND mtime_ns=? AND file_type=? AND parser_version=?`,
-		record.key, record.size, record.mtime, record.kind, completionCardCacheVersion).Scan(&reqJSON, &shaderJSON)
+		record.key, record.size, record.mtime, record.kind, completionCacheVersion(record.kind)).Scan(&reqJSON, &shaderJSON)
 	if err != nil {
 		return record, false
 	}
@@ -88,7 +95,7 @@ func writeCompletionCache(ctx context.Context, db *sql.DB, records []completionC
 			}
 			shaders = append(shaders, shader)
 		}
-		if _, err = stmt.ExecContext(ctx, record.key, record.path, record.size, record.mtime, record.kind, completionCardCacheVersion,
+		if _, err = stmt.ExecContext(ctx, record.key, record.path, record.size, record.mtime, record.kind, completionCacheVersion(record.kind),
 			rawModJSON(reqs), rawModJSON(shaders), modTimestamp()); err != nil {
 			return err
 		}

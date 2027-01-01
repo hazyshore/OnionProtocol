@@ -130,7 +130,8 @@ window.createCardFocus = function({get,api,media,formatBytes,cardPath,filename,k
         head.append(name,comparison.trigger(row) || status);
         supply.label(row,status);
         const guid=document.createElement("p");
-        guid.textContent=row.guid;
+        guid.textContent=row.resolvedGUID?row.guid+" → "+row.resolvedGUID:row.guid;
+        guid.dataset.onionLiteral="";
         detail.append(head,guid);
         for(const pack of packs){
           const btn=document.createElement("button");

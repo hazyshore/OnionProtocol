@@ -209,6 +209,9 @@ func (a *App) previewCardMods(s *cardModSession, key string, paths []string, nea
 	lookup := map[string]CardFocusDependency{}
 	for _, dep := range info.Mods {
 		lookup[strings.ToLower(dep.GUID)] = dep
+		if dep.ResolvedGUID != "" {
+			lookup[dep.ResolvedGUID] = dep
+		}
 	}
 	groups := map[string][]CardModOption{}
 	// A different version of a Mod already present in the game can be
@@ -320,6 +323,9 @@ func (a *App) previewCardMods(s *cardModSession, key string, paths []string, nea
 		}
 		candidate := &shareCatalogMod{ModRow: ModRow{Path: path, Root: filepath.Dir(path), Version: m.Version, Author: m.Author}}
 		row := CompletionRow{GUID: match.GUID, Game: info.Game, TargetFolder: match.targetFolder, candidate: candidate}
+		if m.GUID == match.ResolvedGUID {
+			row.ResolvedGUID = match.ResolvedGUID
+		}
 		p.files[option.ID] = &cardModCandidate{option, m, stat, row}
 		groups[match.GUID] = append(groups[match.GUID], option)
 	}

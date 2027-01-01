@@ -132,7 +132,7 @@ func (r *CompletionRow) contains(query string) bool {
 	if query == "" {
 		return true
 	}
-	for _, s := range []string{r.Name, r.GUID, r.Shader, r.Card, r.CardPath} {
+	for _, s := range []string{r.Name, r.GUID, r.ResolvedGUID, r.Shader, r.Card, r.CardPath} {
 		if strings.Contains(strings.ToLower(s), query) {
 			return true
 		}

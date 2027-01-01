@@ -25,9 +25,11 @@ type completionIndexedMod struct {
 }
 
 type completionSourceIndex struct {
-	byGUID     map[string]completionIndexedMod
-	mods       []completionIndexedMod
-	duplicates []completionIndexedMod
+	byGUID          map[string]completionIndexedMod
+	mods            []completionIndexedMod
+	duplicates      []completionIndexedMod
+	migration       completionMigrations
+	migrationOwners []modManifest
 }
 
 type completionCatalog map[string]*completionSourceIndex
@@ -69,6 +71,7 @@ func (a *App) completionCatalogFor(ctx context.Context, shaders bool, keys []str
 		out[key] = index
 		var duplicates []modManifest
 		_ = json.Unmarshal([]byte(raw), &duplicates)
+		index.migrationOwners = duplicates
 		for _, m := range duplicates {
 			if m.Root != "" && !sameModPath(root, m.Root) {
 				continue
@@ -83,6 +86,10 @@ func (a *App) completionCatalogFor(ctx context.Context, shaders bool, keys []str
 	}
 	err = sourceRows.Err()
 	sourceRows.Close()
+	if err != nil {
+		return nil, err
+	}
+	keys, err = a.loadCompletionMigrations(ctx, db, sources, out, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -132,11 +139,13 @@ func (a *App) completionCatalogFor(ctx context.Context, shaders bool, keys []str
 	return out, rows.Err()
 }
 
-func (c completionCatalog) candidates(guid string, sources ...string) []completionIndexedMod {
-	keys := shareGUIDCandidates(guid)
+func (c completionCatalog) candidates(keys []string, aliases bool, sources ...string) []completionIndexedMod {
 	current := map[string]bool{}
 	var result []completionIndexedMod
-	add := func(m completionIndexedMod) {
+	add := func(m completionIndexedMod, matched string) {
+		if m.Primary != matched && (!aliases || c[m.Source].migration.typed[matched]) {
+			return
+		}
 		key := normalizedModKey(m.Path)
 		if seen, exists := current[key]; exists && seen {
 			return
@@ -153,24 +162,22 @@ func (c completionCatalog) candidates(guid string, sources ...string) []completi
 		for _, source := range sources {
 			if index := c[source]; index != nil {
 				if m, ok := index.byGUID[key]; ok {
-					add(m)
-					break
+					add(m, key)
 				}
 			}
 		}
 	}
-	for i, source := range sources {
+	for _, source := range sources {
 		if index := c[source]; index != nil {
-			if i > 0 {
-				for _, key := range keys {
-					if m, ok := index.byGUID[key]; ok {
-						add(m)
-					}
-				}
-			}
 			for _, m := range index.duplicates {
-				if slices.Contains(keys, m.Primary) || slices.ContainsFunc(m.Aliases, func(alias string) bool { return slices.Contains(keys, alias) }) {
-					add(m)
+				if slices.Contains(keys, m.Primary) {
+					add(m, m.Primary)
+				} else if aliases {
+					for _, alias := range m.Aliases {
+						if slices.Contains(keys, alias) {
+							add(m, alias)
+						}
+					}
 				}
 			}
 		}

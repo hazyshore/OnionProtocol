@@ -5,6 +5,8 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -14,12 +16,13 @@ const (
 )
 
 type completionRequirement struct {
-	GUID      string `json:"guid"`
-	Category  string `json:"category"`
-	Slot      string `json:"slot"`
-	LocalSlot string `json:"local_slot"`
-	Property  string `json:"property_name"`
-	Source    string `json:"source"`
+	GUID       string              `json:"guid"`
+	Category   string              `json:"category"`
+	Slot       string              `json:"slot"`
+	LocalSlot  string              `json:"local_slot"`
+	Property   string              `json:"property_name"`
+	Source     string              `json:"source"`
+	OtherSlots []completionListKey `json:"other_slots,omitempty"`
 }
 
 type completionShader struct {
@@ -188,9 +191,28 @@ func completionResolveInfo(value any, out map[string]completionRequirement, dept
 	for guid := range guids {
 		req.GUID = guid
 		previous, found := out[guid]
-		if !found || completionRequirementRank(req) > completionRequirementRank(previous) {
+		if !found {
 			out[guid] = req
+			continue
 		}
+		// Keep one display row per GUID, but an item migration must cover
+		// every distinct category and slot the card actually references.
+		best, other := previous, req
+		if completionRequirementRank(req) > completionRequirementRank(previous) {
+			best, other = req, previous
+		}
+		best.OtherSlots = previous.OtherSlots
+		if other.Source == "uar_modid" && (best.Category != other.Category || best.Slot != other.Slot) {
+			slot, err := strconv.Atoi(other.Slot)
+			if err != nil {
+				slot = -1
+			}
+			ref := completionListKey{previewCategory(other.Category), slot}
+			if !slices.Contains(best.OtherSlots, ref) {
+				best.OtherSlots = append(best.OtherSlots, ref)
+			}
+		}
+		out[guid] = best
 	}
 	return true
 }

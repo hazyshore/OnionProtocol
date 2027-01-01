@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -52,7 +53,10 @@ func TestCompletionRealV2CardDependencies(t *testing.T) {
 			continue
 		}
 		for _, want := range sample.Requirements {
-			if got := requirements[want.GUID]; got != want {
+			got := requirements[want.GUID]
+			// V2 only stored the representative slot.
+			got.OtherSlots = nil
+			if !reflect.DeepEqual(got, want) {
 				t.Errorf("%s: V3 %+v, V2 %+v", filepath.Base(sample.Path), got, want)
 				break
 			}
@@ -287,8 +291,8 @@ func TestCompletionCoordinateFormalRequirements(t *testing.T) {
 		t.Fatalf("coordinate metadata = %+v %v", meta, err)
 	}
 	requirements, _, err := completionCardDependencies(context.Background(), file, meta)
-	want := completionRequirement{"com.test.structured", "15", "42", "100", "Accessory", "uar_modid"}
-	if err != nil || len(requirements) != 1 || requirements[want.GUID] != want {
+	want := completionRequirement{GUID: "com.test.structured", Category: "15", Slot: "42", LocalSlot: "100", Property: "Accessory", Source: "uar_modid"}
+	if err != nil || len(requirements) != 1 || !reflect.DeepEqual(requirements[want.GUID], want) {
 		t.Fatalf("coordinate requirements = %+v %v", requirements, err)
 	}
 }

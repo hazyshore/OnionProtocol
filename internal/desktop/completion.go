@@ -41,6 +41,7 @@ type CompletionRow struct {
 	CardPath          string                `json:"cardPath"`
 	Game              string                `json:"game"`
 	GUID              string                `json:"guid"`
+	ResolvedGUID      string                `json:"resolvedGUID,omitempty"`
 	Category          string                `json:"category,omitempty"`
 	Slot              string                `json:"slot,omitempty"`
 	LocalSlot         string                `json:"localSlot,omitempty"`
@@ -81,13 +82,14 @@ type CompletionResult struct {
 	Canceled     bool                   `json:"canceled,omitempty"`
 }
 type completionState struct {
-	mu        sync.Mutex
-	configMu  sync.Mutex
-	report    CompletionReport
-	cloudHTTP *http.Client
-	downloads []CompletionDownloadRecord
-	view      *completionView
-	selection map[int]bool
+	mu         sync.Mutex
+	configMu   sync.Mutex
+	report     CompletionReport
+	cloudHTTP  *http.Client
+	downloads  []CompletionDownloadRecord
+	view       *completionView
+	selection  map[int]bool
+	migrations completionMigrationCache
 }
 
 func (a *App) CompletionIndex() (CompletionIndexState, error) {
@@ -396,12 +398,12 @@ func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ Completio
 		repoShaders = catalog.shaderProviders(repos...)
 	}
 	type resolution struct {
-		mod               *shareCatalogMod
-		state, diagnostic string
+		mod                         *shareCatalogMod
+		state, diagnostic, migrated string
 	}
 	// Local matching only depends on these fields. Cards can have different
 	// local slots and properties for the same repository file.
-	type lookup struct{ game, guid, category, slot string }
+	type lookup struct{ game, guid, category, slot, others string }
 	resolutions := map[lookup]resolution{}
 	// Initial destinations depend only on the game. File operations still
 	// revalidate the current settings and paths when the user confirms.
@@ -426,14 +428,22 @@ func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ Completio
 		baseRow.DownloadDirectory = dest.downloadRoot
 		for _, guid := range slices.Sorted(maps.Keys(card.requirements)) {
 			req := card.requirements[guid]
-			key := lookup{game, guid, req.Category, req.Slot}
+			key := lookup{game: game, guid: guid, category: req.Category, slot: req.Slot}
+			if len(req.OtherSlots) > 0 && catalog.hasMigration(guid, gameSource, repos) {
+				key.others = rawModJSON(req.OtherSlots)
+			}
 			resolved, cached := resolutions[key]
 			if !cached {
-				if candidates := catalog.candidates(guid, gameSource); len(candidates) > 0 {
-					resolved = resolution{&candidates[0].shareCatalogMod, "installed", "游戏目录 GUID 命中"}
+				hits := catalog.lookup(req, game)
+				if i := slices.IndexFunc(hits.installed, func(m completionIndexedMod) bool { return m.Enabled }); i >= 0 {
+					resolved = resolution{mod: &hits.installed[i].shareCatalogMod, state: "installed", diagnostic: "游戏目录 GUID 命中"}
 				} else {
-					mod, state, diagnostic := completionResolveRepository(req, catalog.candidates(guid, repos...), lists)
-					resolved = resolution{&mod.shareCatalogMod, state, diagnostic}
+					mod, state, diagnostic := completionResolveRepository(hits.resolved, hits.repository, lists)
+					resolved = resolution{mod: &mod.shareCatalogMod, state: state, diagnostic: diagnostic}
+				}
+				if mapped := resolved.mod.Primary; mapped != "" && mapped != guid && !slices.Contains(shareGUIDCandidates(guid), mapped) {
+					resolved.migrated = mapped
+					resolved.diagnostic = completionMigrationNote(req, mapped) + " · " + resolved.diagnostic
 				}
 				resolutions[key] = resolved
 			}
@@ -444,6 +454,7 @@ func (a *App) checkCompletion(cards []CompletionCard, publish bool) (_ Completio
 				row.TargetFolder = completionSceneFolder
 			}
 			row.Local, row.Name, row.Diagnostic, row.ModPath, row.candidate = resolved.state, resolved.mod.Name, resolved.diagnostic, resolved.mod.Path, resolved.mod
+			row.ResolvedGUID = resolved.migrated
 			if row.copyable() && dest.copyRoot != "" {
 				row.CopyDirectory = filepath.Join(dest.copyRoot, completionCopyRelative(row.TargetFolder, row.candidate.Author))
 			}
@@ -643,6 +654,9 @@ func (row CompletionRow) dependency() string {
 func (row CompletionRow) matches(manifest modManifest) bool {
 	if row.Shader != "" {
 		return completionManifestHasShader(manifest, row.Shader)
+	}
+	if row.ResolvedGUID != "" {
+		return manifest.GUID == row.ResolvedGUID
 	}
 	return completionManifestMatches(manifest, row.GUID)
 }

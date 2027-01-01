@@ -24,6 +24,7 @@ type CardFocusPackage struct {
 
 type CardFocusDependency struct {
 	targetFolder string
+	ResolvedGUID string             `json:"resolvedGUID,omitempty"`
 	GUID         string             `json:"guid"`
 	State        string             `json:"state"`
 	Packages     []CardFocusPackage `json:"packages,omitempty"`
@@ -187,7 +188,8 @@ func (a *App) readBrowserFocus(ctx context.Context, card Card, meta *cardMetadat
 		if record.requirements[guid].Source == "scene_modid" {
 			row.targetFolder = completionSceneFolder
 		}
-		hits := index.candidates(guid, gameSource)
+		match := index.lookup(record.requirements[guid], out.Game)
+		hits := match.installed
 		if len(hits) > 0 {
 			row.State = "disabled"
 			for _, hit := range hits {
@@ -199,10 +201,13 @@ func (a *App) readBrowserFocus(ctx context.Context, card Card, meta *cardMetadat
 			if len(hits) > 1 {
 				row.State = "duplicate"
 			}
-		} else if hits = index.candidates(guid, "mod_repository", "mod_repository_2"); len(hits) > 0 {
+		} else if hits = match.repository; len(hits) > 0 {
 			row.State = "repository"
 		} else if out.Indexed {
 			row.State = "missing"
+		}
+		if len(hits) > 0 && hits[0].Primary != "" && !slices.Contains(shareGUIDCandidates(guid), hits[0].Primary) {
+			row.ResolvedGUID = hits[0].Primary
 		}
 		for _, hit := range hits {
 			var thumbnail string

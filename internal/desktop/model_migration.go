@@ -79,6 +79,15 @@ type previewManifest struct {
 }
 
 func readPreviewManifest(m modManifest) previewManifest {
+	m.ManifestPath = "manifest.xml"
+	doc := readSideloaderManifest(m)
+	if doc.Schema != "1" {
+		return previewManifest{}
+	}
+	return doc
+}
+
+func readSideloaderManifest(m modManifest) previewManifest {
 	var doc previewManifest
 	f, err := modOpenIndexed(ModRow{Root: m.Root, Path: m.Path, Enabled: m.Enabled, Size: m.Size})
 	if err != nil {
@@ -94,7 +103,11 @@ func readPreviewManifest(m modManifest) previewManifest {
 		return doc
 	}
 	for _, entry := range z.File {
-		if !strings.EqualFold(entry.Name, "manifest.xml") || entry.UncompressedSize64 > 2<<20 {
+		name := m.ManifestPath
+		if name == "" {
+			name = "manifest.xml"
+		}
+		if !strings.EqualFold(entry.Name, name) || entry.UncompressedSize64 > 2<<20 {
 			continue
 		}
 		r, e := entry.Open()
@@ -103,7 +116,7 @@ func readPreviewManifest(m modManifest) previewManifest {
 		}
 		raw, e := io.ReadAll(io.LimitReader(r, 2<<20))
 		r.Close()
-		if e == nil && xml.Unmarshal(raw, &doc) == nil && doc.Schema == "1" {
+		if e == nil && xml.Unmarshal(raw, &doc) == nil && (doc.Schema == "" || doc.Schema == "1") {
 			return doc
 		}
 		break

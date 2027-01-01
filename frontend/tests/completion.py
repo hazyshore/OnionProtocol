@@ -148,6 +148,38 @@ def check_paged_report(browser, url):
     page.close()
 
 
+def check_migration(browser, url):
+    page = browser.new_page(viewport={"width": 1280, "height": 820})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""
+    const card={name:"示例.png",path:"D:/game/示例.png",kind:"character",game:"kk"};
+    const rows=[{id:"1",card:card.name,cardPath:card.path,guid:"old.package",name:"合并包",
+      resolvedGUID:"new.package",diagnostic:"GUID 迁移：old.package → new.package",
+      local:"installed",cloud:"unchecked",game:"kk"}];
+    window.go={desktop:{App:{
+      CompletionIndex:async()=>({ready:true,count:2,configured:true,cloudReady:true}),
+      CompletionChooseCards:async()=>[card.path],
+      CompletionQueuePaths:async()=>({cards:[card]}),
+      CompletionCheck:async()=>({id:"example",rows}),
+      ModRepositoryProgress:async()=>({})
+    }}};
+    """)
+    page.goto(url, wait_until="networkidle")
+    loc = page.locator
+    loc('[data-module="completion"]').click()
+    loc("#completion-add-files").click()
+    loc("#completion-check").click()
+    expect(loc("#completion-next")).to_be_hidden()
+    expect(loc("#completion-result-rows")).to_contain_text("已安装 · GUID 迁移")
+    expect(loc('[data-completion-filter="missing"] span')).to_have_text("0")
+    loc("#completion-search").fill("new.package")
+    loc("#completion-result-rows .completion-name").click()
+    expect(loc("#completion-inspector")).to_contain_text("old.package → new.package")
+    assert not errors, errors
+    page.close()
+
+
 def check_cloud_feedback(browser, url):
     page = browser.new_page(viewport={"width": 1280, "height": 820})
     errors = []
@@ -310,6 +342,7 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(headless=True)
         try:
             url = f"http://127.0.0.1:{server.server_port}/"
+            check_migration(browser, url)
             check_paged_report(browser, url)
             check_downloads(browser, url)
             check_cloud_feedback(browser, url)
