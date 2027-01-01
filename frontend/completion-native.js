@@ -15,7 +15,8 @@
   const pageSize=50;
   const localNames={installed:"已安装",available:"仓库可补",guid_only:"GUID 命中需确认",version_mismatch:"版本不匹配",not_found:"仓库未找到",
     shader_installed:"Shader 已安装",shader_builtin:"游戏内置 Shader",shader_repository_available:"Shader 仓库有",shader_unmatched:"Shader 来源未匹配",
-    downloaded:"已下载",downloaded_to_repository:"已下载到仓库",downloaded_to_card:"已保存到卡片目录"};
+    downloaded:"已下载",downloaded_to_repository:"已下载到仓库",downloaded_to_card:"已保存到卡片目录",
+    get downloaded_to_custom(){return window.onionI18n.t("completion.custom_saved",{},"已保存到自定义目录");}};
   const cloudNames={unchecked:"未检查",not_listed:"未收录",available:"云端可补",shader_available:"云端 Shader 可补",multiple:"多候选待确认",downloaded:"已下载"};
   const installedStates=new Set(["installed","shader_installed","shader_builtin","downloaded"]);
   const copyStates=new Set(["available","guid_only","shader_repository_available","downloaded_to_repository"]);
@@ -806,6 +807,7 @@
     list.replaceChildren();
     const selectors=new Map();
     const choices=()=>new Map(Array.from(selectors,([key,options])=>[key,options.filter(input=>input.checked).map(input=>input.value)]));
+    let activeOption;
     const update=()=>{
       const next=get("completion-candidate-next");
       next.hidden=!selectors.size;
@@ -821,6 +823,10 @@
       hint.hidden=!skipped;
       hint.textContent=skipped ? window.onionI18n.t("completion.candidate_skip",{count:number.format(skipped)},"将跳过 {count} 组未选项") : "";
       message.textContent=preview(chosen);
+      if (activeOption?.mode==="custom" && !activeOption.folder) {
+        message.textContent="";
+        submit.disabled=true;
+      }
     };
     const settings=get("completion-destinations");
     const modes=get("completion-destination-options");
@@ -879,8 +885,10 @@
       list.scrollTop=0;
     };
     if (download) {
-      const names={game:"游戏 Mods",repository:"Mod 仓库",card:"卡片所在位置"};
+      const names={game:"游戏 Mods",repository:"Mod 仓库",card:"卡片所在位置",
+        custom:window.onionI18n.t("completion.custom_folder",{},"自定义目录")};
       const notes={game:"按卡片所属游戏保存到 KK 或 KKS 的 Mods 目录。",
+        custom:window.onionI18n.t("completion.custom_note",{},"仅保存文件，不添加到 Mod 索引。"),
         repository:"保存到已配置的 Mod 仓库，不会安装到游戏。",
         card:"分别保存到每张卡片所在的文件夹。同一文件夹内相同的 Mod 只下载一次，不会自动安装到游戏。"};
       const initial=download.options.find(o=>!o.reason);
@@ -899,7 +907,32 @@
         label.append(input, names[option.mode]);
         modes.append(label);
         input.onchange=()=>{
-          get("completion-destination-note").textContent=notes[option.mode];
+          activeOption=option;
+          const note=get("completion-destination-note");
+          note.textContent=notes[option.mode];
+          if (option.mode==="custom") {
+            const browse=element("button",window.onionI18n.t("completion.custom_browse",{},"选择文件夹…"),"completion-button");
+            browse.type="button";
+            const error=element("span",null,"completion-error");
+            error.setAttribute("role","alert");
+            note.append(" ",browse,error);
+            browse.onclick=async()=>{
+              browse.disabled=true;
+              error.textContent="";
+              try {
+                const folder=await option.chooseFolder();
+                if (folder && browse.isConnected && action.open) {
+                  option.folder=folder;
+                  option.targets=option.paths(folder);
+                  update();
+                }
+              } catch (e) {
+                error.textContent=String(e?.message || e);
+              } finally {
+                browse.disabled=false;
+              }
+            };
+          }
           drawGroups(download.select(option));
         };
         if (option===initial){input.checked=true;input.onchange();}
@@ -907,7 +940,7 @@
     } else update();
     action.returnValue="cancel";
     return new Promise(resolve=>{
-      action.addEventListener("close",()=>{modes.replaceChildren();resolve(action.returnValue==="apply"?choices():null);},{once:true});
+      action.addEventListener("close",()=>{modes.replaceChildren();get("completion-destination-note").replaceChildren();resolve(action.returnValue==="apply"?choices():null);},{once:true});
       action.showModal();
     });
   }
@@ -919,7 +952,9 @@
   const historyFolders=get("completion-history-folders");
   const historyPrev=get("completion-history-prev");
   const historyNext=get("completion-history-next");
-  const historySources={card:"卡片所在位置",kk_mods:"KK Mods",kks_mods:"KKS Mods",mod_repository:"Mod 仓库",mod_repository_2:"Mod 仓库 2"};
+  const historySources={
+    get custom(){return window.onionI18n.t("completion.custom_folder",{},"自定义目录");},
+    card:"卡片所在位置",kk_mods:"KK Mods",kks_mods:"KKS Mods",mod_repository:"Mod 仓库",mod_repository_2:"Mod 仓库 2"};
   let historyRequest=0;
   const historyOffsets=[0];
   let nextOffset=0;
@@ -1091,6 +1126,11 @@
     const ids=rows.map(row=>row.id);
     const options=await working("正在确认下载位置…",()=>api.CompletionPrepareDownloads(snapshot.id,ids));
     if (!options || !confirmReport(snapshot)) return;
+    if (api.CompletionChooseDownloadFolder) {
+      const paths=folder=>Object.fromEntries(ids.map(id=>[id,folder]));
+      options.push({mode:"custom",folder:"",targets:paths(""),paths,
+        chooseFolder:()=>api.CompletionChooseDownloadFolder(snapshot.id)});
+    }
     let destination;
     const downloadDirectory=row=>destination.targets[row.id];
     const keys=new Map();

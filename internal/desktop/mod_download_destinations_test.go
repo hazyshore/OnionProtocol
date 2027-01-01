@@ -98,9 +98,9 @@ func TestUpgradeDestinationIsolation(t *testing.T) {
 	}
 }
 
-func TestCompletionDownloadThreeDestinations(t *testing.T) {
+func TestCompletionDownloadDestinations(t *testing.T) {
 	r, game, repo, cards := modFixture(t)
-	other := t.TempDir()
+	other, custom := t.TempDir(), t.TempDir()
 	raw := upgradeFixtureZip(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { w.Write(raw) }))
 	defer server.Close()
@@ -109,7 +109,7 @@ func TestCompletionDownloadThreeDestinations(t *testing.T) {
 	a.completion.cloudHTTP = server.Client()
 	ids := []string{"1", "2", "3"}
 	entry := completionCloudEntry{GUID: "fixture.valid", Filename: "Test.zipmod", SHA: fmt.Sprintf("%x", sha256.Sum256(raw)), Link: server.URL, Size: int64(len(raw))}
-	for _, mode := range []string{"game", "repository", "card"} {
+	for _, mode := range []string{"game", "repository", "card", "custom"} {
 		a.completion.report = CompletionReport{ID: "test"}
 		for i, dir := range []string{cards, cards, other} {
 			card := filepath.Join(dir, ids[i]+".png")
@@ -126,6 +126,21 @@ func TestCompletionDownloadThreeDestinations(t *testing.T) {
 				paths = o.Targets
 			}
 		}
+		if mode == "custom" {
+			paths = map[string]string{"1": custom, "2": custom, "3": custom}
+			if _, err = a.CompletionDownloadTo("test", ids, nil, mode, paths); err == nil {
+				t.Fatal("accepted a directory before native selection")
+			}
+			if _, err = a.setCompletionDownloadFolder("test", filepath.Join(custom, "missing")); err == nil {
+				t.Fatal("accepted missing folder")
+			}
+			if _, err = a.setCompletionDownloadFolder("stale", custom); err == nil {
+				t.Fatal("accepted stale report")
+			}
+			if _, err = a.setCompletionDownloadFolder("test", custom); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if len(paths) != 3 {
 			t.Fatal(paths)
 		}
@@ -139,14 +154,22 @@ func TestCompletionDownloadThreeDestinations(t *testing.T) {
 		if err != nil || len(result.Warnings) != 0 {
 			t.Fatal(mode, result.Warnings, err)
 		}
-		expected := map[string][]string{"game": {game}, "repository": {repo}, "card": {cards, other}}[mode]
+		expected := map[string][]string{"game": {game}, "repository": {repo}, "card": {cards, other}, "custom": {custom}}[mode]
 		if result.Count != len(expected) {
 			t.Fatal(mode, result.Count, result.Warnings, result.CloudIssues)
 		}
 		for _, dir := range expected {
 			upgradeAssertFile(t, filepath.Join(dir, "Test.zipmod"), string(raw))
 		}
+		if mode == "custom" {
+			if a.completion.downloads[0].Source != "custom" || a.completion.report.customRoot != "" {
+				t.Fatal("custom history or picker lifetime")
+			}
+		}
 		for _, row := range result.Report.Rows {
+			if mode == "custom" && (row.Local != "downloaded_to_custom" || row.copyable()) {
+				t.Fatal("custom download treated as installed or indexed", row)
+			}
 			if row.DownloadDirectory != paths[row.ID] || mode == "card" && row.Local != "downloaded_to_card" {
 				t.Fatal(mode, row)
 			}

@@ -83,6 +83,22 @@ type CompletionDownloadOption struct {
 	Reason  string            `json:"reason,omitempty"`
 }
 
+// Only called with a native picker result. Never accept an output path from JS.
+func (a *App) setCompletionDownloadFolder(id, path string) (string, error) {
+	root, ok := modDownloadRoot(path)
+	if !ok {
+		return "", errors.New("下载位置无效")
+	}
+	a.completion.mu.Lock()
+	defer a.completion.mu.Unlock()
+	report, err := a.completionCurrentReport(id)
+	if err != nil {
+		return "", err
+	}
+	report.customRoot = root
+	return root, nil
+}
+
 func (a *App) CompletionPrepareDownloads(id string, ids []string) ([]CompletionDownloadOption, error) {
 	a.completion.mu.Lock()
 	defer a.completion.mu.Unlock()
@@ -90,6 +106,7 @@ func (a *App) CompletionPrepareDownloads(id string, ids []string) ([]CompletionD
 	if err != nil {
 		return nil, err
 	}
+	report.customRoot = ""
 	selected := completionScope(ids, true)
 	options := []CompletionDownloadOption{}
 	for _, mode := range []string{"game", "repository", "card"} {
@@ -124,7 +141,7 @@ func (a *App) CompletionPrepareDownloads(id string, ids []string) ([]CompletionD
 }
 
 func (a *App) CompletionDownloadTo(id string, ids []string, choices map[string][]string, mode string, preview map[string]string) (CompletionResult, error) {
-	if len(ids) == 0 || len(preview) != len(ids) || (mode != "game" && mode != "repository" && mode != "card") {
+	if len(ids) == 0 || len(preview) != len(ids) || (mode != "game" && mode != "repository" && mode != "card" && mode != "custom") {
 		return CompletionResult{}, errors.New("请重新确认下载位置")
 	}
 	return a.completionDownloadSelection(id, ids, true, choices, mode, preview)

@@ -349,7 +349,7 @@ def check_cloud_feedback(browser, url):
     page.close()
 
 
-def check_downloads(browser, url):
+def check_downloads(browser, url, custom=False):
     page = browser.new_page(viewport={"width": 1180, "height": 800})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -367,6 +367,11 @@ def check_downloads(browser, url):
       CompletionChooseCards:async()=>[card.path],
       CompletionQueuePaths:async()=>({cards:[card]}),
       CompletionCheck:async()=>({id:"example",rows:[row]}),
+      CompletionChooseDownloadFolder:async id=>{
+        if (id!=="example") throw new Error("stale");
+        if (window.invalidFolder) throw new Error("下载位置无效");
+        return window.customFolder || "";
+      },
       CompletionPrepareDownloads:async()=>[
         {mode:"game",targets:{"1":folders[0]}},{mode:"repository",targets:{"1":folders[1]}},
         {mode:"card",targets:{"1":"D:/game"}}],
@@ -396,7 +401,32 @@ def check_downloads(browser, url):
     loc("#completion-add-files").click()
     loc("#completion-check").click()
     loc("#completion-next").click()
-    expect(loc("#completion-destination-options input")).to_have_count(3)
+    expect(loc("#completion-destination-options input")).to_have_count(4)
+    if custom:
+        option = loc('#completion-destination-options [value="custom"]')
+        option.check()
+        submit = loc('#completion-action [value="apply"]')
+        choose = loc("#completion-destination-note button")
+        expect(submit).to_be_disabled()
+        page.evaluate("window.invalidFolder=true")
+        choose.click()
+        expect(loc("#completion-destination-note")).to_contain_text("下载位置无效")
+        expect(submit).to_be_disabled()
+        page.evaluate("window.invalidFolder=false; window.customFolder='D:/自选'")
+        choose.click()
+        expect(loc("#completion-action-message")).to_contain_text("D:/自选")
+        page.evaluate("window.customFolder=''")
+        choose.click()
+        expect(loc("#completion-action-message")).to_contain_text("D:/自选")
+        loc('#completion-destination-options [value="card"]').check()
+        option.check()
+        expect(loc("#completion-action-message")).to_contain_text("D:/自选")
+        submit.click()
+        expect(loc("#completion-result-feedback")).to_contain_text("D:/Example/Game/mods")
+        assert page.evaluate("chosenDestination") == ["custom", "D:/自选"]
+        assert not errors, errors
+        page.close()
+        return
     expect(loc("#completion-action-message")).to_contain_text("D:/Example/Game/mods")
     loc('#completion-destination-options [value="repository"]').check()
     expect(loc("#completion-action-message")).to_contain_text("E:/外部仓库")
@@ -447,6 +477,7 @@ if __name__ == "__main__":
             check_downloads(browser, url)
             check_partial_download(browser, url)
             check_cloud_feedback(browser, url)
+            check_downloads(browser, url, custom=True)
             check(browser, url)
             print("Completion checks passed")
         finally:

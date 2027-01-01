@@ -65,6 +65,7 @@ type CompletionRow struct {
 	kind              string
 }
 type CompletionReport struct {
+	customRoot string                // Native folder selection for the current download preview only.
 	ID         string                `json:"id"`
 	Revision   int                   `json:"revision"`
 	Total      int                   `json:"total"`
@@ -133,6 +134,15 @@ func (a *App) CompletionChooseFolder() (string, error) {
 	<-a.ready
 	return a.openDirectoryDialog(runtime.OpenDialogOptions{Title: "添加卡片文件夹"})
 }
+func (a *App) CompletionChooseDownloadFolder(id string) (string, error) {
+	<-a.ready
+	path, err := a.openDirectoryDialog(runtime.OpenDialogOptions{Title: "选择文件夹"})
+	if err != nil || path == "" {
+		return "", err
+	}
+	return a.setCompletionDownloadFolder(id, path)
+}
+
 func (a *App) CompletionChooseExport() (string, error) {
 	<-a.ready
 	return a.saveFileDialog(runtime.SaveDialogOptions{Title: "导出仍缺失清单", DefaultFilename: "missing_mod_guid_list.json", Filters: []runtime.FileFilter{{DisplayName: "JSON 清单", Pattern: "*.json"}}})

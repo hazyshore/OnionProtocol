@@ -939,6 +939,14 @@ func (a *App) completionDownloadSelection(id string, ids []string, selected bool
 		return CompletionResult{}, err
 	}
 	result := CompletionResult{Warnings: []string{}}
+	var custom ModSource
+	if mode == "custom" {
+		root, ok := modDownloadRoot(report.customRoot)
+		if !ok || !sameModPath(root, report.customRoot) {
+			return CompletionResult{}, errors.New("下载位置已改变，请重新确认")
+		}
+		custom = ModSource{Game: "custom", Root: root}
+	}
 	var jobs []completionDownloadJob
 	byKey := map[string]int{}
 	inScope := completionScope(ids, selected)
@@ -961,7 +969,11 @@ func (a *App) completionDownloadSelection(id string, ids []string, selected bool
 		}
 		var dest ModSource
 		if mode != "" {
-			dest, err = completionDestination(a.repository, *row, mode)
+			if mode == "custom" {
+				dest = custom
+			} else {
+				dest, err = completionDestination(a.repository, *row, mode)
+			}
 			if err != nil || !sameModPath(dest.Root, preview[row.ID]) {
 				return CompletionResult{}, errors.New("下载位置已改变，请重新确认")
 			}
@@ -997,6 +1009,7 @@ func (a *App) completionDownloadSelection(id string, ids []string, selected bool
 			jobs[j].requirements = append(jobs[j].requirements, completionDownloadRequirement{i, entry})
 		}
 	}
+	report.customRoot = ""
 	if len(jobs) > 0 {
 		a.completionDownloadJobs(ctx, client, report, jobs, &result)
 	}
@@ -1077,6 +1090,8 @@ func (a *App) completionDownloadJobs(ctx context.Context, client completionCloud
 			row.DownloadDirectory = job.dest.Root
 			if job.dest.Game == "card" {
 				row.Local = "downloaded_to_card"
+			} else if job.dest.Game == "custom" {
+				row.Local = "downloaded_to_custom"
 			}
 			row.CloudPending = false
 			if job.dest.Game == "repository" {
