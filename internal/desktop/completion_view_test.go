@@ -129,3 +129,43 @@ func TestCompletionViewGroupingAndFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestCompletionRowCards(t *testing.T) {
+	app := &App{}
+	report := &app.completion.report
+	report.ID = "cards"
+	for i := range 4 {
+		report.Rows = append(report.Rows, CompletionRow{ID: fmt.Sprint(i + 1), Game: "kk",
+			CardPath: fmt.Sprintf("D:\\Cards\\%d.png", i/2), Card: fmt.Sprintf("%d.png", i/2),
+			GUID: "same", Local: "not_found", Cloud: "unchecked"})
+	}
+	report.publish()
+	v, err := app.CompletionReportView("cards", report.Revision, CompletionViewQuery{Filter: "missing", Group: true}, 0, false, CompletionViewChange{})
+	if err != nil || len(v.Items) != 1 || v.Items[0].Cards != 2 || len(v.Items[0].Thumbs) != 2 {
+		t.Fatalf("group thumbs: %+v %v", v.Items, err)
+	}
+	if v.Items[0].Thumbs[0] != "D:\\Cards\\0.png" || v.Items[0].Thumbs[1] != "D:\\Cards\\1.png" {
+		t.Fatalf("thumbs: %v", v.Items[0].Thumbs)
+	}
+	page, err := app.CompletionRowCards("cards", report.Revision, v.Items[0].Row.ID, 0)
+	if err != nil || page.Total != 2 || len(page.Cards) != 2 || page.Next != 0 {
+		t.Fatalf("row cards: %+v %v", page, err)
+	}
+	if page.Cards[0].Name != "0.png" || page.Cards[1].Path != "D:\\Cards\\1.png" {
+		t.Fatalf("cards: %+v", page.Cards)
+	}
+	one, err := app.CompletionRowCards("cards", report.Revision, v.Items[0].Row.ID, 1)
+	if err != nil || one.Total != 2 || len(one.Cards) != 1 || one.Cards[0].Name != "1.png" || one.Next != 0 {
+		t.Fatalf("offset cards: %+v %v", one, err)
+	}
+	if _, err := app.CompletionReportView("cards", report.Revision, CompletionViewQuery{Filter: "missing"}, 0, false, CompletionViewChange{}); err != nil {
+		t.Fatal(err)
+	}
+	single, err := app.CompletionRowCards("cards", report.Revision, "3", 0)
+	if err != nil || single.Total != 1 || len(single.Cards) != 1 || single.Cards[0].Name != "1.png" {
+		t.Fatalf("single row cards: %+v %v", single, err)
+	}
+	if _, err := app.CompletionRowCards("cards", report.Revision, "999", 0); err == nil {
+		t.Fatal("accepted unknown row")
+	}
+}

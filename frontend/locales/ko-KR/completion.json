@@ -56,5 +56,11 @@
   "completion.stage": "전역 Mod 인덱스는 데스크톱 앱에서 제공됩니다.",
   "completion.stage_ready": "색인된 Mod {count}개 · 업데이트 {time}",
   "completion.table_frame.aria_label": "검사 결과",
-  "completion.toggle_queue.aria_label": "붕괴 카드 행렬"
+  "completion.toggle_queue.aria_label": "붕괴 카드 행렬",
+  "completion.mod_cards_close.aria_label": "카드 목록 닫기",
+  "completion.mod_cards_count": "카드 {count} / {total}장 표시",
+  "completion.mod_cards_empty": "이 Mod를 사용하는 카드가 없습니다.",
+  "completion.mod_cards_more": "더 불러오기",
+  "completion.mod_cards_open": "이 Mod를 사용하는 카드 보기",
+  "completion.mod_cards_title": "이 Mod를 사용하는 카드"
 }

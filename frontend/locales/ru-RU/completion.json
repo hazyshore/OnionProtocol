@@ -56,5 +56,11 @@
   "completion.stage": "Глобальный индекс модов доступен в настольном приложении.",
   "completion.stage_ready": "Модов в индексе: {count} · Обновлено: {time}",
   "completion.table_frame.aria_label": "Проверка результатов",
-  "completion.toggle_queue.aria_label": "Колапс карты очереди"
+  "completion.toggle_queue.aria_label": "Колапс карты очереди",
+  "completion.mod_cards_close.aria_label": "Закрыть список карточек",
+  "completion.mod_cards_count": "Показано карточек: {count} / {total}",
+  "completion.mod_cards_empty": "Нет карточек, использующих этот Mod.",
+  "completion.mod_cards_more": "Загрузить ещё",
+  "completion.mod_cards_open": "Показать карточки, использующие этот Mod",
+  "completion.mod_cards_title": "Карточки, использующие этот Mod"
 }

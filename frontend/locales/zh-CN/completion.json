@@ -56,5 +56,11 @@
   "completion.stage": "全局 Mod 索引由桌面版提供。",
   "completion.stage_ready": "索引包含 {count} 个 Mod · 更新于 {time}",
   "completion.table_frame.aria_label": "检查结果表格",
-  "completion.toggle_queue.aria_label": "收起卡片队列"
+  "completion.toggle_queue.aria_label": "收起卡片队列",
+  "completion.mod_cards_close.aria_label": "关闭卡片列表",
+  "completion.mod_cards_count": "已显示 {count} / {total} 张卡片",
+  "completion.mod_cards_empty": "没有卡片使用这个 Mod。",
+  "completion.mod_cards_more": "加载更多",
+  "completion.mod_cards_open": "查看使用该 Mod 的卡片",
+  "completion.mod_cards_title": "使用该 Mod 的卡片"
 }
