@@ -1,31 +1,32 @@
+import {fxOption,literalOption,fxError,showFxError} from "./model-fx-i18n.js";
 import {atlas,size,parseCube,pngLut} from "./model-lut.js";
 
 const studio=new Map([
-  ["Lut_Amount","白天"],["Lut_TimeSunset1","黄昏"],["Lut_TimeNight1","夜晚"],
-  ["Lut_Live_st","演唱会"],["Lut_Vibrance_D","鲜艳"],["Lut_OldPoster2","怀旧"],
-  ["Lut_Retro","复古"],["Lut_Flat","平涂"],["Lut_Illust2","插画"],["Lut_Comic","漫画"],
-  ["Lut_Mono","黑白"],["Lut_Sepia","棕褐"],["Lut_MonoReverse","反相黑白"],["Lut_Invert","反相"],
-  ["Lut_MonoRed","保留红色"],["Lut_MonoBlue","保留蓝色"],["Lut_MonoGreen","保留绿色"]
+  ["Lut_Amount","model.fx.day"],["Lut_TimeSunset1","model.fx.sunset"],["Lut_TimeNight1","model.fx.night"],
+  ["Lut_Live_st","model.fx.concert"],["Lut_Vibrance_D","model.fx.vivid"],["Lut_OldPoster2","model.fx.nostalgia"],
+  ["Lut_Retro","model.fx.retro"],["Lut_Flat","model.fx.flat"],["Lut_Illust2","model.fx.illustration"],["Lut_Comic","model.fx.manga"],
+  ["Lut_Mono","model.fx.mono"],["Lut_Sepia","model.fx.sepia"],["Lut_MonoReverse","model.fx.mono_invert"],["Lut_Invert","model.fx.invert"],
+  ["Lut_MonoRed","model.fx.red"],["Lut_MonoBlue","model.fx.blue"],["Lut_MonoGreen","model.fx.green"]
 ]);
 const styles=[
-  ["日系",1.08,.94,[.035,.024,.02]],["淡彩",.89,.89,[.08,.065,.071]],
-  ["清透",1.12,1.04,[.008,.026,.035]],["冷白",.91,1,[.015,.037,.065]],
-  ["暖阳",1.04,1,[.075,.027,-.025]],["电影",.86,1.15,[.018,.008,-.016]]
+  ["model.fx.japan",1.08,.94,[.035,.024,.02]],["model.fx.pastel",.89,.89,[.08,.065,.071]],
+  ["model.fx.clear",1.12,1.04,[.008,.026,.035]],["model.fx.cool",.91,1,[.015,.037,.065]],
+  ["model.fx.warmth_style",1.04,1,[.075,.027,-.025]],["model.fx.film",.86,1.15,[.018,.008,-.016],true]
 ];
-function styleMap([name,sat,contrast,lift]){
+function styleMap([,sat,contrast,lift,splitTone=false]){
   return atlas((r,g,b)=>{
     const l=.2126*r+.7152*g+.0722*b;
-    const split=name==="电影"?[.12*l-.06,.025*(1-l),.085-.14*l]:[0,0,0];
+    const split=splitTone?[.12*l-.06,.025*(1-l),.085-.14*l]:[0,0,0];
     return [r,g,b].map((c,i)=>.5+((c-l)*sat+l-.5)*contrast+lift[i]+split[i]);
   });
 }
 
 async function readFile(file){
-  if(file.size>16*1024*1024)throw Error("文件须小于 16 MB");
+  if(file.size>16*1024*1024)throw fxError("model.fx.lut_file_size");
   if(/\.cube$/i.test(file.name))return parseCube(await file.text());
   const head=new DataView(await file.slice(0,24).arrayBuffer());
   if(head.byteLength<24||head.getUint32(0)!==0x89504e47||head.getUint32(20)>64||head.getUint32(16)!==head.getUint32(20)**2)
-    throw Error("请选择横向 LUT 图，例如 1024 × 32 PNG");
+    throw fxError("model.fx.png_layout");
   const bitmap=await createImageBitmap(file,{colorSpaceConversion:"none"});
   try{
     const {width:w,height:h}=bitmap;
@@ -36,7 +37,7 @@ async function readFile(file){
 }
 async function decode(url,names,signal){
   const response=await fetch(url,{signal});
-  if(!response.ok)throw Error("游戏滤镜资源不可用");
+  if(!response.ok)throw fxError("model.fx.filter_resource");
   const bytes=await response.arrayBuffer();
   signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
@@ -44,7 +45,7 @@ async function decode(url,names,signal){
     const maps=new Map();
     const finish=()=>{
       clearTimeout(timer);worker.terminate();signal.removeEventListener("abort",finish);
-      if(maps.size)resolve(maps);else reject(Error("找不到可用的游戏调色表"));
+      if(maps.size)resolve(maps);else reject(fxError("model.fx.lut_missing"));
     };
     const timer=setTimeout(finish,20000);
     signal.addEventListener("abort",finish,{once:true});
@@ -60,12 +61,12 @@ async function decode(url,names,signal){
 // Presets reference installed game assets. Only manually imported LUTs
 // carry pixels so a shared recipe never packages game or zipmod data.
 export function readRecipe(text){
-  if(typeof text!=="string"||text.length>280000)throw Error("预设码无效");
+  if(typeof text!=="string"||text.length>280000)throw fxError("model.fx.bad_preset_code");
   const p=JSON.parse(text);
   const valid=x=>typeof x==="string"&&x.length<=1024||x&&typeof x.name==="string"&&x.name.length<=128&&
     typeof x.rgb==="string"&&x.rgb.length===size*4/3&&/^[a-z0-9+/]+$/i.test(x.rgb);
   if(p?.format!=="onion-lut-1"||!valid(p.a)||!valid(p.b)||!p.a||
-    ![p.mix,p.strength].every(v=>Number.isInteger(v)&&v>=0&&v<=100))throw Error("预设码无效");
+    ![p.mix,p.strength].every(v=>Number.isInteger(v)&&v>=0&&v<=100))throw fxError("model.fx.bad_preset_code");
   return p;
 }
 
@@ -78,33 +79,42 @@ export function filterPanel(get,refresh){
   name.oninput=e=>e.stopPropagation();
   try{presets=new Map(JSON.parse(localStorage.getItem(storage)||"[]"));}catch{}
   function savedOptions(selected=""){
-    saved.replaceChildren(new Option("选择预设",""));
-    for(const key of presets.keys())saved.add(new Option(key,key));
+    saved.replaceChildren(fxOption("","model.fx.choose_preset"));
+    for(const key of presets.keys())saved.add(literalOption(key));
     saved.value=selected;el("delete").disabled=!selected;
   }
   savedOptions();
-  const group=(select,title,entries)=>{
-    const opt=document.createElement("optgroup");opt.label=title;
-    for(const [key,label] of entries)opt.append(new Option(label,key));
+  const group=(select,title,entries,literal=false)=>{
+    const opt=document.createElement("optgroup");
+    if(title.startsWith("model.fx.")){
+      opt.dataset.labelKey=title;
+      opt.label=window.onionI18n.t(title);
+    }else opt.label=title;
+    for(const [key,label] of entries)opt.append(literal?literalOption(key,label):fxOption(key,label));
     if(opt.children.length)select.append(opt);
   };
+  window.addEventListener("onion:locale",()=>{
+    for(const select of [a,b])for(const group of select.querySelectorAll("optgroup[data-label-key]"))
+      group.label=window.onionI18n.t(group.dataset.labelKey);
+  });
   function options(){
     for(const select of [a,b]){
       const id=select.value;
-      select.replaceChildren(new Option(select===a?"默认调色":"不混合",""));
-      group(select,"内置风格",styles.map(([label],i)=>["style:"+i,label]));
-      group(select,"自定义 LUT",Array.from(imports,([id,x])=>[id,x.name]));
+      select.replaceChildren(fxOption("",select===a?"model.fx.default_grade":"model.fx.no_mix"));
+      group(select,"model.fx.builtin",styles.map(([label],i)=>["style:"+i,label]));
+      group(select,"model.fx.custom_lut",Array.from(imports,([id,x])=>[id,x.name]),true);
       group(select,game?.toUpperCase()+" · Studio",[...studio].filter(([key])=>maps.has(key)));
-      group(select,"已启用的滤镜 Mod",Array.from(mods,([key,x])=>[key,x.name]));
+      group(select,"model.fx.mod_filters",Array.from(mods,([key,x])=>[key,x.name]),true);
       if([...select.options].some(o=>o.value===id))select.value=id;
     }
-    el("count").textContent="游戏 "+(maps.size+mods.size)+" 款";
+    window.onionI18n.bind(el("count"),"model.fx.count",{count:maps.size+mods.size});
   }
   function scan(){
     if(!controller||loadTask)return loadTask;
     const {signal}=controller;
     const base=url;
-    status.textContent="正在读取游戏滤镜…";
+    const scanning=serial;
+    window.onionI18n.bind(status,"model.fx.scanning");
     loadTask=Promise.allSettled([
       decode(base+"&studio",[...studio.keys()],signal).then(data=>{
         if(signal.aborted)return;
@@ -118,18 +128,18 @@ export function filterPanel(get,refresh){
       })
     ]).then(()=>{
       if(signal.aborted)return;
-      if(status.textContent==="正在读取游戏滤镜…")
-        status.textContent=maps.size?"支持 .cube 和横向 PNG 调色表。":"未读取到 Studio 调色表，仍可使用内置和导入滤镜。";
+      if(scanning===serial)
+        window.onionI18n.bind(status,maps.size?"model.fx.formats":"model.fx.studio_missing");
     });
     return loadTask;
   }
   async function resolve(key){
-    if(!key)throw Error("请先选择主滤镜");
+    if(!key)throw fxError("model.fx.need_primary");
     if(maps.has(key))return maps.get(key);
     if(imports.has(key))return imports.get(key).rgb;
     if(/^style:[0-5]$/.test(key))return styleMap(styles[Number(key.slice(-1))]);
     const mod=mods.get(key);
-    if(!mod)throw Error("当前游戏缺少预设所需的滤镜");
+    if(!mod)throw fxError("model.fx.missing_filter");
     if(mod.rgb)return mod.rgb;
     const group=[...mods.values()].filter(x=>x.guid===mod.guid&&x.bundle===mod.bundle);
     const {signal}=controller;
@@ -141,13 +151,13 @@ export function filterPanel(get,refresh){
       for(const item of mods.values())delete item.rgb;
     for(const item of group.slice(0,128))item.rgb=data.get(item.asset.toLowerCase());
     mod.rgb=data.get(mod.asset.toLowerCase());
-    if(!mod.rgb)throw Error("Mod 中缺少可用的 "+mod.asset+" 调色表");
+    if(!mod.rgb)throw fxError("model.fx.mod_missing",{asset:mod.asset});
     return mod.rgb;
   }
   function sync(){
     for(const [i,button] of buttons)button.setAttribute("aria-pressed",String(a.value==="style:"+i));
     compare.setAttribute("aria-pressed",String(compared));
-    compare.textContent=compared?"返回滤镜":"对比原色";
+    window.onionI18n.bind(compare,compared?"model.fx.back_filters":"model.fx.compare_color");
     el("save").disabled=el("copy").disabled=compare.disabled=!pair;
     mix.disabled=!b.value;
     strength.disabled=!pair;
@@ -157,25 +167,25 @@ export function filterPanel(get,refresh){
     a.value=b.value=saved.value=name.value="";
     el("delete").disabled=true;
     mix.value="50";strength.value="100";
-    status.textContent="支持 .cube 和横向 PNG 调色表。";
+    window.onionI18n.bind(status,"model.fx.formats");
     sync();
   }
   async function select(){
     const ticket=++serial;
     compared=false;
     if(!a.value&&!b.value){reset();refresh();return;}
-    if(!available){reset();status.textContent="请更新预览组件以使用滤镜";refresh();return;}
-    status.textContent="正在载入滤镜…";
+    if(!available){reset();window.onionI18n.bind(status,"model.fx.update_filters");refresh();return;}
+    window.onionI18n.bind(status,"model.fx.loading");
     el("save").disabled=el("copy").disabled=true;
     try{
       const [one,two]=await Promise.all([resolve(a.value),b.value?resolve(b.value):null]);
       if(ticket!==serial)return;
       pair=new Uint8Array(size*2);pair.set(one);pair.set(two||one,size);
       get("post-enabled").checked=true;
-      status.textContent="滤镜替代默认调色，其他后期设置保留。";
+      window.onionI18n.bind(status,"model.fx.active");
     }catch(e){
       if(ticket!==serial)return;
-      reset();status.textContent=e.message;
+      reset();showFxError(status,e);
     }
     sync();refresh();
   }
@@ -188,7 +198,7 @@ export function filterPanel(get,refresh){
   for(const [i,style] of styles.entries()){
     if(i===1)continue;
     const button=document.createElement("button");
-    button.type="button";button.textContent=style[0];
+    button.type="button";window.onionI18n.bind(button,style[0]);
     const map=styleMap(style);
     const stops=[[4,6,11],[10,16,20],[24,17,16],[31,27,22]].map(([r,g,b])=>{
       const j=(g*1024+b*32+r)*3;
@@ -201,7 +211,7 @@ export function filterPanel(get,refresh){
     buttons.set(i,button);
   }
   function add(name,rgb){
-    if(imports.size>=32)throw Error("单次预览最多导入 32 张调色表");
+    if(imports.size>=32)throw fxError("model.fx.lut_limit");
     const key="user:"+(++next);
     imports.set(key,{name,rgb});return key;
   }
@@ -216,10 +226,10 @@ export function filterPanel(get,refresh){
       if(ticket!==serial)return;
       const key=add(input.name.slice(0,128),data);
       options();a.value=key;b.value="";select();
-    }catch(e){if(ticket===serial)status.textContent=e.message;}
+    }catch(e){if(ticket===serial)showFxError(status,e);}
   };
   function recipe(){
-    if(!pair||!a.value)throw Error("请先选择主滤镜");
+    if(!pair||!a.value)throw fxError("model.fx.need_primary");
     function encode(key){
       const item=imports.get(key);
       if(!item)return key;
@@ -231,13 +241,13 @@ export function filterPanel(get,refresh){
   }
   async function prepare(text){
     if(!text)return reset;
-    if(!available)throw Error("滤镜不可用");
+    if(!available)throw fxError("model.fx.unavailable");
     const p=readRecipe(text);
     if([p.a,p.b].some(x=>typeof x==="string"&&x&&!x.startsWith("style:")))await scan();
     const pending=[];
     async function decodeKey(x){
       if(typeof x==="string"){
-        if(x&&!maps.has(x)&&!mods.has(x)&&!/^style:[0-5]$/.test(x))throw Error("当前游戏缺少预设所需的滤镜");
+        if(x&&!maps.has(x)&&!mods.has(x)&&!/^style:[0-5]$/.test(x))throw fxError("model.fx.missing_filter");
         return {key:x,data:x?await resolve(x):null};
       }
       const data=Uint8Array.from(atob(x.rgb),c=>c.charCodeAt(0));
@@ -248,13 +258,13 @@ export function filterPanel(get,refresh){
     }
     const [one,two]=await Promise.all([decodeKey(p.a),decodeKey(p.b)]);
     return ()=>{
-      if(imports.size+pending.length>32)throw Error("单次预览最多导入 32 张调色表");
+      if(imports.size+pending.length>32)throw fxError("model.fx.lut_limit");
       serial++;
       for(const item of pending)item.key=add(item.name,item.data);
       options();a.value=one.key;b.value=two.key;mix.value=p.mix;strength.value=p.strength;
       pair=new Uint8Array(size*2);pair.set(one.data);pair.set(two.data||one.data,size);
       compared=false;
-      status.textContent="滤镜替代默认调色，其他后期设置保留。";
+      window.onionI18n.bind(status,"model.fx.active");
       sync();
     };
   }
@@ -264,7 +274,7 @@ export function filterPanel(get,refresh){
       const apply=await prepare(text);
       if(ticket!==serial)return;
       apply();get("post-enabled").checked=true;refresh();
-    }catch(e){if(ticket===serial)status.textContent=e instanceof SyntaxError?"预设码无效":e.message;}
+    }catch(e){if(ticket===serial)showFxError(status,e instanceof SyntaxError?fxError("model.fx.bad_preset_code"):e);}
   }
   saved.onchange=()=>{
     name.value=saved.value;el("delete").disabled=!saved.value;
@@ -273,31 +283,31 @@ export function filterPanel(get,refresh){
   function save(remove){
     try{
       const key=remove?saved.value:name.value.trim();
-      if(!key)throw Error("请输入预设名称");
+      if(!key)throw fxError("model.fx.need_preset");
       const copy=new Map(presets);
       if(remove)copy.delete(key);
       else copy.set(key,recipe());
-      if(copy.size>32)throw Error("最多保存 32 份预设");
+      if(copy.size>32)throw fxError("model.fx.preset_limit");
       localStorage.setItem(storage,JSON.stringify([...copy]));
       presets=copy;savedOptions(remove?"":key);
       if(remove)name.value="";
-      status.textContent=remove?"已删除预设":"已保存到本机";
-    }catch(e){status.textContent=e.name==="QuotaExceededError"?"存储空间不足，请删除部分预设":e.message;}
+      window.onionI18n.bind(status,remove?"model.fx.preset_deleted":"model.fx.saved");
+    }catch(e){showFxError(status,e.name==="QuotaExceededError"?fxError("model.fx.no_space"):e);}
   }
   el("save").onclick=()=>save(false);
   el("delete").onclick=()=>save(true);
   el("copy").onclick=async()=>{
     try{
-      if(!await window.runtime.ClipboardSetText(recipe()))throw Error("复制失败");
-      status.textContent="已复制。游戏滤镜需要对方安装相同资源。";
-    }catch(e){status.textContent=e.message;}
+      if(!await window.runtime.ClipboardSetText(recipe()))throw fxError("model.fx.copy_error");
+      window.onionI18n.bind(status,"model.fx.filter_copied");
+    }catch(e){showFxError(status,e);}
   };
   el("paste").onclick=async()=>{
-    try{await restore(await window.runtime.ClipboardGetText());}catch{status.textContent="无法读取剪贴板";}
+    try{await restore(await window.runtime.ClipboardGetText());}catch{window.onionI18n.bind(status,"model.fx.clipboard_error");}
   };
   return {scan,reset,prepare,snapshot:()=>pair&&!compared?recipe():null,supported(value){
       available=value;
-      if(!value){reset();status.textContent="请更新预览组件以使用滤镜";}
+      if(!value){reset();window.onionI18n.bind(status,"model.fx.update_filters");}
     },
     current(enabled){return enabled&&available&&!compared&&pair?{pair,mix:b.value?+mix.value/100:0}:null;},
     detach(keep){

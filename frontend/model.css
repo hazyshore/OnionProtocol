@@ -462,6 +462,18 @@
 #model-time::-webkit-slider-runnable-track { border-radius:5px; height:6px; background:linear-gradient(90deg,#99d1f3,#f4b06d,#293f72); }
 #model-time::-webkit-slider-thumb { margin-top:-5px; }
 #model-effects .model-effects-nav { grid-template-columns:repeat(6,minmax(0,1fr)); }
+/* Preserve slider travel and readable labels in translated photo controls. */
+:root:not(:lang(zh)) #model-effects { --menu-width:min(366px,calc(100cqw - var(--rail) - 2 * var(--edge) - 14px)); }
+:root:is(:lang(en),:lang(ru),:lang(ja)) #model-effects .model-effects-nav { grid-template-columns:repeat(3,minmax(0,1fr)); }
+:root:not(:lang(zh)) #model-effects label:has(input[type=range]) { grid-template-columns:minmax(0,38%) minmax(0,1fr) 50px; }
+:root:not(:lang(zh)) #model-effects :is(label,button,summary,.model-fx-caption) { overflow-wrap:anywhere; }
+:root:not(:lang(zh)) #model-effects :is(label,.model-fx-caption) { gap:6px; }
+:root:not(:lang(zh)) #model-effects :is(#model-particles,#model-filters) select { width:57%; flex:none; }
+:root:not(:lang(zh)) #model-effects .model-filter-actions button { white-space:normal; }
+:root:not(:lang(zh)) #model-effects :is(#model-filter-name,#model-particles-name,#model-photo-name) { width:40%; }
+:root:not(:lang(zh)) #model-effects #model-photo-nav button { font-size:11px; }
+:root:lang(ru) #model-effects #model-photo-nav { flex-wrap:wrap; }
+:root:lang(ru) #model-effects #model-photo-nav button { flex:1 0 30%; font-size:12px; }
 #model-particles { gap:9px; }
 #model-photo-nav { display:flex; position:sticky; top:-2px; z-index:1; padding:3px; border-radius:10px; background:var(--paper); box-shadow:0 0 0 1px var(--rim); }
 #model-photo-nav button { flex:1; min-width:0; padding:5px 0; border:0; border-radius:7px; color:var(--muted); background:none; font-size:12px; }

@@ -10,6 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Assets(SimpleHTTPRequestHandler):
+    # Windows MIME associations may map .js to text/plain, blocking ES modules.
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
@@ -59,6 +62,74 @@ def check_layout(page, lang):
             }""")
             assert not errors, (lang, width, module, errors[:5])
     page.set_viewport_size({"width": 1380, "height": 880})
+
+
+def check_effects(page):
+    """Mount the preview panels without a game and switch locale mid-edit."""
+    page.locator('[data-module="model"]').evaluate("el=>el.click()")
+    page.evaluate("""async()=>{
+      const get=k=>document.getElementById("model-"+k);
+      const oldFetch=window.fetch;
+      window.fetch=(url,...args)=>String(url).startsWith('/model/data?asset=filters') ?
+        Promise.resolve(String(url).includes('&studio') ? new Response(null,{status:404}) :
+          Response.json([{name:'保存',guid:'123',asset:'custom',bundle:'custom.unity3d'}])) :oldFetch(url,...args);
+      for(const id of ['utilities','effects'])get(id).hidden=false;
+      get('effects').open=true;
+      get('empty').hidden=true;
+      const {filterPanel}=await import('./model-filters.js');
+      const {particlePanel}=await import('./model-particles.js');
+      const {photoPanel}=await import('./model-photo.js');
+      const {softGlowPanel,advancedLightingPanel}=await import('./model-lighting.js');
+      const refresh=()=>{};
+      const filters=filterPanel(get,refresh),particles=particlePanel(get,refresh),
+        soft=softGlowPanel(get,refresh),advanced=advancedLightingPanel(get,refresh);
+      const photo=photoPanel(get,refresh,{particles,filters,soft,advanced});
+      filters.load({game:'kk',id:'mock'},false);
+      filters.supported(true);particles.attach(true);soft.attach(true);photo.attach(true);
+      await filters.scan();
+      get('filter-styles').firstElementChild.click();
+      get('particles-styles').children[3].click();
+      get('particles-more').open=true;
+      get('particles-name').value='保存';
+      get('particles-save').click();
+      get('photo-name').value='夏日';
+      get('photo-stars').value='37';
+      get('soft-styles').children[1].click();
+      window.fetch=oldFetch;
+    }""")
+    for lang in ['en-US','ru-RU','ja-JP','ko-KR','zh-TW','zh-CN','en-US']:
+        ui=json.loads((ROOT/'locales'/lang/'model.json').read_text('utf8'))
+        page.evaluate("lang=>window.onionI18n.activate(lang)",lang)
+        for width in [1380,700]:
+            page.set_viewport_size({"width":width,"height":880 if width>700 else 650})
+            for panel in ['soft','filters','atmosphere','lens','light','actor','presets']:
+                result=page.evaluate(r"""async k=>{
+                  const get=k=>document.getElementById("model-"+k);
+                  const nested=!['soft','filters'].includes(k);
+                  const root=get('effects');
+                  root.querySelector('[aria-controls="model-'+(nested?'particles':k)+'"]').click();
+                  if(nested)get('photo-nav').querySelector('[data-fx="'+k+'"]').click();
+                  await new Promise(r=>requestAnimationFrame(()=>r(true)));
+                  const visible=[...root.querySelectorAll('.model-effects-panel *')].filter(n=>n.clientWidth&&n.getClientRects().length);
+                  const clipped=visible.filter(n=>n.scrollWidth>n.clientWidth+3&&!n.matches("select,option,input,optgroup")).map(n=>[n.id||n.tagName,n.textContent.trim().slice(0,25),n.clientWidth,n.scrollWidth]);
+                  const unbound=visible.flatMap(n=>[...n.childNodes].filter(c=>c.nodeType===3).map(c=>c.textContent.trim()).concat([n.title,n.placeholder,n.getAttribute("aria-label")])).filter(t=>t&&(/[\u3400-\u9fff]/u.test(t)||t.includes("model.fx."))&&t!=="保存");
+                  return {width:get('effects').querySelector('.model-effects-panel').clientWidth,clipped,unbound,
+                    opt:get('filter-a').querySelector('optgroup').label,
+                    mod:get('filter-a').querySelector('option[value^="mod:"]').textContent,
+                    saved:get('particles-saved').selectedOptions[0].textContent,
+                    state:[get('filter-a').value,get('particles-name').value,get('photo-name').value,get('photo-stars').value],
+                    labels:['filter-count','filter-status','soft-note','particles-freeze','photo-compare'].map(id=>get(id).textContent)};
+                }""",panel)
+                assert result["width"] and not result["clipped"], (lang,width,panel,result["clipped"])
+                if lang in {"en-US","ru-RU","ko-KR"}:
+                    assert not result["unbound"], (lang,panel,result["unbound"])
+                assert result["mod"] == result["saved"] == "保存"
+                assert result["state"] == ["style:0","保存","夏日","37"]
+                assert result["opt"] == ui["model.fx.builtin"]
+                assert result["labels"] == [
+                    ui["model.fx.count"].format(count=1),ui["model.fx.active"],
+                    ui["model.fx.soft_hint"],ui["model.fx.freeze"],ui["model.fx.compare"]
+                ], (lang,panel,result["labels"])
 
 
 def check(browser, url):
@@ -139,6 +210,7 @@ def check(browser, url):
             check_layout(page, lang)
             checked.add(lang)
     assert page.evaluate("""() => window.onionI18n.t("launcher.start", {file:"保存 {file} $&"})""") == "Started 保存 {file} $&"
+    check_effects(page)
     assert not errors, errors
     # Simulate one damaged locale module and verify per-module fallback.
     fallback = context.new_page()

@@ -1,3 +1,4 @@
+import {fxOption,literalOption,fxError,showFxError} from "./model-fx-i18n.js";
 // The final two trailer values (time and mask revision) are supplied by
 // the renderer and transport, never by an imported preset.
 export function photoFrame(v,mask){
@@ -13,7 +14,7 @@ export function photoFrame(v,mask){
 
 const maskSide=512,maskLength=maskSide**2;
 export function projectionPixels(data){
-  if(data.length!==maskLength*4)throw Error("投影贴图尺寸无效");
+  if(data.length!==maskLength*4)throw fxError("model.fx.mask_size");
   const pixels=new Uint8ClampedArray(maskLength);
   // Texture2D's first row is the bottom of the projected image.
   for(let y=0;y<maskSide;y++)for(let x=0;x<maskSide;x++){
@@ -23,13 +24,13 @@ export function projectionPixels(data){
   return new Uint8Array(pixels.buffer);
 }
 async function loadMask(file){
-  if(file.size>12*1024*1024)throw Error("请使用 12 MB 以内的投影贴图");
+  if(file.size>12*1024*1024)throw fxError("model.fx.mask_file_size");
   const head=String.fromCharCode(...new Uint8Array(await file.slice(0,12).arrayBuffer()));
   if(!head.startsWith("\x89PNG\r\n\x1a\n")&&!head.startsWith("\xff\xd8\xff")&&
-    !(head.startsWith("RIFF")&&head.endsWith("WEBP")))throw Error("请选择 PNG、JPEG 或 WebP");
+    !(head.startsWith("RIFF")&&head.endsWith("WEBP")))throw fxError("model.fx.mask_formats");
   const bitmap=await createImageBitmap(file);
   try{
-    if(bitmap.width*bitmap.height>32*1024*1024)throw Error("图片分辨率过大");
+    if(bitmap.width*bitmap.height>32*1024*1024)throw fxError("model.fx.resolution_error");
     const ctx=new OffscreenCanvas(maskSide,maskSide).getContext("2d");
     const scale=maskSide/Math.max(bitmap.width,bitmap.height);
     const w=bitmap.width*scale,h=bitmap.height*scale;
@@ -44,14 +45,14 @@ function packMask(data){
   return btoa(raw);
 }
 export function parsePhoto(text){
-  if(typeof text!=="string"||text.length>1200000)throw Error("组合码无效或过长");
+  if(typeof text!=="string"||text.length>1200000)throw fxError("model.fx.bad_setup");
   const data=JSON.parse(text);
   if(data?.format!=="onion-photo-1"||!data.values||typeof data.values!=="object"||
-     data.filter!==null&&typeof data.filter!=="string")throw Error("无法识别摄影组合");
+     data.filter!==null&&typeof data.filter!=="string")throw fxError("model.fx.unknown_code");
   if(data.values["photo-pattern"]===4){
-    if(typeof data.mask!=="string"||data.mask.length!==4*Math.ceil(maskLength/3))throw Error("投影贴图缺失");
+    if(typeof data.mask!=="string"||data.mask.length!==4*Math.ceil(maskLength/3))throw fxError("model.fx.mask_missing");
     data.mask=Uint8Array.from(atob(data.mask),v=>v.charCodeAt(0));
-    if(data.mask.length!==maskLength)throw Error("投影贴图不完整");
+    if(data.mask.length!==maskLength)throw fxError("model.fx.mask_short");
   }else data.mask=null;
   return data;
 }
@@ -69,7 +70,7 @@ const looks={
 
 export function photoPanel(get,refresh,{particles,filters,soft,advanced}){
   const el=k=>get("photo-"+k),nav=el("nav"),main=get("particles"),pattern=el("pattern");
-  const maskOption=pattern.querySelector('[value="4"]'),note=el("mask-note"),hint=note.textContent;
+  const maskOption=pattern.querySelector('[value="4"]'),note=el("mask-note");
   const compare=el("compare"),saved=el("saved"),name=el("name"),message=el("message");
   const tabs=[...nav.children],groups=["lens","light","actor"];
   const inputs=container=>[...container.querySelectorAll('input:not([type=file]),select')];
@@ -86,8 +87,8 @@ export function photoPanel(get,refresh,{particles,filters,soft,advanced}){
   let library=new Map(),current="atmosphere",available=false,serial=0,mask=null,comparing=false;
   try{library=new Map(JSON.parse(localStorage.getItem(storage)||"[]"));}catch{}
   function menu(selected=""){
-    saved.replaceChildren(new Option("选择摄影组合",""));
-    for(const key of library.keys())saved.add(new Option(key,key));
+    saved.replaceChildren(fxOption("","model.fx.choose_setup"));
+    for(const key of library.keys())saved.add(literalOption(key));
     saved.value=selected;el("delete").disabled=!selected;
   }
   function sync(){
@@ -101,10 +102,9 @@ export function photoPanel(get,refresh,{particles,filters,soft,advanced}){
     get("particles-freeze").hidden=get("particles-reset").hidden=!atmosphere;
     el("reset").hidden=compare.hidden=atmosphere;
     el("reset").disabled=compare.disabled=!available;
-    el("reset").textContent=presets?"重置组合":"重置本页";
+    window.onionI18n.bind(el("reset"),presets?"model.fx.reset_setup":"model.fx.reset_tab");
     compare.setAttribute("aria-pressed",String(comparing));
-    compare.textContent=comparing?"返回特效":"对比原效果";
-    compare.title="临时关闭镜头、光影和角色特效";
+    window.onionI18n.bind(compare,comparing?"model.fx.back_fx":"model.fx.compare");
     el("unavailable").hidden=atmosphere||available;
     maskOption.disabled=!mask;
     for(const id of ["scale","amount","angle"])el(id).disabled=!+pattern.value;
@@ -130,9 +130,9 @@ export function photoPanel(get,refresh,{particles,filters,soft,advanced}){
       const data=await loadMask(file);
       if(ticket!==serial)return;
       mask=data;maskOption.disabled=false;pattern.value="4";comparing=false;
-      note.textContent=file.name+" · 512 × 512 灰度";
+      window.onionI18n.bind(note,"model.fx.mask_file",{file:file.name});
       sync();refresh();
-    }catch(e){if(ticket===serial)note.textContent=e.message;}
+    }catch(e){if(ticket===serial)showFxError(note,e);}
   };
   function snapshot(){
     return JSON.stringify({format:"onion-photo-1",values:collect(fields,6),
@@ -145,7 +145,7 @@ export function photoPanel(get,refresh,{particles,filters,soft,advanced}){
         f.type==="color"?typeof v==="string"&&/^#[a-f0-9]{6}$/i.test(v):
         f.tagName==="SELECT"?[...f.options].some(o=>+o.value===v):
         Number.isFinite(v)&&v>=+f.min&&v<=+f.max;
-      if(!ok)throw Error("组合参数无效，请重新保存。");
+      if(!ok)throw fxError("model.fx.bad_values");
     }
   }
   // Decode all resources before mutating controls. A missing mod or corrupt
@@ -156,13 +156,13 @@ export function photoPanel(get,refresh,{particles,filters,soft,advanced}){
     const [setParticles,setFilter]=await Promise.all([particles.prepare(data.particles),filters.prepare(data.filter)]);
     if(ticket!==serial)return;
     setFilter();setParticles();
-    if(data.mask){mask=data.mask;note.textContent="组合中的自定义投影 · 512 × 512";}
+    if(data.mask){mask=data.mask;window.onionI18n.bind(note,"model.fx.included_mask");}
     for(const f of fields)write(f,data.values[f.id.slice(6)]);
     advanced.restore();soft.restore();
     comparing=false;sync();refresh();
-    message.textContent="已应用摄影组合。";
+    window.onionI18n.bind(message,"model.fx.applied");
   }
-  function fail(e){message.textContent=e instanceof SyntaxError?"组合码格式错误":e.message;}
+  function fail(e){showFxError(message,e instanceof SyntaxError?fxError("model.fx.bad_format"):e);}
   function builtin(look){
     const values=collect(fields,6,defaults);
     const {light,particles:id,...settings}=look;
@@ -180,16 +180,16 @@ export function photoPanel(get,refresh,{particles,filters,soft,advanced}){
   };
   function save(remove){
     const key=remove?saved.value:name.value.trim();
-    if(!key){message.textContent="请输入组合名称";return;}
+    if(!key){window.onionI18n.bind(message,"model.fx.need_setup");return;}
     try{
       const next=new Map(library);
       if(remove)next.delete(key);else next.set(key,snapshot());
-      if(next.size>24)throw Error("最多保存 24 份摄影组合");
+      if(next.size>24)throw fxError("model.fx.setup_limit");
       localStorage.setItem(storage,JSON.stringify([...next]));
       library=next;menu(remove?"":key);
       if(remove)name.value="";
-      message.textContent=remove?"已删除摄影组合。":"已保存到本机。";
-    }catch(e){if(e.name==="QuotaExceededError")message.textContent="本地空间不足，请先删除部分组合。";else fail(e);}
+      window.onionI18n.bind(message,remove?"model.fx.photo_deleted":"model.fx.saved");
+    }catch(e){if(e.name==="QuotaExceededError")window.onionI18n.bind(message,"model.fx.setup_space");else fail(e);}
   }
   el("save").onclick=()=>save(false);
   el("delete").onclick=()=>save(true);
@@ -200,8 +200,8 @@ export function photoPanel(get,refresh,{particles,filters,soft,advanced}){
   };
   el("copy").onclick=async()=>{
     try{
-      if(!await window.runtime.ClipboardSetText(snapshot()))throw Error("复制失败");
-      message.textContent="已复制组合码，包含使用中的自定义素材。";
+      if(!await window.runtime.ClipboardSetText(snapshot()))throw fxError("model.fx.copy_error");
+      window.onionI18n.bind(message,"model.fx.photo_copied");
     }catch(e){fail(e);}
   };
   el("paste").onclick=async()=>{
@@ -217,7 +217,7 @@ export function photoPanel(get,refresh,{particles,filters,soft,advanced}){
     detach(keep){
       serial++;available=comparing=false;
       if(!keep){
-        current="atmosphere";mask=null;note.textContent=hint;
+        current="atmosphere";mask=null;window.onionI18n.bind(note,"model.fx.mask_hint");
         for(const f of fx)write(f,defaults(f));
         name.value="";menu();
       }

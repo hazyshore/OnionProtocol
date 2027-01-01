@@ -96,7 +96,7 @@ export function softGlowPanel(get,refresh){
     if(!on)comparing=false;
     fields.disabled=compare.disabled=!on;
     compare.setAttribute("aria-pressed",String(comparing));
-    compare.textContent=comparing?"返回柔光":"对比原效果";
+    window.onionI18n.bind(compare,comparing?"model.fx.back_soft":"model.fx.compare");
     light.checked=advanced.checked;
     light.disabled=advanced.disabled;
     const values=read();
@@ -105,10 +105,11 @@ export function softGlowPanel(get,refresh){
       button.setAttribute("aria-pressed",String(on&&presets[i].every((v,j)=>values[j]===v)));
     });
     const note=get("soft-note");
-    const text=!supported?"请更新 Unity 预览组件以使用柔光。":
-      !post.checked?"后处理已关闭，选择柔光风格会重新开启。":
-      "黑柔保留暗部，日光提亮肤色，梦幻让光晕向外扩散。高级光影与光影面板同步。";
-    if(note.textContent!==text)note.textContent=text;
+    const key=!supported?"model.fx.update_soft":!post.checked?"model.fx.post_off":"model.fx.soft_hint";
+    if(note.dataset.hint!==key){
+      note.dataset.hint=key;
+      window.onionI18n.bind(note,key);
+    }
   }
   function reset(){
     toggle.checked=comparing=false;

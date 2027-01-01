@@ -1650,19 +1650,19 @@
             <summary aria-label="画面" title="画面">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg><span>画面</span>
             </summary>
-            <div class="model-effects-panel" role="region" aria-label="画面设置">
-              <div class="model-fx-head"><strong>画面设置</strong><button type="button" class="model-fx-close" aria-label="关闭画面设置" title="关闭 (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
-              <div class="model-effects-nav" role="group" aria-label="画面选项">
-                <button type="button" aria-controls="model-picture" aria-pressed="true">画质</button>
-                <button type="button" aria-controls="model-post" aria-pressed="false">后期</button>
-                <button type="button" aria-controls="model-soft" aria-pressed="false">柔光</button>
-                <button type="button" aria-controls="model-filters" aria-pressed="false">滤镜</button>
-                <button type="button" aria-controls="model-particles" aria-pressed="false">特效</button>
-                <button type="button" aria-controls="model-layers" aria-pressed="false">部件</button>
+            <div class="model-effects-panel" role="region" aria-label="画面设置" data-i18n-aria-label="model.fx.picture_settings">
+              <div class="model-fx-head"><strong data-i18n="model.fx.picture_settings">画面设置</strong><button type="button" class="model-fx-close" aria-label="关闭画面设置" title="关闭 (Esc)" data-i18n-aria-label="model.fx.close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+              <div class="model-effects-nav" role="group" aria-label="画面选项" data-i18n-aria-label="model.fx.picture_options">
+                <button type="button" aria-controls="model-picture" aria-pressed="true" data-i18n="model.fx.picture">画质</button>
+                <button type="button" aria-controls="model-post" aria-pressed="false" data-i18n="model.fx.post">后期</button>
+                <button type="button" aria-controls="model-soft" aria-pressed="false" data-i18n="model.fx.soft">柔光</button>
+                <button type="button" aria-controls="model-filters" aria-pressed="false" data-i18n="model.fx.filters">滤镜</button>
+                <button type="button" aria-controls="model-particles" aria-pressed="false" data-i18n="model.fx.effects">特效</button>
+                <button type="button" aria-controls="model-layers" aria-pressed="false" data-i18n="model.fx.parts">部件</button>
               </div>
               <div class="model-effects-body">
                 <section id="model-picture">
-                  <label title="自动根据显存选择抗锯齿。超采样需要更多显存，无法分配时回退到多重采样。">抗锯齿<select id="model-aa" disabled><option value="0">自动</option><option value="1">4× MSAA</option><option value="2">2×2 超采样</option><option value="3">关闭</option></select></label>
+                  <label title="自动根据显存选择抗锯齿。超采样需要更多显存，无法分配时回退到多重采样。">抗锯齿<select id="model-aa" disabled><option value="0">自动</option><option value="1">4× MSAA</option><option value="2">2×2 超采样</option><option value="3" data-i18n="model.fx.off">关闭</option></select></label>
                   <label title="自动模式在广色域屏幕上使用 P3。需要与标准网页配色一致时请选择 sRGB。">预览色域<select id="model-gamut">
                     <option value="auto">自动</option>
                     <option value="srgb">标准 sRGB</option>
@@ -1678,191 +1678,191 @@
                   <label>泛光<input type="checkbox" id="model-bloom" checked></label>
                   <label>泛光强度<input type="range" id="model-bloom-gain" min="0" max="200" value="22"></label>
                   <label title="只调节轮廓外的光晕，不改变角色本身的亮度">轮廓光晕<input type="range" id="model-bloom-halo" min="0" max="200" value="100"></label>
-                  <label title="提高阈值可以只保留最亮处的光晕">亮部阈值<input type="range" id="model-bloom-threshold" min="0" max="150" value="81"></label>
-                  <label>扩散范围<input type="range" id="model-bloom-radius" min="30" max="250" value="100"></label>
+                  <label title="提高阈值可以只保留最亮处的光晕" data-i18n="model.fx.cutoff">亮部阈值<input type="range" id="model-bloom-threshold" min="0" max="150" value="81"></label>
+                  <label data-i18n="model.fx.spread">扩散范围<input type="range" id="model-bloom-radius" min="30" max="250" value="100"></label>
                   <label>曝光<input type="range" id="model-exposure" min="-2" max="2" step=".05" value="0"></label>
                   <label>对比度<input type="range" id="model-contrast" min="50" max="150" value="100"></label>
                   <label>饱和度<input type="range" id="model-saturation" min="0" max="200" value="100"></label>
                   <label>整体冷暖<input type="range" id="model-temperature" min="-100" max="100" value="0"></label>
                   <label>环境遮蔽<input type="range" id="model-occlusion" min="0" max="100" value="13"></label>
-                  <label title="对焦角色面部，增加远处的虚化程度">景深虚化<input type="range" id="model-aperture" min="0" max="100" value="0"></label>
+                  <label title="对焦角色面部，增加远处的虚化程度" data-i18n="model.fx.blur">景深虚化<input type="range" id="model-aperture" min="0" max="100" value="0"></label>
                   <label>暗角<input type="range" id="model-vignette" min="0" max="100" value="10"></label>
                   <p class="model-fx-note">在「背景」里选择深蓝，更容易看清轮廓光晕。景深对焦面部。</p>
                 </section>
                 <section id="model-soft" hidden>
-                  <label class="model-soft-title">摄影柔光<input type="checkbox" id="model-soft-enabled"></label>
-                  <div id="model-soft-styles" role="group" aria-label="柔光风格">
-                    <button type="button" aria-pressed="false">黑柔</button>
-                    <button type="button" aria-pressed="false">日光</button>
-                    <button type="button" aria-pressed="false">梦幻</button>
+                  <label class="model-soft-title" data-i18n="model.fx.photo_soft">摄影柔光<input type="checkbox" id="model-soft-enabled"></label>
+                  <div id="model-soft-styles" role="group" aria-label="柔光风格" data-i18n-aria-label="model.fx.soft_styles">
+                    <button type="button" aria-pressed="false" data-i18n="model.fx.mist">黑柔</button>
+                    <button type="button" aria-pressed="false" data-i18n="model.fx.daylight">日光</button>
+                    <button type="button" aria-pressed="false" data-i18n="model.fx.dream">梦幻</button>
                   </div>
                   <fieldset id="model-soft-fields" disabled>
-                    <label>柔光强度<input type="range" id="model-soft-gain" min="0" max="100" value="64"></label>
-                    <label>扩散范围<input type="range" id="model-soft-spread" min="0" max="100" value="55"></label>
-                    <label title="调高后只让最亮的区域发光">亮部阈值<input type="range" id="model-soft-cut" min="0" max="100" value="57"></label>
-                    <label title="调低可保留更深的阴影和线条">薄雾浓度<input type="range" id="model-soft-veil" min="0" max="100" value="46"></label>
-                    <label>光晕冷暖<input type="range" id="model-soft-tint" min="-100" max="100" value="25"></label>
+                    <label data-i18n="model.fx.soft_gain">柔光强度<input type="range" id="model-soft-gain" min="0" max="100" value="64"></label>
+                    <label data-i18n="model.fx.spread">扩散范围<input type="range" id="model-soft-spread" min="0" max="100" value="55"></label>
+                    <label title="调高后只让最亮的区域发光" data-i18n="model.fx.cutoff" data-i18n-title="model.fx.threshold_hint">亮部阈值<input type="range" id="model-soft-cut" min="0" max="100" value="57"></label>
+                    <label title="调低可保留更深的阴影和线条" data-i18n="model.fx.veil" data-i18n-title="model.fx.veil_hint">薄雾浓度<input type="range" id="model-soft-veil" min="0" max="100" value="46"></label>
+                    <label data-i18n="model.fx.warmth">光晕冷暖<input type="range" id="model-soft-tint" min="-100" max="100" value="25"></label>
                   </fieldset>
-                  <label id="model-soft-light-row">高级光影<input type="checkbox" id="model-soft-light" disabled></label>
+                  <label id="model-soft-light-row" data-i18n="model.fx.advanced">高级光影<input type="checkbox" id="model-soft-light" disabled></label>
                   <p class="model-fx-note" id="model-soft-note"></p>
                 </section>
                 <section id="model-filters" hidden>
-                  <div class="model-fx-caption">风格速选<span id="model-filter-count"></span></div>
+                  <div class="model-fx-caption" data-i18n="model.fx.styles">风格速选<span id="model-filter-count"></span></div>
                   <div id="model-filter-styles">
-                    <button type="button" id="model-filter-soft" title="开启摄影柔光并打开柔光面板，保留当前调色" disabled>摄影柔光 ↗</button>
+                    <button type="button" id="model-filter-soft" title="开启摄影柔光并打开柔光面板，保留当前调色" disabled data-i18n="model.fx.soft_link" data-i18n-title="model.fx.open_soft">摄影柔光 ↗</button>
                   </div>
-                  <label>主滤镜<select id="model-filter-a"></select></label>
-                  <label>副滤镜<select id="model-filter-b"></select></label>
-                  <label>混合比例<input id="model-filter-mix" type="range" value="50" min="0" max="100" disabled></label>
-                  <label>滤镜强度<input id="model-filter-strength" type="range" value="100" min="0" max="100"></label>
+                  <label data-i18n="model.fx.primary">主滤镜<select id="model-filter-a"></select></label>
+                  <label data-i18n="model.fx.secondary">副滤镜<select id="model-filter-b"></select></label>
+                  <label data-i18n="model.fx.mix">混合比例<input id="model-filter-mix" type="range" value="50" min="0" max="100" disabled></label>
+                  <label data-i18n="model.fx.strength">滤镜强度<input id="model-filter-strength" type="range" value="100" min="0" max="100"></label>
                   <div class="model-filter-actions">
-                    <button class="share-button" type="button" id="model-filter-import">导入 LUT</button>
+                    <button class="share-button" type="button" id="model-filter-import" data-i18n="model.fx.import_lut">导入 LUT</button>
                     <input type="file" id="model-filter-file" accept=".cube,.png" hidden>
-                    <button class="share-button" type="button" id="model-filter-compare" aria-pressed="false">对比原色</button>
+                    <button class="share-button" type="button" id="model-filter-compare" aria-pressed="false" data-i18n="model.fx.compare_color">对比原色</button>
                   </div>
                   <p id="model-filter-status" role="status" class="model-fx-note"></p>
-                  <label>我的预设<select id="model-filter-saved"></select></label>
+                  <label data-i18n="model.fx.my_presets">我的预设<select id="model-filter-saved"></select></label>
                   <div class="model-filter-actions">
-                    <input id="model-filter-name" type="text" placeholder="预设名称" maxlength="32" aria-label="预设名称">
-                    <button class="share-button" type="button" id="model-filter-save">保存</button>
-                    <button class="share-button" type="button" id="model-filter-delete" disabled>删除</button>
+                    <input id="model-filter-name" type="text" placeholder="预设名称" maxlength="32" aria-label="预设名称" data-i18n-placeholder="model.fx.preset_name" data-i18n-aria-label="model.fx.preset_name">
+                    <button class="share-button" type="button" id="model-filter-save" data-i18n="model.fx.save">保存</button>
+                    <button class="share-button" type="button" id="model-filter-delete" disabled data-i18n="model.fx.delete">删除</button>
                   </div>
                   <div class="model-filter-actions">
-                    <button class="share-button" type="button" id="model-filter-copy">复制预设码</button>
-                    <button class="share-button" type="button" id="model-filter-paste">粘贴预设码</button>
+                    <button class="share-button" type="button" id="model-filter-copy" data-i18n="model.fx.copy_preset">复制预设码</button>
+                    <button class="share-button" type="button" id="model-filter-paste" data-i18n="model.fx.paste_preset">粘贴预设码</button>
                   </div>
                 </section>
                 <section id="model-particles" hidden>
-                  <div id="model-photo-nav" role="group" aria-label="特效类别">
-                    <button type="button" data-fx="atmosphere" aria-pressed="true">粒子</button>
-                    <button type="button" data-fx="lens" aria-pressed="false">镜头</button>
-                    <button type="button" data-fx="light" aria-pressed="false">光影</button>
-                    <button type="button" data-fx="actor" aria-pressed="false">角色</button>
-                    <button type="button" data-fx="presets" aria-pressed="false">预设</button>
+                  <div id="model-photo-nav" role="group" aria-label="特效类别" data-i18n-aria-label="model.fx.categories">
+                    <button type="button" data-fx="atmosphere" aria-pressed="true" data-i18n="model.fx.particles">粒子</button>
+                    <button type="button" data-fx="lens" aria-pressed="false" data-i18n="model.fx.lens">镜头</button>
+                    <button type="button" data-fx="light" aria-pressed="false" data-i18n="model.fx.light">光影</button>
+                    <button type="button" data-fx="actor" aria-pressed="false" data-i18n="model.fx.actor">角色</button>
+                    <button type="button" data-fx="presets" aria-pressed="false" data-i18n="model.fx.presets">预设</button>
                   </div>
                   <div id="model-photo-atmosphere" class="photo-pane">
-                    <label class="model-soft-title">粒子特效<input type="checkbox" id="model-particles-enabled" disabled></label>
-                    <div id="model-particles-styles" role="group" aria-label="粒子预设"></div>
+                    <label class="model-soft-title" data-i18n="model.fx.particle_fx">粒子特效<input type="checkbox" id="model-particles-enabled" disabled></label>
+                    <div id="model-particles-styles" role="group" aria-label="粒子预设" data-i18n-aria-label="model.fx.particle_presets"></div>
                     <div id="model-particles-source">
-                      <button type="button" id="model-particles-custom" title="使用已导入的贴图" aria-pressed="false" disabled><canvas width="64" height="64"></canvas><span>自定义贴图</span></button>
-                      <button type="button" id="model-particles-import" class="share-button" disabled>导入贴图</button>
+                      <button type="button" id="model-particles-custom" title="使用已导入的贴图" aria-pressed="false" disabled data-i18n-title="model.fx.use_texture"><canvas width="64" height="64"></canvas><span data-i18n="model.fx.custom_sprite">自定义贴图</span></button>
+                      <button type="button" id="model-particles-import" class="share-button" disabled data-i18n="model.fx.import">导入贴图</button>
                       <input type="file" id="model-particles-file" accept="image/png,image/webp,image/jpeg" hidden>
                     </div>
-                    <label id="model-particles-mask-row" hidden>贴图背景<select id="model-particles-mask">
-                      <option value="alpha">保留透明度</option><option value="black">去黑底</option><option value="white">去白底</option>
+                    <label id="model-particles-mask-row" hidden data-i18n="model.fx.matte">贴图背景<select id="model-particles-mask">
+                      <option value="alpha" data-i18n="model.fx.alpha">保留透明度</option><option value="black" data-i18n="model.fx.black_key">去黑底</option><option value="white" data-i18n="model.fx.white_key">去白底</option>
                     </select></label>
                     <p id="model-particles-note" role="status"></p>
                     <fieldset id="model-particles-fields" disabled>
-                      <label>粒子数量<input type="range" id="model-particles-density" min="0" max="100" value="47"></label>
-                      <label>粒子大小<input type="range" id="model-particles-size" min="0" max="100" value="55"></label>
-                      <label>运动方向<select id="model-particles-direction">
-                        <option value="1">向下飘落</option><option value="-1">向上升起</option><option value="0">悬浮</option>
+                      <label data-i18n="model.fx.density">粒子数量<input type="range" id="model-particles-density" min="0" max="100" value="47"></label>
+                      <label data-i18n="model.fx.particle_size">粒子大小<input type="range" id="model-particles-size" min="0" max="100" value="55"></label>
+                      <label data-i18n="model.fx.direction">运动方向<select id="model-particles-direction">
+                        <option value="1" data-i18n="model.fx.fall">向下飘落</option><option value="-1" data-i18n="model.fx.rise">向上升起</option><option value="0" data-i18n="model.fx.float">悬浮</option>
                       </select></label>
-                      <label>移动速度<input type="range" id="model-particles-speed" min="0" max="100" value="38"></label>
-                      <label title="负值向左，正值向右">横向风力<input type="range" id="model-particles-wind" min="-100" max="100" value="17"></label>
-                      <label title="调至 0 可避开角色">前景粒子<input type="range" id="model-particles-front" min="0" max="100" value="68"></label>
-                      <label>不透明度<input type="range" id="model-particles-opacity" min="0" max="100" value="95"></label>
+                      <label data-i18n="model.fx.speed">移动速度<input type="range" id="model-particles-speed" min="0" max="100" value="38"></label>
+                      <label title="负值向左，正值向右" data-i18n="model.fx.wind" data-i18n-title="model.fx.wind_hint">横向风力<input type="range" id="model-particles-wind" min="-100" max="100" value="17"></label>
+                      <label title="调至 0 可避开角色" data-i18n="model.fx.foreground" data-i18n-title="model.fx.front_hint">前景粒子<input type="range" id="model-particles-front" min="0" max="100" value="68"></label>
+                      <label data-i18n="model.fx.opacity">不透明度<input type="range" id="model-particles-opacity" min="0" max="100" value="95"></label>
                       <details id="model-particles-more">
-                        <summary>颜色、发光与动态</summary>
+                        <summary data-i18n="model.fx.dynamics">颜色、发光与动态</summary>
                         <div>
-                          <label title="白色保留贴图原色">粒子染色<input type="color" id="model-particles-color" value="#ffffff"></label>
-                          <label>发光强度<input type="range" id="model-particles-glow" min="0" max="100" value="0"></label>
-                          <label>闪烁幅度<input type="range" id="model-particles-flicker" min="0" max="100" value="34"></label>
-                          <label>摆动幅度<input type="range" id="model-particles-flutter" min="0" max="100" value="50"></label>
-                          <label>旋转速度<input type="range" id="model-particles-spin" min="-180" max="180" value="55" data-unit="°/s"></label>
-                          <label>随机朝向<input type="range" id="model-particles-angle" min="0" max="100" value="100"></label>
-                          <label>大小差异<input type="range" id="model-particles-variance" min="0" max="100" value="100"></label>
-                          <label>景深虚化<input type="range" id="model-particles-blur" min="0" max="100" value="100"></label>
+                          <label title="白色保留贴图原色" data-i18n="model.fx.tint" data-i18n-title="model.fx.tint_hint">粒子染色<input type="color" id="model-particles-color" value="#ffffff"></label>
+                          <label data-i18n="model.fx.emission">发光强度<input type="range" id="model-particles-glow" min="0" max="100" value="0"></label>
+                          <label data-i18n="model.fx.flicker">闪烁幅度<input type="range" id="model-particles-flicker" min="0" max="100" value="34"></label>
+                          <label data-i18n="model.fx.flutter">摆动幅度<input type="range" id="model-particles-flutter" min="0" max="100" value="50"></label>
+                          <label data-i18n="model.fx.spin">旋转速度<input type="range" id="model-particles-spin" min="-180" max="180" value="55" data-unit="°/s"></label>
+                          <label data-i18n="model.fx.orientation">随机朝向<input type="range" id="model-particles-angle" min="0" max="100" value="100"></label>
+                          <label data-i18n="model.fx.variance">大小差异<input type="range" id="model-particles-variance" min="0" max="100" value="100"></label>
+                          <label data-i18n="model.fx.blur">景深虚化<input type="range" id="model-particles-blur" min="0" max="100" value="100"></label>
                         </div>
                       </details>
                     </fieldset>
-                    <label>我的预设<select id="model-particles-saved"></select></label>
+                    <label data-i18n="model.fx.my_presets">我的预设<select id="model-particles-saved"></select></label>
                     <div class="model-filter-actions">
-                      <input id="model-particles-name" type="text" placeholder="预设名称" maxlength="32" aria-label="粒子预设名称">
-                      <button class="share-button" type="button" id="model-particles-save">保存</button>
-                      <button class="share-button" type="button" id="model-particles-delete" disabled>删除</button>
+                      <input id="model-particles-name" type="text" placeholder="预设名称" maxlength="32" aria-label="粒子预设名称" data-i18n-placeholder="model.fx.preset_name" data-i18n-aria-label="model.fx.particle_name">
+                      <button class="share-button" type="button" id="model-particles-save" data-i18n="model.fx.save">保存</button>
+                      <button class="share-button" type="button" id="model-particles-delete" disabled data-i18n="model.fx.delete">删除</button>
                     </div>
                   </div>
                   <fieldset class="photo-pane" id="model-photo-lens" hidden>
-                    <div class="model-fx-caption">高光星芒<span>跟随画面亮点</span></div>
-                    <label>星芒强度<input type="range" id="model-photo-stars" min="0" max="100" value="0"></label>
-                    <label>亮度阈值<input type="range" id="model-photo-threshold" min="0" max="100" value="82"></label>
-                    <label>星芒长度<input type="range" id="model-photo-length" min="0" max="100" value="53"></label>
-                    <label>星芒角度<input type="range" id="model-photo-turn" min="0" max="100" value="12"></label>
-                    <div class="model-fx-caption">镜头质感</div>
-                    <label>镜头光斑<input type="range" id="model-photo-flare" min="0" max="100" value="0"></label>
-                    <label>边缘色散<input type="range" id="model-photo-fringe" min="0" max="100" value="0"></label>
-                    <label>胶片颗粒<input type="range" id="model-photo-grain" min="0" max="100" value="0"></label>
-                    <p class="model-fx-note">光斑与光束共用光源，在「特效 · 光影」调节位置。</p>
+                    <div class="model-fx-caption" data-i18n="model.fx.highlight_stars">高光星芒<span data-i18n="model.fx.star_hint">跟随画面亮点</span></div>
+                    <label data-i18n="model.fx.star_gain">星芒强度<input type="range" id="model-photo-stars" min="0" max="100" value="0"></label>
+                    <label data-i18n="model.fx.star_cut">亮度阈值<input type="range" id="model-photo-threshold" min="0" max="100" value="82"></label>
+                    <label data-i18n="model.fx.star_length">星芒长度<input type="range" id="model-photo-length" min="0" max="100" value="53"></label>
+                    <label data-i18n="model.fx.star_angle">星芒角度<input type="range" id="model-photo-turn" min="0" max="100" value="12"></label>
+                    <div class="model-fx-caption" data-i18n="model.fx.lens_texture">镜头质感</div>
+                    <label data-i18n="model.fx.flare">镜头光斑<input type="range" id="model-photo-flare" min="0" max="100" value="0"></label>
+                    <label data-i18n="model.fx.fringe">边缘色散<input type="range" id="model-photo-fringe" min="0" max="100" value="0"></label>
+                    <label data-i18n="model.fx.grain">胶片颗粒<input type="range" id="model-photo-grain" min="0" max="100" value="0"></label>
+                    <p class="model-fx-note" data-i18n="model.fx.flare_hint">光斑与光束共用光源，在「特效 · 光影」调节位置。</p>
                   </fieldset>
                   <fieldset class="photo-pane" id="model-photo-light" hidden>
-                    <div class="model-fx-caption">丁达尔光<span>模拟空气中的光束</span></div>
-                    <label>光束强度<input type="range" id="model-photo-rays" min="0" max="100" value="0"></label>
-                    <label>光束宽度<input type="range" id="model-photo-width" min="0" max="100" value="56"></label>
-                    <label>光源横向<input type="range" id="model-photo-x" min="0" max="100" value="25"></label>
-                    <label>光源高度<input type="range" id="model-photo-y" min="0" max="100" value="94"></label>
-                    <label>跟随主光源<input type="checkbox" id="model-photo-follow" checked></label>
-                    <div class="model-fx-caption">角色投影</div>
-                    <label>图案<select id="model-photo-pattern">
-                      <option value="0">关闭</option><option value="1">窗影</option><option value="2">树影</option>
-                      <option value="3">水波光</option><option value="4" disabled>自定义投影</option>
+                    <div class="model-fx-caption" data-i18n="model.fx.shafts">丁达尔光<span data-i18n="model.fx.ray_hint">模拟空气中的光束</span></div>
+                    <label data-i18n="model.fx.beam_gain">光束强度<input type="range" id="model-photo-rays" min="0" max="100" value="0"></label>
+                    <label data-i18n="model.fx.beam_width">光束宽度<input type="range" id="model-photo-width" min="0" max="100" value="56"></label>
+                    <label data-i18n="model.fx.light_x">光源横向<input type="range" id="model-photo-x" min="0" max="100" value="25"></label>
+                    <label data-i18n="model.fx.light_y">光源高度<input type="range" id="model-photo-y" min="0" max="100" value="94"></label>
+                    <label data-i18n="model.fx.follow">跟随主光源<input type="checkbox" id="model-photo-follow" checked></label>
+                    <div class="model-fx-caption" data-i18n="model.fx.projection">角色投影</div>
+                    <label data-i18n="model.fx.pattern">图案<select id="model-photo-pattern">
+                      <option value="0" data-i18n="model.fx.off">关闭</option><option value="1" data-i18n="model.fx.window">窗影</option><option value="2" data-i18n="model.fx.tree">树影</option>
+                      <option value="3" data-i18n="model.fx.caustics">水波光</option><option value="4" disabled data-i18n="model.fx.custom_mask">自定义投影</option>
                     </select></label>
-                    <button class="share-button" type="button" id="model-photo-import">导入投影贴图</button>
+                    <button class="share-button" type="button" id="model-photo-import" data-i18n="model.fx.import_mask">导入投影贴图</button>
                     <input type="file" accept="image/png,image/jpeg,image/webp" id="model-photo-file" hidden>
-                    <p id="model-photo-mask-note" role="status">白色透光，深色和透明处遮光。支持 PNG、JPEG 和 WebP。</p>
-                    <label>投影强度<input type="range" id="model-photo-amount" min="0" max="100" value="72"></label>
-                    <label>图案密度<input type="range" id="model-photo-scale" min="0" max="100" value="45"></label>
-                    <label>投影角度<input type="range" id="model-photo-angle" min="0" max="100" value="56"></label>
-                    <label>动画速度<input type="range" id="model-photo-rate" min="0" max="100" value="38"></label>
+                    <p id="model-photo-mask-note" role="status" data-i18n="model.fx.mask_hint">白色透光，深色和透明处遮光。支持 PNG、JPEG 和 WebP。</p>
+                    <label data-i18n="model.fx.projection_gain">投影强度<input type="range" id="model-photo-amount" min="0" max="100" value="72"></label>
+                    <label data-i18n="model.fx.pattern_scale">图案密度<input type="range" id="model-photo-scale" min="0" max="100" value="45"></label>
+                    <label data-i18n="model.fx.projection_angle">投影角度<input type="range" id="model-photo-angle" min="0" max="100" value="56"></label>
+                    <label data-i18n="model.fx.rate">动画速度<input type="range" id="model-photo-rate" min="0" max="100" value="38"></label>
                   </fieldset>
                   <fieldset class="photo-pane" id="model-photo-actor" hidden>
-                    <div class="model-fx-caption">角色特效<span>仅影响预览</span></div>
-                    <label>发光颜色<input type="color" value="#53dcff" id="model-photo-color"></label>
-                    <label>发光轮廓<input type="range" id="model-photo-rim" min="0" max="100" value="0"></label>
-                    <label>轮廓宽度<input type="range" id="model-photo-edge" min="0" max="100" value="44"></label>
-                    <label>能量光环<input type="range" id="model-photo-aura" min="0" max="100" value="0"></label>
-                    <label>全息投影<input type="range" id="model-photo-holo" min="0" max="100" value="0"></label>
-                    <label>溶解进度<input type="range" id="model-photo-dissolve" min="0" max="100" value="0"></label>
-                    <p class="model-fx-note">溶解从脚下开始。调到 100% 会隐藏角色，回到 0% 可恢复。全息动画速度与水波光共用。</p>
+                    <div class="model-fx-caption" data-i18n="model.fx.actor_fx">角色特效<span data-i18n="model.fx.preview_only">仅影响预览</span></div>
+                    <label data-i18n="model.fx.color">发光颜色<input type="color" value="#53dcff" id="model-photo-color"></label>
+                    <label data-i18n="model.fx.rim">发光轮廓<input type="range" id="model-photo-rim" min="0" max="100" value="0"></label>
+                    <label data-i18n="model.fx.outline">轮廓宽度<input type="range" id="model-photo-edge" min="0" max="100" value="44"></label>
+                    <label data-i18n="model.fx.aura">能量光环<input type="range" id="model-photo-aura" min="0" max="100" value="0"></label>
+                    <label data-i18n="model.fx.hologram">全息投影<input type="range" id="model-photo-holo" min="0" max="100" value="0"></label>
+                    <label data-i18n="model.fx.dissolve">溶解进度<input type="range" id="model-photo-dissolve" min="0" max="100" value="0"></label>
+                    <p class="model-fx-note" data-i18n="model.fx.dissolve_help">溶解从脚下开始。调到 100% 会隐藏角色，回到 0% 可恢复。全息动画速度与水波光共用。</p>
                   </fieldset>
                   <fieldset class="photo-pane" id="model-photo-presets" hidden>
-                    <div class="model-fx-caption">摄影组合<span>点击切换</span></div>
+                    <div class="model-fx-caption" data-i18n="model.fx.setups">摄影组合<span data-i18n="model.fx.click_hint">点击切换</span></div>
                     <div id="model-photo-looks">
-                      <button type="button" data-look="sun">午后窗光</button>
-                      <button type="button" data-look="pond">水下微光</button>
-                      <button type="button" data-look="forest">林间萤火</button>
-                      <button type="button" data-look="neon">霓虹幻影</button>
+                      <button type="button" data-look="sun" data-i18n="model.fx.sun">午后窗光</button>
+                      <button type="button" data-look="pond" data-i18n="model.fx.pond">水下微光</button>
+                      <button type="button" data-look="forest" data-i18n="model.fx.forest">林间萤火</button>
+                      <button type="button" data-look="neon" data-i18n="model.fx.neon">霓虹幻影</button>
                     </div>
-                    <label>我的组合<select id="model-photo-saved"></select></label>
+                    <label data-i18n="model.fx.my_setups">我的组合<select id="model-photo-saved"></select></label>
                     <div class="model-filter-actions">
-                      <input id="model-photo-name" type="text" placeholder="组合名称" aria-label="组合名称" maxlength="32">
-                      <button class="share-button" id="model-photo-save" type="button">保存</button>
-                      <button class="share-button" id="model-photo-delete" type="button" disabled>删除</button>
+                      <input id="model-photo-name" type="text" placeholder="组合名称" aria-label="组合名称" maxlength="32" data-i18n-placeholder="model.fx.setup_name" data-i18n-aria-label="model.fx.setup_name">
+                      <button class="share-button" id="model-photo-save" type="button" data-i18n="model.fx.save">保存</button>
+                      <button class="share-button" id="model-photo-delete" type="button" disabled data-i18n="model.fx.delete">删除</button>
                     </div>
                     <div class="model-filter-actions">
-                      <button class="share-button" id="model-photo-copy" type="button">复制组合码</button>
-                      <button class="share-button" id="model-photo-paste" type="button">粘贴组合码</button>
+                      <button class="share-button" id="model-photo-copy" type="button" data-i18n="model.fx.copy_photo">复制组合码</button>
+                      <button class="share-button" id="model-photo-paste" type="button" data-i18n="model.fx.paste_photo">粘贴组合码</button>
                     </div>
-                    <p class="model-fx-note" id="model-photo-message" role="status">保存光照、后期、滤镜、柔光与特效。分享时包含自定义贴图和 LUT，游戏资源需另行安装。</p>
+                    <p class="model-fx-note" id="model-photo-message" role="status" data-i18n="model.fx.share_hint">保存光照、后期、滤镜、柔光与特效。分享时包含自定义贴图和 LUT，游戏资源需另行安装。</p>
                   </fieldset>
-                  <p id="model-photo-unavailable" hidden>请更新 Unity 预览组件以使用摄影特效。</p>
+                  <p id="model-photo-unavailable" hidden data-i18n="model.fx.update_photo">请更新 Unity 预览组件以使用摄影特效。</p>
                 </section>
                 <section id="model-layers" hidden>
                   <div id="model-layer-buttons" role="group" aria-label="部件显示" data-i18n-aria-label="model.layer_buttons.aria_label"></div>
                 </section>
               </div>
-              <footer data-for="model-picture"><span>仅影响预览</span><button id="model-defaults" type="button" class="share-button" data-i18n="model.defaults">恢复默认</button></footer>
-              <footer data-for="model-post" hidden><span>仅影响预览</span><button id="model-post-reset" type="button" class="share-button" data-i18n="model.post_reset">恢复默认</button></footer>
+              <footer data-for="model-picture"><span data-i18n="model.fx.preview_only">仅影响预览</span><button id="model-defaults" type="button" class="share-button" data-i18n="model.defaults">恢复默认</button></footer>
+              <footer data-for="model-post" hidden><span data-i18n="model.fx.preview_only">仅影响预览</span><button id="model-post-reset" type="button" class="share-button" data-i18n="model.post_reset">恢复默认</button></footer>
               <footer data-for="model-soft" hidden>
-                <button type="button" class="share-button" id="model-soft-compare" aria-pressed="false" disabled>对比原效果</button>
-                <button type="button" class="share-button" id="model-soft-reset">恢复默认</button>
+                <button type="button" class="share-button" id="model-soft-compare" aria-pressed="false" disabled data-i18n="model.fx.compare">对比原效果</button>
+                <button type="button" class="share-button" id="model-soft-reset" data-i18n="model.fx.reset">恢复默认</button>
               </footer>
-              <footer data-for="model-filters" hidden><span>仅影响预览</span><button id="model-filter-reset" type="button" class="share-button">恢复默认</button></footer>
+              <footer data-for="model-filters" hidden><span data-i18n="model.fx.preview_only">仅影响预览</span><button id="model-filter-reset" type="button" class="share-button" data-i18n="model.fx.reset">恢复默认</button></footer>
               <footer data-for="model-particles" hidden>
-                <button type="button" class="share-button" id="model-particles-freeze" aria-pressed="false" disabled>定格粒子</button>
-                <button type="button" class="share-button" id="model-particles-reset">恢复默认</button>
-                <button type="button" class="share-button" id="model-photo-compare" aria-pressed="false" hidden>对比原效果</button>
-                <button type="button" class="share-button" id="model-photo-reset" hidden>重置本页</button>
+                <button type="button" class="share-button" id="model-particles-freeze" aria-pressed="false" disabled data-i18n="model.fx.freeze">定格粒子</button>
+                <button type="button" class="share-button" id="model-particles-reset" data-i18n="model.fx.reset">恢复默认</button>
+                <button type="button" class="share-button" id="model-photo-compare" title="临时关闭镜头、光影和角色特效" data-i18n-title="model.fx.compare_hint" aria-pressed="false" hidden data-i18n="model.fx.compare">对比原效果</button>
+                <button type="button" class="share-button" id="model-photo-reset" hidden data-i18n="model.fx.reset_tab">重置本页</button>
               </footer>
               <footer data-for="model-layers" hidden><span id="model-layer-count" role="status"></span><button type="button" id="model-layer-reset" class="share-button" data-i18n="model.layer_reset">还原部件</button></footer>
             </div>

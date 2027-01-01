@@ -1,3 +1,4 @@
+import {fxOption,literalOption,fxError,showFxError} from "./model-fx-i18n.js";
 // Integrated travel is independent of clip loops. Changing a velocity
 // never multiplies it by the whole elapsed time.
 export function particleClock(){
@@ -37,7 +38,7 @@ export function particlePixels(source,mask="alpha"){
     for(let j=0;j<3;j++)result[i+j]=linear[Math.round((source[i+j]-base)*255/coverage)]*a;
     result[i+3]=a;
   }
-  if(!visible)throw Error("没有可见像素，请检查贴图背景。");
+  if(!visible)throw fxError("model.fx.transparent");
   return new Uint8Array(result.buffer);
 }
 
@@ -48,14 +49,14 @@ function canvas(){
 }
 function imageData(c){return c.getContext("2d").getImageData(0,0,side,side).data;}
 async function decodeSprite(file){
-  if(file.size>12*1024*1024)throw Error("贴图请控制在 12 MB 以内。");
+  if(file.size>12*1024*1024)throw fxError("model.fx.sprite_file_size");
   const bytes=new Uint8Array(await file.slice(0,12).arrayBuffer());
   const head=String.fromCharCode(...bytes);
   if(!head.startsWith("\x89PNG\r\n\x1a\n")&&!head.startsWith("\xff\xd8\xff")&&
-    !(head.startsWith("RIFF")&&head.endsWith("WEBP")))throw Error("请选择 PNG、WebP 或 JPEG 图片。");
+    !(head.startsWith("RIFF")&&head.endsWith("WEBP")))throw fxError("model.fx.sprite_types");
   const bitmap=await createImageBitmap(file);
   try{
-    if(bitmap.width*bitmap.height>32*1024*1024)throw Error("贴图分辨率过大，请使用 3200 万像素以内的图片。");
+    if(bitmap.width*bitmap.height>32*1024*1024)throw fxError("model.fx.sprite_resolution");
     const result=canvas(),ctx=result.getContext("2d");
     const k=(side-4)/Math.max(bitmap.width,bitmap.height);
     const w=bitmap.width*k,h=bitmap.height*k;
@@ -103,15 +104,15 @@ function artwork(kind){
 const defaults={density:47,size:55,speed:38,wind:17,front:68,opacity:95,direction:1,color:"#ffffff",
   glow:0,flicker:34,flutter:50,spin:55,angle:100,variance:100,blur:100};
 const styles=[
-  ["light","小雪",{density:19,size:32,speed:23,wind:4,front:45,opacity:86}],
-  ["snow","初雪",{}],
-  ["storm","风雪",{density:92,size:74,speed:66,wind:-42,front:85,opacity:100}],
-  ["petal","樱花",{density:24,size:58,speed:21,wind:19,flutter:85,spin:85,blur:27,flicker:9}],
-  ["leaf","枫叶",{density:14,size:64,speed:29,wind:-25,spin:-95,flutter:89,blur:30,flicker:8}],
-  ["firefly","萤火",{density:28,size:50,direction:-1,speed:6,wind:2,spin:0,glow:82,flicker:98,flutter:76,blur:20}],
-  ["star","星芒",{density:20,size:54,direction:0,wind:0,spin:10,angle:9,glow:68,flicker:98,flutter:10,blur:14}],
-  ["heart","爱心",{density:15,size:57,direction:-1,speed:13,wind:5,spin:0,angle:0,flutter:46,blur:22,flicker:9}],
-  ["bokeh","光斑",{density:17,size:91,direction:-1,speed:4,wind:0,glow:27,flicker:68,flutter:29,spin:0,opacity:65}]
+  ["light","model.fx.light_snow",{density:19,size:32,speed:23,wind:4,front:45,opacity:86}],
+  ["snow","model.fx.snow",{}],
+  ["storm","model.fx.storm",{density:92,size:74,speed:66,wind:-42,front:85,opacity:100}],
+  ["petal","model.fx.petal",{density:24,size:58,speed:21,wind:19,flutter:85,spin:85,blur:27,flicker:9}],
+  ["leaf","model.fx.leaf",{density:14,size:64,speed:29,wind:-25,spin:-95,flutter:89,blur:30,flicker:8}],
+  ["firefly","model.fx.firefly",{density:28,size:50,direction:-1,speed:6,wind:2,spin:0,glow:82,flicker:98,flutter:76,blur:20}],
+  ["star","model.fx.sparkle",{density:20,size:54,direction:0,wind:0,spin:10,angle:9,glow:68,flicker:98,flutter:10,blur:14}],
+  ["heart","model.fx.heart",{density:15,size:57,direction:-1,speed:13,wind:5,spin:0,angle:0,flutter:46,blur:22,flicker:9}],
+  ["bokeh","model.fx.bokeh",{density:17,size:91,direction:-1,speed:4,wind:0,glow:27,flicker:68,flutter:29,spin:0,opacity:65}]
 ];
 const customDefaults={...defaults,density:19,size:65,angle:0,spin:0,blur:14,flicker:0,opacity:100};
 
@@ -130,9 +131,12 @@ export function particlePanel(get,refresh){
     ctx.clearRect(0,0,64,64);
     if(source)ctx.drawImage(source,0,0,64,64);
   }
+  window.addEventListener("onion:locale",()=>{
+    if(!imported)custom.title=window.onionI18n.t("model.fx.use_texture");
+  });
   function menu(selected=""){
-    saved.replaceChildren(new Option("选择预设",""));
-    for(const id of presets.keys())saved.add(new Option(id,id));
+    saved.replaceChildren(fxOption("","model.fx.choose_preset"));
+    for(const id of presets.keys())saved.add(literalOption(id));
     saved.value=selected;el("delete").disabled=!selected;
   }
   function sync(){
@@ -141,7 +145,7 @@ export function particlePanel(get,refresh){
     fields.disabled=freeze.disabled=el("save").disabled=!on;
     saved.disabled=!supported;
     el("speed").disabled=el("direction").value==="0";
-    freeze.textContent=freeze.getAttribute("aria-pressed")==="true"?"继续播放":"定格粒子";
+    window.onionI18n.bind(freeze,freeze.getAttribute("aria-pressed")==="true"?"model.fx.resume":"model.fx.freeze");
     custom.disabled=!supported||!imported;
     custom.setAttribute("aria-pressed",String(on&&kind==="custom"));
     el("mask-row").hidden=kind!=="custom";
@@ -151,16 +155,18 @@ export function particlePanel(get,refresh){
     }
   }
   function hint(){
-    note.textContent=!supported?"需要支持自定义粒子的 Unity 预览组件。":
-      kind==="custom"?"白色染色保留贴图原色。保存预设会在本机保留一份缩略贴图。":
-      "支持 PNG、WebP 和 JPEG。前景调至 0 可避开角色。";
+    window.onionI18n.bind(note,!supported?"model.fx.update_particles":
+      kind==="custom"?"model.fx.sprite_hint":
+      "model.fx.sprite_formats");
   }
   function install(id,values,texture,mode="alpha",redraw=true){
     const pixels=id==="custom"?particlePixels(imageData(texture.canvas),mode):sprites.get(id)||null;
     kind=id;sprite=pixels;
     if(id==="custom"){
       imported=texture;mask.value=mode;
+      custom.dataset.onionLiteral="";
       custom.querySelector("span").textContent=texture.name;
+      custom.removeAttribute("data-i18n-title");
       custom.title=texture.name;
       preview(custom,texture.canvas);
     }
@@ -180,7 +186,9 @@ export function particlePanel(get,refresh){
       icon.width=icon.height=64;button.append(icon);
       preview(button,art);sprites.set(id,particlePixels(imageData(art)));
     }
-    button.append(label);
+    const caption=document.createElement("span");
+    window.onionI18n.bind(caption,label);
+    button.append(caption);
     button.onclick=()=>choose(id,{...defaults,...settings});
     el("styles").append(button);buttons.set(id,button);
   }
@@ -214,24 +222,24 @@ export function particlePanel(get,refresh){
       const values=kind==="custom"?read():customDefaults;
       install("custom",values,{canvas:c,name:input.name.slice(0,128)});
       name.value=saved.value="";el("delete").disabled=true;
-    }catch(e){if(ticket===serial)note.textContent=e.message||"贴图读取失败";}
+    }catch(e){if(ticket===serial)showFxError(note,e.message?e:fxError("model.fx.sprite_read"));}
   };
   mask.onchange=()=>{
     try{install("custom",read(),imported,mask.value);}
-    catch(e){mask.value="alpha";install("custom",read(),imported);note.textContent=e.message;}
+    catch(e){mask.value="alpha";install("custom",read(),imported);showFxError(note,e);}
   };
   function store(remove){
     const key=remove?saved.value:name.value.trim();
-    if(!key){note.textContent="请输入预设名称";name.focus();return;}
+    if(!key){window.onionI18n.bind(note,"model.fx.need_preset");name.focus();return;}
     const list=new Map(presets);
     if(remove)list.delete(key);
     else list.set(key,snapshot());
-    if(list.size>24){note.textContent="最多保存 24 份粒子预设";return;}
+    if(list.size>24){window.onionI18n.bind(note,"model.fx.particle_limit");return;}
     try{localStorage.setItem(storage,JSON.stringify([...list]));}
-    catch{note.textContent="本地空间不足，请先删除部分预设。";return;}
+    catch{window.onionI18n.bind(note,"model.fx.preset_space");return;}
     presets=list;menu(remove?"":key);
     if(remove)name.value="";
-    note.textContent=remove?"已删除预设。":"已保存到本机。";
+    window.onionI18n.bind(note,remove?"model.fx.preset_removed":"model.fx.saved");
   }
   el("save").onclick=()=>store(false);
   el("delete").onclick=()=>store(true);
@@ -242,22 +250,22 @@ export function particlePanel(get,refresh){
   }
   async function prepare(p){
     if(!p)return reset;
-    if(!supported||!buttons.has(p.kind)&&p.kind!=="custom")throw Error("粒子预设不可用");
+    if(!supported||!buttons.has(p.kind)&&p.kind!=="custom")throw fxError("model.fx.particle_unavailable");
     const values={...defaults,...p.values};
     for(const key of keys){
       const v=values[key],input=el(key);
       if(key==="color"?typeof v!=="string"||!/^#[a-f0-9]{6}$/i.test(v):
         !Number.isFinite(v)||(key==="direction"?![-1,0,1].includes(v):v<+input.min||v>+input.max))
-        throw Error("粒子参数无效");
+        throw fxError("model.fx.particle_values");
     }
     let texture=null;
     if(p.kind==="custom"){
       const {name,png,mask}=p.texture;
       if(typeof name!=="string"||name.length>128||typeof png!=="string"||png.length>420000||
-        !png.startsWith("data:image/png;base64,")||!["alpha","black","white"].includes(mask))throw Error("粒子贴图无效");
+        !png.startsWith("data:image/png;base64,")||!["alpha","black","white"].includes(mask))throw fxError("model.fx.particle_texture");
       const raw=Uint8Array.from(atob(png.slice(22)),ch=>ch.charCodeAt(0));
       const header=new DataView(raw.buffer);
-      if(header.getUint32(0)!==0x89504e47||header.getUint32(16)!==side||header.getUint32(20)!==side)throw Error("粒子尺寸无效");
+      if(header.getUint32(0)!==0x89504e47||header.getUint32(16)!==side||header.getUint32(20)!==side)throw fxError("model.fx.particle_dimensions");
       const bitmap=await createImageBitmap(new Blob([raw],{type:"image/png"}));
       const c=canvas();c.getContext("2d").drawImage(bitmap,0,0);bitmap.close();
       particlePixels(imageData(c),mask);
@@ -276,7 +284,7 @@ export function particlePanel(get,refresh){
     try{
       const apply=await prepare(presets.get(saved.value));
       if(ticket===serial){apply();refresh();}
-    }catch{if(ticket===serial)note.textContent="预设无法读取，请重新保存。";}
+    }catch{if(ticket===serial)window.onionI18n.bind(note,"model.fx.bad_preset");}
   };
   menu();sync();
   return {
@@ -290,7 +298,10 @@ export function particlePanel(get,refresh){
       serial++;supported=false;
       if(!keep){
         imported=null;preview(custom,null);
-        custom.querySelector("span").textContent=custom.title="自定义贴图";
+        delete custom.dataset.onionLiteral;
+        window.onionI18n.bind(custom.querySelector("span"),"model.fx.custom_sprite");
+        custom.dataset.i18nTitle="model.fx.use_texture";
+        custom.title=window.onionI18n.t("model.fx.use_texture");
         reset();
       }else sync();
     },
