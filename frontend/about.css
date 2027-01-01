@@ -33,6 +33,7 @@
 
 .about-identity { display: flex; align-items: center; gap: 13px; padding-block: 24px 16px; }
 .about-app-image, .about-link img { flex: none; object-fit: contain; }
+.about-link[data-about-link="developer"] img { border-radius: 50%; }
 .about-lockup, .about-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 #about-app-title { font: 700 21px/1.3 var(--title); }
 #about-app-wordmark { color: var(--accent-dark); font-weight: 600; }
