@@ -34,6 +34,25 @@
 
 .settings-group + .settings-group { margin-block-start: 6px; }
 
+/* 初次启动引导：没填游戏目录且卡片浏览器没有根目录时，「游戏配置」与导航项持续闪红（仿 KKM needSet）。 */
+@keyframes settingsNeedSet {
+  0%, 100% { background: var(--danger-soft); color: var(--danger); }
+  50% { background: var(--danger); color: var(--on-accent); }
+}
+.settings-group > h2.need-set,
+#module-navigation [data-module="settings"].need-set {
+  border-radius: 6px;
+  animation: settingsNeedSet 1.1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-group > h2.need-set,
+  #module-navigation [data-module="settings"].need-set {
+    animation: none;
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+}
+
 .settings-card {
   display: grid;
   grid-template-columns: clamp(168px, 19cqw, 224px) minmax(0, 1fr);
@@ -228,6 +247,16 @@
   color: var(--accent-dark);
   font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
   text-underline-offset: 2px;
+}
+#settings-standard-dirs-list {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--control-radius);
+  background: var(--paper);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 #settings-confirm-note { white-space: pre-line; }
 
