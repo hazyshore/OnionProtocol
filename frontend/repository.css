@@ -43,6 +43,13 @@
 .mod-dialog::backdrop { background: rgb(22 32 42 / 10%); }
 .mod-dialog-small { width: min(510px, calc(100vw - 36px)); height: auto; max-height: min(510px,calc(100dvh - 36px)); }
 .mod-dialog-help { width: min(680px, calc(100vw - 36px)); height: min(520px, calc(100dvh - 36px)); }
+.mod-dialog-refcards { width: min(760px, calc(100vw - 36px)); height: min(560px, calc(100dvh - 36px)); }
+.mod-refcards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+.mod-refcard { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mod-refcard-art { display: grid; place-items: center; aspect-ratio: 1 / 1.45; overflow: hidden; border: 1px solid var(--mod-border); border-radius: 8px; background: var(--mod-tint); color: var(--muted); }
+.mod-refcard-art img { width: 100%; height: 100%; object-fit: cover; }
+.mod-refcard-name { font-size: 12px; overflow-wrap: anywhere; }
+.mod-refcard-kind { font-size: 11px; color: var(--muted); }
 .mod-dialog header { display: flex; justify-content: space-between; align-items: center; flex: none; min-height: 44px; padding: 6px 15px; border-bottom: 1px solid var(--mod-border); background: var(--surface); }
 .mod-dialog h2 { font-size: 16px; }
 .mod-dialog-x { min-width: 24px; height: 26px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); font-size: 17px; }
