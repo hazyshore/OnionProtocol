@@ -26,6 +26,7 @@
   "completion.index_title": "Prepare Mod index",
   "completion.inspector_title": "Dependency details",
   "completion.manage": "View queue",
+  "completion.candidate_next": "Next unselected group",
   "completion.more": "More actions",
   "completion.more_filters": "Filter",
   "completion.progress_cards": "Adding cards · {done} / {total}",

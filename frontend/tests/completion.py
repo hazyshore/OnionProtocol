@@ -7,6 +7,34 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 
+def candidate_dialog(browser, url, count=2, single=False):
+    page = browser.new_page(viewport={"width": 1180, "height": 800})
+    page.add_init_script("""
+    const cards=["A","B"].map(dir=>({name:dir+".png",path:"D:/"+dir+"/"+dir+".png",game:"kk",kind:"character"}));
+    const rows=Array.from({length:COUNT},(_,i)=>({
+      id:String(i),card:cards[i%2].name,cardPath:cards[i%2].path,game:"kk",guid:"fixture."+Math.floor(i/2),
+      local:"not_found",cloud:"multiple",candidates:[{id:"a",name:"One"},{id:"b",name:"Two"}]
+    }));
+    if (SINGLE) rows.push({...rows[0],guid:"solo",id:"solo",cloud:"available",candidates:[{id:"s",name:"Solo"}]});
+    window.go={desktop:{App:{
+      CompletionIndex:async()=>({ready:true,count:100,configured:true,cloudReady:true}),
+      CompletionChooseCards:async()=>cards.map(card=>card.path),
+      CompletionQueuePaths:async()=>({cards}),
+      CompletionCheck:async()=>({id:"example",rows}),
+      CompletionPrepareDownloads:async()=>["game","repository","card"].map(mode=>({
+        mode,targets:Object.fromEntries(rows.map(r=>[r.id,mode==="card"?r.cardPath.slice(0,4):"D:/"+mode]))
+      })),
+      CompletionDownloadTo:async(...args)=>{window.request=args;return {count:1,report:{id:"example",rows}}},
+      ModRepositoryProgress:async()=>({})
+    }}};
+    """.replace("COUNT", str(count)).replace("SINGLE", str(single).lower()))
+    page.goto(url, wait_until="networkidle")
+    for selector in ['[data-module="completion"]', "#completion-add-files", "#completion-check", "#completion-next"]:
+        page.locator(selector).click()
+    expect(page.locator("#completion-action")).to_be_visible()
+    return page
+
+
 def check(browser, url):
     page = browser.new_page(viewport={"width": 1380, "height": 880})
     errors = []
@@ -71,6 +99,27 @@ def check(browser, url):
     expect(run).to_be_enabled()
     expect(loc("#completion-result-rows tr")).to_have_count(0)
     assert not errors, errors
+    page.close()
+
+
+def check_candidate_navigation(browser, url):
+    page = candidate_dialog(browser, url, count=20)
+    groups = page.locator("#completion-candidate-list fieldset")
+    jump = page.locator("#completion-candidate-next")
+    for i in range(10):
+        if i not in (1, 8, 9):
+            groups.nth(i).locator("input").first.check()
+    page.locator("#completion-candidate-list").evaluate("list => list.scrollTop=0")
+    for i in (1, 8, 9, 1):
+        jump.click()
+        target = groups.nth(i).locator("input").first
+        expect(target).to_be_focused()
+        expect(target).to_be_in_viewport()
+        expect(target).not_to_be_checked()
+    for i in (1, 8, 9):
+        groups.nth(i).locator("input").first.check()
+    expect(jump).to_be_disabled()
+    expect(page.locator("#completion-candidate-skip")).to_be_hidden()
     page.close()
 
 
@@ -343,6 +392,7 @@ if __name__ == "__main__":
         try:
             url = f"http://127.0.0.1:{server.server_port}/"
             check_migration(browser, url)
+            check_candidate_navigation(browser, url)
             check_paged_report(browser, url)
             check_downloads(browser, url)
             check_cloud_feedback(browser, url)

@@ -26,6 +26,7 @@
   "completion.index_title": "Mod 인덱스 준비",
   "completion.inspector_title": "의존성 세부 사항",
   "completion.manage": "큐를 보기",
+  "completion.candidate_next": "다음 미선택 그룹",
   "completion.more": "더 많은 활동",
   "completion.more_filters": "필터",
   "completion.progress_cards": "카드 추가 중 · {done} / {total}",

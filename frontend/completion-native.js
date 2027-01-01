@@ -779,9 +779,27 @@
     const unit=Math.min(3,Math.floor(Math.log(bytes)/Math.log(1024)));
     return sizeFormatter.format(bytes/1024**unit)+" "+["B","KiB","MiB","GiB"][unit];
   }
+  const candidateList=get("completion-candidate-list");
+  let lastJump;
+  get("completion-candidate-next").addEventListener("click",()=>{
+    const groups=Array.from(candidateList.children);
+    const top=candidateList.getBoundingClientRect().top;
+    const start=lastJump && lastJump.scroll===candidateList.scrollTop
+      ? lastJump.index+1 : groups.findIndex(group=>group.getBoundingClientRect().bottom>top);
+    for (let offset=0;offset<groups.length;offset++) {
+      const index=(Math.max(start,0)+offset)%groups.length;
+      const group=groups[index];
+      if (group.querySelector("input:checked")) continue;
+      group.scrollIntoView({block:"start",inline:"nearest",behavior:"instant"});
+      group.querySelector("input").focus({preventScroll:true});
+      lastJump={index,scroll:candidateList.scrollTop};
+      break;
+    }
+  });
+
   function confirm(title,buttonText,preview,download=null) {
     get("completion-action-title").textContent=title;
-    const list=get("completion-candidate-list");
+    const list=candidateList;
     const message=get("completion-action-message");
     const submit=action.querySelector('[value="apply"]');
     submit.textContent=buttonText;
@@ -789,6 +807,9 @@
     const selectors=new Map();
     const choices=()=>new Map(Array.from(selectors,([key,options])=>[key,options.filter(input=>input.checked).map(input=>input.value)]));
     const update=()=>{
+      const next=get("completion-candidate-next");
+      next.hidden=!selectors.size;
+      next.disabled=!list.querySelector("fieldset:not(:has(input:checked))");
       const chosen=choices();
       submit.disabled=[...chosen.values()].some(files=>files.length===0);
       message.textContent=preview(chosen);
@@ -799,6 +820,7 @@
     modes.replaceChildren();
     const drawGroups=groups=>{
       list.replaceChildren();
+      lastJump=null;
       selectors.clear();
       for (const {key,item,uses} of groups) {
         const fieldset=element("fieldset");

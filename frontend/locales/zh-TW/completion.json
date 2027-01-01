@@ -26,6 +26,7 @@
   "completion.index_title": "準備 Mod 索引",
   "completion.inspector_title": "依賴詳情",
   "completion.manage": "查看佇列",
+  "completion.candidate_next": "下一個未選項",
   "completion.more": "更多操作",
   "completion.more_filters": "篩選",
   "completion.progress_cards": "正在新增卡片 · {done} / {total}",

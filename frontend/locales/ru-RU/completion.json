@@ -26,6 +26,7 @@
   "completion.index_title": "Подготовить индекс Mod",
   "completion.inspector_title": "Подробности о зависимости",
   "completion.manage": "Посмотреть очередь",
+  "completion.candidate_next": "Следующая без выбора",
   "completion.more": "Больше действий",
   "completion.more_filters": "Фильтр",
   "completion.progress_cards": "Добавление карт · {done} / {total}",

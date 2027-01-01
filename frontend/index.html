@@ -4131,7 +4131,10 @@
   </dialog>
   <dialog class="completion-dialog" id="completion-action" aria-labelledby="completion-action-title">
     <form method="dialog">
-      <header><h2 id="completion-action-title">确认补齐</h2></header>
+      <header class="completion-row">
+        <h2 id="completion-action-title">确认补齐</h2>
+        <button type="button" class="completion-button completion-quiet" id="completion-candidate-next" data-i18n="completion.candidate_next" aria-controls="completion-candidate-list" hidden>下一处未选</button>
+      </header>
       <div class="completion-dialog-body">
         <fieldset id="completion-destinations" hidden>
           <legend>下载到</legend>
