@@ -7,6 +7,34 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 
+def candidate_dialog(browser, url, count=2, single=False):
+    page = browser.new_page(viewport={"width": 1180, "height": 800})
+    page.add_init_script("""
+    const cards=["A","B"].map(dir=>({name:dir+".png",path:"D:/"+dir+"/"+dir+".png",game:"kk",kind:"character"}));
+    const rows=Array.from({length:COUNT},(_,i)=>({
+      id:String(i),card:cards[i%2].name,cardPath:cards[i%2].path,game:"kk",guid:"fixture."+Math.floor(i/2),
+      local:"not_found",cloud:"multiple",candidates:[{id:"a",name:"One"},{id:"b",name:"Two"}]
+    }));
+    if (SINGLE) rows.push({...rows[0],guid:"solo",id:"solo",cloud:"available",candidates:[{id:"s",name:"Solo"}]});
+    window.go={desktop:{App:{
+      CompletionIndex:async()=>({ready:true,count:100,configured:true,cloudReady:true}),
+      CompletionChooseCards:async()=>cards.map(card=>card.path),
+      CompletionQueuePaths:async()=>({cards}),
+      CompletionCheck:async()=>({id:"example",rows}),
+      CompletionPrepareDownloads:async()=>["game","repository","card"].map(mode=>({
+        mode,targets:Object.fromEntries(rows.map(r=>[r.id,mode==="card"?r.cardPath.slice(0,4):"D:/"+mode]))
+      })),
+      CompletionDownloadTo:async(...args)=>{window.request=args;return {count:1,report:{id:"example",rows}}},
+      ModRepositoryProgress:async()=>({})
+    }}};
+    """.replace("COUNT", str(count)).replace("SINGLE", str(single).lower()))
+    page.goto(url, wait_until="networkidle")
+    for selector in ['[data-module="completion"]', "#completion-add-files", "#completion-check", "#completion-next"]:
+        page.locator(selector).click()
+    expect(page.locator("#completion-action")).to_be_visible()
+    return page
+
+
 def check(browser, url):
     page = browser.new_page(viewport={"width": 1380, "height": 880})
     errors = []
@@ -180,6 +208,28 @@ def check_migration(browser, url):
     page.close()
 
 
+def check_partial_download(browser, url):
+    for single in (False, True):
+        page = candidate_dialog(browser, url, count=4, single=single)
+        loc = page.locator
+        submit = loc('#completion-action [value="apply"]')
+        expect(loc("#completion-candidate-progress")).to_contain_text("0 / 2")
+        if single:
+            expect(submit).to_be_enabled()
+            ids, choices = ["solo"], {}
+        else:
+            expect(submit).to_be_disabled()
+            loc("#completion-candidate-list button").first.click()
+            expect(loc("#completion-candidate-progress")).to_contain_text("1 / 2")
+            expect(loc("#completion-candidate-skip")).to_contain_text("跳过 1")
+            expect(loc("#completion-action-message")).to_contain_text("2 个文件")
+            ids, choices = ["0", "1"], {"0": ["a", "b"], "1": ["a", "b"]}
+        submit.click()
+        expect(loc("#completion-action")).to_be_hidden()
+        assert page.evaluate("window.request") == ["example", ids, choices, "game", {i: "D:/game" for i in ids}]
+        page.close()
+
+
 def check_cloud_feedback(browser, url):
     page = browser.new_page(viewport={"width": 1280, "height": 820})
     errors = []
@@ -345,6 +395,7 @@ if __name__ == "__main__":
             check_migration(browser, url)
             check_paged_report(browser, url)
             check_downloads(browser, url)
+            check_partial_download(browser, url)
             check_cloud_feedback(browser, url)
             check(browser, url)
             print("Completion checks passed")

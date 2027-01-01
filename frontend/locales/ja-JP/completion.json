@@ -28,6 +28,8 @@
   "completion.manage": "列表示",
   "completion.more": "もっと多くの行動",
   "completion.more_filters": "フィルター",
+  "completion.candidate_progress": "選択済みの候補グループ：{done} / {total}",
+  "completion.candidate_skip": "未選択の {count} グループはスキップします",
   "completion.progress_cards": "カードを追加中 · {done} / {total}",
   "completion.progress_dependencies": "依存関係を読み込み中 · {done} / {total}",
   "completion.queue_search.aria_label": "検索カードの名前またはパス",

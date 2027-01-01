@@ -28,6 +28,8 @@
   "completion.manage": "View queue",
   "completion.more": "More actions",
   "completion.more_filters": "Filter",
+  "completion.candidate_progress": "Groups selected: {done} / {total}",
+  "completion.candidate_skip": "Unselected groups to skip: {count}",
   "completion.progress_cards": "Adding cards · {done} / {total}",
   "completion.progress_dependencies": "Loading dependencies · {done} / {total}",
   "completion.queue_search.aria_label": "Search card name or path",
