@@ -1,6 +1,6 @@
 // Diagnostics run independently of the display draft. Ignore responses from
 // previous requests or installations, including after switching KK/KKS.
-window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions, readDraft}) => {
+window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions, readDraft, reveal}) => {
   const api = window.onionDesktopApp;
   const {bind, text, t} = window.onionI18n;
   const tr = (key, args) => t("launcher." + key, args);
@@ -81,23 +81,29 @@ window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions,
     get("folders").replaceChildren(...links);
     get("tools").hidden = false;
   }
-  async function checkHealth() {
+  function checking(id, busy) {
+    const button = get(id);
+    button.disabled = busy;
+    button.setAttribute("aria-busy", busy);
+  }
+  async function checkHealth(animate = false) {
     const {current,menu} = state();
     if (!menu || !api?.GameDiagnostics) return;
     const request = ++checksRequest;
-    get("recheck").disabled = true;
+    checking("recheck", true);
     try {
       const data = await api.GameDiagnostics(current,menu.root);
       if (request !== checksRequest || state().menu !== menu) return;
       health = data;
       renderChecks();
+      if (animate) reveal(get("checks"));
     } catch (e) {
       if (request !== checksRequest) return;
       health = null;
       get("tools").hidden = true;
       get("issues").replaceChildren();
       get("checks").textContent = errorText(e);
-    } finally { if (request === checksRequest) get("recheck").disabled = false; }
+    } finally { if (request === checksRequest) checking("recheck", false); }
   }
   function renderLog() {
     if (!log) return;
@@ -114,16 +120,20 @@ window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions,
       return line;
     }));
   }
-  async function readLog() {
+  function revealLog() {
+    reveal(get("log-lines").childElementCount ? get("log-lines") : get("log-count"));
+  }
+  async function readLog(animate = false) {
     const {current,menu} = state();
     if (!menu || !api?.GameLatestLog) return;
     const request = ++logRequest;
-    get("log-refresh").disabled = true;
+    checking("log-refresh", true);
     try {
       const data = await api.GameLatestLog(current,menu.root);
       if (request !== logRequest || state().menu !== menu) return;
       log = data;
       renderLog();
+      if (animate) revealLog();
     } catch (e) {
       if (request !== logRequest) return;
       log = null;
@@ -131,12 +141,12 @@ window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions,
       get("log-file").textContent = "";
       get("log-actions").hidden = true;
       get("log-lines").replaceChildren();
-    } finally { if (request === logRequest) get("log-refresh").disabled = false; }
+    } finally { if (request === logRequest) checking("log-refresh", false); }
   }
-  get("log-refresh").onclick = readLog;
-  get("errors-only").onchange = renderLog;
+  get("log-refresh").onclick = () => readLog(true);
+  get("errors-only").onchange = () => {renderLog();revealLog();};
   get("log-folder").onclick = () => api.ShareOpenFolder(log.file.replace(/[/\\][^/\\]+$/,"")).catch(e => message(errorText(e),true));
-  get("recheck").onclick = checkHealth;
+  get("recheck").onclick = () => checkHealth(true);
   get("rescan").onclick = async () => {
     if (state().loading) return;
     lock(true,get("rescan"));
@@ -185,7 +195,7 @@ window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions,
   let selected = "daily", selectedProfile, customIndex;
   const note = value => {get("profile-note").textContent = value;};
   function profiles() {
-    const {menu,dirty} = state();
+    const {menu} = state();
     if (!menu || get("profiles").hidden) return;
     get("profiles").querySelectorAll("button, input").forEach(el => el.disabled = true);
     get("profile-list").replaceChildren();
@@ -214,10 +224,25 @@ window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions,
       btn.dataset.onionLiteral = "";
       btn.setAttribute("aria-pressed",id === selected);
       btn.append(node("b",p.name),node("small",p.display.width+" × "+p.display.height));
-      btn.onclick = () => {selected = id; profiles();};
+      btn.onclick = () => {
+        if (selected === id) return;
+        // Keep the focused button and the list's scroll position during selection.
+        get("profile-list").querySelector("[aria-pressed=true]")?.setAttribute("aria-pressed", false);
+        btn.setAttribute("aria-pressed", true);
+        selected = id;
+        selectedProfile = p;
+        profileDetails();
+        reveal(get("selected"), "0 4px");
+        reveal(get("profile-detail"), "7px 0");
+      };
       get("profile-list").append(btn);
       if (id === selected) selectedProfile = p;
     }
+    profileDetails();
+  }
+  function profileDetails() {
+    const {menu,dirty} = state();
+    get("profile-detail").replaceChildren();
     customIndex = selected.startsWith("custom") ? Number(selected.slice(6)) : -1;
     get("delete-profile").hidden = customIndex < 0;
     get("selected").textContent = selectedProfile.name;
@@ -252,6 +277,12 @@ window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions,
     selected = "custom" + (data.items.length-1);
     get("name").value = "";
     profiles();
+    const active = get("profile-list").querySelector("[aria-pressed=true]");
+    if (active) {
+      active.scrollIntoView({block:"nearest"});
+      reveal(active);
+      reveal(get("profile-detail"), "7px 0");
+    }
   }
   get("create-profile").onsubmit = event => {
     event.preventDefault();
@@ -327,6 +358,8 @@ window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions,
   function reset() {
     ++checksRequest;
     ++logRequest;
+    checking("recheck", false);
+    checking("log-refresh", false);
     health = log = null;
     get("tools").hidden = true;
     get("checks").replaceChildren();
@@ -342,8 +375,9 @@ window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions,
   function refresh() {
     const {menu} = state();
     if (lastRoot !== menu.root) {reset();lastRoot = menu.root;}
-    void checkHealth();
-    if (!get("diagnostics").hidden) void readLog();
+    const diagnosing = !get("diagnostics").hidden;
+    void checkHealth(diagnosing);
+    if (diagnosing) void readLog(true);
     profiles();
   }
   window.addEventListener("onion:locale", () => {renderChecks();renderLog();profiles();});

@@ -4,8 +4,51 @@ import json
 from localization import Assets, Thread, ThreadingHTTPServer, expect, sync_playwright
 
 
+def check_motion(page):
+    loc = page.locator
+    tabs = loc("#gl-tabs")
+    expect(tabs).to_have_attribute("data-slider", "")
+    delays = page.evaluate("""() => {
+        document.querySelector('#gl-presets').click();
+        return [...document.querySelectorAll('#gl-profiles > section')].map(el =>
+          el.getAnimations().find(a => a.animationName === 'gl-panel')?.effect.getTiming().delay);
+    }""")
+    assert len(delays) == 2 and delays[0] < delays[1]
+    # Rapid selections reuse the focused control and replace the preview animation.
+    assert page.evaluate("""() => {
+        const buttons = document.querySelectorAll('#gl-profile-list button');
+        for (const i of [1, 4, 2]) {buttons[i].focus(); buttons[i].click();}
+        return document.activeElement === buttons[2] && buttons[2].ariaPressed === 'true'
+          && document.querySelector('#gl-profile-detail').getAnimations().length === 1;
+    }""")
+    page.set_viewport_size({"width":460,"height":650})
+    page.evaluate("onionI18n.activate('ru-RU')")
+    for tab in ("health","home","presets","keys"):
+        loc("#gl-"+tab).evaluate("b => b.click()")
+    page.wait_for_function("""() => {
+        const nav=document.querySelector('#gl-tabs'), b=nav.querySelector('[aria-pressed=true]');
+        const slider=getComputedStyle(nav,'::before'), xy=slider.translate.split(' ').map(parseFloat);
+        return b.offsetTop > nav.firstElementChild.offsetTop &&
+          Math.abs(xy[0]-b.offsetLeft)<1 && Math.abs(xy[1]-b.offsetTop)<1
+          && Math.abs(parseFloat(slider.width)-b.offsetWidth)<1 && Math.abs(parseFloat(slider.height)-b.offsetHeight)<1;
+    }""", timeout=4000)
+    loc("#gl-presets").click()
+    page.emulate_media(reduced_motion="reduce")
+    expect(tabs).not_to_have_attribute("data-slider", "")
+    loc("#gl-profile-list button").first.click()
+    loc("#gl-health").click()
+    loc("#gl-issues summary").first.click()
+    expect(loc("#gl-issues p").first).to_be_visible()
+    assert loc("#launcher-page").evaluate("el => !el.getAnimations({subtree:true}).length")
+    page.emulate_media(reduced_motion="no-preference")
+    expect(tabs).to_have_attribute("data-slider", "")
+    page.set_viewport_size({"width":1380,"height":880})
+    page.evaluate("onionI18n.activate('zh-CN')")
+    loc("#gl-home").click()
+
+
 def check(browser, url):
-    page = browser.new_page(viewport={"width": 1380, "height": 880})
+    page = browser.new_page(viewport={"width": 1380, "height": 880}, reduced_motion="no-preference")
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""let display={width:1600,height:900,quality:2,display:0,fullScreen:false,revision:"draft"};
@@ -55,6 +98,7 @@ def check(browser, url):
     expect(loc("#gl-switches button:visible")).to_have_count(6)
     expect(loc("#gl-manuals button:visible")).to_have_count(3)
     expect(loc("#gl-folders button")).to_have_count(9)
+    check_motion(page)
     loc("#gl-folders button").nth(6).click()
     assert page.evaluate("window.folder") == "D:/kk/screens"
     loc("#gl-summary").click()

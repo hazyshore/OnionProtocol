@@ -92,27 +92,55 @@
     get("path").hidden = !!menu;
     if (changed && value) reveal(get("message"), "0 -4px");
   };
+  let busyAction;
   function lock(value, action = get("refresh")) {
     loading = value;
     get("content").setAttribute("aria-busy", value);
-    if (value) action.setAttribute("aria-busy", "true");
-    else page.querySelector("button[aria-busy=true]")?.removeAttribute("aria-busy");
+    busyAction?.removeAttribute("aria-busy");
+    busyAction = value ? action : null;
+    busyAction?.setAttribute("aria-busy", "true");
     get("content").inert = value;
     game.disabled = get("refresh").disabled = value;
   }
   const tools = window.onionLauncherTools(get, () => ({menu, current, loading, dirty}), {
-    lock, message, reload, refreshOptions, readDraft
+    lock, message, reload, refreshOptions, readDraft, reveal
+  });
+  const tabs = get("tabs"), buttons = [...tabs.children];
+  function alignTab() {
+    const active = tabs.querySelector("[aria-pressed=true]");
+    if (reduced.matches || !active?.offsetWidth) {
+      tabs.removeAttribute("data-slider");
+      return;
+    }
+    // Layout coordinates remain stable during the press and panel animations.
+    const {offsetLeft:x, offsetTop:y, offsetWidth:w, offsetHeight:h} = active;
+    tabs.style.setProperty("--gl-tab-position", x + "px " + y + "px");
+    tabs.style.setProperty("--gl-tab-width", w + "px");
+    tabs.style.setProperty("--gl-tab-height", h + "px");
+    tabs.toggleAttribute("data-slider", true);
+  }
+  const tabSizes = new ResizeObserver(alignTab);
+  for (const el of [tabs,...buttons]) tabSizes.observe(el);
+  reduced.addEventListener("change", () => {
+    alignTab();
+    if (reduced.matches) {
+      for (const animation of page.getAnimations({subtree:true})) animation.cancel();
+    }
   });
   function switchView(view) {
+    const from = buttons.findIndex(btn => btn.getAttribute("aria-pressed") === "true");
+    const direction = Math.sign(buttons.indexOf(get(view)) - from);
+    if (direction) get("content").style.setProperty("--gl-slide", direction * 10 + "px");
     for (const [id, panel] of Object.entries({home:"launch", keys:"shortcuts", presets:"profiles", health:"diagnostics"})) {
       get(id).setAttribute("aria-pressed", id === view);
       get(panel).hidden = id !== view;
     }
     page.scrollTop = 0;
+    alignTab();
     if (view === "health") tools.inspect();
     if (view === "presets") tools.profiles();
   }
-  for (const btn of get("tabs").children) btn.onclick = () => switchView(btn.id.slice(3));
+  for (const btn of buttons) btn.onclick = () => switchView(btn.id.slice(3));
   get("overview").onclick = () => switchView("keys");
   get("summary").onclick = () => switchView("health");
   get("path").onclick = () => document.querySelector('[data-module="settings"]').click();
@@ -287,7 +315,8 @@
       message([notice, busy].filter(Boolean).join("　"), !!busy);
       if (changed) {
         const offset = current === "kk" ? "-9px 0" : "9px 0";
-        const areas = get("launch").hidden ? ["keyboard","rows","duplicates"] : ["title","folder","targets","fields","stats"];
+        const areas = !get("launch").hidden ? ["title","folder","targets","manuals","fields","options","stats"] :
+          !get("profiles").hidden ? ["profile-list","profile-detail"] : ["keyboard","rows","duplicates"];
         for (const id of areas) reveal(get(id), offset);
       }
     } catch (error) {
@@ -350,7 +379,10 @@
   }
   game.onchange = get("refresh").onclick = requestReload;
   window.addEventListener("onion:page", ({detail}) => {
-    if (detail === "launcher" && !dirty) void reload();
+    if (detail !== "launcher") return;
+    get("content").style.removeProperty("--gl-slide");
+    alignTab();
+    if (!dirty) void reload();
   });
   window.runtime?.EventsOn?.("onion:plugin-startup-scan", id => {
     if (page.hidden || id !== current || get("editor").open || loading) return;

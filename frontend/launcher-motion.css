@@ -5,15 +5,27 @@
     --gl-snap: cubic-bezier(.22,.8,.32,1.28);
 
     & > .gl-bar:first-child { animation: gl-arrive 210ms var(--gl-ease); }
-    & .gl-start, & #gl-form, & #gl-overview, & .gl-filters,
-    & .gl-detail > section, & #gl-search-games {
-      animation: gl-arrive 275ms var(--gl-ease) backwards;
+    & #gl-tabs { position: relative; isolation: isolate; }
+    & #gl-tabs[data-slider]::before {
+      content: ""; position: absolute; inset: 0 auto auto 0; z-index: -1; pointer-events: none;
+      width: var(--gl-tab-width); height: var(--gl-tab-height); translate: var(--gl-tab-position);
+      background: var(--surface, var(--white)); border-radius: var(--control-radius); box-shadow: 0 1px 3px #192e421f;
+      transition: translate 225ms var(--gl-ease), width 190ms var(--gl-ease), height 190ms;
     }
-    & #gl-form { animation-delay: 38ms; }
-    & #gl-overview { animation-delay: 76ms; }
+    & #gl-tabs[data-slider] button[aria-pressed=true] { background: transparent; box-shadow: none; }
+    & #gl-tabs[data-slider] button[aria-pressed=false]:hover {
+      background: color-mix(in srgb, var(--surface, var(--white)) 45%, transparent); box-shadow: none;
+    }
+    & .gl-start, & #gl-form, & #gl-tools, & #gl-overview, & .gl-filters,
+    & .gl-work > section, & .gl-detail > section {
+      animation: gl-panel 245ms var(--gl-ease) backwards;
+    }
+    & #gl-form, & .gl-work > section:last-child { animation-delay: 35ms; }
+    & #gl-tools { animation-delay: 65ms; }
+    & #gl-overview { animation-delay: 90ms; }
     & .gl-detail > section:first-child { animation-delay: 70ms; }
     & .gl-detail > section:last-child { animation-delay: 105ms; }
-    & #gl-custom, & .game-search-match, & #gl-error:not(:empty) {
+    & #gl-search-games, & #gl-custom, & .game-search-match, & #gl-error:not(:empty), & #gl-profile-note:not(:empty) {
       animation: gl-arrive 180ms var(--gl-ease);
     }
 
@@ -28,11 +40,32 @@
       translate: 0 -2px;
       box-shadow: 0 4px 11px rgb(20 82 125 / 13%);
     }
-    & #gl-targets button b, & #gl-overview > span:last-child {
+    & #gl-targets button b, & #gl-overview > span:last-child, & #gl-summary strong, & #gl-profile-list b {
       transition: translate 200ms var(--gl-ease);
     }
     & #gl-targets button:enabled:is(:hover,:focus-visible) b,
-    & #gl-overview:is(:hover,:focus-visible) > span:last-child { translate: 4px 0; }
+    & #gl-overview:is(:hover,:focus-visible) > span:last-child,
+    & #gl-summary:is(:hover,:focus-visible) strong,
+    & #gl-profile-list button[aria-pressed=true] b { translate: 4px 0; }
+    & :is(#gl-folders,#gl-manuals) button::before {
+      transform-origin: 35% 85%; transition: transform 185ms var(--gl-snap);
+    }
+    & #gl-folders button:enabled:is(:hover,:focus-visible)::before { transform: translateY(-2px) rotate(-7deg); }
+    & #gl-manuals button:enabled:is(:hover,:focus-visible)::before { transform: rotate(-9deg) scale(1.1); }
+    & #gl-switches button::before { transition: background-color 165ms; }
+    & #gl-switches button::after { transition: translate 185ms var(--gl-snap), scale 120ms; }
+    & #gl-switches button:enabled:active::after { scale: .8; }
+    & #gl-switches button[aria-busy=true]::after { animation: gl-wait 525ms ease-in-out 180ms infinite alternate; }
+    & #gl-issues summary { transition: color 140ms; }
+    & #gl-issues summary:is(:hover,:focus-visible) { color: var(--accent-dark); }
+    & #gl-issues details::details-content {
+      interpolate-size: allow-keywords; overflow: clip; block-size: 0; opacity: 0;
+      transition: block-size 210ms var(--gl-ease), opacity 160ms, content-visibility 210ms allow-discrete;
+    }
+    & #gl-issues details[open]::details-content { block-size: auto; opacity: 1; }
+    & #gl-issues details[open] > p { animation: none; }
+    & .gl-record { transition: background-color 145ms; }
+    & .gl-record:hover { background: var(--paper); }
     & #gl-targets .gl-primary b::before { display: inline-block; transition: scale 195ms var(--gl-snap); }
     & #gl-targets .gl-primary:enabled:is(:hover,:focus-visible) b::before { scale: 1.18; }
     & #gl-overview:is(:hover,:focus-visible) kbd { animation: gl-press 275ms var(--gl-ease) var(--key-delay,0ms); }
@@ -83,6 +116,14 @@
 @keyframes gl-arrive {
   from { opacity: 0; transform: translateY(9px); }
   to { opacity: 1; transform: none; }
+}
+@keyframes gl-panel {
+  from { opacity: .35; transform: translate(var(--gl-slide, 0px), 5px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes gl-wait {
+  from { scale: 1; }
+  to { scale: .65; }
 }
 @keyframes gl-keybank {
   from { opacity: 0; transform: translateX(10px); }
