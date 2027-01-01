@@ -1,3 +1,4 @@
+import { pngLut } from "../../../frontend/model-lut.js";
 import { load } from "unity-asset-reader";
 import { decodeImage, imageInfo, initTexture, isImage } from "unity-asset-reader-texture";
 
@@ -61,8 +62,38 @@ async function backgrounds(bytes) {
   }
 }
 
+// decodeImage returns top-down image rows. Unity samples a linear RGB
+// atlas from the bottom row, including hardware sRGB decoding on tagged mods.
+async function filters({bytes,names}) {
+  const env=load(new Uint8Array(bytes));
+  const wanted=new Set(names.map(name=>name.toLowerCase()));
+  initialized ||= initTexture({wasmPath:new URL("./wasm/",self.location.href).href});
+  await initialized;
+  const linear=Uint8Array.from({length:256},(_,v)=>Math.round(255*(v<=10?v/3294.6:((v/255+.055)/1.055)**2.4)));
+  for(const asset of env.assets("Texture2D")){
+    const name=asset.name?.toLowerCase();
+    if(!wanted.has(name))continue;
+    try{
+      const info=imageInfo(asset);
+      if(info.width!==info.height**2||info.height<2||info.height>64)continue;
+      const {rgba}=await decodeImage(asset);
+      const srgb=info.colorSpace?.toLowerCase()==="srgb";
+      if(srgb)for(let i=0;i<rgba.length;i++)rgba[i]=linear[rgba[i]];
+      const rgb=pngLut(info.width,info.height,rgba);
+      self.postMessage({name,rgb},[rgb.buffer]);
+      wanted.delete(name);
+      if(!wanted.size)break;
+    }catch{ /* Skip malformed textures individually. */ }
+  }
+}
+
 self.onmessage = async ({ data }) => {
   try {
+    if(data.mode==="filters"){
+      await filters(data);
+      self.postMessage(null);
+      return;
+    }
     if (data.mode === "backgrounds") {
       await backgrounds(data.bytes);
       self.postMessage(null);

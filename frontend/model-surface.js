@@ -73,7 +73,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
   const header=48;
   const simulation=layout.clipSampling?6:layout.rig?3:0;
   const poseSize=header+parts.length+10*bones.length+simulation;
-  const extended=new Float32Array(poseSize+5+14+1+4+5+3+4+13+8+2+11+256);
+  const extended=new Float32Array(poseSize+5+14+1+4+5+3+4+13+8+2+2+5+19+27+11+256);
   const pose=extended.subarray(0,poseSize);
   const pos=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3();
   function pack({camera,floor,hairUp,root,eyeShape,mouthShape,openness,lips,lightingOptions:fx,playing,physics},width,height) {
@@ -204,6 +204,8 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     }
     sent=version;
   }
+  let uploaded=null,filterRevision=0,uploadedSprite=null,spriteRevision=0;
+  let uploadedMask=null,maskRevision=0;
   const meter=frameMeter(fps);
   const viewport=present.viewport??canvas;
   const stream=frameStream(layout.frameStream);
@@ -222,7 +224,14 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
   async function request(state) {
     if(closed||!shown)return;
     // Clips, material updates and still frames drain all submissions first.
-    const fast=api.ready&&state.playing&&stream?.ready&&sent===materialSession.version&&
+    const filter=layout.renderStatus?.filterLut&&state.lightingOptions.post.enabled?state.lightingOptions.post.filter:null;
+    const upload=filter&&filter.pair!==uploaded;
+    const particles=layout.renderStatus?.particles&&state.particles;
+    const sprite=particles&&state.lightingOptions.particles?.sprite;
+    const sendSprite=sprite&&sprite!==uploadedSprite;
+    const photo=layout.renderStatus?.photo&&state.lightingOptions.photo;
+    const sendMask=photo?.mask&&photo.mask!==uploadedMask;
+    const fast=!sendMask&&!sendSprite&&!upload&&api.ready&&state.playing&&stream?.ready&&sent===materialSession.version&&
       (!layout.clipSampling||lastMotion===state.motion);
     if(busy&&(!fast||!pipelined||busy>=limit)){pending=state;return;}
     // A queued pose may run after the page is hidden. Unity uses these CSS
@@ -304,6 +313,51 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         pose[47]+=512;
         extended.set(scales,length);
         length+=scales.length;
+      }
+      if(filter){
+        if(upload){
+          const response=await fetch(url+"&filters",{method:"POST",body:filter.pair});
+          if(!response.ok)throw Error("滤镜上传失败");
+          uploaded=filter.pair;
+          filterRevision=filterRevision%0xffffff+1;
+          if(stale())return;
+        }
+        pose[47]+=8192;
+        extended[length++]=filterRevision;
+        extended[length++]=filter.mix;
+      }
+      const soft=state.lightingOptions.post.softGlow;
+      if(effects[0]&&layout.renderStatus?.softGlow&&soft?.length===5&&soft[0]>0){
+        pose[47]+=16384;
+        extended.set(soft,length);
+        length+=5;
+      }
+      if(particles?.length===18){
+        if(sendSprite){
+          const response=await fetch(url+"&particle",{method:"POST",body:sprite});
+          if(!response.ok)throw Error("粒子贴图上传失败");
+          uploadedSprite=sprite;
+          spriteRevision=spriteRevision%0xffffff+1;
+          if(stale())return;
+        }
+        pose[47]+=32768;
+        extended.set(particles,length);
+        length+=particles.length;
+        extended[length++]=sprite?spriteRevision:0;
+      }
+      if(photo?.values?.length===25){
+        if(sendMask){
+          const response=await fetch(url+"&projection",{method:"POST",body:photo.mask});
+          if(!response.ok)throw Error("投影贴图上传失败");
+          uploadedMask=photo.mask;
+          maskRevision=maskRevision%0xffffff+1;
+          if(stale())return;
+        }
+        pose[47]+=65536;
+        extended.set(photo.values,length);
+        length+=25;
+        extended[length++]=state.photoTime;
+        extended[length++]=photo.mask?maskRevision:0;
       }
       if(marker){
         pose[47]+=1024;

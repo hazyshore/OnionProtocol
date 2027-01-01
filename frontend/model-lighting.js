@@ -63,7 +63,7 @@ export function advancedLightingPanel(get,refresh){
   const val=id=>get(id).valueAsNumber;
   const gain=name=>on(name)?val(name+"-strength"):0;
   return {
-    sync,
+    sync,restore(){comparing=false;sync();},
     attach(status){supported=!!status?.advancedLighting;sync()},
     detach(keep){supported=false;if(!keep)reset();else sync()},
     frame(){
@@ -71,6 +71,82 @@ export function advancedLightingPanel(get,refresh){
       return advancedLightFrame({enabled:true,ao:gain("ao"),reach:val("ao-range"),
         shadow:gain("pcss"),size:val("pcss-size"),lift:val("pcss-lift"),
         rim:gain("rim"),width:val("rim-width"),high:quality.value==="1"});
+    }
+  };
+}
+
+// Match the five normalized values in UnityComposite. Tint is bipolar in
+// the panel, neutral at .5 on the wire. No trailer or blur passes when off.
+export function softGlowFrame(values){
+  if(!values||values.length!==5||!values.every(Number.isFinite)||values[0]<=0)return null;
+  return values.map((v,i)=>Math.max(0,Math.min(1,i===4 ? .5+v/200 : v/100)));
+}
+
+export function softGlowPanel(get,refresh){
+  const toggle=get("soft-enabled"),fields=get("soft-fields"),compare=get("soft-compare");
+  const shortcut=get("filter-soft");
+  const post=get("post-enabled"),advanced=get("advanced-enabled"),light=get("soft-light");
+  const sliders=[...fields.querySelectorAll("input")],buttons=[...get("soft-styles").children];
+  const presets=[[46,34,71,9,8],[64,55,57,46,25],[93,88,32,85,46]];
+  const read=()=>sliders.map(input=>input.valueAsNumber);
+  let comparing=false,supported=false;
+  function sync(){
+    const on=supported&&post.checked&&toggle.checked;
+    toggle.disabled=shortcut.disabled=!supported;
+    if(!on)comparing=false;
+    fields.disabled=compare.disabled=!on;
+    compare.setAttribute("aria-pressed",String(comparing));
+    compare.textContent=comparing?"返回柔光":"对比原效果";
+    light.checked=advanced.checked;
+    light.disabled=advanced.disabled;
+    const values=read();
+    buttons.forEach((button,i)=>{
+      button.disabled=!supported;
+      button.setAttribute("aria-pressed",String(on&&presets[i].every((v,j)=>values[j]===v)));
+    });
+    const note=get("soft-note");
+    const text=!supported?"请更新 Unity 预览组件以使用柔光。":
+      !post.checked?"后处理已关闭，选择柔光风格会重新开启。":
+      "黑柔保留暗部，日光提亮肤色，梦幻让光晕向外扩散。高级光影与光影面板同步。";
+    if(note.textContent!==text)note.textContent=text;
+  }
+  function reset(){
+    toggle.checked=comparing=false;
+    for(const input of sliders)input.value=input.defaultValue;
+    sync();
+  }
+  buttons.forEach((button,i)=>button.onclick=()=>{
+    post.checked=toggle.checked=true;
+    comparing=false;
+    sliders.forEach((input,j)=>input.value=presets[i][j]);
+    sync();refresh();
+  });
+  shortcut.onclick=()=>{
+    get("effects").querySelector('[aria-controls="model-soft"]').click();
+    post.checked=toggle.checked=true;
+    comparing=false;
+    sync();refresh();
+    toggle.focus({preventScroll:true});
+  };
+  get("soft").addEventListener("input",e=>{
+    if(e.target===light){
+      advanced.checked=light.checked;
+      advanced.dispatchEvent(new Event("input",{bubbles:true}));
+      e.stopPropagation();
+      return;
+    }
+    if(toggle.checked)post.checked=true;
+    comparing=false;sync();
+  });
+  compare.onclick=()=>{comparing=!comparing;sync();refresh();};
+  get("soft-reset").onclick=()=>{reset();refresh();};
+  return {
+    restore(){comparing=false;sync();},
+    attach(enabled){supported=enabled;sync();},
+    detach(keep){supported=false;if(!keep)reset();else sync();},
+    frame(){
+      sync();
+      return !fields.disabled&&!comparing?softGlowFrame(read()):null;
     }
   };
 }

@@ -4,19 +4,26 @@ Shader "Onion/UnityComposite" {
   Cull Off ZWrite Off ZTest Always
   CGINCLUDE
   #include "UnityCG.cginc"
-  sampler2D _MainTex,_Lookup,_NearMap,_FarMap;
+  sampler2D _MainTex,_Lookup,_Secondary,_NearMap,_FarMap;
+  sampler2D _SoftCore,_SoftWide;
+  float4 _Soft;
   float4 _Mode,_Bloom,_Tone,_Balance,_Stride;
-  float _LinearTransfer;
+  float _LinearTransfer,_FilterMix;
   static const float3 luma=float3(.2126,.7152,.0722);
-  float3 lookup(float3 c){
+  float3 sampleLut(sampler2D atlas,float3 c){
     float3 p=saturate(c)*31;
     float2 uv=(p.rg+.5)/float2(1024,32);
     float slice=floor(p.b);
     // Slice boundaries have discontinuous gradients. Disable anisotropic
     // sampling across the atlas even with forced filtering in QualitySettings.
-    float3 a=tex2Dlod(_Lookup,float4(uv+float2(slice/32,0),0,0)).rgb;
-    float3 b=tex2Dlod(_Lookup,float4(uv+float2(min(31,slice+1)/32,0),0,0)).rgb;
+    float3 a=tex2Dlod(atlas,float4(uv+float2(slice/32,0),0,0)).rgb;
+    float3 b=tex2Dlod(atlas,float4(uv+float2(min(31,slice+1)/32,0),0,0)).rgb;
     return lerp(a,b,frac(p.b));
+  }
+  float3 lookup(float3 c){
+    float3 a=sampleLut(_Lookup,c);
+    if(_FilterMix>0)a=lerp(a,sampleLut(_Secondary,c),_FilterMix);
+    return a;
   }
   float3 encode(float3 c){
     c=max(c,0);
@@ -37,7 +44,16 @@ Shader "Onion/UnityComposite" {
     return float4(c,f.a);
   }
   float3 bright(float2 uv){
-    float3 c=tex2D(_MainTex,uv).rgb;
+    float4 pixel=tex2D(_MainTex,uv);
+    float3 c=pixel.rgb;
+    if(_Stride.z>1.5){
+      // Threshold straight colour, scatter premultiplied energy. Translucent
+      // hair tips keep their coverage and empty margins contribute no light.
+      float3 lit=c*(_Mode.y>.5?float3(1,1,1):_Tone.x*_Balance.xyz)/max(.0001,pixel.a);
+      float cut=.02+.88*_Soft.y*_Soft.y;
+      float mask=smoothstep(cut*.52,cut+.14,dot(lit,luma));
+      return min(lit,1.4)*pixel.a*mask;
+    }
     if(_Stride.z<.5)return c;
     c=min(c*_Tone.x*_Balance.xyz,5);
     float k=max(.015,_Bloom.y*.09);
@@ -97,6 +113,33 @@ Shader "Onion/UnityComposite" {
     float haze=(1-f.a)*(.78-.35*_Bloom.w)*(1-exp(-peak*_Bloom.z*(maker?3:20)));
     float3 glow=lerp(halo/max(.0001,peak),1,_Bloom.w*.87);
     glow=saturate(lerp(dot(glow,luma),glow,_Tone.z));
+    if(_Soft.x>0){
+      float3 core=tex2D(_SoftCore,i.uv).rgb,wide=tex2D(_SoftWide,i.uv).rgb;
+      float3 light=lerp(core,wide,.58);
+      float energy=dot(light,luma);
+      float3 tint=lerp(light,energy,.45+.25*_Soft.z)*(1+_Soft.w*float3(.34,-.10,-.14));
+      // Screen a coloured reflection into the sharp exposure. Dark lines
+      // receive less spill than skin. The veil lifts local shadows separately.
+      float detail=lerp(.22,1,smoothstep(.025,.52,dot(col,luma)));
+      float3 scatter=tint*(.85*detail+.35*_Soft.z)+lerp(wide,dot(wide,luma),.6)*_Soft.z*.42;
+      // Cap veiling flare inside broad bright regions, where a small dark
+      // feature (eyes, lip line) is surrounded by a high-energy blur.
+      float preserve=1-.44*smoothstep(.14,.72,energy);
+      // White spill desaturates clothes and hair, especially near a bright
+      // neighbour. For chromatic pixels lift RGB together along the original
+      // colour ray. The brightest channel bounds the lift without clipping.
+      float high=max(col.r,max(col.g,col.b)),low=min(col.r,min(col.g,col.b));
+      float3 hue=col/max(.0001,high);
+      float protect=smoothstep(.035,.28,(high-low)/max(.0001,high));
+      float3 screen=(1-col)*(1-exp(-_Soft.x*scatter*1.4));
+      float lift=(1-high)*(1-exp(-_Soft.x*energy*(.8+.6*_Soft.z)));
+      float lit=smoothstep(.025,.62,dot(col,luma));
+      col+=preserve*lit*lerp(screen,hue*lift,protect);
+      float fog=(1-f.a-haze)*(1-exp(-_Soft.x*energy*(2.8+2.2*_Soft.z)));
+      float3 edgeLight=lerp(tint/max(.0001,max(max(tint.r,tint.g),tint.b)),1,.45+.35*_Bloom.w);
+      glow=(glow*haze+edgeLight*fog)/max(.0001,haze+fog);
+      haze+=fog;
+    }
     float2 pos=i.uv*2-1;
     float edge=_Tone.w*smoothstep(.26,1.92,dot(pos,pos));
     float a=lerp(f.a+haze,1,edge);

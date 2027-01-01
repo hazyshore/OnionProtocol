@@ -1074,6 +1074,11 @@ func (a *App) modelData(w http.ResponseWriter, r *http.Request) {
 			packet, mime = m.maker, "image/png"
 		case "grade":
 			gradeGame, root = m.unityInfo.Game, m.root
+		case "filters":
+			root, gradeGame = m.root, m.unityInfo.Game
+			m.Unlock()
+			a.modelFilters(w, r, root, gradeGame)
+			return
 		case "background":
 			root = m.root
 			m.Unlock()

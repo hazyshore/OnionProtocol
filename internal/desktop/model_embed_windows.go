@@ -315,16 +315,38 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 		s.importPreviewSkin(w, r)
 		return
 	}
-	if r.URL.Query().Has("clip") || r.URL.Query().Has("draft") {
+	filters := r.URL.Query().Has("filters")
+	sprite := r.URL.Query().Has("particle")
+	projection := r.URL.Query().Has("projection")
+	if projection || sprite || filters || r.URL.Query().Has("clip") || r.URL.Query().Has("draft") {
 		// Changes are complete snapshots. Publish only after the whole body
 		// is written, and only between frames of this session.
 		clip := r.URL.Query().Has("clip")
 		file, version, offset, limit := "draft.json", &s.draftVersion, 4, int64(72<<20)
-		if clip {
+		if projection {
+			file, limit = "projection.r8", unityMaskBytes
+		} else if sprite {
+			file, limit = "particle.rgba", unitySpriteBytes
+		} else if filters {
+			file, limit = "filters.rgb", 2*filterBytes
+		} else if clip {
 			file, version, offset, limit = "clip.bin", &s.clipVersion, 8, 32<<20
 		}
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-		if err != nil || (clip && len(raw)%4 != 0) || (!clip && !json.Valid(raw)) {
+		valid := false
+		switch {
+		case projection:
+			valid = len(raw) == unityMaskBytes
+		case sprite:
+			valid = len(raw) == unitySpriteBytes
+		case filters:
+			valid = len(raw) == 2*filterBytes
+		case clip:
+			valid = len(raw)%4 == 0
+		default:
+			valid = json.Valid(raw)
+		}
+		if err != nil || !valid {
 			w.WriteHeader(400)
 			return
 		}
@@ -342,8 +364,10 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(500)
 			return
 		}
-		*version++
-		binary.LittleEndian.PutUint32(s.surface[offset:], *version)
+		if !filters && !sprite && !projection {
+			*version++
+			binary.LittleEndian.PutUint32(s.surface[offset:], *version)
+		}
 		w.WriteHeader(204)
 		return
 	}
@@ -364,9 +388,14 @@ func (a *App) unityFrame(w http.ResponseWriter, r *http.Request) {
 const unitySkinFloats = 13
 const unityLightingFloats = 8
 const unitySkinScaleFloats = 2
+const unitySoftGlowFloats = 5
+const unityParticleFloats = 19
+const unityPhotoFloats = 27
+const unityMaskBytes = 512 * 512
+const unitySpriteBytes = 256 * 256 * 4
 const unityUVHeader = 11
 const unityUVSlots = 256
-const unityTrailerBytes = (5 + 14 + 1 + 4 + 5 + 3 + 4 + unitySkinFloats + unityLightingFloats + unitySkinScaleFloats + unityUVHeader + unityUVSlots) * 4
+const unityTrailerBytes = (5 + 14 + 1 + 4 + 5 + 3 + 4 + unitySkinFloats + unityLightingFloats + unitySkinScaleFloats + 2 + unitySoftGlowFloats + unityParticleFloats + unityPhotoFloats + unityUVHeader + unityUVSlots) * 4
 
 func unityPoseDimensions(raw []byte, size int) (int, int) {
 	// Optional trailers: VMD camera, Unity compositing, brow rate, previous face selection and weights,
@@ -377,7 +406,7 @@ func unityPoseDimensions(raw []byte, size int) (int, int) {
 	}
 	flags := math.Float32frombits(binary.LittleEndian.Uint32(raw[47*4:]))
 	// Bits 11–12 select the sampling mode without adding a trailer.
-	if !(flags >= 0 && flags <= 8191 && flags == float32(int(flags))) {
+	if !(flags >= 0 && flags <= 131071 && flags == float32(int(flags))) {
 		return 0, 0
 	}
 	if int(flags)&1 != 0 {
@@ -436,6 +465,78 @@ func unityPoseDimensions(raw []byte, size int) (int, int) {
 				return 0, 0
 			}
 			size += 4
+		}
+	}
+	if int(flags)&8192 != 0 {
+		if int(flags)&8 == 0 || len(raw) < size+8 {
+			return 0, 0
+		}
+		revision := math.Float32frombits(binary.LittleEndian.Uint32(raw[size:]))
+		mix := math.Float32frombits(binary.LittleEndian.Uint32(raw[size+4:]))
+		if revision < 1 || revision > 0xffffff || revision != float32(int(revision)) || mix < 0 || mix > 1 {
+			return 0, 0
+		}
+		size += 8
+	}
+	if int(flags)&16384 != 0 {
+		if int(flags)&8 == 0 || len(raw) < size+unitySoftGlowFloats*4 {
+			return 0, 0
+		}
+		for i := 0; i < unitySoftGlowFloats; i++ {
+			v := math.Float32frombits(binary.LittleEndian.Uint32(raw[size:]))
+			if !(v >= 0 && v <= 1) {
+				return 0, 0
+			}
+			size += 4
+		}
+	}
+	if int(flags)&32768 != 0 {
+		if int(flags)&8 == 0 || len(raw) < size+unityParticleFloats*4 {
+			return 0, 0
+		}
+		// Match PreviewParticles.cs, including signed travel and rotation.
+		for i, bounds := range [unityParticleFloats][2]float32{
+			{0, 1}, {0, 1}, {0, 1}, {0, 1}, {-1e7, 1e7}, {-1e7, 1e7}, {0, 1e7}, {.45, 20},
+			{0, 1}, {0, 1}, {0, 1}, {0, 1}, {-1e7, 1e7}, {0, 1}, {0, 1}, {0, 1}, {0, 1}, {0, 1}, {0, 0xffffff},
+		} {
+			v := math.Float32frombits(binary.LittleEndian.Uint32(raw[size+i*4:]))
+			if !(v >= bounds[0] && v <= bounds[1]) || i == unityParticleFloats-1 && float32(int(v)) != v {
+				return 0, 0
+			}
+		}
+		size += unityParticleFloats * 4
+	}
+	if int(flags)&65536 != 0 {
+		if int(flags)&8 == 0 || len(raw) < size+unityPhotoFloats*4 {
+			return 0, 0
+		}
+		var mode float32
+		for i := 0; i < unityPhotoFloats; i++ {
+			value := math.Float32frombits(binary.LittleEndian.Uint32(raw[size:]))
+			size += 4
+			switch i {
+			case 10:
+				if value != 0 && value != 1 {
+					return 0, 0
+				}
+			case 12:
+				if value < 0 || value > 4 || value != float32(int(value)) {
+					return 0, 0
+				}
+				mode = value
+			case 25:
+				if !(value >= 0 && value <= 1e7) {
+					return 0, 0
+				}
+			case 26:
+				if value < 0 || value > 0xffffff || value != float32(int(value)) || (mode == 4) != (value > 0) {
+					return 0, 0
+				}
+			default:
+				if !(value >= 0 && value <= 1) {
+					return 0, 0
+				}
+			}
 		}
 	}
 	if int(flags)&1024 != 0 {
@@ -724,7 +825,7 @@ func (s *unitySession) cleanWork() {
 		// Only the process directory (log, plugin files and isolated config)
 		// must survive the first scene. Discard card data and draft snapshots.
 		os.RemoveAll(filepath.Join(s.work, "card1"))
-		for _, file := range []string{"request.json", "clip.bin", "stock.json", "draft.json", "skin-maps.bin"} {
+		for _, file := range []string{"request.json", "clip.bin", "stock.json", "draft.json", "filters.rgb", "particle.rgba", "projection.r8", "skin-maps.bin"} {
 			os.Remove(filepath.Join(s.work, file))
 		}
 	} else {

@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createPostFX,postSettings,previewLookup} from "../frontend/model-postfx.js";
+import {softGlowFrame} from "../frontend/model-lighting.js";
 import {HalfFloatType,UnsignedByteType} from "../frontend/vendor/model/three.js";
 
 test("local game lookup preserves RGB slice order and rejects truncated data",async t=>{
@@ -120,6 +121,32 @@ test("bloom filters linear half- and quarter-size buffers, keeps the stencil and
   post.configure({enabled:false});
   draw();
   assert.deepEqual(passes,[null]);
+  post.dispose();
+});
+
+test("photographic diffusion remains independent of game bloom and releases both scales",()=>{
+  const {post,draw,passes,steps}=fixture();
+  assert.equal(softGlowFrame([0,50,50,50,0]),null);
+  assert.equal(softGlowFrame([45,50,50,NaN,0]),null);
+  const softGlow=softGlowFrame([70,40,50,20,0]);
+  assert.deepEqual(softGlow,[.7,.4,.5,.2,.5]);
+  assert.deepEqual(softGlowFrame([120,20,-1,40,-100]),[1,.2,0,.4,0]);
+  post.configure({bloom:false,softGlow});
+  draw();
+  assert.deepEqual(passes.map(p=>p?.width),[1001,251,251,251,126,126,126,126,126,undefined]);
+  assert.equal(steps[0].threshold,-2);
+  assert.equal(steps[3].threshold,-1);
+  const targets=new Set(passes.slice(1,-1));
+  assert.equal(targets.size,4);
+  let released=0;
+  for(const rt of targets)rt.addEventListener("dispose",()=>released++);
+  post.configure({bloom:false,softGlow:null});
+  draw();
+  assert.deepEqual(passes.map(p=>p?.width),[1001,undefined]);
+  post.configure({enabled:false,softGlow});
+  draw();
+  assert.deepEqual(passes,[null]);
+  assert.equal(released,4);
   post.dispose();
 });
 

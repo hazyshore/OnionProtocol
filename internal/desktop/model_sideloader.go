@@ -115,6 +115,9 @@ func makePreviewCatalog(scan modScanSource, enabled bool) *previewCatalog {
 		// Only pass enabled candidates to the reader. The actual category
 		// and texture must be confirmed in the archive's character list.
 		hint := strings.ToLower(m.GUID + " " + m.File + " " + m.Name + " " + strings.Join(m.Evidence, " "))
+		if strings.Contains(hint, "filter_") || containsModText(strings.ToLower(m.File+" "+m.Name), "filter", " lut", "滤镜", "フィルタ") {
+			c.filterSources = append(c.filterSources, entries[id])
+		}
 		if m.Lists > 0 && (containsModText(hint, "ramp", "shadow", "陰影", "阴影") || m.Size <= 128<<10 && m.Bundles > 0) {
 			c.rampSources = append(c.rampSources, modelFields{"path": m.Path, "guid": m.GUID, "size": m.Size})
 		}

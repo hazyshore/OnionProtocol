@@ -5,7 +5,7 @@
   const lighting=get("lighting"),drawers=[...get("utilities").querySelectorAll(".model-effects")];
   const openDrawer=()=>drawers.find(d=>d.open);
   function closeDrawers(){for(const d of drawers)d.open=false;}
-  let toon,heels,skin,advanced;
+  let toon,heels,skin,advanced,filters,soft,particles,photo;
   const scenery=window.onionModelBackground(get,applyEffects);
   const wideDisplay=matchMedia("(color-gamut: p3)");
   const actions=get("list"), search=get("search"), controls=window.onionModelControls;
@@ -269,6 +269,7 @@
       }
       for(const bar of drawer.querySelectorAll("footer[data-for]"))bar.hidden=bar.dataset.for!==tab.getAttribute("aria-controls");
       drawer.querySelector(".model-effects-body").scrollTop=0;
+      if(tab.getAttribute("aria-controls")==="model-filters")filters?.scan();
       if(comparing){compareLight();applyEffects();}
     };
   }
@@ -334,7 +335,9 @@
     for (const field of get("post").querySelectorAll("input")) {
       if (field!==get("post-enabled")) field.disabled=!enabled||(!bloom&&field.id.startsWith("model-bloom-"));
     }
-    return {enabled,bloom,grade:ratio("grade"),gain:ratio("bloom-gain"),haloStrength:ratio("bloom-halo"),
+    const filter=filters?.current(enabled);
+    get("grade").disabled=!enabled||!!filter;
+    return {enabled,bloom,filter,softGlow:soft?.frame(),grade:filter?ratio("filter-strength"):ratio("grade"),gain:ratio("bloom-gain"),haloStrength:ratio("bloom-halo"),
       threshold:ratio("bloom-threshold"),radius:ratio("bloom-radius"),
       exposure:Number(get("exposure").value),contrast:ratio("contrast"),saturation:ratio("saturation"),
       temperature:ratio("temperature"),occlusion:ratio("occlusion"),aperture:ratio("aperture"),vignette:ratio("vignette")};
@@ -429,7 +432,7 @@
     const activeGamut=viewer.configure({physics,torsoProfile,adaptive:get("adaptive").checked,antiAliasing:Number(get("aa").value),gamut:gamut.value,wide:wideDisplay.matches,
       eyeShape:controls.face.eye,mouthShape:controls.face.mouth,
       background,skinShadow:shadow ? .08 : ratio("skin-shadow"),skinFinish:skin?.frame(),advancedLighting:advanced?.frame(),
-      skinScale:skin?.scaleFrame(),
+      skinScale:skin?.scaleFrame(),particles:particles?.settings(),photo:photo?.frame(),
       shadowDepth:shadow?toon.original.shadow/100:ratio("shadow-depth"),shadowTone:shadow?0:ratio("shadow-tone"),softness:shadow ? .08 : ratio("softness"),post:postOptions(),
       timeOfDay:Number(time)/100,brightness:original?1:ratio("brightness"),blink:get("blink").checked,
       inertia:Number(get("inertia").value)/100,physicsGroups,
@@ -481,6 +484,7 @@
   };
   get("post-reset").onclick=()=>{
     resetInputs(get("post"));
+    filters?.reset();
     applyEffects();
   };
   page.addEventListener("pointerdown",e=>{
@@ -576,6 +580,10 @@
     }
   }
   function release(keep=false,switching=false) {
+    photo?.detach(keep);
+    particles?.detach(keep);
+    soft?.detach(keep);
+    filters?.detach(keep);
     skin?.detach(keep);
     get("aa").disabled=true;
     advanced?.detach(keep);
@@ -1001,8 +1009,12 @@
         (changes,shoes=card.shoes)=>open(path,card.outfit,null,shoes,trialPath,null,changes),
         pose=>viewer?.sculptPose(pose),()=>materialEditor);
       const lightingUI=await import("./model-lighting.js");
+      filters??=(await import("./model-filters.js")).filterPanel(get,applyEffects);
       toon??=lightingUI.lightingPanel(get,applyEffects);
       advanced??=lightingUI.advancedLightingPanel(get,applyEffects);
+      soft??=lightingUI.softGlowPanel(get,applyEffects);
+      particles??=(await import("./model-particles.js")).particlePanel(get,applyEffects);
+      photo??=(await import("./model-photo.js")).photoPanel(get,applyEffects,{particles,filters,soft,advanced});
       skin??=(await import("./model-skin.js")).skinPanel(get,applyEffects);
       heels??=(await import("./model-heels.js")).heelPanel(get,pose=>{
         if(viewer){viewer.setShoePose(pose);view(0);}
@@ -1018,11 +1030,12 @@
       if (serial!==ticket) { result.dispose();return; }
       viewer=result;
       card=info;
-      if(!unityOnly)skin.attach(null,"");
+      if(!unityOnly){skin.attach(null,"");soft.attach(true);}
       showMissingMods(info);
       pluginState=state;
       trialPath=coordinate;
       graphicDefaults(info,packet.globals,keep);
+      filters.load(info,keep);
       if (!keep) get("eyes").value=get("eyes").defaultValue=String(Math.round(100*(info.eyesOpen??1)));
       if (!keep) get("blink").checked=get("blink").defaultChecked=!!info.blink;
       syncMaterialToggle();
@@ -1179,12 +1192,16 @@
   const unityController=window.onionUnityController?.({
     beforeAttach:(current,status,url)=>{
       get("aa").disabled=!status?.antiAliasing;
+      filters?.supported(!!status?.filterLut);
       advanced?.attach(status);
+      soft?.attach(!!status?.softGlow);
+      particles?.attach(status?.particles);
+      photo?.attach(status?.photo);
       skin?.attach(status,url);
       if(pluginState.heels!==false)heels?.load(current,status);
     },
     firstFrame:()=>controls.preload(card),
-    loadError:()=>{advanced?.detach(true);skin?.detach(true);if(card&&!card.trialName)controls.outfitStage(card.outfit,-2);},
+    loadError:()=>{photo?.detach(true);particles?.detach(true);advanced?.detach(true);skin?.detach(true);if(card&&!card.trialName)controls.outfitStage(card.outfit,-2);},
     api,get,notice:controls.notice,current:()=>({viewer,id:card?.id,game:card?.game,settings:pluginState})
   });
   const diagnosis=get("diagnosis-section"),feedback=get("diagnosis-status"),save=get("diagnosis-save");

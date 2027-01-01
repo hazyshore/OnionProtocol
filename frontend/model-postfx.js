@@ -12,10 +12,18 @@ const downsample=`
 varying vec2 coord;
 uniform sampler2D source;
 uniform vec2 strideUV;
-uniform float threshold, exposure;
+uniform float threshold, exposure, softCut;
+uniform bool maker;
 uniform vec3 whiteBalance;
 vec3 extractBright(vec2 uv) {
-  vec3 c=texture2D(source,uv).rgb;
+  vec4 texel=texture2D(source,uv);
+  vec3 c=texel.rgb;
+  if(threshold< -1.5){
+    vec3 lit=c*(maker?vec3(1.):exposure*whiteBalance)/max(.0001,texel.a);
+    float cut=.02+.88*softCut*softCut;
+    float mask=smoothstep(cut*.52,cut+.14,dot(lit,vec3(.2126,.7152,.0722)));
+    return min(lit,vec3(1.4))*texel.a*mask;
+  }
   if(threshold<0.) return c;
   // Apply exposure once to the source, before both bloom and tone mapping.
   // Threshold channels independently: warm highlights spill warm light even
@@ -99,7 +107,8 @@ void main(){
 }`;
 const composite=`
 varying vec2 coord;
-uniform sampler2D source, depthMap, glowNear, glowFar;
+uniform sampler2D source, depthMap, glowNear, glowFar, softCore, softWide;
+uniform float softStrength, softVeil, softTint;
 uniform bool maker;
 ${lookupCode}
 uniform vec2 pixel, clipRange;
@@ -184,6 +193,27 @@ void main() {
   glow=clamp(mix(vec3(gray),glow,saturation),0.,1.);
   vec3 rgb=display*alpha+glow*haze;
   alpha+=haze;
+  if(softStrength>0.){
+    vec3 core=texture2D(softCore,coord).rgb,wide=texture2D(softWide,coord).rgb;
+    vec3 light=mix(core,wide,.58);
+    float energy=dot(light,vec3(.2126,.7152,.0722));
+    vec3 tint=mix(light,vec3(energy),.45+.25*softVeil)*(1.+softTint*vec3(.34,-.10,-.14));
+    float detail=mix(.22,1.,smoothstep(.025,.52,dot(display,vec3(.2126,.7152,.0722))));
+    vec3 scatter=tint*(.85*detail+.35*softVeil)+mix(wide,vec3(dot(wide,vec3(.2126,.7152,.0722))),.6)*softVeil*.42;
+    float preserve=1.-.44*smoothstep(.14,.72,energy);
+    float fog=(1.-alpha)*(1.-exp(-softStrength*energy*(2.8+2.2*softVeil)));
+    vec3 edgeLight=mix(tint/max(.0001,max(max(tint.r,tint.g),tint.b)),vec3(1.),.45+.35*backdrop);
+    // Same chroma-preserving lift as UnityComposite. Keep the light
+    // outside the silhouette independent of the surface correction.
+    float high=max(display.r,max(display.g,display.b)),low=min(display.r,min(display.g,display.b));
+    vec3 hue=display/max(.0001,high);
+    float protect=smoothstep(.035,.28,(high-low)/max(.0001,high));
+    vec3 screen=(1.-display)*(1.-exp(-softStrength*scatter*1.4));
+    float lift=(1.-high)*(1.-exp(-softStrength*energy*(.8+.6*softVeil)));
+    float lit=smoothstep(.025,.62,dot(display,vec3(.2126,.7152,.0722)));
+    rgb+=preserve*lit*mix(screen,hue*lift,protect)*scene.a+edgeLight*fog;
+    alpha+=fog;
+  }
   vec2 pos=coord*2.-1.;
   float edge=vignette*smoothstep(.26,1.92,dot(pos,pos));
   gl_FragColor=vec4(rgb*(1.-edge),alpha+(1.-alpha)*edge);
@@ -193,6 +223,11 @@ export function postSettings(settings={}) {
   const limit=(n,def,min=0,max=1)=>Number.isFinite(n)?Math.max(min,Math.min(max,n)):def;
   return {
     enabled:settings.enabled!==false,
+    softStrength:limit(settings.softGlow?.[0],0),
+    softSpread:limit(settings.softGlow?.[1],0),
+    softCut:limit(settings.softGlow?.[2],0),
+    softVeil:limit(settings.softGlow?.[3],0),
+    softTint:limit(settings.softGlow?.[4],.5)*2-1,
     maker:settings.maker===true,
     bloom:settings.bloom===false?0:limit(settings.gain,.22,0,2),
     threshold:limit(settings.threshold,.81,0,1.5),
@@ -217,6 +252,11 @@ export async function previewLookup(id){
     if(response.status!==200)return null;
     const rgb=new Uint8Array(await response.arrayBuffer());
     if(rgb.length!==32*32*32*3)return null;
+    return lookupMap(rgb);
+  }catch{return null;}
+}
+
+function lookupMap(rgb){
     const data=new Uint8Array(1024*32*4);
     for(let i=0,j=0;i<rgb.length;i+=3,j+=4){
       data[j]=rgb[i];data[j+1]=rgb[i+1];data[j+2]=rgb[i+2];data[j+3]=255;
@@ -225,14 +265,13 @@ export async function previewLookup(id){
     map.isDataTexture=true;map.flipY=false;map.generateMipmaps=false;
     map.minFilter=map.magFilter;map.needsUpdate=true;
     return map;
-  }catch{return null;}
 }
 
 export function createPostFX(renderer,lookup=null) {
   const screen=new T.Scene(), screenCamera=new T.OrthographicCamera(-1,1,1,-1,0,1);
   const value=v=>({value:v});
   const u={source:value(null),depthMap:value(null),glowNear:value(null),glowFar:value(null),
-    gameLookup:value(lookup),hasLookup:value(!!lookup),
+    softCore:value(null),softWide:value(null),gameLookup:value(lookup),hasLookup:value(!!lookup),
     strideUV:value(new T.Vector2()),pixel:value(new T.Vector2()),clipRange:value(new T.Vector2()),
     pixelRatio:value(1),focus:value(1),whiteBalance:value(new T.Vector3(1,1,1))};
   let settings=postSettings(), targets=null, unavailable=false;
@@ -249,7 +288,7 @@ export function createPostFX(renderer,lookup=null) {
     if (!targets) return;
     for (const rt of Object.values(targets)) rt.dispose();
     targets=null;
-    for (const key of ["source","depthMap","glowNear","glowFar"]) u[key].value=null;
+    for (const key of ["source","depthMap","glowNear","glowFar","softCore","softWide"]) u[key].value=null;
   }
 
   function allocate(w,h) {
@@ -290,7 +329,7 @@ export function createPostFX(renderer,lookup=null) {
     renderer.setRenderTarget(main);
     renderer.render(scene,camera);
     const ratio=renderer.getPixelRatio();
-    const maker=settings.maker&&!!lookup;
+    const maker=settings.maker&&u.hasLookup.value;
     u.maker.value=maker;
     let input=main;
     if(maker){
@@ -327,6 +366,27 @@ export function createPostFX(renderer,lookup=null) {
     } else {
       u.glowNear.value=u.glowFar.value=input.texture;
     }
+    if(settings.softStrength>0){
+      // The same two radii as the Unity compositor, scaled to viewport height.
+      const temp=scale=>new T.WebGLRenderTarget(Math.ceil(w/scale),Math.ceil(h/scale),
+        {type:main.texture.type,depthBuffer:false,stencilBuffer:false});
+      const core=targets.softCore??=temp(4),coreTemp=targets.coreTemp??=temp(4);
+      const wide=targets.softWide??=temp(8),wideTemp=targets.wideTemp??=temp(8);
+      const reach=.28+1.6*settings.softSpread;
+      const span=Math.max(.45,core.height*reach/172);
+      u.threshold.value=-2;
+      pass(reduce,input,core,1,1);
+      pass(smooth,core,coreTemp,span,0);
+      pass(smooth,coreTemp,core,0,span);
+      u.threshold.value=-1;
+      pass(reduce,core,wide,.5,.5);
+      for(const divisor of [135,84]){
+        const step=Math.max(.55,wide.height*reach/divisor);
+        pass(diffuse,wide,wideTemp,step,0);
+        pass(diffuse,wideTemp,wide,0,step);
+      }
+      u.softCore.value=core.texture;u.softWide.value=wide.texture;
+    }
     u.depthMap.value=main.depthTexture;
     u.clipRange.value.set(camera.near,camera.far);
     u.pixel.value.set(1/w,1/h);
@@ -335,7 +395,20 @@ export function createPostFX(renderer,lookup=null) {
     pass(finish,input,null,0,0);
   }
 
+  let pair,mix,custom;
   return {draw,configure(next) {
+    if(pair!==next.filter?.pair||mix!==next.filter?.mix){
+      pair=next.filter?.pair;mix=next.filter?.mix;
+      custom?.dispose();
+      custom=null;
+      if(pair){
+        const rgb=new Uint8Array(pair.length/2);
+        for(let i=0;i<rgb.length;i++)rgb[i]=Math.round(pair[i]*(1-mix)+pair[i+rgb.length]*mix);
+        custom=lookupMap(rgb);
+      }
+      u.gameLookup.value=custom||lookup;
+      u.hasLookup.value=!!u.gameLookup.value;
+    }
     settings=postSettings(next);
     for (const [k,v] of Object.entries(settings)) u[k].value=v;
     const t=settings.temperature;
@@ -343,6 +416,7 @@ export function createPostFX(renderer,lookup=null) {
     if (!settings.enabled) release();
   },dispose(){
     release();
+    custom?.dispose();
     lookup?.dispose();
     quad.geometry.dispose();
     for (const mat of [reduce,smooth,finish,gradePass,extract,diffuse]) mat.dispose();

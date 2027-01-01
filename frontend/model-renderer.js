@@ -14,6 +14,7 @@ import {createPartGroups,hiddenGarments,convertedBra,environment,partGroup,previ
 import {fitSleeves,fitOverInner,separateLining,fitSailorTie} from "./model-clothing.js";
 import {unityTextureHeaders} from "./model-unity-textures.js";
 import {createShading} from "./model-shading.js";
+import {particleClock} from "./model-particles.js";
 import {createPostFX,previewLookup} from "./model-postfx.js";
 import {planCharacter} from "./model-character.js";
 import {createMaterialSession} from "./model-material-session.js";
@@ -429,6 +430,8 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     lens.quaternion.copy(table.root.quaternion).multiply(shot.q);
     return lens;
   }
+  const particleTime=particleClock();
+  let photoTime=0;
   function draw() {
     shading.opSeconds.value=time;
     shading.orientHair(restUp,rig.head.matrixWorld,table.root.matrix);
@@ -444,6 +447,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       // between solver ticks without speeding up the 60 Hz physics.
       const motionTime=surface.smoothMotion&&sample?.encode?time+elapsed*speed:time;
       surface.request({playing:speed!==0,camera:lens,floor,hairUp:shading.hairUp,root:table.root,eyeShape:shownEye,mouthShape:shownMouth,openness,browOpen,lips:shownLips,lightingOptions,irisShift,time:motionTime,mix:expressionMix,physics:dynamics.stream(),
+        photoTime,particles:particleTime.frame(lightingOptions.particles,lens===camera?camera.position.distanceTo(target):-focusPoint.z),
         motion:sample?.encode?sample:null,poseEffects,shoePose});
       if (surface.ready||surface.waiting) return;
     }
@@ -807,6 +811,8 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     camera.lookAt(target);
   }
   function advance(seconds=tick,redraw=false) {
+    if(speed)particleTime.advance(lightingOptions?.particles,seconds);
+    if(speed&&lightingOptions?.photo&&!lightingOptions.photo.frozen)photoTime+=Math.min(.1,Math.max(0,seconds));
     if(player&&speed){
       const next=player.advance(seconds,speed);
       sampleDance(next,next<time||next-time>.25,seconds);
@@ -858,8 +864,8 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     canvas.style.background=lighting.background;
     // The local game LUT expects an ungraded input. Keep the game's
     // own colour response when post-processing or the LUT is unavailable.
-    const useLookup=!!lookup&&options.post.enabled;
-    lightingOptions={...options,useLookup,lighting,maker:makerGrade&&useLookup,
+    const useLookup=!!(lookup||options.post.filter)&&options.post.enabled;
+    lightingOptions={...options,useLookup,lighting,maker:(makerGrade||!!options.post.filter)&&useLookup,
       hiddenGarments:hiddenGarments(parts)};
     const elevation=lighting.height*.52;
     light.position.set(2.8*Math.sin(angle),light.target.position.y+elevation,2.8*Math.cos(angle));
@@ -882,7 +888,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       }
     }
     shading.configure({...options,useLookup,lighting,parts});
-    post?.configure({...options.post,backdrop:lighting.backdrop,maker:makerLens&&useLookup});
+    post?.configure({...options.post,backdrop:lighting.backdrop,maker:(makerLens||!!options.post.filter)&&useLookup});
     dynamics.configure(options.physics,options.wind,options.inertia,options.physicsGroups,options.torsoProfile);
     blink=options.blink??info.blink;
     eyeOpen=options.eyeOpen??1;

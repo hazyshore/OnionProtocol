@@ -156,6 +156,133 @@ func TestUnityFrameTrailers(t *testing.T) {
 	check(8.5, base+14, false, 400)
 }
 
+func TestUnityFilterTrailer(t *testing.T) {
+	const base = 48
+	raw := make([]byte, (base+14+2)*4)
+	put := func(i int, v float32) { binary.LittleEndian.PutUint32(raw[4*i:], math.Float32bits(v)) }
+	put(0, 64)
+	put(1, 64)
+	put(47, 8|8192)
+	for _, tc := range []struct {
+		rev, mix float32
+		ok       bool
+	}{
+		{1, 0, true}, {2, 1, true}, {0, .5, false}, {.5, 1, false}, {1, 1.1, false}, {1, -.1, false}, {1, float32(math.NaN()), false},
+	} {
+		put(base+14, tc.rev)
+		put(base+15, tc.mix)
+		w, _ := unityPoseDimensions(raw, base*4)
+		if (w == 64) != tc.ok {
+			t.Fatal(tc, w)
+		}
+	}
+}
+
+func TestUnitySoftGlowTrailer(t *testing.T) {
+	// A filter pair and advanced lighting can be active at the same time.
+	const start = 48 + 14 + unityLightingFloats + 2
+	raw := make([]byte, (start+unitySoftGlowFloats)*4)
+	put := func(i int, v float32) { binary.LittleEndian.PutUint32(raw[4*i:], math.Float32bits(v)) }
+	put(0, 128)
+	put(1, 64)
+	put(47, 8|256|8192|16384)
+	put(start-2, 1)
+	for i := 0; i < unitySoftGlowFloats; i++ {
+		put(start+i, .5)
+	}
+	check := func(data []byte, want int) {
+		t.Helper()
+		if width, _ := unityPoseDimensions(data, 48*4); width != want {
+			t.Fatalf("width %d want %d", width, want)
+		}
+	}
+	check(raw, 128)
+	check(raw[:len(raw)-4], 0)
+	for i := 0; i < unitySoftGlowFloats; i++ {
+		for _, bad := range []float32{-.1, 1.1, float32(math.NaN())} {
+			put(start+i, bad)
+			check(raw, 0)
+		}
+		put(start+i, 1)
+	}
+	check(raw, 128)
+	put(47, 16384)
+	check(raw[:(48+unitySoftGlowFloats)*4], 0)
+}
+
+func TestUnityParticleTrailer(t *testing.T) {
+	const start = 48 + 14 + unityLightingFloats + 2 + unitySoftGlowFloats
+	raw := make([]byte, (start+unityParticleFloats)*4)
+	put := func(i int, v float32) { binary.LittleEndian.PutUint32(raw[4*i:], math.Float32bits(v)) }
+	put(0, 128)
+	put(1, 64)
+	put(47, 8|256|8192|16384|32768)
+	put(48+14+unityLightingFloats, 1)
+	settings := [unityParticleFloats]float32{.47, .55, .68, .95, 90, -.41, 31, 3, 1, .5, .1, .4, -20, .5, 1, .2, .3, .6, 3}
+	for i, v := range settings {
+		put(start+i, v)
+	}
+	check := func(data []byte, want int) {
+		t.Helper()
+		if width, _ := unityPoseDimensions(data, 48*4); width != want {
+			t.Fatalf("width %d want %d", width, want)
+		}
+	}
+	check(raw, 128)
+	check(raw[:len(raw)-4], 0)
+	for i, bad := range [unityParticleFloats]float32{1.1, -1, 1.1, -1, -1e8, float32(math.Inf(-1)), float32(math.NaN()), 0, -1, -1, -1, -1, 1e8, -1, -1, -1, -1, -1, .5} {
+		put(start+i, bad)
+		check(raw, 0)
+		put(start+i, settings[i])
+	}
+	put(47, 32768)
+	check(raw[:(48+unityParticleFloats)*4], 0)
+}
+
+func TestUnityPhotoTrailer(t *testing.T) {
+	const start = 48 + 14 + unityLightingFloats + 2 + unitySoftGlowFloats + unityParticleFloats
+	raw := make([]byte, (start+unityPhotoFloats+unityUVHeader+1)*4)
+	put := func(i int, v float32) { binary.LittleEndian.PutUint32(raw[i*4:], math.Float32bits(v)) }
+	flags := float32(8 | 256 | 8192 | 16384 | 32768 | 65536 | 1024)
+	put(0, 256)
+	put(1, 256)
+	put(47, flags)
+	put(48+14+unityLightingFloats, 1)
+	put(start-unityParticleFloats+7, 4)
+	put(start+10, 1)
+	put(start+12, 4)
+	put(start+25, 300)
+	put(start+26, 3)
+	uv := start + unityPhotoFloats
+	put(uv+8, 1)
+	put(uv+9, 1)
+	put(uv+10, 1)
+	put(uv+11, 4096)
+	check := func(body []byte, want int) {
+		t.Helper()
+		if w, _ := unityPoseDimensions(body, 48*4); w != want {
+			t.Fatalf("width %d want %d", w, want)
+		}
+	}
+	check(raw, 256)
+	check(raw[:len(raw)-4], 0)
+	for _, bad := range []struct {
+		i int
+		v float32
+	}{{10, .5}, {12, 5}, {12, 3}, {12, 2.2}, {22, -1}, {23, 1.01}, {24, float32(math.NaN())}, {25, -.1}, {26, -1}, {26, 0}, {26, 1.4}} {
+		offset := start + bad.i
+		old := math.Float32frombits(binary.LittleEndian.Uint32(raw[offset*4:]))
+		put(offset, bad.v)
+		check(raw, 0)
+		put(offset, old)
+	}
+	put(start+12, 2)
+	put(start+26, 0)
+	check(raw, 256)
+	put(47, 65536)
+	check(raw[:(48+unityPhotoFloats)*4], 0)
+}
+
 func TestUnityUVMarkerTrailer(t *testing.T) {
 	const start = 48 + unitySkinFloats + unityLightingFloats + unitySkinScaleFloats
 	raw := make([]byte, (start+unityUVHeader+2)*4)

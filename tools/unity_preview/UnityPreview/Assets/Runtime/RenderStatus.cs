@@ -5,7 +5,7 @@ using UnityEngine;
 // Count renderer slots after automatic material selection and before live edits.
 internal sealed partial class Actor {
     [Serializable] sealed class Status {
-        public bool liveLighting=true,skinFinish,advancedLighting=true,skinScale=true,antiAliasing=true;
+        public bool liveLighting=true,skinFinish,advancedLighting=true,skinScale=true,antiAliasing=true,filterLut=true,softGlow=true,particles,photo;
         public int shoeSlot;
         public int contours,alphaRepairs,cutouts,maskDyes;
         public int total,bound,requested,matched,properties,recovered,irisChannels,irisProfiles;
@@ -14,7 +14,9 @@ internal sealed partial class Actor {
         public List<string> shaders=new List<string>(), fallback=new List<string>(), alignedReasons=new List<string>();
     }
     public string RenderStatus(bool picking=false,bool skinFinish=false){
-        var report=new Status{shoeSlot=ShoeSlot,picking=picking,uvPicking=picking&&PreviewPlayer.SupportsUVPick,skinFinish=skinFinish,identity=identity!=null,file=fileBound,reload=reloadConfirmed,
+        var spriteShader=Resources.Load<Shader>("PreviewParticles");
+        var photoShader=Resources.Load<Shader>("PhotoEffects");
+        var report=new Status{photo=photoShader&&photoShader.isSupported&&photoShader.passCount==4,particles=spriteShader&&spriteShader.isSupported,shoeSlot=ShoeSlot,picking=picking,uvPicking=picking&&PreviewPlayer.SupportsUVPick,skinFinish=skinFinish,identity=identity!=null,file=fileBound,reload=reloadConfirmed,
             coordinate=coordinateConfirmed,extended=extensions!=null,
             properties=wardrobe?.Properties??0,recovered=wardrobe?.RecoveredCount??0};
         if(report.recovered>0)report.topEdits.AddRange(wardrobe.AppliedTopEdits);

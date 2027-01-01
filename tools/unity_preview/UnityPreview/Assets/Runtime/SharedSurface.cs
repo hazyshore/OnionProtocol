@@ -462,6 +462,24 @@ public sealed partial class PreviewPlayer {
             trailer+=skinScales.Length;
         }
         else skinScales[0]=skinScales[1]=1;
+        if((flags&8192)!=0){
+            Marshal.Copy(IntPtr.Add(input,16+4*trailer),filterParams,0,2);
+            trailer+=2;
+            SetFilters((int)filterParams[0],filterParams[1]);
+        }else useFilters=false;
+        if((flags&16384)!=0){
+            Marshal.Copy(IntPtr.Add(input,16+4*trailer),softGlow,0,softGlow.Length);
+            trailer+=softGlow.Length;
+        }else softGlow[0]=0;
+        if((flags&32768)!=0){
+            Marshal.Copy(IntPtr.Add(input,16+4*trailer),particles,0,particles.Length);
+            trailer+=particles.Length;
+        }else particles[0]=0;
+        photoActive=(flags&65536)!=0&&finish;
+        if(photoActive){
+            Marshal.Copy(IntPtr.Add(input,16+4*trailer),photo,0,photo.Length);
+            trailer+=photo.Length;
+        }
         ReadUVMarker(input,trailer,(flags&1024)!=0);
         current.SetShoePose(adjustShoes?shoePose:null);
         Shader.SetGlobalVector("_OpGaze",gaze);
@@ -567,7 +585,7 @@ public sealed partial class PreviewPlayer {
         Render(false);
         double sceneEnd=Now,postEnd=0;
         var old=RenderTexture.active;
-        RenderTexture converted=null,finished=null,outlined=null;
+        RenderTexture converted=null,finished=null,outlined=null,litPhoto=null,preLens=null;
         try{
             if(linear||details){
                 // Preserve linear premultiplied coverage through the post passes.
@@ -575,10 +593,18 @@ public sealed partial class PreviewPlayer {
                 displaySurface.SetFloat("_LinearTransfer",finish&&linear?1:0);
                 converted=RenderTexture.GetTemporary(w,h,0,finish&&linear?format:RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
                 Graphics.Blit(target,converted,displaySurface,0);
+                if(photoActive)photoActive=SetupPhoto(projection,h);
+                if(PhotoSurface){
+                    litPhoto=RenderTexture.GetTemporary(w,h,0,converted.format,RenderTextureReadWrite.Linear);
+                    Graphics.Blit(converted,litPhoto,photoMaterial,0);
+                }
+                if(finish&&particles[0]>0&&particles[3]>0)DrawParticles(litPhoto?litPhoto:converted,projection);
             }
             if(finish){
                 finished=RenderTexture.GetTemporary(w,h,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
-                FinishFrame(converted,finished,linear);
+                if(PhotoLens)preLens=RenderTexture.GetTemporary(w,h,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
+                FinishFrame(litPhoto?litPhoto:converted,preLens?preLens:finished,linear);
+                if(preLens)ApplyLens(preLens,finished);
             }
             var frame=finished?finished:converted?converted:target;
             // The normal V3 compositor applies the outline in its final pass.
@@ -604,6 +630,8 @@ public sealed partial class PreviewPlayer {
             capture.ReadPixels(new Rect(0,0,w,h),0,0,false);
         }finally{
             RenderTexture.active=old;
+            if(litPhoto)RenderTexture.ReleaseTemporary(litPhoto);
+            if(preLens)RenderTexture.ReleaseTemporary(preLens);
             if(outlined)RenderTexture.ReleaseTemporary(outlined);
             if(finished)RenderTexture.ReleaseTemporary(finished);
             if(converted)RenderTexture.ReleaseTemporary(converted);
@@ -718,7 +746,7 @@ public sealed partial class PreviewPlayer {
         Shader.SetGlobalVector("_OpHairUp",new Vector3(pose[35],pose[36],pose[37]));
         // Word 27 retains the existing wire values for graded and ungraded inputs.
         Shader.SetGlobalFloat("_OpUseLookup",pose[27]==4?1:0);
-        bool kkLookup=finish&&current.data.game=="kk"&&pose[27]==4&&post[0]>0&&post[1]>0&&gameLut;
+        bool kkLookup=finish&&current.data.game=="kk"&&pose[27]==4&&post[0]>0&&post[1]>0&&(gameLut||useFilters);
         float grade=kkLookup?Mathf.Clamp01(post[6]):0;
         // Native programs read the full game depth. For surfaces that stay
         // on AlignedToon, compensate for the extra contrast from the KK LUT.
