@@ -783,6 +783,7 @@
   "不可导入": "Do not import",
   "不可用": "Not available",
   "不可见": "Hidden",
+  "不同目录的选择不一致，请重新选择。": "Selections differ across folders. Choose again.",
   "不完整。": "Incomplete.",
   "不按对账账本排除": "No ledger exclusions",
   "不支持写入": "Unsupported destination",

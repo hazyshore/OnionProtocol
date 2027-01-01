@@ -797,20 +797,40 @@
     const modes=get("completion-destination-options");
     settings.hidden=!download;
     modes.replaceChildren();
+    // Remember explicit edits per dependency, even if a destination merges groups.
+    const remembered=new Map();
     const drawGroups=groups=>{
       list.replaceChildren();
       selectors.clear();
-      for (const {key,item,uses} of groups) {
+      for (const {key,item,ids} of groups) {
+        const uses=ids.length;
         const fieldset=element("fieldset");
         fieldset.append(element("legend",nameOf(item)));
         fieldset.append(element("p",[uses>1?number.format(uses)+" 条卡片引用":item.card,item.game.toUpperCase(),idOf(item)].join(" · "),"completion-note"));
         const options=[];
+        const previous=remembered.get(ids[0]) || [];
+        const conflict=ids.some(id=>{
+          const files=remembered.get(id) || [];
+          return files.length!==previous.length || files.some(file=>!previous.includes(file));
+        });
+        const warning=element("p",null,"completion-note");
+        if (conflict) {
+          warning.textContent=window.onionI18n.t("completion.candidate_conflict",{},"不同目录的选择不一致，请重新选择。");
+          fieldset.append(warning);
+        }
+        const changed=()=>{
+          const files=options.filter(input=>input.checked).map(input=>input.value);
+          for (const id of ids) remembered.set(id,files);
+          warning.remove();
+          update();
+        };
         for (const entry of item.candidates) {
           const label=element("label");
           const input=element("input");
           input.type="checkbox";
           input.value=entry.id;
-          input.addEventListener("change",update);
+          input.checked=!conflict && previous.includes(entry.id);
+          input.addEventListener("change",changed);
           label.append(input,[entry.name || idOf(item),entry.version,entry.author,formatSize(entry.size),entry.id.slice(0,10)].filter(Boolean).join(" · "));
           options.push(input);
           fieldset.append(label);
@@ -819,13 +839,14 @@
         all.type="button";
         all.addEventListener("click",()=>{
           for (const input of options) input.checked=true;
-          update();
+          changed();
         });
         fieldset.append(all);
         list.append(fieldset);
         selectors.set(key,options);
       }
       update();
+      list.scrollTop=0;
     };
     if (download) {
       const names={game:"游戏 Mods",repository:"Mod 仓库",card:"卡片所在位置"};
@@ -1052,8 +1073,8 @@
         const key=JSON.stringify([item.game,idOf(item),item.category,item.slot,item.property,pathKey(downloadDirectory(item)),
           item.candidates.map(entry=>entry.id).sort()]);
         keys.set(item.id,key);
-        if (!groups.has(key)) groups.set(key,{key,item,uses:0});
-        groups.get(key).uses++;
+        if (!groups.has(key)) groups.set(key,{key,item,ids:[]});
+        groups.get(key).ids.push(item.id);
       }
       return [...groups.values()];
     };

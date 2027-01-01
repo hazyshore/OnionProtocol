@@ -4,6 +4,7 @@
   "completion.all_cards": "All cards",
   "completion.attempts": "Attempts: {count}",
   "completion.build": "Build index",
+  "completion.candidate_conflict": "Selections differ across folders. Choose again.",
   "completion.check": "Check cards",
   "completion.clear": "Clear",
   "completion.clear_card_filter": "View all results",

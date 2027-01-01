@@ -4,6 +4,7 @@
   "completion.all_cards": "全部卡片",
   "completion.attempts": "共 {count} 次",
   "completion.build": "建立索引",
+  "completion.candidate_conflict": "不同目录的选择不一致，请重新选择。",
   "completion.check": "检查卡片",
   "completion.clear": "清空",
   "completion.clear_card_filter": "查看全部结果",
