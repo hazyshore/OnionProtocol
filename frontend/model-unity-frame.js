@@ -22,6 +22,22 @@ export function unpackUnityFrame(packed,rgba,w,h){
   if(offset!==packed.length)throw Error("Unity 画面不完整");
 }
 
+// A delta references the previous socket frame, never a still returned
+// by HTTP. The first packet at a new size is always a full sparse frame.
+export function applyUnityDelta(packed,rgba){
+  if(packed[0]!==0xffffffff)throw Error("Unity 画面行数据无效");
+  let i=1,end=0;
+  while(i<packed.length){
+    const x=packed[i++],n=packed[i++];
+    if(!n||x<end||x+n>rgba.length||i+n>packed.length)throw Error("Unity 画面行数据无效");
+    // Avoid thousands of short-lived typed array views for isolated flakes.
+    if(n<=32){
+      for(let j=0;j<n;j++)rgba[x+j]=packed[i+j];
+    }else rgba.set(packed.subarray(i,i+n),x);
+    end=x+n;i+=n;
+  }
+}
+
 // Count successful canvas presentations only. Camera requests, rejected
 // sizes and browser animation callbacks must not inflate the reading.
 export function frameMeter(label,now=()=>performance.now()){
@@ -142,17 +158,35 @@ export function unityCanvas(canvas){
       requestedHeight=Math.max(1,Math.round(fullHeight*quality.scale));
       return [requestedWidth,requestedHeight];
     },
-    draw(packed,w,h,vignette=0){
-      if(requestedWidth!==w||requestedHeight!==h)return false;
-      if(!frame||frame.width!==w||frame.height!==h||frame.colorSpace!==space){
-        frame=new ImageData(w,h,{colorSpace:space});
-        rgba=new Uint32Array(frame.data.buffer);
+    draw(packed,w,h,vignette=0,history=null,paint=true){
+      const visible=paint&&requestedWidth===w&&requestedHeight===h;
+      let image;
+      if(history){
+        const delta=packed[0]===0xffffffff;
+        image=history.image;
+        if(!image||image.width!==w||image.height!==h){
+          if(delta)throw Error("Unity 画面尺寸不匹配");
+          image=history.image=new ImageData(w,h,{colorSpace:space});
+          history.rgba=new Uint32Array(image.data.buffer);
+        }else if(image.colorSpace!==space){
+          image=history.image=new ImageData(image.data,w,h,{colorSpace:space});
+        }
+        if(delta)applyUnityDelta(packed,history.rgba);
+        else unpackUnityFrame(packed,history.rgba,w,h);
+        if(!visible)return false;
+      }else{
+        if(!visible)return false;
+        if(!frame||frame.width!==w||frame.height!==h||frame.colorSpace!==space){
+          frame=new ImageData(w,h,{colorSpace:space});
+          rgba=new Uint32Array(frame.data.buffer);
+        }
+        unpackUnityFrame(packed,rgba,w,h);
+        image=frame;
       }
-      unpackUnityFrame(packed,rgba,w,h);
       // Resizing clears the canvas. Commit only after decoding succeeds,
       // in the same task as the pixel upload.
       size(w,h);
-      ctx.putImageData(frame,0,0);
+      ctx.putImageData(image,0,0);
       if(vignette>0){
         if(mask?.width!==w||mask.height!==h)mask=vignetteMask(w,h);
         ctx.globalAlpha=vignette;

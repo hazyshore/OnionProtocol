@@ -73,6 +73,11 @@ func TestUnityStream(t *testing.T) {
 }
 
 func TestUnityPlaybackSlots(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { checkPlaybackSlots(t, false) })
+	t.Run("delta", func(t *testing.T) { checkPlaybackSlots(t, true) })
+}
+
+func checkPlaybackSlots(t *testing.T, delta bool) {
 	s := &unitySession{id: t.Name()}
 	release, err := s.openSurface()
 	if err != nil {
@@ -84,11 +89,18 @@ func TestUnityPlaybackSlots(t *testing.T) {
 	const size = 48 * 4
 	binary.LittleEndian.PutUint32(s.surface[12:], 2)
 	address := s.startFrameStream(ctx, size)
-	conn, _, err := websocket.DefaultDialer.Dial(address, http.Header{"Origin": {"http://wails.localhost"}})
+	dialer := *websocket.DefaultDialer
+	if delta {
+		dialer.Subprotocols = []string{unityDeltaProtocol}
+	}
+	conn, _, err := dialer.Dial(address, http.Header{"Origin": {"http://wails.localhost"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	if (conn.Subprotocol() == unityDeltaProtocol) != delta {
+		t.Fatal("protocol mismatch", conn.Subprotocol())
+	}
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	slot := func(i int) []byte { return s.surface[(1+i%2)*unitySurfaceBytes : (2+i%2)*unitySurfaceBytes] }
 	flag := func(i int) *int32 { return (*int32)(unsafe.Pointer(&slot(i)[0])) }
@@ -119,10 +131,18 @@ func TestUnityPlaybackSlots(t *testing.T) {
 		atomic.StoreInt32(flag(i), 2)
 		windows.SetEvent(s.reply)
 	}
+	display := make([]byte, 16)
 	for i := range 3 {
 		kind, b, err := conn.ReadMessage()
-		if err != nil || kind != websocket.BinaryMessage || len(b) != 16 || b[8] != byte(i+10) {
-			t.Fatalf("reordered frame %d: %v %v", i, b, err)
+		if err != nil || kind != websocket.BinaryMessage || len(b) < 4 {
+			t.Fatalf("frame %d: %v %v", i, b, err)
+		}
+		if (binary.LittleEndian.Uint32(b) == unityDeltaMarker) != (delta && i > 0) {
+			t.Fatalf("unexpected format for frame %d: %v", i, b)
+		}
+		decodeTestFrame(t, display, b, 2, 2)
+		if display[8] != byte(i+10) {
+			t.Fatalf("reordered frame %d: %v", i, display)
 		}
 	}
 	if atomic.LoadInt32((*int32)(unsafe.Pointer(&s.surface[0]))) != 0 {

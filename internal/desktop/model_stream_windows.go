@@ -34,6 +34,7 @@ func (s *unitySession) startFrameStream(ctx context.Context, size int) string {
 	// Slot order belongs to the player, even if the UI reconnects.
 	nextSlot := unitySurfaceBytes
 	upgrade := websocket.Upgrader{
+		Subprotocols:     []string{unityDeltaProtocol},
 		CheckOrigin:      func(r *http.Request) bool { return r.Header.Get("Origin") == "http://wails.localhost" },
 		HandshakeTimeout: 2 * time.Second,
 		WriteBufferSize:  64 << 10,
@@ -69,8 +70,12 @@ func (s *unitySession) startFrameStream(ctx context.Context, size int) string {
 				defer close(drained)
 				defer conn.Close()
 				var packed []byte
+				var delta *unityFrameDelta
+				if conn.Subprotocol() == unityDeltaProtocol {
+					delta = &unityFrameDelta{}
+				}
 				for job := range jobs {
-					packed = s.collectPlayback(ctx, job, packed)
+					packed = s.collectPlayback(ctx, job, packed, delta)
 					if packed == nil {
 						return
 					}
@@ -149,7 +154,7 @@ func (s *unitySession) submitPlayback(job playbackJob, raw []byte) bool {
 	return windows.SetEvent(s.wake) == nil
 }
 
-func (s *unitySession) collectPlayback(ctx context.Context, job playbackJob, packed []byte) []byte {
+func (s *unitySession) collectPlayback(ctx context.Context, job playbackJob, packed []byte, delta *unityFrameDelta) []byte {
 	s.frame.RLock()
 	defer s.frame.RUnlock()
 	if s.surface == nil {
@@ -166,7 +171,7 @@ func (s *unitySession) collectPlayback(ctx context.Context, job playbackJob, pac
 		}
 	}
 	start := job.offset + 16
-	packed = unityPackRows(packed, s.surface[start:start+job.width*job.height*4], job.width, job.height)
+	packed = delta.pack(packed, s.surface[start:start+job.width*job.height*4], job.width, job.height)
 	atomic.StoreInt32(flag, 0)
 	return packed
 }

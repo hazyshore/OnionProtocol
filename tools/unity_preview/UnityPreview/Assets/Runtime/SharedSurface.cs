@@ -30,7 +30,13 @@ public sealed partial class PreviewPlayer {
             if(!card)edits=new TextureFeed(id,null,true);
             var handle=OpenFileMappingW(4,false,(card?@"Local\OnionCardTextures-":@"Local\OnionTextures-")+id);
             if(handle==IntPtr.Zero)return;
-            try{view=MapViewOfFile(handle,4,0,0,new UIntPtr((uint)capacity));}
+            try{
+                if(card){
+                    view=MapViewOfFile(handle,4,0,0,new UIntPtr(48u<<20));
+                    if(view!=IntPtr.Zero)capacity=48<<20;
+                }
+                if(view==IntPtr.Zero)view=MapViewOfFile(handle,4,0,0,new UIntPtr((uint)capacity));
+            }
             finally{CloseHandle(handle);}
         }
         public void Pump(){
@@ -64,15 +70,13 @@ public sealed partial class PreviewPlayer {
                 Marshal.Copy(IntPtr.Add(view,at),raw,0,size);
                 int dim(int n)=>(raw[n]<<24)|(raw[n+1]<<16)|(raw[n+2]<<8)|raw[n+3];
                 int w=dim(16),h=dim(20);
-                if(dim(0)!=unchecked((int)0x89504e47)||dim(4)!=0x0d0a1a0a||w<1||h<1||w>2048||h>2048||texels+w*h>limit)continue;
-                var img=new Texture2D(2,2,TextureFormat.RGBA32,mip,true);
-                try{
-                    if(ImageConversion.LoadImage(img,raw,true)&&img.width==w&&img.height==h){
-                        loaded.Add((at,size,mip,img));
-                        texels+=w*h;
-                        img=null;
-                    }
-                }finally{if(img)Destroy(img);}
+                bool large=edits==null&&capacity>(16<<20)&&SystemInfo.graphicsMemorySize>=6144;
+                int max=large?4096:2048;
+                if(dim(0)!=unchecked((int)0x89504e47)||dim(4)!=0x0d0a1a0a||w<1||h<1||w>max||h>max||
+                    texels+Math.Min(w,2048)*Math.Min(h,2048)>limit)continue;
+                var img=Actor.DecodeTexture(raw,w,h,mip,false);
+                loaded.Add((at,size,mip,img));
+                texels+=img.width*img.height;
             }
         }
         public unsafe Texture2D Take(byte[] scene,ImageData e,bool mip){
@@ -82,7 +86,7 @@ public sealed partial class PreviewPlayer {
             }
             for(int i=0;i<loaded.Count;i++){
                 var item=loaded[i];
-                if(item.size!=e.size||item.mip!=mip||item.image.width!=e.width||item.image.height!=e.height)continue;
+                if(item.size!=e.size||item.mip!=mip)continue;
                 var bytes=new ReadOnlySpan<byte>((byte*)view.ToPointer()+item.at,e.size);
                 if(!bytes.SequenceEqual(new ReadOnlySpan<byte>(scene,e.offset,e.size)))continue;
                 loaded.RemoveAt(i);
@@ -268,6 +272,15 @@ public sealed partial class PreviewPlayer {
         if(done!=IntPtr.Zero){CloseHandle(done);done=IntPtr.Zero;}
         if(surface!=IntPtr.Zero){UnmapViewOfFile(surface);surface=IntPtr.Zero;}
     }
+    void ReleaseFrameTargets(){
+        if(target){if(cam)cam.targetTexture=null;target.Release();Destroy(target);target=null;}
+        if(capture){Destroy(capture);capture=null;}
+        if(eyeDepth){
+            if(depthCamera)depthCamera.targetTexture=null;
+            if(displaySurface)displaySurface.SetTexture("_EyeDepth",null);
+            eyeDepth.Release();Destroy(eyeDepth);eyeDepth=null;
+        }
+    }
     void CloseSurface(){
         previousUploads?.Dispose();previousUploads=null;
         feed?.Dispose();feed=null;
@@ -278,8 +291,8 @@ public sealed partial class PreviewPlayer {
         ReleaseSkinFinish();
         ReleaseAdvancedLighting();
         CloseComposite();
-        if(depthCamera){depthCamera.targetTexture=null;Destroy(depthCamera.gameObject);}
-        if(eyeDepth){eyeDepth.Release();Destroy(eyeDepth);}
+        ReleaseFrameTargets();
+        if(depthCamera)Destroy(depthCamera.gameObject);
         if(displaySurface)Destroy(displaySurface);
     }
     // After the host detaches the old viewer, its control slot belongs
@@ -287,6 +300,10 @@ public sealed partial class PreviewPlayer {
     unsafe void Park(){
         CompleteTransfer();
         ReleaseCoverage();ReleasePicking();ReleaseSkinFinish();ReleaseAdvancedLighting();
+        // Keep only reusable image uploads during an outfit handoff. The
+        // next stream has independent viewport dimensions and effect IDs.
+        ReleaseFrameTargets();
+        CloseComposite();
         plugins?.DetachCharacter();
         previousUploads=current?.DetachUploads();
         Clear();
@@ -296,6 +313,7 @@ public sealed partial class PreviewPlayer {
         tracedFrame=pluginsChecked=false;
         inputPaths=null;requested=-1;
         parked=true;
+        lastRequest=Now;
         // A stop may arrive during GPU readback. Never overwrite its -1.
         Interlocked.CompareExchange(ref *(int*)surface.ToPointer(),-3,-2);
     }
@@ -318,6 +336,7 @@ public sealed partial class PreviewPlayer {
         shared=@"Local\OnionPreview-"+fields[0];
         inputPaths=paths;
         OpenMapping();
+        if(Arg("-unityComposite","")=="1")OpenComposite();
         parked=false;
         Application.targetFrameRate=120;
         File.WriteAllText(Path.Combine(output,"attached"),"1");
@@ -330,6 +349,9 @@ public sealed partial class PreviewPlayer {
         int state=Marshal.ReadInt32(surface);
         if(reusable&&state==-2&&!parked){Park();return;}
         if(reusable&&parked&&state==-3){
+            // The player may stay warm for 30s. Drop texture ownership sooner
+            // when the user has left the preview instead of changing outfits.
+            if(previousUploads?.HasItems==true&&Now-lastRequest>5000)previousUploads.Clear();
             if(wake!=IntPtr.Zero)WaitForSingleObject(wake,50);
             else Thread.Sleep(20);
             return;
@@ -368,7 +390,8 @@ public sealed partial class PreviewPlayer {
         // next Unity tick. The mapping is authoritative even on a timeout.
         if(state!=0||!HasPose())CompleteTransfer();
         if(wake!=IntPtr.Zero&&state==0&&!HasPose()){
-            WaitForSingleObject(wake,Now-lastRequest>500?50u:10u);
+            // Idle sessions still wake immediately on the next host event.
+            WaitForSingleObject(wake,Now-lastRequest>500?200u:10u);
             state=Marshal.ReadInt32(surface);
         }
         if(state==3){RespondToPick();return;}
@@ -399,7 +422,7 @@ public sealed partial class PreviewPlayer {
         int ss=(aa==2||aa==0&&supersample)&&Math.Max(w,h)*2<=SystemInfo.maxTextureSize?2:1;
         if(!target||activeAA!=aa||target.format!=format||!capture||capture.width!=w||capture.height!=h){
             CompleteTransfer();
-            if(target){cam.targetTexture=null;target.Release();Destroy(target);Destroy(capture);}
+            ReleaseFrameTargets();
             for(;;){
                 target=new RenderTexture(w*ss,h*ss,24,format,RenderTextureReadWrite.Linear){
                     antiAliasing=ss==2||aa==3?1:4,filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};

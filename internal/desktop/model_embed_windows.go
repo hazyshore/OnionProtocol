@@ -38,6 +38,7 @@ const unityMappingBytes = 3 * unitySurfaceBytes
 // Keep card edits separate from the worker's stream. Either producer can
 // finish first. Unity only adopts a hint matching the final scene bytes.
 const cardFeedBytes = 16 << 20
+const largeCardFeedBytes = 48 << 20
 
 func publishCardTextures(view []byte, materials modelMaterialSet) {
 	end, pixels := 4, 0
@@ -49,19 +50,41 @@ func publishCardTextures(view []byte, materials modelMaterialSet) {
 		view[end+8] = 1
 		end += 9
 	}
+	// Prioritize expensive maps while the reader and renderer overlap.
+	// The budget counts source pixels, not just the smaller resident copies.
+	type hint struct {
+		data   []byte
+		pixels int
+	}
+	side, budget := 2048, 32<<20
+	if len(view) >= largeCardFeedBytes {
+		side, budget = 4096, 128<<20
+	}
+	var candidates []hint
 	for _, t := range materials.textures {
 		if t.mime != "image/png" || len(t.data) > len(view)-end-8 {
 			continue
 		}
 		cfg, err := png.DecodeConfig(bytes.NewReader(t.data))
-		if err != nil || cfg.Width > 2048 || cfg.Height > 2048 {
+		if err != nil || cfg.Width > side || cfg.Height > side {
 			continue
 		}
 		n := cfg.Width * cfg.Height
-		if n < 256<<10 || pixels+n > 32<<20 {
+		if n >= 256<<10 {
+			candidates = append(candidates, hint{t.data, n})
+		}
+	}
+	slices.SortFunc(candidates, func(a, b hint) int {
+		if a.pixels != b.pixels {
+			return b.pixels - a.pixels
+		}
+		return len(b.data) - len(a.data)
+	})
+	for _, t := range candidates {
+		if len(t.data) > len(view)-end-8 || pixels+t.pixels > budget {
 			continue
 		}
-		pixels += n
+		pixels += t.pixels
 		binary.LittleEndian.PutUint32(view[end:], uint32(len(t.data)))
 		binary.LittleEndian.PutUint32(view[end+4:], 1)
 		end += 8 + copy(view[end+8:], t.data)
@@ -70,20 +93,24 @@ func publishCardTextures(view []byte, materials modelMaterialSet) {
 }
 
 func newCardFeed(id string) ([]byte, func()) {
+	capacity := cardFeedBytes
+	if total, free := modSystemMemory(); total >= 14<<30 && free >= 6<<30 {
+		capacity = largeCardFeedBytes
+	}
 	name, _ := windows.UTF16PtrFromString("Local\\OnionCardTextures-" + id)
-	h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_READWRITE, 0, cardFeedBytes, name)
+	h, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_READWRITE, 0, uint32(capacity), name)
 	if err != nil {
 		if h != 0 {
 			windows.CloseHandle(h)
 		}
 		return nil, nil
 	}
-	addr, err := windows.MapViewOfFile(h, windows.FILE_MAP_WRITE, 0, 0, cardFeedBytes)
+	addr, err := windows.MapViewOfFile(h, windows.FILE_MAP_WRITE, 0, 0, uintptr(capacity))
 	if err != nil {
 		windows.CloseHandle(h)
 		return nil, nil
 	}
-	return unsafe.Slice((*byte)(unsafe.Pointer(addr)), cardFeedBytes), func() {
+	return unsafe.Slice((*byte)(unsafe.Pointer(addr)), capacity), func() {
 		windows.UnmapViewOfFile(addr)
 		windows.CloseHandle(h)
 	}
@@ -620,38 +647,6 @@ func (s *unitySession) renderPose(raw []byte, size int, send func([]byte)) int {
 	atomic.StoreInt32(flag, 0)
 	send(s.packed)
 	return 200
-}
-
-func unityPackRows(dst, pixels []byte, width, height int) []byte {
-	size := 4 * height
-	if cap(dst) < size {
-		dst = make([]byte, size, size+len(pixels)/5)
-	}
-	dst = dst[:size]
-	stride := width * 4
-	// Compare transparent margins in vectorized blocks. The scalar tail
-	// preserves the wire format, including odd widths and empty rows.
-	var zero [256]byte
-	for y := 0; y < height; y++ {
-		row := pixels[y*stride : (y+1)*stride]
-		l, r := 0, stride
-		for l+len(zero) <= r && bytes.Equal(row[l:l+len(zero)], zero[:]) {
-			l += len(zero)
-		}
-		for r-len(zero) >= l && bytes.Equal(row[r-len(zero):r], zero[:]) {
-			r -= len(zero)
-		}
-		for l+8 <= r && binary.LittleEndian.Uint64(row[l:]) == 0 {
-			l += 8
-		}
-		for r-8 >= l && binary.LittleEndian.Uint64(row[r-8:]) == 0 {
-			r -= 8
-		}
-		binary.LittleEndian.PutUint16(dst[4*y:], uint16(l/4))
-		binary.LittleEndian.PutUint16(dst[4*y+2:], uint16((r-l)/4))
-		dst = append(dst, row[l:r]...)
-	}
-	return dst
 }
 
 // A dev update may arrive while the previous player still has its DLLs

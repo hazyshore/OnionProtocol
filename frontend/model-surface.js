@@ -5,26 +5,31 @@ import * as T from "./vendor/model/three.js";
 
 // Frames arrive in submission order. Limit outstanding work in request()
 // and return to the normal app transport on connection failure.
-export function frameStream(address){
+const deltaProtocol="onion.rgba.v1";
+export function frameStream(address,delta=false){
   if(typeof WebSocket==="undefined"||!/^ws:\/\/127\.0\.0\.1:\d{1,5}\/[a-zA-Z0-9]+$/.test(address))return null;
   let socket,closed=false;
   const waiting=[];
-  try{socket=new WebSocket(address);}catch{return null;}
+  try{socket=delta?new WebSocket(address,deltaProtocol):new WebSocket(address);}catch{return null;}
   socket.binaryType="arraybuffer";
   function close(){
     if(closed)return;
     closed=true;
     socket.close();
-    for(const reply of waiting.splice(0))reply(null);
+    for(const entry of waiting.splice(0))entry.reply(null);
   }
   socket.onclose=socket.onerror=close;
-  socket.onmessage=event=>waiting.shift()?.(event.data);
+  socket.onmessage=event=>waiting.shift()?.reply(event.data);
   return {
     get ready(){return !closed&&socket.readyState===1;},
+    get delta(){return socket.protocol===deltaProtocol;},
+    // Do not add a fourth pose on slower machines where it would just
+    // increase input lag. Keep the legacy limit during a long transfer.
+    get lowLatency(){return !waiting.length||performance.now()-waiting[0].at<24;},
     send(data){
       return new Promise(resolve=>{
         const timeout=setTimeout(close,6000);
-        waiting.push(frame=>{clearTimeout(timeout);resolve(frame);});
+        waiting.push({at:performance.now(),reply(frame){clearTimeout(timeout);resolve(frame);}});
         try{socket.send(data);}catch{close();}
       });
     },close
@@ -37,13 +42,15 @@ export function frameStream(address){
 export function playbackPresenter(clock=()=>performance.now()){
   const queue=[];
   let raf=0,last=-Infinity,lastPaint=-Infinity;
+  // Delta packets must advance the reference even when not presented.
+  function discard(){queue.shift().skip?.();}
   function paint(now){
     raf=0;
     if(!queue.length)return;
     const wall=clock();
     // Pace a burst already waiting at the previous refresh. A new frame
     // delivered since then needn't wait an extra refresh at 200+ Hz.
-    while(queue.length>1&&wall-queue[0].arrived>14)queue.shift();
+    while(queue.length>1&&wall-queue[0].arrived>14)discard();
     if(queue[0].arrived>lastPaint||now-last>=5.4||queue.length===3||wall-queue[0].arrived>=10){
       last=now;lastPaint=wall;
       queue.shift().show();
@@ -51,14 +58,15 @@ export function playbackPresenter(clock=()=>performance.now()){
     if(queue.length)raf=requestAnimationFrame(paint);
   }
   return {
-    push(show){
-      if(queue.length===3)queue.shift();
-      queue.push({arrived:clock(),show});
+    push(show,skip){
+      if(queue.length===3)discard();
+      queue.push({arrived:clock(),show,skip});
       if(!raf)raf=requestAnimationFrame(paint);
     },
     clear(){
       if(raf)cancelAnimationFrame(raf);
-      queue.length=0;raf=0;last=lastPaint=-Infinity;
+      while(queue.length)discard();
+      raf=0;last=lastPaint=-Infinity;
     }
   };
 }
@@ -76,6 +84,9 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
   const extended=new Float32Array(poseSize+5+14+1+4+5+3+4+13+8+2+2+5+19+27+11+256);
   const pose=extended.subarray(0,poseSize);
   const pos=new T.Vector3(),q=new T.Quaternion(),scale=new T.Vector3();
+  // The pose buffer persists across requests. Unchanged local matrices
+  // (especially accessory corrections) retain their exact serialized TRS.
+  const prior=new Array(bones.length);
   function pack({camera,floor,hairUp,root,eyeShape,mouthShape,openness,lips,lightingOptions:fx,playing,physics},width,height) {
     const [w,h]=present.requestSize(playing&&fx.adaptive);
     const ratio=Math.min(1,4096/Math.max(w,h),Math.sqrt(3145728/(w*h)));
@@ -98,8 +109,10 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
       pose[header+i]=mesh?.visible===false||mesh?.userData?.meHidden||mesh?.userData?.coveredByTop?0:mesh?.userData?.meFocus?2:1;
     }
     let at=header+parts.length;
-    for(const m of bones){
-      if(m){
+    for(let i=0;i<bones.length;i++){
+      const m=bones[i];
+      if(m&&!prior[i]?.equals(m)){
+        (prior[i]??=new T.Matrix4()).copy(m);
         m.decompose(pos,q,scale);
         pose[at]=pos.x;pose[at+1]=pos.y;pose[at+2]=-pos.z;
         pose[at+3]=-q.x;pose[at+4]=-q.y;pose[at+5]=q.z;pose[at+6]=q.w;
@@ -208,11 +221,14 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
   let uploadedMask=null,maskRevision=0;
   const meter=frameMeter(fps);
   const viewport=present.viewport??canvas;
-  const stream=frameStream(layout.frameStream);
+  const stream=frameStream(layout.frameStream,layout.asyncFrames);
+  const history={};
   const playback=playbackPresenter();
-  // During playback one frame can be on the wire while two GPU slots
-  // alternate. Older players support only one active render at a time.
-  const limit=layout.asyncFrames?3:2;
+  // Keep both GPU slots fed across a burst of socket completions.
+  function limit(){
+    if(!layout.asyncFrames)return 2;
+    return stream?.delta&&stream.lowLatency?4:3;
+  }
   let closed=false,busy=0,pipelined=false,pending=null,shown=true,generation=0;
   function visible(show){
     if(shown===show)return;
@@ -233,7 +249,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
     const sendMask=photo?.mask&&photo.mask!==uploadedMask;
     const fast=!sendMask&&!sendSprite&&!upload&&api.ready&&state.playing&&stream?.ready&&sent===materialSession.version&&
       (!layout.clipSampling||lastMotion===state.motion);
-    if(busy&&(!fast||!pipelined||busy>=limit)){pending=state;return;}
+    if(busy&&(!fast||!pipelined||busy>=limit())){pending=state;return;}
     // A queued pose may run after the page is hidden. Unity uses these CSS
     // dimensions to scale outlines and post effects, even at a fixed resolution.
     const {clientWidth:width,clientHeight:height}=viewport;
@@ -382,11 +398,13 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
         if(!response.ok)throw Error((await response.text())||"Unity 画面传输中断 ("+response.status+")");
         buffer=await response.arrayBuffer();
       }
-      if(stale())return;
-      function showFrame(){
-        if(stale()||width!==viewport.clientWidth||height!==viewport.clientHeight)return;
+      const delta=fast&&stream.delta;
+      function showFrame(skip=false){
+        if(closed)return;
+        const paint=!skip&&!stale()&&width===viewport.clientWidth&&height===viewport.clientHeight;
+        if(!paint&&!delta)return;
         try{
-          if(!present.draw(new Uint32Array(buffer),w,h,vignette))return;
+          if(!present.draw(new Uint32Array(buffer),w,h,vignette,delta?history:null,paint))return;
           meter.present();
           if(fps){
             const title=w+" × "+h+" · "+(present.reduced?"动态分辨率，暂停可查看原分辨率":"实际更新帧率，静止时按需刷新");
@@ -395,7 +413,8 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
           if(!api.ready){api.ready=true;onReady();}
         }catch(e){if(!stale())onError(e);}
       }
-      if(fast&&layout.asyncFrames)playback.push(showFrame);
+      if(stale()){showFrame(true);return;}
+      if(fast&&layout.asyncFrames)playback.push(showFrame,delta?()=>showFrame(true):null);
       else{playback.clear();showFrame();}
     }catch(e){if(!stale())onError(e);}
     finally{
@@ -406,11 +425,12 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
   const api={ready:false,waiting,request,visible,pick,
     markUV:layout.renderStatus?.uvPicking?markUV:null,
     get smoothMotion(){return layout.clipSampling&&stream?.ready;},
-    get canSample(){return busy<limit;},
+    get canSample(){return busy<limit();},
     dispose(){
       closed=true;pending=null;
       playback.clear();
       stream?.close();
+      history.image=history.rgba=null;
       meter.dispose();
       delete canvas.dataset.unityLinked;
     }

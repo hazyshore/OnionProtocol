@@ -99,7 +99,7 @@ function textureSource(img) {
     const width=bytes.readUInt32BE(16),height=bytes.readUInt32BE(20);
     if(!width||!height||width*height>33554432)throw Error("Invalid texture dimensions");
     unique.set(key,textures.length);
-    textures.push({offset:write(bytes),size:bytes.length,width,height,sampler:img.sampler,authored:!!img.sampler,linearSource:!!img.linearSource});
+    textures.push({offset:write(bytes),size:bytes.length,width,height,uploadKey:key,sampler:img.sampler,authored:!!img.sampler,linearSource:!!img.linearSource});
   }
   const result={index:unique.get(key),width:img.width,height:img.height,
     linear:!!img.textureId&&linearPng(bytes.subarray(0,65536))};

@@ -16,7 +16,7 @@ internal sealed partial class Actor {
     public string RenderStatus(bool picking=false,bool skinFinish=false){
         var spriteShader=Resources.Load<Shader>("PreviewParticles");
         var photoShader=Resources.Load<Shader>("PhotoEffects");
-        var report=new Status{photo=photoShader&&photoShader.isSupported&&photoShader.passCount==4,particles=spriteShader&&spriteShader.isSupported,shoeSlot=ShoeSlot,picking=picking,uvPicking=picking&&PreviewPlayer.SupportsUVPick,skinFinish=skinFinish,identity=identity!=null,file=fileBound,reload=reloadConfirmed,
+        var report=new Status{photo=photoShader&&photoShader.isSupported&&photoShader.passCount==5,particles=spriteShader&&spriteShader.isSupported,shoeSlot=ShoeSlot,picking=picking,uvPicking=picking&&PreviewPlayer.SupportsUVPick,skinFinish=skinFinish,identity=identity!=null,file=fileBound,reload=reloadConfirmed,
             coordinate=coordinateConfirmed,extended=extensions!=null,
             properties=wardrobe?.Properties??0,recovered=wardrobe?.RecoveredCount??0};
         if(report.recovered>0)report.topEdits.AddRange(wardrobe.AppliedTopEdits);

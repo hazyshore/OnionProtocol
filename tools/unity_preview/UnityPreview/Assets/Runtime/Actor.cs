@@ -29,6 +29,7 @@ using Obj=UnityEngine.Object;
 [Serializable] internal class SceneLight { public int ramp,shaderType;public int[] ramps;public float[] ambient,line;public float width; }
 [Serializable] internal class ImageData {
     public int offset,size,width,height;
+    public string uploadKey;
     public bool authored,linearSource;
     public ImageSampler sampler;
 }
@@ -215,51 +216,60 @@ internal sealed partial class Actor: IDisposable {
         return colour;
     }
     PreviewPlayer.TextureFeed feed;
-    // One handoff, only for the built-in adapters. Never transfer a live
-    // material, a colour view, a resized texture or an editable CPU image.
+    // One player handoff, built-in adapters only. prepare.mjs derives the
+    // key from the exact PNG bytes, sampler and linear-source flag. Never
+    // reuse editable textures, live materials or legacy gamma variants.
     internal sealed class Uploads : IDisposable {
         static (TextureWrapMode,TextureWrapMode,FilterMode,int,float) Sampler(Texture2D img)=>
             (img.wrapModeU,img.wrapModeV,img.filterMode,img.anisoLevel,img.mipMapBias);
         sealed class Entry {
-            public byte[] png;
-            public bool mip;
+            public (TextureWrapMode,TextureWrapMode,FilterMode,int,float) sampler;
             public Texture2D image;
             public uint version;
-            public (TextureWrapMode,TextureWrapMode,FilterMode,int,float) sampler;
         }
-        readonly List<Entry> rows=new List<Entry>();
-        readonly int limit=(SystemInfo.graphicsMemorySize>=6144?40:16)<<20;
-        int bytes,pixels;
+        readonly Dictionary<string,Entry> rows=new Dictionary<string,Entry>();
+        readonly int limit=(SystemInfo.graphicsMemorySize>=8192&&SystemInfo.systemMemorySize>=16384?128:
+            SystemInfo.graphicsMemorySize>=6144?40:16)<<20;
+        int pixels;
         public int hits;
-        public void Remember(byte[] scene,ImageData e,bool mip,Texture2D image){
-            int n=e.width*e.height;
-            if(rows.Count>=96||pixels+n>limit||bytes+e.size>24<<20||image.isReadable)return;
-            rows.Add(new Entry{png=new ReadOnlySpan<byte>(scene,e.offset,e.size).ToArray(),mip=mip,
-                image=image,version=image.updateCount,sampler=Sampler(image)});
-            pixels+=n;bytes+=e.size;
+        public void Remember(ImageData e,Texture2D image){
+            int n=image.width*image.height;
+            if(e.uploadKey?.Length!=64||rows.Count>=128||pixels+n>limit||image.isReadable||rows.ContainsKey(e.uploadKey))return;
+            rows.Add(e.uploadKey,new Entry{image=image,version=image.updateCount,sampler=Sampler(image)});
+            pixels+=n;
         }
         public void Detach(List<Obj> owned){
-            rows.RemoveAll(row=>!row.image||row.image.updateCount!=row.version||!owned.Remove(row.image));
-        }
-        public Texture2D Take(byte[] scene,ImageData e,bool mip){
-            for(int i=0;i<rows.Count;i++){
-                var row=rows[i];
-                var img=row.image;
-                if(row.png.Length!=e.size||row.mip!=mip||!img||img.updateCount!=row.version||
-                   img.width!=e.width||img.height!=e.height)continue;
-                if(!new ReadOnlySpan<byte>(scene,e.offset,e.size).SequenceEqual(row.png))continue;
-                // Reset the previous map's sampler before applying the new
-                // scene's authored settings, including omitted defaults.
-                (img.wrapModeU,img.wrapModeV,img.filterMode,img.anisoLevel,img.mipMapBias)=row.sampler;
-                rows.RemoveAt(i);
-                return img;
+            foreach(var item in new List<KeyValuePair<string,Entry>>(rows)){
+                var row=item.Value;
+                if(!row.image||row.image.updateCount!=row.version||!owned.Remove(row.image))rows.Remove(item.Key);
             }
-            return null;
         }
-        public void Dispose(){
-            foreach(var row in rows)if(row.image)Obj.Destroy(row.image);
-            rows.Clear();
+        public void Retain(ImageData[] textures){
+            if(rows.Count==0)return;
+            var needed=new HashSet<string>();
+            foreach(var e in textures)if(e?.uploadKey!=null)needed.Add(e.uploadKey);
+            foreach(string key in new List<string>(rows.Keys)){
+                if(needed.Contains(key))continue;
+                if(rows[key].image)Obj.Destroy(rows[key].image);
+                rows.Remove(key);
+            }
         }
+        public Texture2D Take(ImageData e,bool mip){
+            if(e.uploadKey==null||!rows.TryGetValue(e.uploadKey,out var row))return null;
+            var img=row.image;
+            var dims=OutputSize(e.width,e.height);
+            if(!img||img.updateCount!=row.version||img.width!=dims.x||img.height!=dims.y||
+               (img.mipmapCount>1)!=mip)return null;
+            (img.wrapModeU,img.wrapModeV,img.filterMode,img.anisoLevel,img.mipMapBias)=row.sampler;
+            rows.Remove(e.uploadKey);
+            return img;
+        }
+        public bool HasItems=>rows.Count>0;
+        public void Clear(){
+            foreach(var row in rows.Values)if(row.image)Obj.Destroy(row.image);
+            rows.Clear();pixels=0;
+        }
+        public void Dispose()=>Clear();
     }
     public Uploads DetachUploads(){
         var saved=uploads;
@@ -291,6 +301,7 @@ internal sealed partial class Actor: IDisposable {
             InitShoes();
             Animate(0);
             long rigMs=timer?.ElapsedMilliseconds??0;
+            previous?.Retain(data.textures);
             PrepareLegacyColors();
             surfaces=Array.ConvertAll(data.materials,m=>MakeMaterial(m,shader));
             if(data.recovery?.edits!=null)foreach(var edit in data.recovery.edits){
@@ -369,6 +380,34 @@ internal sealed partial class Actor: IDisposable {
             ImageConversion.EnableLegacyPngGammaRuntimeLoadBehavior=previous;
         }
     }
+    static Vector2Int OutputSize(int w,int h){
+        float ratio=Math.Min(1f,2048f/Math.Max(w,h));
+        return new Vector2Int(Math.Max(1,(int)(w*ratio)),Math.Max(1,(int)(h*ratio)));
+    }
+    // Preloads and normal loads use exactly the same colour space, GPU
+    // reduction and mip levels. Only the reduced texture survives the upload.
+    internal static Texture2D DecodeTexture(byte[] raw,int w,int h,bool mipmaps,bool legacy){
+        var dims=OutputSize(w,h);
+        bool reduce=dims.x!=w||dims.y!=h;
+        var img=new Texture2D(2,2,TextureFormat.RGBA32,!reduce&&mipmaps,true);
+        try{
+            Require(LoadTexture(img,raw,legacy)&&img.width==w&&img.height==h);
+            if(!reduce)return img;
+            var rt=RenderTexture.GetTemporary(dims.x,dims.y,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
+            var before=RenderTexture.active;
+            Texture2D small=null;
+            try{
+                Graphics.Blit(img,rt);
+                RenderTexture.active=rt;
+                small=new Texture2D(rt.width,rt.height,TextureFormat.RGBA32,mipmaps,true);
+                small.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0,false);
+                small.Apply(true,true);
+                Obj.Destroy(img);
+                return small;
+            }catch{if(small)Obj.Destroy(small);throw;}
+            finally{RenderTexture.active=before;RenderTexture.ReleaseTemporary(rt);}
+        }catch{Obj.Destroy(img);throw;}
+    }
     Texture2D Texture(int id,Texture2D fallback){
         if(id<0)return fallback;
         if(maps.TryGetValue(id,out var old))return old;
@@ -376,33 +415,17 @@ internal sealed partial class Actor: IDisposable {
         Require(e.offset>=0 && e.size>=24 && e.offset<=buffer.Length-e.size && e.width>0 && e.height>0 && (long)e.width*e.height<=33554432);
         int dimension(int n){int i=e.offset+n;return (buffer[i]<<24)|(buffer[i+1]<<16)|(buffer[i+2]<<8)|buffer[i+3];}
         Require(buffer[e.offset]==137 && buffer[e.offset+1]==80 && dimension(16)==e.width && dimension(20)==e.height);
-        bool reduce=Math.Max(e.width,e.height)>2048;
         bool mipmaps=!e.authored||e.sampler.mipmaps;
-        bool common=!reduce&&id<legacyStart&&e.width*e.height>=65536;
-        var img=common?previous?.Take(buffer,e,mipmaps):null;
+        bool common=id<legacyStart&&e.width*e.height>=65536;
+        var img=common?previous?.Take(e,mipmaps):null;
         if(img)uploads.hits++;
         if(common&&!img)img=feed?.Take(buffer,e,mipmaps);
         try {
             if(!img){
                 byte[] raw=new byte[e.size];Buffer.BlockCopy(buffer,e.offset,raw,0,e.size);
-                img=new Texture2D(2,2,TextureFormat.RGBA32,!reduce&&mipmaps,true);
-                Require(LoadTexture(img,raw,id>=legacyStart));
+                img=DecodeTexture(raw,e.width,e.height,mipmaps,id>=legacyStart);
             }
-            if(reduce){
-                float ratio=2048f/Math.Max(e.width,e.height);
-                var rt=RenderTexture.GetTemporary(Math.Max(1,(int)(e.width*ratio)),Math.Max(1,(int)(e.height*ratio)),0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
-                var before=RenderTexture.active;
-                try {
-                    Graphics.Blit(img,rt);
-                    RenderTexture.active=rt;
-                    var small=Keep(new Texture2D(rt.width,rt.height,TextureFormat.RGBA32,mipmaps,true));
-                    small.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0,false);
-                    small.Apply(true,true);
-                    Obj.Destroy(img);
-                    img=small;
-                } finally{RenderTexture.active=before; RenderTexture.ReleaseTemporary(rt);}
-            }else Keep(img);
-            if(common)uploads?.Remember(buffer,e,mipmaps,img);
+            Keep(img);
             if(e.authored)e.sampler.Apply(img);
             else{
                 img.anisoLevel=4;
@@ -414,6 +437,7 @@ internal sealed partial class Actor: IDisposable {
                     img.mipMapBias=-.65f;
                 }
             }
+            if(common)uploads?.Remember(e,img);
             maps.Add(id,img);return img;
         }catch{Obj.Destroy(img);throw;}
     }

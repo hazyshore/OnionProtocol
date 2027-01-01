@@ -1,10 +1,10 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {unityEffects,unpackUnityFrame,unityCanvas,frameMeter,vignetteMask,playbackResolution} from "../frontend/model-unity-frame.js";
+import {unityEffects,unpackUnityFrame,applyUnityDelta,unityCanvas,frameMeter,vignetteMask,playbackResolution} from "../frontend/model-unity-frame.js";
 import {unityTextureHeaders} from "../frontend/model-unity-textures.js";
 import {unityMaterial} from "../frontend/model-unity-material.js";
 import {createShading} from "../frontend/model-shading.js";
-import {nativeSurface,playbackPresenter} from "../frontend/model-surface.js";
+import {nativeSurface,playbackPresenter,frameStream} from "../frontend/model-surface.js";
 import {Matrix4} from "../frontend/vendor/model/three.js";
 
 test("FPS uses delivered frames and resets on idle and disposal",t=>{
@@ -92,6 +92,42 @@ test("Unity post trailer preserves the settings order used by the C# player",()=
   assert.equal(unityEffects({maker:false,post:{enabled:false},lighting:{}},1)[0],0);
 });
 
+test("ordered RGBA deltas update disjoint pixels, clear old pixels and reject malformed spans",()=>{
+  const result=new Uint32Array([11,22,33,44,55,66]);
+  const delta=(...values)=>applyUnityDelta(new Uint32Array([0xffffffff,...values]),result);
+  delta(0,1,0,3,2,7,8);
+  delta();
+  assert.deepEqual([...result],[0,22,33,7,8,66]);
+  for(const bad of [[2],[1,0],[1,4,5],[5,2,6,7],[3,1,1,3,1,2],[5,1,1,0,1,2]]){
+    assert.throws(()=>delta(...bad));
+  }
+});
+
+test("discarded playback updates its own history across pauses, stills and resizes",t=>{
+  for(const [name,value] of Object.entries({devicePixelRatio:1,matchMedia:()=>({matches:false}),
+    ImageData:class {constructor(width,height,{colorSpace}){Object.assign(this,{width,height,colorSpace,data:new Uint8ClampedArray(4*width*height)});}}})){
+    const original=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{configurable:true,writable:true,value});
+    t.after(()=>original?Object.defineProperty(globalThis,name,original):delete globalThis[name]);
+  }
+  const paints=[],output=unityCanvas({getContext(){return {putImageData:image=>paints.push([...new Uint32Array(image.data.buffer)])};}});
+  const history={},frame=(data,show=true)=>output.draw(Uint32Array.from(data),3,2,0,history,show);
+  output.resize(3,2);
+  assert.throws(()=>frame([0xffffffff]));
+  frame([3<<16,3<<16,4,5,6,1,2,3]);
+  assert.deepEqual(paints[0],[1,2,3,4,5,6]);
+  frame([0xffffffff,1,1,8],false);
+  output.draw(Uint32Array.of(0,0),3,2);
+  assert.deepEqual(paints[1],[0,0,0,0,0,0]);
+  output.resize(4,2);
+  assert.equal(frame([0xffffffff,2,1,9]),false);
+  output.resize(3,2);
+  frame([0xffffffff,5,1,0]);
+  assert.deepEqual(paints[2],[1,8,9,4,5,0]);
+  assert.equal(paints.length,3);
+  output.dispose();
+});
+
 test("direct Unity canvas never acquires a WebGL context or paints stale resized frames",t=>{
   for(const [name,value] of Object.entries({devicePixelRatio:2,matchMedia:()=>({matches:false}),
     ImageData:class {constructor(width,height,{colorSpace}){Object.assign(this,{width,height,colorSpace,data:new Uint8ClampedArray(4*width*height)});}}})){
@@ -173,6 +209,73 @@ test("playback presents one frame per refresh, skips stale bursts and cancels hi
   push(8);presenter.clear();tick(50);
   assert.equal(callbacks.size,0);
   assert.deepEqual(shown,[1,2,4,6,7]);
+  const order=[];
+  for(let i=1;i<=5;i++)presenter.push(()=>order.push(i),()=>order.push(-i));
+  tick(80);
+  presenter.push(()=>order.push(6),()=>order.push(-6));
+  presenter.clear();
+  assert.deepEqual(order,[-1,-2,-3,-4,5,-6]);
+});
+
+test("delta playback negotiates explicitly and limits queued work on slow transfers",async t=>{
+  let now=100,socket;
+  for(const [key,value] of Object.entries({
+    performance:{now:()=>now},
+    WebSocket:class {
+      constructor(url,protocol){this.protocol=protocol||"";this.readyState=1;socket=this;}
+      send(){}
+      close(){this.readyState=3;}
+    }
+  })){
+    const previous=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{value,configurable:true});
+    t.after(()=>previous?Object.defineProperty(globalThis,key,previous):delete globalThis[key]);
+  }
+  const url="ws://127.0.0.1:12345/TICKET";
+  const old=frameStream(url);
+  assert.equal(old.delta,false);
+  old.close();
+  const stream=frameStream(url,true);
+  assert.equal(socket.protocol,"onion.rgba.v1");
+  const first=stream.send(new Float32Array(1));
+  now+=18;
+  const second=stream.send(new Float32Array(1));
+  assert.equal(stream.lowLatency,true);
+  now+=10;
+  assert.equal(stream.lowLatency,false);
+  socket.onmessage({data:42});
+  assert.equal(await first,42);
+  assert.equal(stream.lowLatency,true);
+  stream.close();
+  assert.equal(await second,null);
+});
+
+test("pose packing reuses static bones but picks up edits on the same matrix",async t=>{
+  const previous=globalThis.fetch;
+  const sent=[],joint=new Matrix4(),decompose=joint.decompose.bind(joint);
+  let calls=0;
+  joint.decompose=(...args)=>{calls++;return decompose(...args);};
+  globalThis.fetch=async(_,opts)=>{
+    sent.push(opts.body.slice(48,58));
+    return {ok:true,arrayBuffer:async()=>new ArrayBuffer(0)};
+  };
+  t.after(()=>globalThis.fetch=previous);
+  const state={camera:{position:{},rotation:{},projectionMatrix:{elements:[]}},
+    root:{position:{},rotation:{}},floor:{position:{},scale:{}},hairUp:{},
+    lightingOptions:{lighting:{key:[1,1,1],fill:[1,1,1]},post:{enabled:false}}};
+  const rig={names:new Map([["root",{matrixWorld:joint}]])};
+  const layout={boneCount:1,meshes:[],expressions:{},recovery:{joints:[{Name:"root",Index:0}]}};
+  const surface=nativeSurface([],rig,{version:-1},{dataset:{},clientWidth:400,clientHeight:240},{
+    requestSize:()=>[400,240],draw:()=>true
+  },{layout,onReady(){},onError:e=>{throw e;}});
+  t.after(()=>surface.dispose());
+  await surface.request(state);await surface.request(state);
+  assert.equal(calls,1);
+  assert.deepEqual(sent[0],sent[1]);
+  joint.elements[14]=2.25;
+  await surface.request(state);
+  assert.equal(calls,2);
+  assert.equal(sent[2][2],-2.25);
 });
 
 test("streamed playback keeps two ordered poses and falls back on disconnect",async t=>{

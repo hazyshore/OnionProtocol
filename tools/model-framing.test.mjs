@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createFraming} from "../frontend/model-framing.js";
+import {createFraming,previewPacer} from "../frontend/model-framing.js";
 
 const full={yaw:0,pitch:0,lift:0,focus:0,fov:23,shift:0,distance:4};
 const drawer={...full,shift:210,distance:4.6};
@@ -81,4 +81,23 @@ test("a slow first layout cannot consume the entire transition in one frame",()=
   camera.set(drawer,10,300);
   assert.ok(camera.sample(230).shift<drawer.shift*.1);
   assert.deepEqual(camera.sample(1000),drawer);
+});
+
+test("preview cap preserves fractional intervals and never catches up a background stall",()=>{
+  for(const hz of [60,90,120,144,165,240]){
+    for(const cap of [0,30,60,90,120,144]){
+      const pacer=previewPacer();
+      let count=0;
+      for(let i=0;i<hz*10;i++)if(pacer.due(i*1000/hz,cap))count++;
+      assert.ok(Math.abs(count-Math.min(hz,cap||hz)*10)<=1,JSON.stringify({hz,cap,count}));
+    }
+  }
+  const pacer=previewPacer();
+  assert.ok(pacer.due(0,30));
+  assert.equal(pacer.due(8,30),false);
+  assert.ok(pacer.due(8,60));
+  assert.ok(pacer.due(2000,60));
+  assert.equal(pacer.due(2001,60),false);
+  pacer.reset();
+  assert.ok(pacer.due(2001,60));
 });

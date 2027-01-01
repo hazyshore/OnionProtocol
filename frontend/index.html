@@ -1668,6 +1668,12 @@
                     <option value="srgb">标准 sRGB</option>
                     <option value="display-p3">广色域 P3</option>
                   </select></label>
+                  <label data-i18n="model.fps_limit" data-i18n-title="model.fps_limit_hint" title="仅限制预览播放帧率，不改变动作速度或分辨率。">帧率上限<select id="model-fps-limit">
+                    <option value="0" data-i18n="model.fps_unlimited">不限制</option>
+                    <option value="30">30 FPS</option><option value="60">60 FPS</option><option value="90">90 FPS</option>
+                    <option value="120">120 FPS</option><option value="144">144 FPS</option>
+                  </select></label>
+                  <label data-i18n="model.fps_background" data-i18n-title="model.fps_background_hint" title="窗口失去焦点时最多播放 30 FPS，隐藏后暂停绘制。">后台节能<input type="checkbox" id="model-fps-background"></label>
                   <label>睁眼程度<input type="range" id="model-eyes" min="0" max="100" value="100"></label>
                   <label>自动眨眼<input type="checkbox" id="model-blink" checked></label>
                   <label title="默认保持原分辨率。开启后，播放持续低于 26 FPS 且画面传输量较大时临时降分辨率，暂停后恢复。">动态分辨率<input type="checkbox" id="model-adaptive"></label>

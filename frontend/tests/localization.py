@@ -94,6 +94,8 @@ def check_effects(page):
       get('particles-save').click();
       get('photo-name').value='夏日';
       get('photo-stars').value='37';
+      get('fps-limit').value='90';
+      get('fps-background').checked=true;
       get('soft-styles').children[1].click();
       window.fetch=oldFetch;
     }""")
@@ -102,10 +104,10 @@ def check_effects(page):
         page.evaluate("lang=>window.onionI18n.activate(lang)",lang)
         for width in [1380,700]:
             page.set_viewport_size({"width":width,"height":880 if width>700 else 650})
-            for panel in ['soft','filters','atmosphere','lens','light','actor','presets']:
+            for panel in ['picture','soft','filters','atmosphere','lens','light','actor','presets']:
                 result=page.evaluate(r"""async k=>{
                   const get=k=>document.getElementById("model-"+k);
-                  const nested=!['soft','filters'].includes(k);
+                  const nested=!['picture','soft','filters'].includes(k);
                   const root=get('effects');
                   root.querySelector('[aria-controls="model-'+(nested?'particles':k)+'"]').click();
                   if(nested)get('photo-nav').querySelector('[data-fx="'+k+'"]').click();
@@ -117,14 +119,15 @@ def check_effects(page):
                     opt:get('filter-a').querySelector('optgroup').label,
                     mod:get('filter-a').querySelector('option[value^="mod:"]').textContent,
                     saved:get('particles-saved').selectedOptions[0].textContent,
-                    state:[get('filter-a').value,get('particles-name').value,get('photo-name').value,get('photo-stars').value],
+                    state:[get('filter-a').value,get('particles-name').value,get('photo-name').value,get('photo-stars').value,
+                      get('fps-limit').value,get('fps-background').checked],
                     labels:['filter-count','filter-status','soft-note','particles-freeze','photo-compare'].map(id=>get(id).textContent)};
                 }""",panel)
                 assert result["width"] and not result["clipped"], (lang,width,panel,result["clipped"])
                 if lang in {"en-US","ru-RU","ko-KR"}:
                     assert not result["unbound"], (lang,panel,result["unbound"])
                 assert result["mod"] == result["saved"] == "保存"
-                assert result["state"] == ["style:0","保存","夏日","37"]
+                assert result["state"] == ["style:0","保存","夏日","37","90",True]
                 assert result["opt"] == ui["model.fx.builtin"]
                 assert result["labels"] == [
                     ui["model.fx.count"].format(count=1),ui["model.fx.active"],

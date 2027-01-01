@@ -55,3 +55,22 @@ export function createFraming(){
   }
   return {set,sample,drag,get moving(){return dirty||!!offset;}};
 }
+
+// Deadlines follow the display timestamp. Carry fractional remainders
+// across refreshes (90 FPS on a 144 Hz display) but never repay a stall
+// with a burst of new frames. The caller advances motion by real elapsed time.
+export function previewPacer(){
+  let next,rate;
+  return {
+    reset(){next=undefined;},
+    due(now,limit=0){
+      if(!limit){next=undefined;return true;}
+      const period=1000/limit;
+      if(next===undefined||limit!==rate||now-next>=period)next=now;
+      rate=limit;
+      if(now+.2<next)return false;
+      next+=period;
+      return true;
+    }
+  };
+}

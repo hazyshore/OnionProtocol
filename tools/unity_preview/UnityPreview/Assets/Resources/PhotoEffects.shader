@@ -4,7 +4,8 @@ Shader "Onion/PhotoEffects" {
   Cull Off ZWrite Off ZTest Always
   CGINCLUDE
   #include "UnityCG.cginc"
-  sampler2D _MainTex,_PhotoDepth,_MaskMap,_StarsMap;
+  sampler2D _MainTex,_PhotoDepth,_MaskMap,_StarsMap,_SparkTiles;
+  float4 _Tiles; // inverse grid size, tile search radius, enabled
   float _FallbackDepth;
   float4 _MainTex_TexelSize;
   float4 _Stars;       // gain, threshold, reach, angle
@@ -127,6 +128,7 @@ Shader "Onion/PhotoEffects" {
     float2 d=abs(_MainTex_TexelSize.xy),p=i.uv;
     float4 c=tex2D(_MainTex,p);
     float l=dot(c.rgb,luma)*c.a, surround=0;
+    [branch] if(l<=_Stars.y-.12)return float4(0,0,0,1);
     [unroll] for(int k=0;k<4;k++){
       float2 q=rotate2(float2(4.5,0),k*.785398)*d;
       surround+=max(luminanceAt(p+q),luminanceAt(p-q))*.25;
@@ -134,7 +136,32 @@ Shader "Onion/PhotoEffects" {
     float peak=smoothstep(.06,.45,l-surround)*smoothstep(_Stars.y-.12,_Stars.y+.02,l);
     return float4(c.rgb*peak,1);
   }
+  // Each cell covers 16x16 pixels of the actual quantized highlight
+  // texture. Bilinear taps at four-texel intersections cannot cancel:
+  // all channels are nonnegative. Clamp includes partial edge cells.
+  float4 occupied(v2f_img i):SV_Target{
+    float2 origin=floor(i.uv/_Tiles.xy)*16;
+    float3 sum=0;
+    [loop] for(int y=1;y<16;y+=2){
+      [unroll] for(int x=1;x<16;x+=2){
+        sum+=tex2Dlod(_MainTex,float4((origin+float2(x,y))*abs(_MainTex_TexelSize.xy),0,0)).rgb;
+      }
+    }
+    return float4(step(.0001,dot(sum,float3(1,1,1))),0,0,1);
+  }
+  bool nearHighlight(float2 uv){
+    if(_Tiles.w<.5)return true;
+    float2 cell=floor(uv*abs(_MainTex_TexelSize.zw)/16);
+    float coverage=0;
+    // Test the entire reach of both rays, plus one pixel for interpolation.
+    // One bilinear tap covers four neighbouring occupancy cells.
+    [loop] for(float y=-_Tiles.z;y<=_Tiles.z;y+=2)
+      [loop] for(float x=-_Tiles.z;x<=_Tiles.z;x+=2)
+        coverage+=tex2Dlod(_SparkTiles,float4((cell+float2(x,y)+1)*_Tiles.xy,0,0)).r;
+    return coverage>0;
+  }
   float4 streak(v2f_img i):SV_Target{
+    [branch] if(!nearHighlight(i.uv))return float4(0,0,0,1);
     float2 dir=rotate2(float2(1,0),_Stars.w*3.14159);
     float3 sum=0;
     [unroll] for(int k=0;k<2;k++){
@@ -224,6 +251,13 @@ Shader "Onion/PhotoEffects" {
    #pragma target 4.5
    #pragma vertex vert_img
    #pragma fragment lens
+   ENDCG
+  }
+  Pass {
+   CGPROGRAM
+   #pragma target 4.5
+   #pragma vertex vert_img
+   #pragma fragment occupied
    ENDCG
   }
  }

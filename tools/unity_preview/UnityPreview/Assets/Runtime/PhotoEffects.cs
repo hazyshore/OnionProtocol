@@ -16,7 +16,7 @@ public sealed partial class PreviewPlayer {
     bool SetupPhoto(Matrix4x4 projection,int height){
         if(!photoMaterial){
             var shader=Resources.Load<Shader>("PhotoEffects");
-            if(!shader||!shader.isSupported||shader.passCount!=4)return false;
+            if(!shader||!shader.isSupported||shader.passCount!=5)return false;
             photoMaterial=new Material(shader);
         }
         var m=photoMaterial;
@@ -61,7 +61,7 @@ public sealed partial class PreviewPlayer {
     bool PhotoSurface=>photoActive&&(photo[12]*photo[13]+photo[17]+photo[18]+photo[19]+photo[20]>0);
     bool PhotoLens=>photoActive&&(photo[0]+photo[4]+photo[5]+photo[6]+photo[7]>0);
     void ApplyLens(RenderTexture src,RenderTexture dest){
-        RenderTexture peaks=null,stars=null;
+        RenderTexture peaks=null,stars=null,tiles=null;
         try{
             if(photo[0]>0){
                 int w=(src.width+1)/2,h=(src.height+1)/2;
@@ -70,12 +70,24 @@ public sealed partial class PreviewPlayer {
                 peaks.filterMode=stars.filterMode=FilterMode.Bilinear;
                 peaks.wrapMode=stars.wrapMode=TextureWrapMode.Clamp;
                 Graphics.Blit(src,peaks,photoMaterial,1);
+                int radius=Mathf.CeilToInt((18*(.42f+photo[2]*src.height*.00165f)+1)/16);
+                // For very long streaks or small targets the regular pass is cheaper.
+                if(w>=256&&h>=128&&radius<=3&&SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.R8)){
+                    tiles=RenderTexture.GetTemporary((w+15)/16,(h+15)/16,0,RenderTextureFormat.R8,RenderTextureReadWrite.Linear);
+                    tiles.filterMode=FilterMode.Bilinear;
+                    tiles.wrapMode=TextureWrapMode.Clamp;
+                    photoMaterial.SetVector("_Tiles",new Vector4(1f/tiles.width,1f/tiles.height,radius,1));
+                    Graphics.Blit(peaks,tiles,photoMaterial,4);
+                    photoMaterial.SetTexture("_SparkTiles",tiles);
+                }else photoMaterial.SetVector("_Tiles",Vector4.zero);
                 Graphics.Blit(peaks,stars,photoMaterial,2);
                 photoMaterial.SetTexture("_StarsMap",stars);
             }
             Graphics.Blit(src,dest,photoMaterial,3);
         }finally{
             photoMaterial.SetTexture("_StarsMap",null);
+            photoMaterial.SetTexture("_SparkTiles",null);
+            if(tiles)RenderTexture.ReleaseTemporary(tiles);
             if(peaks)RenderTexture.ReleaseTemporary(peaks);
             if(stars)RenderTexture.ReleaseTemporary(stars);
         }

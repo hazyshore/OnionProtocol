@@ -562,7 +562,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		}
 	}
 	unresolved := previewModReport{}
-	materials, notes := a.resolveTryOn(ctx, card, character, outfit, external, unresolved)
+	materials, notes := a.resolveTryOn(ctx, card, character, outfit, external, unresolved, cardFeed)
 	for _, piece := range character["pieces"].([]modelFields) {
 		if piece["role"] == "head" && len(materials.headTargets) != 0 {
 			piece["headTargets"] = materials.headTargets
@@ -575,16 +575,13 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	}
 	// A preloaded outfit must use the same skin inputs and cache key as
 	// an ordinary open, even when two outfits reuse the same meshes.
-	if warm == nil {
-		materials.addOverlays(card, outfit)
-	} else {
+	if warm != nil {
 		materials.readOverlays(card, outfit, true)
+	} else if cardFeed == nil {
+		materials.addOverlays(card, outfit)
 	}
 	if layers := materials.skinUnderlays(); layers != nil {
 		character["skinUnderlays"] = layers
-	}
-	if warm == nil && cardFeed != nil {
-		publishCardTextures(cardFeed, materials)
 	}
 	baseBody := character["body"]
 	compat.Fit = applyOutfitFit(card, outfit, effects, character, useFit)

@@ -7,6 +7,17 @@
   function closeDrawers(){for(const d of drawers)d.open=false;}
   let toon,heels,skin,advanced,filters,soft,particles,photo;
   const scenery=window.onionModelBackground(get,applyEffects);
+  const fpsLimit=get("fps-limit"),backgroundLimit=get("fps-background");
+  const limitKey="onion.preview.fps.v1";
+  function saveLimit(){
+    try{localStorage.setItem(limitKey,JSON.stringify([fpsLimit.value,backgroundLimit.checked]));}catch{}
+  }
+  try{
+    const [value,background]=JSON.parse(localStorage.getItem(limitKey)||"[]");
+    if([...fpsLimit.options].some(o=>o.value===value))fpsLimit.value=value;
+    backgroundLimit.checked=background===true;
+  }catch{}
+  fpsLimit.onchange=backgroundLimit.onchange=saveLimit;
   const wideDisplay=matchMedia("(color-gamut: p3)");
   const actions=get("list"), search=get("search"), controls=window.onionModelControls;
   const motionKind=get("motion-kind"),motionRefresh=get("motion-refresh"),motionNote=get("motion-note");
@@ -429,7 +440,8 @@
     get("face-eyes").value=get("eyes").value;
     const gamut=get("gamut");
     get("adaptive").disabled=!viewer.direct;
-    const activeGamut=viewer.configure({physics,torsoProfile,adaptive:get("adaptive").checked,antiAliasing:Number(get("aa").value),gamut:gamut.value,wide:wideDisplay.matches,
+    const activeGamut=viewer.configure({physics,torsoProfile,fpsLimit:+fpsLimit.value,backgroundLimit:backgroundLimit.checked,
+      adaptive:get("adaptive").checked,antiAliasing:Number(get("aa").value),gamut:gamut.value,wide:wideDisplay.matches,
       eyeShape:controls.face.eye,mouthShape:controls.face.mouth,
       background,skinShadow:shadow ? .08 : ratio("skin-shadow"),skinFinish:skin?.frame(),advancedLighting:advanced?.frame(),
       skinScale:skin?.scaleFrame(),particles:particles?.settings(),photo:photo?.frame(),
@@ -480,6 +492,7 @@
     resetInputs(get("picture"));
     get("gamut").value="auto";
     get("aa").value="0";
+    fpsLimit.value="0";saveLimit();
     applyEffects();
   };
   get("post-reset").onclick=()=>{

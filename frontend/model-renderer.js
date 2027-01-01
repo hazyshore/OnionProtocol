@@ -7,7 +7,7 @@ import * as T from "./vendor/model/three.js";
 import {createDynamics} from "./model-physics.js";
 import {createTurntable,orbitCenter,poseBounds,shoePivot} from "./model-turntable.js";
 import {fitShoePose} from "./model-shoe-fit.js";
-import {createFraming} from "./model-framing.js";
+import {createFraming,previewPacer} from "./model-framing.js";
 import {createMmdDance,mmdExpression} from "./model-mmd-rig.js";
 import {shotAt} from "./model-vmd.js";
 import {createPartGroups,hiddenGarments,convertedBra,environment,partGroup,previewGamut} from "./model-environment.js";
@@ -571,7 +571,8 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
   }
   let extent=height;
   const size=new T.Vector3();
-  let raf, last, time=0, speed=1, sample, disposed=false;
+  const pacer=previewPacer();
+  let raf=null, last, time=0, speed=1, sample, disposed=false;
   const reset=()=>{
     for (const [i,n] of rig.nodes.entries()) {
       const item=rigData.body.nodes[i];
@@ -789,6 +790,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     const distance=closeUp ? (makerLens?1.52*4:lens*height*2.48)/zoom : (span/(2*Math.tan(fov*Math.PI/360))+.05*extent)/zoom;
     place(framing.set({yaw,pitch,lift,shift,distance,fov,focus:closeUp?1:0},performance.now(),duration));
     draw();
+    if(framing.moving)wake();
   }
   function place({yaw,pitch,lift,shift,distance,fov,focus}){
     const {clientWidth:w,clientHeight:h}=display?.viewport??canvas;
@@ -837,22 +839,31 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     }
     draw();
   }
+  function wake(){
+    if(raf===null&&shown&&!disposed&&(speed||dynamics.turning||framing.moving))
+      raf=requestAnimationFrame(frame);
+  }
   function frame(now) {
-    if (disposed || canvas.closest("[hidden]")) return;
-    // Cap catch-up after a stalled WebView, including paused turn inertia.
+    raf=null;
+    if(disposed||!shown||canvas.closest("[hidden]"))return;
+    let limit=lightingOptions?.fpsLimit||0;
+    if(lightingOptions?.backgroundLimit&&!document.hasFocus())limit=Math.min(30,limit||30);
+    // Direct manipulation stays responsive even on a capped preview.
     const moving=framing.moving;
+    if(!moving&&!pacer.due(now,limit)){wake();return;}
     if(moving)place(framing.sample(performance.now()));
-    if (speed || dynamics.turning) advance(Math.min((now-(last??now))/1000,player ? .5 : .10),moving);
+    if(speed||dynamics.turning)advance(Math.min((now-(last??now))/1000,player ? .5 : .10),moving);
     else if(moving)draw();
     last=now;
-    raf=requestAnimationFrame(frame);
+    if(!speed&&!dynamics.turning&&!framing.moving){last=undefined;pacer.reset();}
+    wake();
   }
   function visible(show) {
     shown=show;
     surface?.visible(show);
-    cancelAnimationFrame(raf);
-    last=undefined;
-    if (show) raf=requestAnimationFrame(frame);
+    if(raf!==null)cancelAnimationFrame(raf);
+    raf=null;last=undefined;pacer.reset();
+    wake();
   }
   function configure(options) {
     const gamut=display?display.configure(options):previewGamut(renderer.getContext(),options.gamut,options.wide);
@@ -950,10 +961,11 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
       if(source.static)return source.rotations.some(b=>rig.names.has(b.name))||!!source.base?.bindings.some(b=>hashes.has(b[0]));
       return source.bindings.some(b=>hashes.has(b[0]));
     },speed(value){
-      if(value&&!speed)dynamics.resume();
+      if(value&&!speed){dynamics.resume();last=undefined;pacer.reset();}
       speed=value;
+      wake();
       if(!value&&surface&&display?.reduced)draw();
     },
-    dragView:framing.drag,
-    turn(yaw,pitch,heading){dynamics.turn(yaw,pitch,heading,center,!speed);}};
+    dragView(camera){framing.drag(camera);wake();},
+    turn(yaw,pitch,heading){dynamics.turn(yaw,pitch,heading,center,!speed);wake();}};
 }

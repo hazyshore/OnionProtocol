@@ -313,9 +313,15 @@ func trialHair(pieces []modelFields, used map[int]bool) ([]modelFields, map[int]
 
 // A coordinate replaces only clothes/accessories. Resolve its Mod references
 // in their own namespace to prevent collisions with the original outfit.
-func (a *App) resolveTryOn(ctx context.Context, card *editorCard, character modelFields, outfit int, external *modelCoordinate, unresolved previewModReport) (modelMaterialSet, []string) {
+func (a *App) resolveTryOn(ctx context.Context, card *editorCard, character modelFields, outfit int, external *modelCoordinate, unresolved previewModReport, cardFeed []byte) (modelMaterialSet, []string) {
 	if external == nil {
 		materials, notes := modelMaterials(card, outfit)
+		// Publish before the mod scan. Unity can decode while the selected
+		// bundles are resolved, including on the first cold catalog load.
+		if cardFeed != nil && ctx.Err() == nil {
+			materials.addOverlays(card, outfit)
+			publishCardTextures(cardFeed, materials)
+		}
 		return materials, append(notes, a.modelResolveMods(ctx, card, character, materials.hairTargets, unresolved)...)
 	}
 	body, notes := modelMaterialSelection(card, outfit, 1, external.slots)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/png"
 	"math"
@@ -40,6 +41,33 @@ func TestCardFeedStaysNamedUntilReaderFinishes(t *testing.T) {
 	word := func(i int) int { return int(binary.LittleEndian.Uint32(view[i:])) }
 	if word(0) != data.Len()+21 || word(8) != 3 || word(13) != data.Len() || word(17) != 1 || !bytes.Equal(view[21:word(0)], data.Bytes()) {
 		t.Fatal("unexpected card texture feed")
+	}
+}
+
+func TestCardFeedPrioritizesLargeMapsWithinBudget(t *testing.T) {
+	// A valid PNG header suffices for the producer; Unity still validates
+	// the whole file against the final scene before adopting a hint.
+	makeHeader := func(side int) []byte {
+		var b bytes.Buffer
+		if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+			t.Fatal(err)
+		}
+		raw := b.Bytes()
+		binary.BigEndian.PutUint32(raw[16:], uint32(side))
+		binary.BigEndian.PutUint32(raw[20:], uint32(side))
+		binary.BigEndian.PutUint32(raw[29:], crc32.ChecksumIEEE(raw[12:29]))
+		return raw
+	}
+	small, large := makeHeader(2048), makeHeader(4096)
+	set := modelMaterialSet{textures: map[string]modelTexture{"small": {small, "image/png"}, "large": {large, "image/png"}, "excess": {makeHeader(8192), "image/png"}}}
+	view := make([]byte, largeCardFeedBytes)
+	publishCardTextures(view[:cardFeedBytes], set)
+	if int(binary.LittleEndian.Uint32(view)) != 12+len(small) || !bytes.Equal(view[12:12+len(small)], small) {
+		t.Fatal("small feed should skip 4K maps")
+	}
+	publishCardTextures(view, set)
+	if int(binary.LittleEndian.Uint32(view)) != 20+len(small)+len(large) || !bytes.Equal(view[12:12+len(large)], large) {
+		t.Fatal("unexpected large feed ordering")
 	}
 }
 
