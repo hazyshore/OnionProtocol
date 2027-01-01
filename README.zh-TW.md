@@ -8,10 +8,10 @@
 
 **OnionProtocol 是 Windows 上的戀活角色卡管理與 Mod 缺失檢查工具。** 支援戀活（Koikatsu / Koikatu、Koikatsu Party，KK）和戀活 Sunshine（KKS）。你可以一起瀏覽人物卡、服裝卡和場景卡，在匯入前找出缺少的 ZipMod，或直接用 3D 預覽試穿衣裝。
 
-**[V3.0.0-pre.4 預覽版](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4)** · [安裝版 EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.Setup-3.0.0-pre.4.exe) · [免安裝 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.0.0-pre.4-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/SHA256SUMS.txt)<br>
+**[V3.0.0-pre.5 預覽版](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5)** · [安裝版 EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.Setup-3.0.0-pre.5.exe) · [免安裝 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.0.0-pre.5-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/SHA256SUMS.txt)<br>
 [V2.3.0 穩定版](https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0) · [所有版本](https://github.com/hazyshore/OnionProtocol/releases) · [回報問題](https://github.com/hazyshore/OnionProtocol/issues/new/choose)
 
-需要 Windows x64 和 Microsoft Edge WebView2 Runtime。Pre.4 尚未進行程式碼簽章。使用免安裝版時，請完整解壓縮到新資料夾，保留 `tools` 和 `unity-preview`，再執行 `OnionProtocol.V3.exe`。兩種 V3 版本共用本機設定。GitHub 標示為 Source code 的壓縮檔供開發者使用。
+需要 Windows x64 和 Microsoft Edge WebView2 Runtime。Pre.5 尚未進行程式碼簽章。使用免安裝版時，請完整解壓縮到新資料夾，保留 `tools` 和 `unity-preview`，再執行 `OnionProtocol.V3.exe`。兩種 V3 版本共用本機設定。GitHub 標示為 Source code 的壓縮檔供開發者使用。
 
 [![卡片瀏覽器中的遊戲分類、資料夾、評分與角色縮圖](resources/readme/onionprotocol-v3-card-browser.png)](resources/readme/onionprotocol-v3-card-browser.png?raw=true)
 
@@ -41,7 +41,7 @@
 
 ## 從原始碼執行
 
-安裝 Go 1.24.6 以上版本與 WebView2，退出正在執行的 V3，再執行根目錄的 `Start-V3-Preview.cmd`。完整 Unity 預覽元件需要[另外建置](README.md#build)。主分支可能包含 Pre.4 之後的功能，例如依共用 Mod 連結卡片的關聯網路。
+安裝 Go 1.24.6 以上版本與 WebView2，退出正在執行的 V3，再執行根目錄的 `Start-V3-Preview.cmd`。完整 Unity 預覽元件需要[另外建置](README.md#build)。在 Pre.5 的卡片預覽中開啟關聯網路，即可找出使用相同 Mod 的卡片。
 
 [貢獻指南](CONTRIBUTING.md) · [社群行為準則](CODE_OF_CONDUCT.md) · [簡體中文完整說明](README.md#features)
 

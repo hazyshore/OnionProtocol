@@ -1,4 +1,4 @@
-[洋葱协议 OnionProtocol](../README.md) · [功能与教程](../README.md#features) · [下载 V3 预览版](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4)
+[洋葱协议 OnionProtocol](../README.md) · [功能与教程](../README.md#features) · [下载 V3 预览版](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5)
 
 # 洋葱协议常见问题 · 恋活 KK / KKS 工具箱
 
@@ -8,12 +8,12 @@
 
 ## 下载哪个文件？为什么 GitHub 的 Latest 和 README 版本不同？
 
-[V2.3.0](https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0) 是稳定版，[V3.0.0-pre.4](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4) 是预览版。想使用本文介绍的独立 3D 预览，选择 V3 的 [安装程序](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.Setup-3.0.0-pre.4.exe) 或 [免安装 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.0.0-pre.4-win-x64.zip)。GitHub 自动生成的 Source code 压缩包不包含编译好的桌面程序。
+[V2.3.0](https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0) 是稳定版，[V3.0.0-pre.5](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5) 是预览版。想使用本文介绍的独立 3D 预览，选择 V3 的 [安装程序](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.Setup-3.0.0-pre.5.exe) 或 [免安装 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.0.0-pre.5-win-x64.zip)。GitHub 自动生成的 Source code 压缩包不包含编译好的桌面程序。
 
-使用 ZIP 时先把整个压缩包解压到新目录，再运行 `OnionProtocol.V3.exe`。V3 需要 WebView2 Runtime。Pre.4 没有代码签名，可下载[校验清单](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/SHA256SUMS.txt)，在下载目录用 PowerShell 运行下面的命令，按文件名核对结果。
+使用 ZIP 时先把整个压缩包解压到新目录，再运行 `OnionProtocol.V3.exe`。V3 需要 WebView2 Runtime。Pre.5 没有代码签名，可下载[校验清单](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/SHA256SUMS.txt)，在下载目录用 PowerShell 运行下面的命令，按文件名核对结果。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\OnionProtocol.V3.0.0-pre.4-win-x64.zip
+Get-FileHash -Algorithm SHA256 .\OnionProtocol.V3.0.0-pre.5-win-x64.zip
 ```
 
 ## 软件包含游戏、角色卡或整合包吗？
@@ -38,7 +38,7 @@ Get-FileHash -Algorithm SHA256 .\OnionProtocol.V3.0.0-pre.4-win-x64.zip
 
 ## 为什么我的界面没有卡片关联网络？
 
-主分支包含预览版发布后加入的功能。卡片关联网络根据共同使用的 Mod 展示卡片之间的关系。下载前可查看[各版本的更新记录](https://github.com/hazyshore/OnionProtocol/releases)。需要体验主分支功能时，可参考[源码构建说明](../README.md#build)。
+卡片关联网络从 Pre.5 开始提供。在「关于」确认版本，再打开卡片大图，点击「关联网络」。点选一个 Mod，就能查看当前列表中使用它的卡片。扫描完成前，结果只包含已读取的卡片。
 
 ## 如何反馈问题？
 

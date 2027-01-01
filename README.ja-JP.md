@@ -8,10 +8,10 @@
 
 **コイカツ！、Koikatsu Party（KK）、コイカツ！サンシャイン（KKS）に対応した Windows 用ツールです。** キャラカード、衣装カード、スタジオのシーンデータをまとめて検索できます。ゲームに入れる前に不足 MOD を確認したり、ゲームを起動せずに 3D プレビューで衣装を試したりできます。
 
-**[V3.0.0-pre.4 プレビュー版](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4)** · [インストーラー EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.Setup-3.0.0-pre.4.exe) · [ポータブル版 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.0.0-pre.4-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/SHA256SUMS.txt)<br>
+**[V3.0.0-pre.5 プレビュー版](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5)** · [インストーラー EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.Setup-3.0.0-pre.5.exe) · [ポータブル版 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.0.0-pre.5-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/SHA256SUMS.txt)<br>
 [V2.3.0 安定版](https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0) · [リリース一覧](https://github.com/hazyshore/OnionProtocol/releases) · [不具合の報告・質問](https://github.com/hazyshore/OnionProtocol/issues/new/choose)
 
-Windows x64 と Microsoft Edge WebView2 Runtime が必要です。Pre.4 はコード署名されていません。ZIP 版は新しいフォルダーにすべて展開し、`tools` と `unity-preview` を移動せずに `OnionProtocol.V3.exe` を実行します。V3 の両配布形式で設定は共通です。
+Windows x64 と Microsoft Edge WebView2 Runtime が必要です。Pre.5 はコード署名されていません。ZIP 版は新しいフォルダーにすべて展開し、`tools` と `unity-preview` を移動せずに `OnionProtocol.V3.exe` を実行します。V3 の両配布形式で設定は共通です。
 
 [![ゲームやフォルダーで絞り込めるカードブラウザ](resources/readme/onionprotocol-v3-card-browser.png)](resources/readme/onionprotocol-v3-card-browser.png?raw=true)
 
@@ -41,7 +41,7 @@ Windows x64 と Microsoft Edge WebView2 Runtime が必要です。Pre.4 はコ�
 
 ## ソースから起動する
 
-Go 1.24.6 以降と WebView2 を用意し、起動中の V3 を終了してから `Start-V3-Preview.cmd` を実行します。Unity プレビューの[ビルド手順](README.md#build)は別にあります。共通 MOD でカード同士をつなぐ関連図など、main ブランチには Pre.4 以降の機能も含まれます。
+Go 1.24.6 以降と WebView2 を用意し、起動中の V3 を終了してから `Start-V3-Preview.cmd` を実行します。Unity プレビューの[ビルド手順](README.md#build)は別にあります。Pre.5 ではカードのプレビューから関連図を開き、同じ MOD を使うカードを探せます。
 
 [貢献ガイド](CONTRIBUTING.md) · [行動規範](CODE_OF_CONDUCT.md) · [中国語の詳しい説明](README.md#features)
 

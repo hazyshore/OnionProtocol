@@ -8,10 +8,10 @@
 
 **OnionProtocol(洋葱协议)은 코이카츠 캐릭터 카드 관리와 누락된 모드 확인을 위한 Windows 도구입니다.** 코이카츠(KK, Koikatsu Party)와 코이카츠 선샤인(KKS)의 캐릭터 카드, 의상 카드, 스튜디오 장면을 한곳에서 검색할 수 있습니다. 게임을 실행하기 전에 필요한 ZipMod를 확인하거나 3D 미리보기에서 옷을 입혀 보세요.
 
-**[V3.0.0-pre.4 미리보기 버전](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4)** · [설치 파일 EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.Setup-3.0.0-pre.4.exe) · [포터블 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.0.0-pre.4-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/SHA256SUMS.txt)<br>
+**[V3.0.0-pre.5 미리보기 버전](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5)** · [설치 파일 EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.Setup-3.0.0-pre.5.exe) · [포터블 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.0.0-pre.5-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/SHA256SUMS.txt)<br>
 [V2.3.0 안정 버전](https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0) · [전체 릴리스](https://github.com/hazyshore/OnionProtocol/releases) · [문제 제보](https://github.com/hazyshore/OnionProtocol/issues/new/choose)
 
-Windows x64와 Microsoft Edge WebView2 Runtime이 필요합니다. Pre.4는 코드 서명이 없는 빌드입니다. ZIP은 새 폴더에 전부 풀고 `tools`와 `unity-preview` 폴더를 그대로 둔 채 `OnionProtocol.V3.exe`를 실행하세요. 설치 버전과 포터블 버전은 V3 설정을 공유합니다. GitHub의 Source code 파일은 개발용입니다.
+Windows x64와 Microsoft Edge WebView2 Runtime이 필요합니다. Pre.5는 코드 서명이 없는 빌드입니다. ZIP은 새 폴더에 전부 풀고 `tools`와 `unity-preview` 폴더를 그대로 둔 채 `OnionProtocol.V3.exe`를 실행하세요. 설치 버전과 포터블 버전은 V3 설정을 공유합니다. GitHub의 Source code 파일은 개발용입니다.
 
 [![카드 브라우저에서 게임, 폴더, 평점으로 캐릭터 카드 찾기](resources/readme/onionprotocol-v3-card-browser.png)](resources/readme/onionprotocol-v3-card-browser.png?raw=true)
 
@@ -41,7 +41,7 @@ Windows x64와 Microsoft Edge WebView2 Runtime이 필요합니다. Pre.4는 코�
 
 ## 소스에서 실행하기
 
-Go 1.24.6 이상과 WebView2를 설치하고 실행 중인 V3를 닫은 다음, 저장소 루트의 `Start-V3-Preview.cmd`를 실행하세요. Unity 미리보기 구성 요소는 [별도로 빌드](README.md#build)해야 합니다. 공통 모드로 카드를 연결하는 관계도처럼 main 브랜치에만 먼저 추가된 기능도 있습니다.
+Go 1.24.6 이상과 WebView2를 설치하고 실행 중인 V3를 닫은 다음, 저장소 루트의 `Start-V3-Preview.cmd`를 실행하세요. Unity 미리보기 구성 요소는 [별도로 빌드](README.md#build)해야 합니다. Pre.5에서는 카드 미리보기에서 관계도를 열어 같은 모드를 사용하는 카드를 찾을 수 있습니다.
 
 [기여 안내](CONTRIBUTING.md) · [행동 강령](CODE_OF_CONDUCT.md) · [중국어 상세 설명](README.md#features)
 

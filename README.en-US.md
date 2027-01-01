@@ -8,10 +8,10 @@
 
 **OnionProtocol (洋葱协议) is a Koikatsu card manager and missing mods checker for Windows x64.** Browse character, outfit and Studio scene cards from Koikatsu / Koikatu (KK), Koikatsu Party and Koikatsu Sunshine (KKS). Check a card’s ZipMod dependencies before importing it, or try on an outfit in the 3D viewer without starting the game.
 
-**[V3.0.0-pre.4 preview](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4)** · [Installer EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.Setup-3.0.0-pre.4.exe) · [Portable ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.0.0-pre.4-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/SHA256SUMS.txt)<br>
+**[V3.0.0-pre.5 preview](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5)** · [Installer EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.Setup-3.0.0-pre.5.exe) · [Portable ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.0.0-pre.5-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/SHA256SUMS.txt)<br>
 [V2.3.0 stable](https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0) · [All releases](https://github.com/hazyshore/OnionProtocol/releases) · [Report an issue](https://github.com/hazyshore/OnionProtocol/issues/new/choose)
 
-Pre.4 is unsigned and requires the Microsoft Edge WebView2 Runtime. For the portable build, extract the entire ZIP into a new folder and run `OnionProtocol.V3.exe`. Keep `tools` and `unity-preview` beside it. Both V3 builds use the same local settings. GitHub’s **Source code** archives are for developers.
+Pre.5 is unsigned and requires the Microsoft Edge WebView2 Runtime. For the portable build, extract the entire ZIP into a new folder and run `OnionProtocol.V3.exe`. Keep `tools` and `unity-preview` beside it. Both V3 builds use the same local settings. GitHub’s **Source code** archives are for developers.
 
 [![Card browser with game filters, folders, ratings and character thumbnails](resources/readme/onionprotocol-v3-card-browser.png)](resources/readme/onionprotocol-v3-card-browser.png?raw=true)
 
@@ -41,7 +41,7 @@ Local checks use your own index. Optional cloud downloads require an enabled mem
 
 ## Build and contribute
 
-On Windows x64, install Go 1.24.6 or newer and WebView2. Close any running V3 instance and run `Start-V3-Preview.cmd` from the repository root. The full Unity viewer requires a [separate build](README.md#build). The main branch can contain features added after Pre.4, including the card network that links cards through shared Mods.
+On Windows x64, install Go 1.24.6 or newer and WebView2. Close any running V3 instance and run `Start-V3-Preview.cmd` from the repository root. The full Unity viewer requires a [separate build](README.md#build). In Pre.5, open the network in a card preview to find other cards that use the same Mods.
 
 [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Chinese manual](README.md#features)
 

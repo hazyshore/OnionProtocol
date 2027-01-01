@@ -8,10 +8,10 @@
 
 **OnionProtocol (洋葱协议) — менеджер карт персонажей и модов для Koikatsu, Koikatsu Party (KK) и Koikatsu Sunshine (KKS) под Windows.** В одном окне можно найти карту персонажа, костюм или сцену Studio, проверить недостающие моды и примерить одежду на 3D-модели без запуска игры.
 
-**[Предварительная версия V3.0.0-pre.4](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4)** · [Установщик EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.Setup-3.0.0-pre.4.exe) · [Переносимая версия ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.0.0-pre.4-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/SHA256SUMS.txt)<br>
+**[Предварительная версия V3.0.0-pre.5](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5)** · [Установщик EXE](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.Setup-3.0.0-pre.5.exe) · [Переносимая версия ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.0.0-pre.5-win-x64.zip) · [SHA-256](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/SHA256SUMS.txt)<br>
 [Стабильная версия V2.3.0](https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0) · [Все выпуски](https://github.com/hazyshore/OnionProtocol/releases) · [Сообщить о проблеме](https://github.com/hazyshore/OnionProtocol/issues/new/choose)
 
-Нужны Windows x64 и Microsoft Edge WebView2 Runtime. У сборки Pre.4 нет цифровой подписи. Распакуйте ZIP целиком в новую папку и запустите `OnionProtocol.V3.exe`. Оставьте рядом папки `tools` и `unity-preview`. Обе сборки V3 используют общие настройки. Архивы **Source code** предназначены для разработчиков.
+Нужны Windows x64 и Microsoft Edge WebView2 Runtime. У сборки Pre.5 нет цифровой подписи. Распакуйте ZIP целиком в новую папку и запустите `OnionProtocol.V3.exe`. Оставьте рядом папки `tools` и `unity-preview`. Обе сборки V3 используют общие настройки. Архивы **Source code** предназначены для разработчиков.
 
 [![Браузер карт с миниатюрами, папками и фильтрами по игре и рейтингу](resources/readme/onionprotocol-v3-card-browser.png)](resources/readme/onionprotocol-v3-card-browser.png?raw=true)
 
@@ -41,7 +41,7 @@
 
 ## Запуск из исходного кода
 
-Установите Go 1.24.6 или новее и WebView2, закройте запущенную копию V3 и выполните `Start-V3-Preview.cmd` в корне репозитория. Для просмотра в Unity требуется [отдельная сборка](README.md#build). В ветке main могут быть функции, появившиеся после Pre.4, например граф связей между картами по общим модам.
+Установите Go 1.24.6 или новее и WebView2, закройте запущенную копию V3 и выполните `Start-V3-Preview.cmd` в корне репозитория. Для просмотра в Unity требуется [отдельная сборка](README.md#build). В Pre.5 можно открыть граф связей в окне просмотра карты и найти другие карты с теми же модами.
 
 [Как внести изменения](CONTRIBUTING.md) · [Правила сообщества](CODE_OF_CONDUCT.md) · [Подробное руководство на китайском](README.md#features)
 

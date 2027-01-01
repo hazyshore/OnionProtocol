@@ -17,10 +17,10 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4">V3.0.0-pre.4 预览版</a></strong> ·
-  <a href="https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.Setup-3.0.0-pre.4.exe">安装版 EXE</a> ·
-  <a href="https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.0.0-pre.4-win-x64.zip">免安装 ZIP</a> ·
-  <a href="https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/SHA256SUMS.txt">SHA-256</a><br>
+  <strong><a href="https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5">V3.0.0-pre.5 预览版</a></strong> ·
+  <a href="https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.Setup-3.0.0-pre.5.exe">安装版 EXE</a> ·
+  <a href="https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.0.0-pre.5-win-x64.zip">免安装 ZIP</a> ·
+  <a href="https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/SHA256SUMS.txt">SHA-256</a><br>
   <a href="https://github.com/hazyshore/OnionProtocol/releases/tag/v2.3.0">V2.3.0 稳定版</a> ·
   <a href="https://github.com/hazyshore/OnionProtocol/releases">全部版本与更新记录</a>
 </p>
@@ -120,9 +120,9 @@
 
 ## 快速开始
 
-**第一次使用 V3**，从 [预览版发布页](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4) 选择安装版 EXE 或免安装 ZIP。使用 ZIP 时请完整解压到新文件夹，再运行 `OnionProtocol.V3.exe`。保留同目录的 `tools` 和 `unity-preview`。两个版本共用本机 V3 设置和数据。
+**第一次使用 V3**，从 [预览版发布页](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5) 选择安装版 EXE 或免安装 ZIP。使用 ZIP 时请完整解压到新文件夹，再运行 `OnionProtocol.V3.exe`。保留同目录的 `tools` 和 `unity-preview`。两个版本共用本机 V3 设置和数据。
 
-需要 Windows x64 和 Microsoft Edge WebView2 Runtime。Pre.4 未签名，下载后可对照 [SHA-256 清单](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/SHA256SUMS.txt) 核验文件。软件不附带游戏、卡片、Mod 或游戏插件。3D 预览需要本机游戏资源。
+需要 Windows x64 和 Microsoft Edge WebView2 Runtime。Pre.5 未签名，下载后可对照 [SHA-256 清单](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/SHA256SUMS.txt) 核验文件。软件不附带游戏、卡片、Mod 或游戏插件。3D 预览需要本机游戏资源。
 
 本文同时介绍主分支的开发功能，界面可能与发布版不同。想运行源码请参阅[构建步骤](#build)。
 
@@ -164,7 +164,7 @@
 
 可预览并执行卡片导入、复制、移动、重命名与回收站删除。卡片可通过 Windows 文件剪贴板和原生拖放转交给资源管理器。目录变动会触发后台扫描，扫描沿用上次索引。右键菜单提供文件夹收藏、颜色标记、最近位置和新建同级目录。批量重命名支持模板编号、查找替换、前后缀及大小写，发现同名冲突会在预览前提示。游戏导入可选择先检查缺失 Mod。查重按文件大小和 SHA-256 分组，删除前会重新校验原件和副本。最近操作可撤销已校验的复制、移动或改名，并重试失败项。
 
-**主分支功能 · 卡片关联网络**　在卡片大图中打开「关联网络」，查看当前列表里有哪些卡片用到了相同的 Mod。点选一个 Mod 可以筛选关联卡片。扫描未完成时，结果只涵盖已读取的卡片。
+**卡片关联网络**　在卡片大图中打开「关联网络」，查看当前列表里有哪些卡片用到了相同的 Mod。点选一个 Mod 可以筛选关联卡片。扫描未完成时，结果只涵盖已读取的卡片。
 
 ### 角色预览
 
@@ -281,7 +281,7 @@ Go 后端支持解析 KK / KKS 角色卡、校验字段差异、另存或备份�
 
 关于页、软件设置和归档任务共用 WinRAR、7-Zip 检测结果。7-Zip 优先读取命令行版本，WinRAR 使用 Windows 文件版本资源。手动工具版本偏旧时，可暂用检测到的合适版本。赞助、领取、开发者主页和 QQ 群链接会在系统浏览器打开。
 
-「关于」页可选择更新渠道和更新方式。预览版渠道接收预览版和正式版，正式版渠道只接收正式版。例如，`3.0.0-pre.4` 可直接升级至 `3.0.0`。切换渠道不会降级。
+「关于」页可选择更新渠道和更新方式。预览版渠道接收预览版和正式版，正式版渠道只接收正式版。例如，`3.0.0-pre.5` 可直接升级至 `3.0.0`。切换渠道不会降级。
 
 开发版、预览版和正式版的 `OnionProtocol.V3.exe` 默认在启动时检查 GitHub Releases。选择自动下载后，启动检查和点击「检查更新」都会在软件内下载符合条件的安装包，校验大小和 SHA-256。默认点击「重启更新」并确认后安装，也可选择「自动下载，退出时安装」。忽略的版本不会自动下载。「发布页」在浏览器中打开。通过 `go run` 启动的临时程序无法原地更新。
 
@@ -324,17 +324,17 @@ Windows x64 的 `go run` 和 `go build` 自动链接仓库中的 `appicon_window
 
 ### 构建 Windows x64 完整预览版
 
-在 Windows 上使用 PowerShell 7，准备 Go、.NET 8 SDK、Inno Setup 6、Python 3.12 x64、Node.js 和 Unity 2022.3.22f1（Windows Mono）。以下命令在仓库根目录运行。将 `-NodeLicense` 指向与所用 Node.js 二进制文件同版本的完整 LICENSE。Pre 2 验证使用 Node.js 24.16.0。
+在 Windows 上使用 PowerShell 7，准备 Go、.NET 8 SDK、Inno Setup 6、Python 3.12 x64、Node.js 和 Unity 2022.3.22f1（Windows Mono）。以下命令在仓库根目录运行。将 `-NodeLicense` 指向与所用 Node.js 二进制文件同版本的完整 LICENSE。Pre.5 构建使用 Node.js 24.16.0。
 
 ```powershell
 python -m pip install -r tools/unity_preview/character_core/requirements.txt
 go install github.com/tc-hib/go-winres@v0.3.3
 $bin = go env GOBIN
 if (!$bin) { $bin = Join-Path (go env GOPATH) 'bin' }
-.\tools\unity_preview\build-core-release.ps1 -Batch pre2 -PreviewNumber 2 -Editor 'C:\Program Files\Unity\Hub\Editor\2022.3.22f1\Editor\Unity.exe' -NodeLicense 'C:\tools\node\LICENSE' -GoWinRes (Join-Path $bin 'go-winres.exe')
+.\tools\unity_preview\build-core-release.ps1 -Batch pre5 -PreviewNumber 5 -Editor 'C:\Program Files\Unity\Hub\Editor\2022.3.22f1\Editor\Unity.exe' -NodeLicense 'C:\tools\node\LICENSE' -GoWinRes (Join-Path $bin 'go-winres.exe')
 ```
 
-安装包、免安装 ZIP 和 SHA-256 校验文件输出到 `build/pre2-release/`。每次重建请换用新的 `-Batch` 名称。可通过 `-Aria2Archive` 指定固定版本的本地归档。脚本只在本地构建，不上传文件。游戏资源、角色卡和用户安装的插件不随包分发。
+安装包、免安装 ZIP 和 SHA-256 校验文件输出到 `build/pre5-release/`。每次重建请换用新的 `-Batch` 名称。可通过 `-Aria2Archive` 指定固定版本的本地归档。脚本只在本地构建，不上传文件。游戏资源、角色卡和用户安装的插件不随包分发。
 
 向 `main` 推送代码或提交 PR 时，[GitHub Actions](https://github.com/hazyshore/OnionProtocol/actions) 会运行自动测试、Windows x64 编译和安全检查。也可以在各工作流页面手动运行。完整 Unity 预览版和安装包仍在本地构建。
 

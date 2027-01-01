@@ -1,4 +1,4 @@
-[洋葱协议 OnionProtocol](../README.md) · [功能与教程](../README.md#features) · [下载 V3 预览版](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.4)
+[洋葱协议 OnionProtocol](../README.md) · [功能与教程](../README.md#features) · [下载 V3 预览版](https://github.com/hazyshore/OnionProtocol/releases/tag/v3.0.0-pre.5)
 
 # 不启动恋活游戏，怎么预览角色卡、换装和调整材质？
 
@@ -6,7 +6,7 @@
 
 ## 打开第一张卡
 
-1. 下载 [V3 安装版](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.Setup-3.0.0-pre.4.exe) 或 [免安装 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.4/OnionProtocol.V3.0.0-pre.4-win-x64.zip)。使用 ZIP 时完整解压，保留 `unity-preview` 和 `tools`。
+1. 下载 [V3 安装版](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.Setup-3.0.0-pre.5.exe) 或 [免安装 ZIP](https://github.com/hazyshore/OnionProtocol/releases/download/v3.0.0-pre.5/OnionProtocol.V3.0.0-pre.5-win-x64.zip)。使用 ZIP 时完整解压，保留 `unity-preview` 和 `tools`。
 2. 在「游戏启动台」或「软件设置」指定游戏根目录，确保程序能识别游戏和资源目录。
 3. 打开「卡片浏览器」，点击角色卡，在卡面大图右侧选择「3D 角色预览」。
 4. 观察预览栏。若显示 `KK → KKS`，说明原卡属于 KK，当前使用 KKS 资源。跨版本预览在内存中转换，不会写回原卡。
