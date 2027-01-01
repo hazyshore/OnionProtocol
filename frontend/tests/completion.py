@@ -235,6 +235,28 @@ def check_migration(browser, url):
     page.close()
 
 
+def check_partial_download(browser, url):
+    for single in (False, True):
+        page = candidate_dialog(browser, url, count=4, single=single)
+        loc = page.locator
+        submit = loc('#completion-action [value="apply"]')
+        expect(loc("#completion-candidate-progress")).to_contain_text("0 / 2")
+        if single:
+            expect(submit).to_be_enabled()
+            ids, choices = ["solo"], {}
+        else:
+            expect(submit).to_be_disabled()
+            loc("#completion-candidate-list button").first.click()
+            expect(loc("#completion-candidate-progress")).to_contain_text("1 / 2")
+            expect(loc("#completion-candidate-skip")).to_contain_text("跳过 1")
+            expect(loc("#completion-action-message")).to_contain_text("2 个文件")
+            ids, choices = ["0", "1"], {"0": ["a", "b"], "1": ["a", "b"]}
+        submit.click()
+        expect(loc("#completion-action")).to_be_hidden()
+        assert page.evaluate("window.request") == ["example", ids, choices, "game", {i: "D:/game" for i in ids}]
+        page.close()
+
+
 def check_cloud_feedback(browser, url):
     page = browser.new_page(viewport={"width": 1280, "height": 820})
     errors = []
@@ -401,6 +423,7 @@ if __name__ == "__main__":
             check_paged_report(browser, url)
             check_retained_choices(browser, url)
             check_downloads(browser, url)
+            check_partial_download(browser, url)
             check_cloud_feedback(browser, url)
             check(browser, url)
             print("Completion checks passed")

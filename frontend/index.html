@@ -4139,9 +4139,13 @@
           <p id="completion-destination-note" class="completion-note"></p>
         </fieldset>
         <p id="completion-action-message" class="completion-note"></p>
+        <div id="completion-candidate-tools" class="completion-row" hidden>
+          <span id="completion-candidate-progress" role="status"></span>
+        </div>
         <div id="completion-candidate-list"></div>
       </div>
       <footer>
+        <span id="completion-candidate-skip" class="completion-note" hidden></span>
         <button type="submit" class="completion-button" value="cancel" formnovalidate autofocus>取消</button>
         <button type="submit" class="completion-button" value="apply">确认执行</button>
       </footer>

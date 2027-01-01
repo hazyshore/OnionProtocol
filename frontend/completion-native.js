@@ -790,7 +790,15 @@
     const choices=()=>new Map(Array.from(selectors,([key,options])=>[key,options.filter(input=>input.checked).map(input=>input.value)]));
     const update=()=>{
       const chosen=choices();
-      submit.disabled=[...chosen.values()].some(files=>files.length===0);
+      const total=chosen.size;
+      const skipped=[...chosen.values()].filter(files=>!files.length).length;
+      submit.disabled=!!download && !download.hasSingle && skipped===total;
+      get("completion-candidate-tools").hidden=!total;
+      get("completion-candidate-progress").textContent=total ? window.onionI18n.t("completion.candidate_progress",
+        {done:number.format(total-skipped),total:number.format(total)},"多候选组已选 {done} / {total}") : "";
+      const hint=get("completion-candidate-skip");
+      hint.hidden=!skipped;
+      hint.textContent=skipped ? window.onionI18n.t("completion.candidate_skip",{count:number.format(skipped)},"将跳过 {count} 组未选项") : "";
       message.textContent=preview(chosen);
     };
     const settings=get("completion-destinations");
@@ -1078,12 +1086,14 @@
       }
       return [...groups.values()];
     };
+    const included=(row,chosen)=>row.candidates.length===1 || chosen.get(keys.get(row.id))?.length;
     const preview=chosen=>{
       const targets=new Map();
       const affected=new Set();
       let totalSize=0;
       let count=0;
       for (const row of rows) {
+        if (!included(row,chosen)) continue;
         const directory=downloadDirectory(row);
         const target=pathKey(directory);
         if (!targets.has(target)) targets.set(target,{directory,files:new Set()});
@@ -1100,10 +1110,14 @@
       return [number.format(count)+" 个文件 · 涉及 "+number.format(affected.size)+" 张卡片"+(totalSize?" · 预计 "+formatSize(totalSize):""),
         ...Array.from(targets.values(),target=>target.directory+" · "+number.format(target.files.size)+" 个文件")].join("\n");
     };
-    const chosen=await confirm("下载云端 Mod","确认下载",preview,{options,select});
+    const hasSingle=rows.some(row=>row.candidates.length===1);
+    const chosen=await confirm("下载云端 Mod","确认下载",preview,{options,select,hasSingle});
     if (!chosen || !confirmReport(snapshot)) return;
-    const choices=Object.fromEntries(Array.from(keys,([id,key])=>[id,chosen.get(key)]));
-    const result=await workingReport("正在下载云端 Mod…",()=>api.CompletionDownloadTo(snapshot.id,ids,choices,destination.mode,destination.targets));
+    const selectedIds=rows.filter(row=>included(row,chosen)).map(row=>row.id);
+    if (!selectedIds.length) return;
+    const choices=Object.fromEntries(selectedIds.filter(id=>keys.has(id)).map(id=>[id,chosen.get(keys.get(id))]));
+    const targets=Object.fromEntries(selectedIds.map(id=>[id,destination.targets[id]]));
+    const result=await workingReport("正在下载云端 Mod…",()=>api.CompletionDownloadTo(snapshot.id,selectedIds,choices,destination.mode,targets));
     if (result && report===snapshot) await summarize(result,"云端下载");
     await refreshIndex();
   }

@@ -29,6 +29,8 @@
   "completion.manage": "查看队列",
   "completion.more": "更多操作",
   "completion.more_filters": "筛选",
+  "completion.candidate_progress": "多候选组已选 {done} / {total}",
+  "completion.candidate_skip": "将跳过 {count} 组未选项",
   "completion.progress_cards": "正在添加卡片 · {done} / {total}",
   "completion.progress_dependencies": "正在加载依赖记录 · {done} / {total}",
   "completion.queue_search.aria_label": "搜索卡名或路径",

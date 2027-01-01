@@ -29,6 +29,8 @@
   "completion.manage": "Посмотреть очередь",
   "completion.more": "Больше действий",
   "completion.more_filters": "Фильтр",
+  "completion.candidate_progress": "Выбрано групп: {done} из {total}",
+  "completion.candidate_skip": "Будет пропущено групп: {count}",
   "completion.progress_cards": "Добавление карт · {done} / {total}",
   "completion.progress_dependencies": "Загрузка зависимостей · {done} / {total}",
   "completion.queue_search.aria_label": "Название или путь поиска",
