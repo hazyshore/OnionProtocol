@@ -1442,6 +1442,11 @@
             <span role="status"></span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
+          <button type="button" id="model-local-me" aria-haspopup="dialog" aria-controls="model-local-me-dialog" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>
+            <span role="status"></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
         </div>
       <div id="model-engine" class="model-engine" hidden>
         <span id="model-fps" title="预览画面每秒更新次数，静止时按需刷新" data-i18n-title="model.fps.title">— FPS</span>
@@ -2447,6 +2452,21 @@
       <ul id="model-missing-rows" data-onion-literal></ul>
       <footer><span>仅加入检查队列，不会自动下载。</span>
         <button type="button" id="model-missing-send" class="share-button share-primary" data-i18n="model.missing_send">前往 Mod 缺失补全</button>
+      </footer>
+    </dialog>
+    <dialog id="model-local-me-dialog" aria-labelledby="model-local-me-title" aria-describedby="model-local-me-help">
+      <header><h2 id="model-local-me-title" data-i18n="model.local_me.title">ME 外置贴图</h2>
+        <form method="dialog"><button class="share-button" autofocus>关闭</button></form>
+      </header>
+      <p id="model-local-me-summary"></p>
+      <code id="model-local-me-dir" data-onion-literal></code>
+      <p id="model-local-me-help"></p>
+      <ul id="model-local-me-rows" data-onion-literal></ul>
+      <p id="model-local-me-status" role="status"></p>
+      <footer>
+        <button type="button" class="share-button" id="model-local-me-copy" data-i18n="model.local_me.copy">复制缺失清单</button>
+        <button type="button" class="share-button" id="model-local-me-reload" data-i18n="model.local_me.reload">重新载入</button>
+        <button type="button" class="share-button share-primary" id="model-local-me-save" data-i18n="model.local_me.save">内嵌贴图并另存</button>
       </footer>
     </dialog>
     <dialog id="model-audit-dialog" aria-labelledby="model-audit-title">

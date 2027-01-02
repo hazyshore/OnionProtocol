@@ -353,6 +353,10 @@ func modelMaterialParts(card *editorCard, outfit, scope int) (modelMaterialSet, 
 }
 
 func modelMaterialSelection(card *editorCard, outfit, scope int, keep map[int]int) (modelMaterialSet, []string) {
+	return selectModelMaterials(card, outfit, scope, keep, nil)
+}
+
+func selectModelMaterials(card *editorCard, outfit, scope int, keep map[int]int, local *localME) (modelMaterialSet, []string) {
 	var set modelMaterialSet
 	ex := card.block("KKEx")
 	if ex == nil || ex.data == nil {
@@ -434,6 +438,15 @@ func modelMaterialSelection(card *editorCard, outfit, scope int, keep map[int]in
 			}
 		}
 	}
+	var textures *editorMP
+	if len(ids) > 0 || fields.at(localMEKey) != nil {
+		textures = editorUnwrap(fields.at("TextureDictionary"))
+		var err error
+		textures, err = local.resolve(fields, textures, ids, false)
+		if err != nil {
+			notes = append(notes, "MaterialEditor 无法解析 "+localMEKey)
+		}
+	}
 	if len(edits) == 0 {
 		return set, notes
 	}
@@ -447,7 +460,7 @@ func modelMaterialSelection(card *editorCard, outfit, scope int, keep map[int]in
 	set.textures = make(map[string]modelTexture)
 	oversize := int64(160 << 20)
 	reduced := 0
-	if textures := editorUnwrap(fields.at("TextureDictionary")); textures != nil {
+	if textures != nil {
 		for _, entry := range textures.pairs {
 			key := entry.key.key()
 			if !ids[key] {

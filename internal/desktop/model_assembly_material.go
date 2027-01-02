@@ -106,12 +106,17 @@ func mergeScopedMaterials(c *editorCard, outfit int, selected map[partKey]bool, 
 		}
 		list.items = keep
 	}
+	local := &localME{root: c.meRoot}
 	for _, source := range sources {
 		fields := previewPlugin(source.card, editorMaterialID)
 		if fields == nil {
 			continue
 		}
 		textures, err := garmentTable(fields, "TextureDictionary", 'm')
+		if err != nil {
+			return err
+		}
+		refs, err := garmentTable(fields, localMEKey, 'm')
 		if err != nil {
 			return err
 		}
@@ -147,7 +152,32 @@ func mergeScopedMaterials(c *editorCard, outfit int, selected map[partKey]bool, 
 				}
 				if id, ok := row.at("TexID").integer(); ok && id >= 0 {
 					if _, ok := ids[id]; !ok {
-						img := textures.at(strconv.Itoa(id))
+						// Import only images used by the chosen parts. Local IDs
+						// belong to the donor, not the destination character.
+						key := strconv.Itoa(id)
+						img := textures.at(key)
+						if img == nil && refs.at(key) != nil {
+							hash := localMEHash(refs.at(key))
+							raw, ok := local.lookup(hash, true, true)
+							if !ok {
+								return errGarmentMaterial
+							}
+							img = mpEditorValue(raw)
+						}
+						if !changed["TextureDictionary"] && dst.at(localMEKey) != nil {
+							if err = ensureEmbeddedME(c); err != nil {
+								return err
+							}
+							dict, err = garmentTable(dst, "TextureDictionary", 'm')
+							if err != nil {
+								return err
+							}
+							for _, pair := range dict.pairs {
+								if n, ok := pair.key.integer(); ok {
+									next = max(next, n+1)
+								}
+							}
+						}
 						if len(img.binary()) == 0 || next > math.MaxInt32 {
 							return errGarmentMaterial
 						}

@@ -15,6 +15,7 @@ func (a *App) ModelExportCoordinate(id, target string, cover []byte, changes []M
 	defer a.editorMu.Unlock()
 	m := &a.model
 	m.Lock()
+	root := m.root
 	path, token, outfit, active, draft := m.sourcePath, m.editToken(), m.outfit, m.id, m.sculpt
 	m.Unlock()
 	if id == "" || id != active || token == "" || !strings.EqualFold(filepath.Ext(target), ".png") {
@@ -24,6 +25,7 @@ func (a *App) ModelExportCoordinate(id, target string, cover []byte, changes []M
 	if err != nil {
 		return EditorResult{}, err
 	}
+	card.meRoot = root
 	if err = draft.apply(card, outfit); err != nil {
 		return EditorResult{}, err
 	}
@@ -54,7 +56,7 @@ func coordinatePNG(c *editorCard, outfit int, name string, cover []byte) ([]byte
 		return nil, err
 	}
 	raw := r.coordinate.items[outfit].binary()
-	result := &editorCard{game: c.game}
+	result := &editorCard{game: c.game, meRoot: c.meRoot}
 	ex := mpEditorMap()
 	result.add("KKEx", "3", ex)
 	rows, err := garmentRecords(c)

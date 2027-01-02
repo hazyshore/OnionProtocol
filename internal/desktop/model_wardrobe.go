@@ -313,9 +313,9 @@ func trialHair(pieces []modelFields, used map[int]bool) ([]modelFields, map[int]
 
 // A coordinate replaces only clothes/accessories. Resolve its Mod references
 // in their own namespace to prevent collisions with the original outfit.
-func (a *App) resolveTryOn(ctx context.Context, card *editorCard, character modelFields, outfit int, external *modelCoordinate, unresolved previewModReport, cardFeed []byte) (modelMaterialSet, []string) {
+func (a *App) resolveTryOn(ctx context.Context, card *editorCard, character modelFields, outfit int, external *modelCoordinate, unresolved previewModReport, cardFeed []byte, local *localME) (modelMaterialSet, []string) {
 	if external == nil {
-		materials, notes := modelMaterials(card, outfit)
+		materials, notes := selectModelMaterials(card, outfit, 0, nil, local)
 		// Publish before the mod scan. Unity can decode while the selected
 		// bundles are resolved, including on the first cold catalog load.
 		if cardFeed != nil && ctx.Err() == nil {
@@ -324,8 +324,8 @@ func (a *App) resolveTryOn(ctx context.Context, card *editorCard, character mode
 		}
 		return materials, append(notes, a.modelResolveMods(ctx, card, character, materials.hairTargets, unresolved)...)
 	}
-	body, notes := modelMaterialSelection(card, outfit, 1, external.slots)
-	suit, warnings := modelMaterialParts(external.card, 0, 2)
+	body, notes := selectModelMaterials(card, outfit, 1, external.slots, local)
+	suit, warnings := selectModelMaterials(external.card, 0, 2, nil, local)
 	notes = append(notes, warnings...)
 	var edits []modelEdit
 	for source, packet := range [][]byte{body.edits, suit.edits} {

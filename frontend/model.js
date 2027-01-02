@@ -552,6 +552,66 @@
     }
   }
   missing.onclick=()=>missingDialog.showModal();
+  const localME=get("local-me"),localDialog=get("local-me-dialog");
+  function showLocalTextures(info){
+    localDialog.close();
+    const data=info?.localTextures;
+    localME.hidden=!data?.total;
+    const rows=get("local-me-rows"),message=get("local-me-status");
+    rows.replaceChildren();
+    message.textContent=get("local-me-dir").textContent="";
+    if(localME.hidden)return;
+    const missing=data.missing||[],count=missing.length;
+    const bind=window.onionI18n.bind;
+    const save=get("local-me-save"),copy=get("local-me-copy"),reload=get("local-me-reload");
+    const trial=!!info.trialName||!!info.editableTrial;
+    localME.toggleAttribute("data-complete",!count);
+    bind(localME.querySelector("span"),count?"model.local_me.missing":"model.local_me.found",{count:count||data.total});
+    bind(get("local-me-summary"),"model.local_me.summary",{found:data.total-count,total:data.total});
+    get("local-me-dir").textContent=data.directory;
+    bind(get("local-me-help"),count?"model.local_me.help":trial?"model.local_me.trial":"model.local_me.portable");
+    const list=document.createDocumentFragment();
+    for(const {file,material} of missing){
+      const item=document.createElement("li"),name=document.createElement("code");
+      if(material){
+        const label=document.createElement("strong");
+        label.textContent=material;
+        item.append(label);
+      }
+      name.textContent=file;
+      item.append(name);list.append(item);
+    }
+    rows.append(list);
+    copy.hidden=!count;
+    save.hidden=trial;
+    save.disabled=!!count;
+    reload.disabled=false;
+    copy.onclick=async()=>{
+      try{
+        const ok=await window.runtime.ClipboardSetText([...new Set(missing.map(m=>m.file))].join("\n"));
+        if(card===info)bind(message,ok?"model.local_me.copied":"model.fx.copy_error");
+      }catch{if(card===info)bind(message,"model.fx.copy_error");}
+    };
+    reload.onclick=()=>{
+      localDialog.close();
+      void open(path,info.outfit,null,info.shoes,trialPath);
+    };
+    save.onclick=async()=>{
+      if(card!==info||count||trial||save.disabled)return;
+      save.disabled=reload.disabled=true;
+      message.textContent="";
+      try{
+        const target=await api.EditorChooseOutput(path,"me-embedded");
+        if(!target||card!==info)return;
+        bind(message,"model.local_me.saving");
+        const result=await api.ModelEmbedLocalTextures(info.id,target);
+        if(card===info)bind(message,"model.local_me.saved",{path:result.output});
+      }catch(e){
+        if(card===info)window.onionI18n.present(message,()=>window.onionI18n.status(String(e)));
+      }finally{if(card===info)save.disabled=reload.disabled=false;}
+    };
+  }
+  localME.onclick=()=>localDialog.showModal();
   get("missing-send").onclick=get("missing-repair").onclick=()=>{
     if(!path||!window.onionCompletionNative)return;
     const files=trialPath?[path,trialPath]:[path];
@@ -616,6 +676,7 @@
     get("audit-dialog").close();
     missingDialog.close();
     showMissingMods(null);
+    showLocalTextures(null);
     compare(false);
     get("portrait").removeAttribute("src");
     cancelMotionRead();
@@ -1045,6 +1106,7 @@
       card=info;
       if(!unityOnly){skin.attach(null,"");soft.attach(true);}
       showMissingMods(info);
+      showLocalTextures(info);
       pluginState=state;
       trialPath=coordinate;
       graphicDefaults(info,packet.globals,keep);

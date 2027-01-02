@@ -70,6 +70,7 @@ func (a *App) ModelSaveSculpt(id, target string) (EditorResult, error) {
 	defer a.editorMu.Unlock()
 	m := &a.model
 	m.Lock()
+	root := m.root
 	path, token, outfit, active, req := m.sourcePath, m.editToken(), m.outfit, m.id, m.sculpt
 	m.Unlock()
 	if id == "" || active != id || token == "" || req == nil || req.trial == nil && len(req.draft.Shapes)+len(req.draft.Slots)+len(req.draft.Garments)+len(req.draft.Hair) == 0 {
@@ -79,6 +80,7 @@ func (a *App) ModelSaveSculpt(id, target string) (EditorResult, error) {
 	if err != nil {
 		return EditorResult{}, err
 	}
+	c.meRoot = root
 	if err = req.apply(c, outfit); err != nil {
 		return EditorResult{}, err
 	}

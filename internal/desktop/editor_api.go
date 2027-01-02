@@ -74,6 +74,8 @@ func (a *App) EditorChooseOutput(source, mode string) (string, error) {
 	dir := filepath.Dir(source)
 	switch mode {
 	case "card":
+	case "me-embedded":
+		suffix = "_ME"
 	case "coordinate":
 		suffix, title = "_衣装", "导出服装卡"
 		a.model.Lock()

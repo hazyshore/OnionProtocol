@@ -78,6 +78,7 @@ type ModelInfo struct {
 	HasShoeChoice     bool                           `json:"hasShoeChoice"`
 	MaterialSlots     map[string]previewMaterialSlot `json:"materialSlots,omitempty"`
 	ClothingUnlocked  bool                           `json:"clothingUnlocked,omitempty"`
+	LocalTextures     *ModelLocalTextures            `json:"localTextures,omitempty"`
 	UnresolvedMods    previewModReport               `json:"unresolvedMods,omitempty"`
 	HairColors        []any                          `json:"hairColors"`
 	HairTints         []ModelHairTint                `json:"hairTints"`
@@ -450,6 +451,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	if err != nil {
 		return info, err
 	}
+	card.meRoot = root
 	saved := 0
 	if status := card.block("Status"); status != nil {
 		saved, _ = status.data.at("coordinateType").integer()
@@ -562,7 +564,9 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 		}
 	}
 	unresolved := previewModReport{}
-	materials, notes := a.resolveTryOn(ctx, card, character, outfit, external, unresolved, cardFeed)
+	local := &localME{root: root}
+	materials, notes := a.resolveTryOn(ctx, card, character, outfit, external, unresolved, cardFeed, local)
+	local.files = nil
 	for _, piece := range character["pieces"].([]modelFields) {
 		if piece["role"] == "head" && len(materials.headTargets) != 0 {
 			piece["headTargets"] = materials.headTargets
@@ -927,6 +931,7 @@ func (a *App) readModelOutfit(ctx context.Context, id, path string, outfit, shoe
 	info.MaterialSlots = selectedSlots
 	info.ClothingUnlocked = previewClothingUnlocked(card, outfit, effects)
 	info.UnresolvedMods = unresolved
+	info.LocalTextures = local.report
 	info.OutfitNames = modelOutfitNames(source, count)
 	if effects != nil {
 		if sculpt != nil && sculpt.trial != nil {

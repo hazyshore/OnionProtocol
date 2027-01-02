@@ -30,6 +30,8 @@ type editorBlock struct {
 	parseError    string
 }
 type editorCard struct {
+	// Supplied by the active preview, never parsed from card data.
+	meRoot                                 string
 	path                                   string
 	file                                   shareInputFile
 	token                                  string

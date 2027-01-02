@@ -144,6 +144,7 @@ func (a *App) ModelSaveMaterials(id, target string, changes []ModelMaterialChang
 	defer a.editorMu.Unlock()
 	m := &a.model
 	m.Lock()
+	root := m.root
 	path, token, outfit, active := m.sourcePath, m.editToken(), m.outfit, m.id
 	sculpt := m.sculpt
 	m.Unlock()
@@ -154,6 +155,7 @@ func (a *App) ModelSaveMaterials(id, target string, changes []ModelMaterialChang
 	if err != nil {
 		return EditorResult{}, err
 	}
+	card.meRoot = root
 	if err = sculpt.apply(card, outfit); err != nil {
 		return EditorResult{}, err
 	}
@@ -181,9 +183,10 @@ func materialFieldsForWrite(card *editorCard) (*editorMP, error) {
 			continue
 		}
 		version, fields := editorPluginData(pair.value)
-		// Both v0 and v1 use named MessagePack properties. v1 additionally
-		// stores texture animation metadata. Leave the plugin version intact.
-		if fields == nil || fields.kind != 'm' || (version != nil && editorVersion(version) != "0" && editorVersion(version) != "1") {
+		// v2 retains the named lists and may use LOCAL_TextureDictionary.
+		// Keep the version, animation metadata and unrelated fields intact.
+		v := editorVersion(version)
+		if fields == nil || fields.kind != 'm' || (version != nil && v != "0" && v != "1" && v != "2") {
 			return nil, errors.New("无法安全编辑此版本的 MaterialEditor 数据")
 		}
 		return fields, nil
@@ -455,6 +458,13 @@ func applyMaterialChanges(card *editorCard, outfit int, changes []ModelMaterialC
 				format, w, h := editorImageInfo(c.PNG)
 				if totalBytes > 48<<20 || format != "PNG" || w > 8192 || h > 8192 || int64(w)*int64(h) > 32<<20 || editorValidImage(c.PNG, true) != nil {
 					return errors.New("贴图必须是完整 PNG，单张不超过 16 MB，合计不超过 48 MB")
+				}
+				// ME prefers the embedded dictionary and ignores local references
+				// once a PNG is added. Resolve the whole card before mixing IDs.
+				if nextID == 0 && fields.at(localMEKey) != nil {
+					if err := ensureEmbeddedME(card); err != nil {
+						return err
+					}
 				}
 				dict, e := load("TextureDictionary", 'm')
 				if e != nil {
