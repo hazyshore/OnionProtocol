@@ -134,6 +134,9 @@ func (a *App) ApplyGameProfile(expected string, p GameProfile, revisions map[str
 	var ids []string
 	for _, record := range inv.Records {
 		if on, ok := changes[record.ID]; ok && record.Enabled != on {
+			if !on && record.Protection.locked() {
+				return protectedPluginError(record)
+			}
 			ids = append(ids, record.ID)
 		}
 	}

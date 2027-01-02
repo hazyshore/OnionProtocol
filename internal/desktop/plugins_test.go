@@ -397,6 +397,7 @@ func TestPluginEnvironmentDuplicateAndFileIntegrity(t *testing.T) {
 	records := []PluginRecord{
 		{Relative: "plugins/requirement.dll", Enabled: true, Declarations: []PluginDeclaration{{GUID: "plugin.required", Version: "0.9"}}},
 		{Relative: "plugins/copy.dl_", Declarations: []PluginDeclaration{{GUID: "plugin.required", Version: "1.0"}}},
+		{Relative: "plugins/other.dll", Enabled: true, Declarations: []PluginDeclaration{{GUID: "plugin.required", Version: "1.0"}}},
 	}
 	inv := PluginInventory{Game: "kk", Scanned: true, BepInEx: base, Records: records}
 	profile := PluginEnvironmentProfile{
@@ -410,8 +411,13 @@ func TestPluginEnvironmentDuplicateAndFileIntegrity(t *testing.T) {
 	}
 	report, err := evaluatePluginEnvironment(context.Background(), inv, profile)
 	if err != nil || len(report.Items) != 3 || report.Items[0].Status != "duplicate_guid" || len(report.Items[0].Duplicate) != 2 ||
-		report.Items[0].Duplicate[1].Enabled || report.Items[1].Status != "missing" || report.Items[2].Status != "damaged" || report.OptionalPresent != 1 {
+		!report.Items[0].Duplicate[1].Enabled || report.Items[1].Status != "missing" || report.Items[2].Status != "damaged" || report.OptionalPresent != 1 {
 		t.Fatalf("environment = %+v, err %v", report, err)
+	}
+	inv.Records[2].Enabled = false
+	report, err = evaluatePluginEnvironment(context.Background(), inv, profile)
+	if err != nil || report.Items[0].Status != "version_mismatch" || len(report.Items[0].Duplicate) != 0 {
+		t.Fatalf("disabled copies should not supply the active version or cause conflicts: %+v, %v", report, err)
 	}
 }
 

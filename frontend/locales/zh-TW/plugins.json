@@ -62,5 +62,22 @@
   "plugins.plugin_working_progress.aria_label": "外掛任務進度",
   "plugins.plugin_workspace_title": "外掛工作區",
   "plugins.total": "共 {count} 項",
-  "plugins.unread": "尚未讀取 {game} 的 BepInEx 目錄。"
+  "plugins.unread": "尚未讀取 {game} 的 BepInEx 目錄。",
+  "plugins.guard.filter": "受保護",
+  "plugins.guard.core": "核心外掛",
+  "plugins.guard.important": "重要外掛",
+  "plugins.guard.normal": "一般外掛",
+  "plugins.guard.unlocked": "已解鎖",
+  "plugins.guard.unlock": "進階解鎖",
+  "plugins.guard.relock": "恢復保護",
+  "plugins.guard.counts": "直接必要相依 {direct} 個 · 連鎖影響 {impact} 個",
+  "plugins.guard.skipCount": "停用或封存時會略過 {count} 個受保護檔案",
+  "plugins.guard.skipped": "已略過 {count} 個受保護檔案",
+  "plugins.guard.lockedHint": "外掛已鎖定，可在外掛管理器的詳細資料中暫時解鎖。",
+  "plugins.guard.coreReason": "核心元件預設鎖定，仍可升級或還原相容版本。",
+  "plugins.guard.importantReason": "至少 5 個已啟用的外掛需要此檔案，預設鎖定。",
+  "plugins.guard.redundant": "已有符合相依需求的同版或新版，可清除此副本。會保留共用設定。",
+  "plugins.guard.session": "已暫時解鎖。重新啟動洋蔥後會自動恢復保護。",
+  "plugins.guard.warning": "停用或封存此檔案可能使遊戲功能失效、角色或場景載入異常。請先備份。只解鎖目前檔案，重啟洋蔥後會自動恢復保護。確定暫時解鎖？",
+  "plugins.guard.relocked": "已恢復外掛保護。"
 }

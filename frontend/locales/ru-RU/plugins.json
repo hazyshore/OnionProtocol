@@ -62,5 +62,22 @@
   "plugins.plugin_working_progress.aria_label": "Прогресс задач плагинов",
   "plugins.plugin_workspace_title": "Рабочая область плагинов",
   "plugins.total": "Всего: {count}",
-  "plugins.unread": "Папка BepInEx для {game} не проверена"
+  "plugins.unread": "Папка BepInEx для {game} не проверена",
+  "plugins.guard.filter": "Под защитой",
+  "plugins.guard.core": "Основной",
+  "plugins.guard.important": "Важный",
+  "plugins.guard.normal": "Обычный",
+  "plugins.guard.unlocked": "Разблокирован",
+  "plugins.guard.unlock": "Разблокировать",
+  "plugins.guard.relock": "Защитить",
+  "plugins.guard.counts": "Зависят напрямую: {direct} · Затронуто всего: {impact}",
+  "plugins.guard.skipCount": "При отключении или архивации будут пропущены защищённые файлы ({count})",
+  "plugins.guard.skipped": "Пропущено защищённых файлов: {count}",
+  "plugins.guard.lockedHint": "Временно снять защиту можно в сведениях о плагине в менеджере плагинов.",
+  "plugins.guard.coreReason": "Основные компоненты защищены по умолчанию. Обновление и восстановление совместимых версий доступны.",
+  "plugins.guard.importantReason": "Файл защищён, так как он нужен как минимум 5 включённым плагинам.",
+  "plugins.guard.redundant": "Другая активная копия удовлетворяет зависимостям. Эту копию можно убрать, общие настройки сохранятся.",
+  "plugins.guard.session": "Защита снята до перезапуска OnionProtocol.",
+  "plugins.guard.warning": "Отключение или архивация могут нарушить работу игры и загрузку персонажей или сцен. Сначала создайте резервную копию. Разблокировать только этот файл до перезапуска?",
+  "plugins.guard.relocked": "Защита плагина восстановлена."
 }

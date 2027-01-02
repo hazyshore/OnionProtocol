@@ -1167,6 +1167,7 @@
         <symbol id="plugin-icon-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8m-9 4h4"/></symbol>
         <symbol id="plugin-icon-puzzle" viewBox="0 0 24 24"><path d="M12 4a2 2 0 1 1 4 0v2h3a1 1 0 0 1 1 1v3h1a2 2 0 1 1 0 4h-1v5a1 1 0 0 1-1 1h-5v-2a2 2 0 1 0-4 0v2H5a1 1 0 0 1-1-1v-5h2a2 2 0 1 0 0-4H4V7a1 1 0 0 1 1-1h7V4Z"/></symbol>
         <symbol id="plugin-icon-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="plugin-icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
         <symbol id="plugin-icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
         <symbol id="plugin-icon-warn" viewBox="0 0 24 24"><path d="m10.3 4.3-8 14a1.7 1.7 0 0 0 1.5 2.5h16.4a1.7 1.7 0 0 0 1.5-2.5l-8-14a2 2 0 0 0-3.4 0ZM12 9v4m0 3.5v.1"/></symbol>
       </svg>
@@ -1217,6 +1218,8 @@
                   <button type="button" data-filter="enabled" aria-pressed="false"><span>已启用</span><span class="plugin-filter-count"></span></button>
                   <button type="button" data-filter="disabled" aria-pressed="false"><span>已禁用</span><span class="plugin-filter-count"></span></button>
                   <button type="button" data-filter="problem" aria-pressed="false"><span>有问题</span><span class="plugin-filter-count"></span></button>
+                  <button type="button" data-filter="runtime" aria-pressed="false"><span>异常日志</span><span class="plugin-filter-count"></span></button>
+                  <button type="button" data-filter="guarded" aria-pressed="false"><svg class="plugin-icon" aria-hidden="true"><use href="#plugin-icon-shield"/></svg><span data-i18n="plugins.guard.filter">受保护</span><span class="plugin-filter-count"></span></button>
                 </div>
               </header>
               <div class="plugin-table-frame" id="plugin-local-frame" tabindex="0" role="region" aria-label="本地插件表格滚动区域" data-i18n-aria-label="plugins.plugin_local_frame.aria_label">

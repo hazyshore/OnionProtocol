@@ -96,6 +96,7 @@
 .plugin-filters button:hover { background: var(--paper); color: var(--accent-dark); }
 .plugin-filters [aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-dark); font-weight: 650; }
 .plugin-filter-count { font-size: 11px; font-variant-numeric: tabular-nums; }
+.plugin-filters .plugin-icon { align-self: center; width: 14px; height: 14px; }
 
 .plugin-browser { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; min-width: 0; min-height: 0; }
 .plugin-tabs { --tab-underline-inset: 10px; --tab-underline-bottom: 1px; display: flex; gap: 4px; padding: 4px 8px; overflow-x: auto; background: var(--sunken); }
@@ -174,6 +175,10 @@ details.plugin-detail-section { display: block; }
 .plugin-detail-section summary { cursor: pointer; font-weight: 650; }
 .plugin-detail-section summary + * { margin-top: 8px; }
 .plugin-detail-section p { white-space: pre-wrap; }
+.plugin-log-entry { display: grid; gap: 6px; min-width: 0; }
+.plugin-log-entry + .plugin-log-entry { border-top: 1px solid var(--line); padding-top: 9px; }
+.plugin-log-entry summary { color: var(--accent-dark); }
+.plugin-log-entry details p { margin-top: 6px; padding: 7px; background: var(--paper); border-radius: 6px; }
 .plugin-state {
   display: inline-flex;
   align-items: center;
@@ -188,6 +193,8 @@ details.plugin-detail-section { display: block; }
   white-space: nowrap;
 }
 .plugin-state .plugin-icon { width: 12px; height: 12px; }
+#plugin-local-table .plugin-state { white-space: normal; overflow-wrap: anywhere; }
+#plugin-local-table .plugin-state .plugin-icon { flex: none; }
 .plugin-state[data-tone="good"] { color: var(--success); background: var(--success-soft); }
 .plugin-state[data-tone="warning"] { color: var(--warning); background: var(--warning-soft); }
 .plugin-state[data-tone="danger"] { color: var(--danger); background: var(--danger-soft); }
@@ -272,7 +279,7 @@ details.plugin-detail-section { display: block; }
 .plugin-switch-column { width: 55px; }
 .plugin-type-column { width: 94px; }
 .plugin-version-column { width: 81px; }
-.plugin-status-column { width: 100px; }
+.plugin-status-column { width: 116px; }
 .plugin-cloud-version-column { width: 88px; }
 .plugin-cloud-status-column { width: 85px; }
 .plugin-req-kind-column { width: 57px; }
@@ -284,6 +291,21 @@ details.plugin-detail-section { display: block; }
 .plugin-row-object > span { min-width: 0; }
 .plugin-row-name, .plugin-row-id { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-row-name { font-weight: 680; }
+.plugin-tier-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.plugin-tier-line .plugin-state { flex: none; font-size: 10px; padding: 0 5px; line-height: 17px; }
+.plugin-protection { padding: 10px 12px; background: var(--paper); border-radius: 8px; display: grid; gap: 5px; }
+.plugin-protection[data-level="core"], .plugin-protection[data-level="important"] { background: var(--accent-soft); }
+.plugin-protection[data-level="unlocked"] { background: var(--warning-soft); }
+.plugin-protection .plugin-row { gap: 5px; }
+.plugin-protection .plugin-icon { color: var(--accent-dark); width: 16px; height: 16px; }
+.plugin-protection[data-level="unlocked"] .plugin-icon { color: var(--warning); }
+.plugin-protection button { margin-left: auto; }
+.plugin-protection .plugin-note { font-size: 12px; }
+.plugin-impact { font-size: 13px; font-variant-numeric: tabular-nums; }
+.plugin-toggle { display: inline-flex; vertical-align: middle; position: relative; }
+.plugin-toggle.is-locked .plugin-switch { opacity: 1; cursor: not-allowed; pointer-events: none; }
+.plugin-toggle.is-locked { cursor: not-allowed; }
+.plugin-toggle .plugin-icon { position: absolute; left: 3px; top: 3px; width: 12px; height: 12px; color: var(--on-accent); pointer-events: none; }
 .plugin-row-id { color: var(--muted); font-size: 11px; }
 .plugin-inline-version { display: none; }
 .plugin-table .plugin-switch {
@@ -357,5 +379,5 @@ details.plugin-detail-section { display: block; }
   .plugin-inline-version { display: inline; }
   .plugin-select-column { width: 27px; }
   .plugin-switch-column { width: 44px; }
-  .plugin-status-column { width: 83px; }
+  .plugin-status-column { width: 104px; }
 }

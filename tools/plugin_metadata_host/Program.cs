@@ -140,7 +140,7 @@ internal static class Program
             var native = IsNativePortableExecutable(path);
             baseResult["kind"] = native ? "native" : "error";
             baseResult["managed"] = false;
-            baseResult["error"] = exception.Message;
+            if (!native) baseResult["error"] = exception.Message;
             return baseResult;
         }
         catch (Exception exception)

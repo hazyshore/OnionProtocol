@@ -258,15 +258,16 @@ window.onionLauncherTools = (get, state, {lock, message, reload, refreshOptions,
       line(text(label),value(menu.settings[key]),value(d[key]));
     }
     const on = b => tr(b ? "on" : "off");
-    let missing = d.display >= get("monitor").options.length;
+    let missing = d.display >= get("monitor").options.length, protectedChange = false;
     for (const [key,value] of Object.entries(selectedProfile.options)) {
       const current = menu.options?.[key];
       missing ||= !current;
+      protectedChange ||= !value && current?.enabled && current.locked;
       line(tr(key),current ? on(current.enabled) : tr("missing"),on(value));
     }
     const same = !get("profile-detail").querySelector("[data-status=changed]");
-    get("apply").disabled = !!menu.busy || missing || dirty || same;
-    note(missing ? tr("unavailable") : dirty ? tr("draft") : same ? tr("active") : "");
+    get("apply").disabled = !!menu.busy || missing || dirty || same || !!protectedChange;
+    note(protectedChange ? t("plugins.guard.lockedHint") : missing ? tr("unavailable") : dirty ? tr("draft") : same ? tr("active") : "");
   }
   function add(p) {
     const data = saved();

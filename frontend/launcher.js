@@ -223,7 +223,11 @@
     for (const button of get("switches").children) {
       const option = options[button.dataset.option];
       button.hidden = !option;
-      button.disabled = !!menu.busy;
+      const protectedOption = option?.enabled && option.locked;
+      button.disabled = !!menu.busy || !!protectedOption;
+      if (protectedOption) button.title = t("plugins.guard.lockedHint");
+      else if (button.hasAttribute("data-protected")) button.removeAttribute("title");
+      button.toggleAttribute("data-protected", !!protectedOption);
       button.setAttribute("aria-checked", !!option?.enabled);
     }
   }

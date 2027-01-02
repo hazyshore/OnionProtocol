@@ -45,6 +45,7 @@ type PluginBatch struct {
 type PluginActionResult struct {
 	Batch     PluginBatch     `json:"batch"`
 	Inventory PluginInventory `json:"inventory"`
+	Skipped   []string        `json:"skipped,omitempty"`
 }
 
 func pluginHistoryPath(root, id string) (string, error) {
@@ -159,7 +160,31 @@ func (a *App) PluginChange(game, operation string, ids []string, configs, confir
 	if !slices.Contains([]string{"enable", "disable", "archive"}, operation) {
 		return PluginActionResult{}, errors.New("插件操作无效")
 	}
-	return a.changePlugins(ctx, a.PluginInventory(game), operation, ids, configs, confirm)
+	inv := a.PluginInventory(game)
+	var skipped []string
+	// Launcher options and profiles must apply as a unit, so only skip
+	// protected files for multi-selection in the manager.
+	if operation != "enable" && len(ids) > 1 {
+		locked := make(map[string]string)
+		for _, p := range inv.Records {
+			if p.Protection.locked() && (p.Enabled || operation == "archive") {
+				locked[p.ID] = p.Relative
+			}
+		}
+		ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+			if path, ok := locked[id]; ok {
+				pluginAddText(&skipped, path)
+				return true
+			}
+			return false
+		})
+		if len(ids) == 0 {
+			return PluginActionResult{}, errors.New("所选插件均受保护，未修改任何文件")
+		}
+	}
+	result, err := a.changePlugins(ctx, inv, operation, ids, configs, confirm)
+	result.Skipped = skipped
+	return result, err
 }
 
 // Caller owns the repository job for the whole operation.
@@ -191,6 +216,9 @@ func (a *App) changePlugins(ctx context.Context, inv PluginInventory, operation 
 		if operation == "enable" && p.Enabled || operation == "disable" && !p.Enabled {
 			continue
 		}
+		if (operation == "archive" || p.Enabled) && p.Protection.locked() {
+			return PluginActionResult{}, protectedPluginError(p)
+		}
 		if (operation == "archive" || p.Enabled) && len(p.UsedBy) > 0 && !confirm {
 			return PluginActionResult{}, errors.New("所选 DLL 仍被其他插件使用，请确认后继续")
 		}
@@ -206,6 +234,15 @@ func (a *App) changePlugins(ctx context.Context, inv PluginInventory, operation 
 	}
 	if len(records) == 0 {
 		return PluginActionResult{}, errors.New("所选插件已处于目标状态")
+	}
+	if operation != "enable" {
+		if err := checkPluginInventory(ctx, inv); err != nil {
+			return PluginActionResult{}, err
+		}
+	}
+	var retained map[string]bool
+	if operation == "archive" && configs {
+		retained = retainedPluginConfigs(inv.Records, records)
 	}
 	b, err := newPluginBatch(inv, operation)
 	if err != nil {
@@ -242,6 +279,9 @@ func (a *App) changePlugins(ctx context.Context, inv PluginInventory, operation 
 			opErr = move(p.Path, filepath.Join(filepath.Dir(b.Manifest), "files", filepath.FromSlash(p.Relative)), p.snapshot.SHA)
 			if opErr == nil && configs {
 				for _, cfg := range p.Configs {
+					if retained[strings.ToLower(filepath.ToSlash(cfg))] {
+						continue
+					}
 					src, e := upgradeTarget(inv.BepInEx, cfg, false)
 					if e != nil {
 						opErr = e
@@ -407,6 +447,9 @@ func (a *App) PluginRestore(game, id string) (_ PluginActionResult, logErr error
 func (a *App) restorePluginBatch(ctx context.Context, inv PluginInventory, b *PluginBatch) (PluginActionResult, error) {
 	if !slices.Contains([]string{"archive", "install", "version_switch"}, b.Operation) {
 		return PluginActionResult{}, errors.New("此批次不支持恢复")
+	}
+	if err := a.checkPluginRestore(ctx, inv, b); err != nil {
+		return PluginActionResult{}, err
 	}
 	oldErrors := len(b.Errors)
 	pluginRestoreItems(ctx, b)

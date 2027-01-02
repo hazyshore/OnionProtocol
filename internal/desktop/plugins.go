@@ -22,6 +22,7 @@ import (
 type pluginState struct {
 	mu            sync.Mutex
 	inventories   map[string]PluginInventory
+	unlocked      map[pluginUnlockKey]bool
 	plan          *PluginInstallPlan
 	draft         *PluginUploadDraft
 	catalog       *PluginCatalog
@@ -38,6 +39,7 @@ type PluginDependency struct {
 	Minimum string `json:"minimumVersion"`
 }
 type PluginDeclaration struct {
+	TypeName     string             `json:"typeName,omitempty"`
 	GUID         string             `json:"guid"`
 	Name         string             `json:"name"`
 	Version      string             `json:"version"`
@@ -68,6 +70,9 @@ type PluginRecord struct {
 	Compatibility   string              `json:"compatibility"`
 	Load            string              `json:"load"`
 	LoadMessage     string              `json:"loadMessage,omitempty"`
+	Logs            []PluginLogResult   `json:"logs,omitempty"`
+	Notices         []string            `json:"notices,omitempty"`
+	Protection      PluginProtection    `json:"protection"`
 	Missing         []string            `json:"missing"`
 	Duplicates      []string            `json:"duplicates"`
 	UsedBy          []string            `json:"usedBy"`
@@ -155,7 +160,7 @@ func (a *App) scanPluginInventoryMode(ctx context.Context, game string, quiet bo
 	if err != nil {
 		return out, err
 	}
-	pluginReadLog(out.BepInEx, rows)
+	pluginReadLog(out.BepInEx, rows, game)
 	pluginGraph(rows, game)
 	out.Records, out.Scanned = rows, true
 	a.plugins.mu.Lock()
@@ -165,6 +170,11 @@ func (a *App) scanPluginInventoryMode(ctx context.Context, game string, quiet bo
 	}
 	if a.plugins.inventories == nil {
 		a.plugins.inventories = map[string]PluginInventory{}
+	}
+	for i, p := range rows {
+		if p.Protection.locked() && a.plugins.unlocked[unlockKey(game, p)] {
+			rows[i].Protection.Unlocked = true
+		}
 	}
 	a.plugins.inventories[game] = out
 	a.plugins.mu.Unlock()

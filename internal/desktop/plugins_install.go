@@ -31,6 +31,7 @@ type PluginInstallItem struct {
 	sha       string
 	expected  upgradeFile
 	previous  PluginRecord
+	candidate *PluginRecord
 	guids     []string
 }
 type PluginInstallPlan struct {
@@ -342,6 +343,7 @@ func (a *App) buildPluginInstall(ctx context.Context, inv PluginInventory, raw s
 			continue
 		}
 		item.GUID, item.Version, item.guids = p.GUID, p.Version, pluginGUIDs(p)
+		item.candidate = &p
 		if !item.Supported {
 			continue
 		}
@@ -396,6 +398,9 @@ func (a *App) buildPluginInstall(ctx context.Context, inv PluginInventory, raw s
 	if release != nil {
 		if err = a.preparePluginSwitch(ctx, inv, &plan, candidates, *release); err != nil {
 			return plan, err
+		}
+		if err = plan.checkProtection(inv, plan.Items); err != nil {
+			pluginAddText(&plan.Blockers, err.Error())
 		}
 	} else {
 		count := map[string]int{}
@@ -497,6 +502,18 @@ func (a *App) PluginApplyInstall(id string, selected []string, confirm bool) (_ 
 		if err != nil || state != prior {
 			return PluginActionResult{}, errors.New("插件目录已变化，请重新预览")
 		}
+	}
+	currentInventory := a.PluginInventory(plan.Game)
+	if !currentInventory.Scanned || len(currentInventory.Records) != len(plan.known) {
+		return PluginActionResult{}, errors.New("插件目录已变化，请重新预览")
+	}
+	for _, p := range currentInventory.Records {
+		if p.snapshot != plan.known[normalizedModKey(p.Path)] {
+			return PluginActionResult{}, errors.New("插件目录已变化，请重新预览")
+		}
+	}
+	if err = plan.checkProtection(currentInventory, apply); err != nil {
+		return PluginActionResult{}, err
 	}
 	op := "install"
 	if plan.release != nil {

@@ -87,12 +87,20 @@
     header.append(picture, text);
     return [header, text];
   }
-  function rowTitle(name, id, glyph, version) {
+  function rowTitle(name, id, glyph, version, protection) {
     const title = node("div", "", "plugin-row-object");
     const text = node("span");
     const meta = literal("span", id, "plugin-row-id plugin-mono");
     if (version) meta.prepend(node("span", version + " · ", "plugin-inline-version"));
-    text.append(literal("strong", name, "plugin-row-name"), meta);
+    const label = literal("strong", name, "plugin-row-name");
+    if (protection && protection.level !== "normal") {
+      const line = node("span", "", "plugin-tier-line");
+      const badge = marker("", protection.unlocked ? "warning" : protection.level === "core" ? "info" : "");
+      window.onionI18n.bind(badge, "plugins.guard." + (protection.unlocked ? "unlocked" : protection.level));
+      line.append(label, badge);
+      text.append(line);
+    } else text.append(label);
+    text.append(meta);
     title.append(icon(glyph), text);
     return title;
   }
@@ -192,7 +200,8 @@
     else if (!inventory.scanned) report("插件目录未扫描。");
     else report("已扫描 " + records().length + " 个 DLL，其中 " + records().filter(problem).length + " 个存在问题。");
   }
-  function problem(p) {return p.compatibility==="risk" || p.compatibility==="incompatible" || p.load==="failed";}
+  function problem(p) {return p.enabled && p.kind !== "native" &&
+    (p.compatibility==="risk" || p.compatibility==="incompatible" || p.load==="failed");}
   function installPaths() {
     const ids = new Set();
     for (const p of records()) {
@@ -228,7 +237,11 @@
   }
 
   const localKind = p => p.kind === "managed_unknown" && p.usedBy?.length ? "插件依赖库" : kinds[p.kind] || p.kind;
-  const filters = {all:()=>true, enabled:p=>p.enabled, disabled:p=>!p.enabled, problem};
+  const hasLogErrors = p => p.logs?.some(log => log.runtime?.length || log.reports?.length);
+  const guardText = (key, args) => window.onionI18n.t(`plugins.guard.${key}`, args);
+  const guarded = p => ["core","important"].includes(p.protection?.level) && !p.protection.redundant;
+  const locked = p => guarded(p) && !p.protection.unlocked;
+  const filters = {all:()=>true, enabled:p=>p.enabled, disabled:p=>!p.enabled, problem, runtime:hasLogErrors, guarded};
   const sortValue = {
     enabled: p => Number(p.enabled),
     name: p => p.name,
@@ -237,13 +250,17 @@
     status: p => localStatus(p)[0],
   };
   function localStatus(p) {
+    if (!p.enabled) return ["已禁用"];
+    if (p.kind === "native") return ["原生 DLL", "info"];
     if (p.load === "failed") return ["加载失败", "danger", "warn"];
     if (p.error) return ["解析失败", "danger", "warn"];
     if (p.missing?.length) return ["缺少依赖", "warning", "warn"];
     if (p.processMismatch) return ["进程不匹配", "warning", "warn"];
     if (p.duplicates?.length) return ["重复 GUID", "warning", "warn"];
     if (problem(p)) return [compatibility[p.compatibility] || "有问题", "warning", "warn"];
-    if (!p.enabled) return ["已禁用"];
+    if (p.logs?.some(log => log.runtime?.length)) return ["运行异常", "warning", "warn"];
+    if (hasLogErrors(p)) return ["错误日志", "info"];
+    if (p.load === "loaded") return ["已加载", "good", "check"];
     return p.compatibility === "compatible" ? ["兼容", "good", "check"] : ["待确认"];
   }
 
@@ -291,26 +308,34 @@
         event.stopPropagation();
         batchSelect(p, pick.checked, index, event.shiftKey);
       };
-      const box = cell(row, "").appendChild(document.createElement("input"));
+      const wrap = node("span", "", "plugin-toggle");
+      cell(row, "").append(wrap);
+      const box = wrap.appendChild(document.createElement("input"));
       box.type = "checkbox";
       box.className = "plugin-switch";
       const pending = pendingToggles.get(logicalPlugin(p));
       box.checked = pending?.enabled ?? p.enabled;
-      box.disabled = Boolean(pending);
+      const secured = locked(p) && p.enabled;
+      box.disabled = Boolean(pending) || secured;
+      if (secured) {
+        wrap.classList.add("is-locked");
+        wrap.title = guardText("lockedHint");
+        wrap.append(icon("lock"));
+      }
       box.setAttribute("role","switch");
       box.setAttribute("aria-label","启用状态 " + p.name);
       box.onclick = event => {
         event.stopPropagation();
         void toggle(p, box).catch(e => report(failure(e)));
       };
-      cell(row, "").append(rowTitle(p.name, p.guid || p.fileName, p.kind === "patcher" ? "file" : "puzzle", p.version));
+      cell(row, "").append(rowTitle(p.name, p.guid || p.fileName, p.kind === "patcher" ? "file" : "puzzle", p.version,p.protection));
       cell(row, localKind(p)).className = "plugin-type-column";
       const version = cell(row, p.version || "—");
       version.className = "plugin-version-column plugin-mono";
       version.dataset.onionLiteral = "";
       const statusCell = cell(row, "");
       statusCell.append(marker(...localStatus(p)));
-      statusCell.title = [compatibility[p.compatibility], loaded[p.load]].filter(Boolean).join(" · ");
+      statusCell.title = p.kind === "native" ? kinds.native : [compatibility[p.compatibility], loaded[p.load]].filter(Boolean).join(" · ");
       if (oldRow?.dataset.pluginId === p.id) restoreFocus = focus === oldRow ? row : focus.classList.contains("plugin-switch") ? box : pick;
       rows.append(row);
     });
@@ -354,8 +379,10 @@
       (chosen.length ? " · 已选 "+chosen.length+" 项" : "") + (hidden ? "（"+hidden+" 项在当前筛选外）" : ""), get("plugin-local-count"));
     get("plugin-local-bulk").hidden = !chosen.length;
     get("plugin-enable").disabled = !chosen.some(p=>!p.enabled);
-    get("plugin-disable").disabled = !chosen.some(p=>p.enabled);
-    get("plugin-archive").disabled = !chosen.length;
+    get("plugin-disable").disabled = !chosen.some(p=>p.enabled && !locked(p));
+    get("plugin-archive").disabled = !chosen.some(p=>!locked(p));
+    const skip = chosen.filter(locked).length;
+    if (skip) get("plugin-local-count").append(" · " + guardText("skipCount", {count:skip}));
   }
 
   function cloudLookup(guid) {
@@ -374,6 +401,77 @@
     return button;
   }
 
+  function loadDetails(p) {
+    const group = section("加载状态", "scan");
+    if (p.kind === "native") {
+      group.append(node("p", "原生 DLL 不含托管插件声明，无法据此判断加载状态。", "plugin-note"));
+      return group;
+    }
+    if (!p.logs?.length) {
+      group.append(node("p", loaded[p.load] || p.load, "plugin-note"));
+      if (p.loadMessage) group.append(literal("p", p.loadMessage, "plugin-note"));
+      if (p.logPath) group.append(literal("code", p.logPath, "plugin-mono plugin-note"));
+      return group;
+    }
+    for (const log of p.logs) {
+      const block = node("div", "", "plugin-log-entry");
+      const heading = node("div", "", "plugin-row");
+      const context = log.process === "charastudio" ? "工作室" : log.process ? "主游戏" : "未识别进程";
+      heading.append(node("strong", context), marker(loaded[log.load] || log.load,
+        log.load === "failed" ? "danger" : log.load === "loaded" ? "good" : ""));
+      block.append(heading, literal("code", log.path, "plugin-mono plugin-note"));
+      if (log.message) block.append(literal("p", log.message, "plugin-note"));
+      for (const [label, samples] of [["运行异常",log.runtime], ["插件报告的错误",log.reports]]) {
+        if (!samples?.length) continue;
+        const detail = node("details");
+        detail.append(node("summary", label));
+        for (const sample of samples) detail.append(literal("p", sample, "plugin-note"));
+        block.append(detail);
+      }
+      group.append(block);
+    }
+    return group;
+  }
+  function protectionDetails(p) {
+    const info = p.protection;
+    const group = node("section","","plugin-protection");
+    group.dataset.level = info.unlocked ? "unlocked" : info.level;
+    const heading = node("div","","plugin-row");
+    const name = node("strong");
+    window.onionI18n.bind(name, "plugins.guard." + info.level);
+    heading.append(icon("shield"), name);
+    if (guarded(p)) {
+      const button = node("button","","plugin-button plugin-compact");
+      button.id = "plugin-protection-toggle";
+      button.type = "button";
+      window.onionI18n.bind(button, "plugins.guard." + (info.unlocked ? "relock" : "unlock"));
+      button.onclick = () => setProtection(p).catch(e=>report(failure(e)));
+      heading.append(button);
+    }
+    const counts = node("p","","plugin-impact");
+    window.onionI18n.bind(counts,"plugins.guard.counts",info);
+    group.append(heading,counts);
+    if (guarded(p) || info.redundant) {
+      const note = node("p","","plugin-note");
+      window.onionI18n.bind(note,"plugins.guard." + (info.redundant ? "redundant" : info.unlocked ? "session" :
+        info.level === "core" ? "coreReason" : "importantReason"));
+      group.append(note);
+    }
+    return group;
+  }
+  async function setProtection(p) {
+    if (busy || runningToggle || !guarded(p)) return;
+    const unlock = !p.protection.unlocked;
+    if (unlock && !(await confirm(guardText("unlock"), [p.relativePath,
+      guardText("counts",p.protection),guardText("warning")].join("\n\n")))) return;
+    if (p !== currentRecord() || runningToggle || busy) return;
+    const updated = await working(guardText(unlock ? "unlock" : "relock"),
+      ()=>api.PluginSetUnlocked(game.value,p.id,unlock));
+    generation++;
+    inventory = updated;
+    paintLocal();
+    window.onionI18n.bind(status, unlock ? "plugins.guard.session" : "plugins.guard.relocked");
+  }
   function paintLocalDetail() {
     const p = currentRecord();
     const panel = get("plugin-local-detail");
@@ -383,11 +481,13 @@
       return;
     }
     const sameRecord = panel.dataset.pluginId === p.id;
-    const detailsOpen = sameRecord && panel.querySelector("details")?.open;
+    const detailsOpen = sameRecord && panel.querySelector("details.plugin-detail-section")?.open;
     panel.dataset.pluginId = p.id;
     const [header, title] = objectTitle(p.name, p.fileName, p.kind === "patcher" ? "file" : "puzzle");
     const state = node("div", "", "plugin-row");
-    state.append(marker(...localStatus(p)), node("span", (p.enabled ? "已启用" : "已禁用") + " · " + localKind(p), "plugin-note"));
+    const kind = node("span", "", "plugin-note");
+    window.onionI18n.present(kind, () => window.onionI18n.status((p.enabled ? "已启用" : "已禁用") + " · " + localKind(p)));
+    state.append(marker(...localStatus(p)), kind);
     title.append(state);
 
     const missing = new Set((p.missing || []).map(guid=>guid.toLowerCase()));
@@ -409,6 +509,7 @@
     issues.replaceChildren(...(p.issues || []).filter(issue=>!missingLabels.has(issue)).map(issue=>node("li",issue)));
     const dependency = section("依赖检查","link", deps.children.length ? deps : node("p","没有声明插件依赖。","plugin-note"));
     if (issues.children.length) dependency.firstElementChild.after(issues);
+    for (const notice of p.notices || []) dependency.append(node("p",notice,"plugin-note"));
     if (p.missing?.length) dependency.append(cloudLookup(p.missing[0]));
     const impact = facts([
       ["硬依赖",p.hardUsedBy?.join("、")],["软依赖",p.softUsedBy?.join("、")],
@@ -424,19 +525,21 @@
       ["扩展 GUID",p.extDataGuids?.join("\n"),true],["程序集引用",p.assemblyReferences?.join("\n")],
       ["插件声明",(p.declarations || []).map(d=>[d.name,d.guid,d.version,d.processes?.join("、"),d.website].filter(Boolean).join(" · ")).join("\n")],
     ]));
-    const load = section("加载状态","scan", node("p", [loaded[p.load] || p.load, p.loadMessage].filter(Boolean).join("\n"), "plugin-note"));
-    if (p.logPath) load.append(literal("code",p.logPath,"plugin-mono plugin-note"));
+    const load = loadDetails(p);
     const meta = facts([["版本",p.version || "—",true],["GUID",p.guid || "—",true],["作者",p.author]]);
-    panel.replaceChildren(header, meta);
+    panel.replaceChildren(header);
+    if (p.protection && p.declarations?.length) panel.append(protectionDetails(p));
+    panel.append(meta);
     if (p.description) panel.append(literal("p",p.description,"plugin-note"));
-    if (p.error && !p.issues?.length) panel.append(literal("p",p.error,"plugin-note"));
-    panel.append(dependency, load, files);
+    if (p.kind !== "native" && p.error && !p.issues?.length) panel.append(literal("p",p.error,"plugin-note"));
+    if (hasLogErrors(p) || p.load === "failed") panel.append(load, dependency, files);
+    else panel.append(dependency, load, files);
     if (!sameRecord) panel.scrollTop = 0;
     get("plugin-open-config").disabled = !p.configs?.length;
     get("plugin-reveal-file").disabled = false;
     get("plugin-open-website").disabled = !p.declarations?.some(decl=>decl.website);
     get("plugin-copy-guid").disabled = !p.guid;
-    get("plugin-archive-current").disabled = false;
+    get("plugin-archive-current").disabled = locked(p);
   }
   function browseLink(raw) {
     if (!raw) return;
@@ -446,12 +549,13 @@
   }
   const currentRecord = () => records().find(p=>p.id===pickedLocal);
   async function toggle(p, box) {
-    if (busy || pendingToggles.has(logicalPlugin(p))) {box.checked = p.enabled;return;}
+    if (busy || (p.enabled && locked(p)) || pendingToggles.has(logicalPlugin(p))) {box.checked = p.enabled;return;}
     const enabled = !p.enabled;
-    const depends = !enabled && Boolean(p.usedBy?.length);
+    const depends = !enabled && Boolean(p.usedBy?.length || p.protection?.unlocked);
     if (depends) {
       box.checked = p.enabled;
-      if (!(await confirm("禁用插件", "使用该文件的插件："+p.usedBy.join("、")))) return;
+      if (!(await confirm("禁用插件", [p.relativePath,p.protection && guardText("counts",p.protection),
+        p.usedBy?.length && "使用该文件的插件："+p.usedBy.join("、")].filter(Boolean).join("\n")))) return;
     }
     box.checked = enabled;
     box.disabled = true;
@@ -482,16 +586,21 @@
     if (action !== "archive") chosen = chosen.filter(p=>p.enabled !== (action === "enable"));
     if (!chosen.length) return;
     const title = {enable:"启用插件",disable:"禁用插件",archive:"归档移除"}[action];
-    const dependents = action === "enable" ? [] : [...new Set(chosen.flatMap(p=>p.usedBy || []))];
+    const skipped = action === "enable" ? [] : chosen.filter(locked);
+    const eligible = chosen.filter(p=>!skipped.includes(p));
+    if (!eligible.length) return;
+    const dependents = action === "enable" ? [] : [...new Set(eligible.flatMap(p=>p.usedBy || []))];
     let options = {configs:false};
-    if (action === "archive" || dependents.length) {
-      options = await confirm(title, ["所选 DLL 数量 "+chosen.length,
+    if (action === "archive" || dependents.length || skipped.length || action==="disable" && eligible.some(p=>p.protection?.unlocked)) {
+      options = await confirm(title, ["所选 DLL 数量 "+eligible.length,
+        skipped.length && guardText("skipCount",{count:skipped.length})+"\n"+skipped.map(p=>p.relativePath).join("\n"),
         action === "archive" && "文件将移入游戏目录的插件备份区。",
         dependents.length && "使用该文件的插件："+dependents.join("、")].filter(Boolean).join("\n"), action === "archive");
       if (!options) return;
     }
     const result = await working(title, ()=>api.PluginChange(game.value,action,chosen.map(p=>p.id),options.configs,Boolean(dependents.length)));
     useResult(result,title);
+    if (result.skipped?.length) showReport(guardText("skipped",{count:result.skipped.length}),result.skipped.join("\n"));
   }
 
   function showPlan(next) {

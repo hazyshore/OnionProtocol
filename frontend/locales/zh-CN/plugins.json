@@ -62,5 +62,22 @@
   "plugins.plugin_working_progress.aria_label": "插件任务进度",
   "plugins.plugin_workspace_title": "插件工作区",
   "plugins.total": "共 {count} 项",
-  "plugins.unread": "尚未读取 {game} 的 BepInEx 目录。"
+  "plugins.unread": "尚未读取 {game} 的 BepInEx 目录。",
+  "plugins.guard.filter": "受保护",
+  "plugins.guard.core": "核心插件",
+  "plugins.guard.important": "重要插件",
+  "plugins.guard.normal": "普通插件",
+  "plugins.guard.unlocked": "已解锁",
+  "plugins.guard.unlock": "高级解锁",
+  "plugins.guard.relock": "恢复保护",
+  "plugins.guard.counts": "直接硬依赖 {direct} 个 · 连锁影响 {impact} 个",
+  "plugins.guard.skipCount": "禁用或归档时将跳过 {count} 个受保护文件",
+  "plugins.guard.skipped": "已跳过 {count} 个受保护文件",
+  "plugins.guard.lockedHint": "插件已锁定，可在插件管理器的详情中临时解锁。",
+  "plugins.guard.coreReason": "核心组件默认锁定，仍可升级或恢复兼容版本。",
+  "plugins.guard.importantReason": "至少 5 个已启用的插件依赖此文件，默认锁定。",
+  "plugins.guard.redundant": "已有满足依赖的同版或新版，可清理此副本。共享配置将保留。",
+  "plugins.guard.session": "已临时解锁。重启洋葱后自动恢复保护。",
+  "plugins.guard.warning": "禁用或归档此文件可能导致游戏功能失效、角色或场景加载异常。请先备份。仅解锁当前文件，重启洋葱后自动恢复保护。确认临时解锁？",
+  "plugins.guard.relocked": "已恢复插件保护。"
 }

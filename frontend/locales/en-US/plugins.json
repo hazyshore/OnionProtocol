@@ -62,5 +62,22 @@
   "plugins.plugin_working_progress.aria_label": "Plugin task progress",
   "plugins.plugin_workspace_title": "Plugin workspace",
   "plugins.total": "Total: {count}",
-  "plugins.unread": "{game} BepInEx folder not scanned"
+  "plugins.unread": "{game} BepInEx folder not scanned",
+  "plugins.guard.filter": "Protected",
+  "plugins.guard.core": "Core",
+  "plugins.guard.important": "Important",
+  "plugins.guard.normal": "Standard",
+  "plugins.guard.unlocked": "Unlocked",
+  "plugins.guard.unlock": "Unlock…",
+  "plugins.guard.relock": "Lock again",
+  "plugins.guard.counts": "{direct} direct dependents · {impact} affected in total",
+  "plugins.guard.skipCount": "Disable or archive will skip {count} protected files",
+  "plugins.guard.skipped": "Skipped {count} protected files",
+  "plugins.guard.lockedHint": "Temporarily unlock this plugin in Plugin Manager details.",
+  "plugins.guard.coreReason": "Core components are locked by default. Compatible upgrades and restores are allowed.",
+  "plugins.guard.importantReason": "Locked because at least 5 enabled plugins require this file.",
+  "plugins.guard.redundant": "An enabled copy meets the requirements. You can remove this copy without losing shared settings.",
+  "plugins.guard.session": "Unlocked until OnionProtocol restarts.",
+  "plugins.guard.warning": "Disabling or archiving this file may break game features or prevent characters and scenes from loading. Back up first. Unlock only this file until OnionProtocol restarts?",
+  "plugins.guard.relocked": "Plugin protection restored."
 }

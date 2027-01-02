@@ -74,16 +74,9 @@ func evaluatePluginEnvironment(ctx context.Context, inv PluginInventory, profile
 				item.MissingGUIDs = append(item.MissingGUIDs, guid)
 				continue
 			}
-			files := map[int]bool{}
-			for _, m := range matches {
-				files[m.record] = true
-			}
-			if len(files) > 1 {
-				for _, m := range matches {
-					if !files[m.record] {
-						continue
-					}
-					delete(files, m.record)
+			active := enabledPluginFiles(inv.Records, matches)
+			if len(active) > 1 {
+				for _, m := range active {
 					record := inv.Records[m.record]
 					entry := PluginEnvironmentMatch{GUID: guid, Path: record.Relative, Enabled: record.Enabled}
 					for _, d := range record.Declarations {
@@ -100,6 +93,9 @@ func evaluatePluginEnvironment(ctx context.Context, inv PluginInventory, profile
 					wanted = v
 					break
 				}
+			}
+			if len(active) > 0 {
+				matches = active
 			}
 			current := matches[len(matches)-1].version
 			order, known := pluginVersionOrder(current, wanted)

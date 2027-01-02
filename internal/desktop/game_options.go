@@ -92,6 +92,7 @@ type GameOption struct {
 	Enabled  bool   `json:"enabled"`
 	Revision string `json:"revision"`
 	Depends  bool   `json:"depends"`
+	Locked   bool   `json:"locked"`
 	ids      []string
 }
 
@@ -144,6 +145,7 @@ func gameOptions(inv PluginInventory) (map[string]GameOption, bool) {
 			opt.ids = append(opt.ids, p.ID)
 			opt.Enabled = opt.Enabled && p.Enabled
 			opt.Depends = opt.Depends || len(p.UsedBy) > 0
+			opt.Locked = opt.Locked || p.Protection.locked() && p.Enabled
 		}
 		if len(opt.ids) == len(matches) {
 			opt.Revision = strings.Join(opt.ids, ":")

@@ -2,8 +2,6 @@ package desktop
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -112,7 +110,7 @@ func pluginProcess(value string) string {
 
 func pluginExpectedProcesses(game string) []string {
 	if game == "kks" {
-		return []string{"koikatsusunshine", "charastudio"}
+		return []string{"koikatsusunshine", "koikatsusunshine_vr", "koikatsusunshinevr", "charastudio"}
 	}
 	return []string{"koikatu", "koikatsu", "koikatsu party", "koikatsu party vr", "koikatuvr", "charastudio"}
 }
@@ -135,6 +133,17 @@ func pluginProviders(rows []PluginRecord) map[string][]pluginProvider {
 	return out
 }
 
+// One DLL may declare the same GUID for multiple game processes.
+func enabledPluginFiles(rows []PluginRecord, providers []pluginProvider) []pluginProvider {
+	var active []pluginProvider
+	for _, m := range providers {
+		if rows[m.record].Enabled && (len(active) == 0 || active[len(active)-1].record != m.record) {
+			active = append(active, m)
+		}
+	}
+	return active
+}
+
 func pluginGraph(rows []PluginRecord, game string) {
 	byGUID := pluginProviders(rows)
 	assemblies := map[string]int{}
@@ -142,6 +151,11 @@ func pluginGraph(rows []PluginRecord, game string) {
 		p := &rows[i]
 		p.UsedBy, p.HardUsedBy, p.SoftUsedBy = nil, nil, nil
 		p.Missing, p.Duplicates, p.Issues, p.ProcessMismatch = nil, nil, nil, false
+		p.Notices = nil
+		// Older metadata hosts also return Cecil's managed-reader error for a verified native PE.
+		if p.Kind == "native" {
+			p.Error = ""
+		}
 		if p.Load == "" {
 			p.Load = "unavailable"
 			if !p.Enabled {
@@ -155,6 +169,7 @@ func pluginGraph(rows []PluginRecord, game string) {
 		}
 	}
 	for guid, providers := range byGUID {
+		providers = enabledPluginFiles(rows, providers)
 		if len(providers) > 1 {
 			for _, provider := range providers {
 				pluginAddText(&rows[provider.record].Duplicates, guid)
@@ -164,7 +179,9 @@ func pluginGraph(rows []PluginRecord, game string) {
 	for i := range rows {
 		p := &rows[i]
 		var processes []string
+		unrestricted := false
 		for _, decl := range p.Declarations {
+			unrestricted = unrestricted || len(decl.Processes) == 0
 			for _, process := range decl.Processes {
 				pluginAddText(&processes, pluginProcess(process))
 			}
@@ -187,7 +204,7 @@ func pluginGraph(rows []PluginRecord, game string) {
 				}
 			}
 		}
-		p.ProcessMismatch = len(processes) > 0 && !slices.ContainsFunc(processes, func(value string) bool { return slices.Contains(pluginExpectedProcesses(game), value) })
+		p.ProcessMismatch = !unrestricted && len(processes) > 0 && !slices.ContainsFunc(processes, func(value string) bool { return slices.Contains(pluginExpectedProcesses(game), value) })
 		for _, reference := range p.References {
 			name, _, _ := strings.Cut(reference, ",")
 			if other, ok := assemblies[strings.ToLower(strings.TrimSpace(name))]; ok && other != i {
@@ -220,8 +237,7 @@ func pluginGraph(rows []PluginRecord, game string) {
 				soft := dep.Kind == "soft"
 				if len(providers) == 0 {
 					if soft {
-						warning = true
-						pluginAddText(&p.Issues, "缺少可选依赖："+dep.GUID)
+						pluginAddText(&p.Notices, "缺少可选依赖："+dep.GUID)
 					}
 					continue
 				}
@@ -233,17 +249,13 @@ func pluginGraph(rows []PluginRecord, game string) {
 						pluginAddText(&versions, match.version)
 					}
 				}
-				label := "硬依赖"
+				label, messages := "硬依赖", &p.Issues
 				if soft {
-					label = "软依赖"
+					label, messages = "软依赖", &p.Notices
 				}
 				if !enabled {
-					pluginAddText(&p.Issues, "依赖已安装但被禁用："+dep.GUID+"（"+label+"）")
-					if soft {
-						warning = true
-					} else {
-						hard = true
-					}
+					pluginAddText(messages, "依赖已安装但被禁用："+dep.GUID+"（"+label+"）")
+					hard = hard || !soft
 					continue
 				}
 				if dep.Minimum == "" || len(versions) == 0 {
@@ -259,16 +271,12 @@ func pluginGraph(rows []PluginRecord, game string) {
 					}
 				}
 				if known && !satisfied {
-					latest := slices.MaxFunc(versions, func(x, y string) int { return strings.Compare(strings.ToLower(x), strings.ToLower(y)) })
-					pluginAddText(&p.Issues, fmt.Sprintf("依赖版本不足：%s，当前 %s，要求不低于 %s（%s）", dep.GUID, latest, dep.Minimum, label))
-					if soft {
-						warning = true
-					} else {
-						hard = true
-					}
+					latest := slices.MaxFunc(versions, pluginCompareVersion)
+					pluginAddText(messages, fmt.Sprintf("依赖版本不足：%s，当前 %s，要求不低于 %s（%s）", dep.GUID, latest, dep.Minimum, label))
+					hard = hard || !soft
 				} else if !known {
-					pluginAddText(&p.Issues, fmt.Sprintf("无法比较依赖版本：%s，当前 %s，要求 %s", dep.GUID, versions[0], dep.Minimum))
-					warning = true
+					pluginAddText(messages, fmt.Sprintf("无法比较依赖版本：%s，当前 %s，要求 %s", dep.GUID, versions[0], dep.Minimum))
+					warning = warning || !soft
 				}
 			}
 		}
@@ -283,103 +291,5 @@ func pluginGraph(rows []PluginRecord, game string) {
 			p.Compatibility = "unknown"
 		}
 	}
-}
-
-var pluginLogLoad = regexp.MustCompile(`(?i)(?:Loading|Loaded)\s+\[([^\]]+)\]`)
-var pluginLogProcess = regexp.MustCompile(`(?i)Skipping\s+\[[^\]]+\]\s+because of process filters?`)
-var pluginLogGUID = regexp.MustCompile(`(?i)GUID:\s*([A-Za-z0-9_.-]+)`)
-var pluginLogErrors = []string{"error", "exception", "failed", "could not load", "could not resolve"}
-
-func pluginReadLog(root string, rows []PluginRecord) {
-	home := strings.TrimSpace(os.Getenv("USERPROFILE"))
-	directory := filepath.Dir(root)
-	candidates := []string{filepath.Join(root, "LogOutput.log"), filepath.Join(directory, "output_log.txt")}
-	other, _ := filepath.Glob(filepath.Join(directory, "*_Data", "output_log.txt"))
-	candidates = append(candidates, other...)
-	if filepath.IsAbs(home) {
-		for _, sub := range []string{"Koikatu", "Koikatsu", "KoikatsuSunshine"} {
-			candidates = append(candidates, filepath.Join(home, "AppData", "LocalLow", "ILLUSION", sub, "Player.log"))
-		}
-	}
-	var selected string
-	var newest os.FileInfo
-	for _, file := range candidates {
-		if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() && (newest == nil || info.ModTime().After(newest.ModTime())) {
-			selected, newest = file, info
-		}
-	}
-	if newest == nil {
-		return
-	}
-	f, err := os.Open(selected)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	raw := make([]byte, min(newest.Size(), 8<<20))
-	_, _ = f.ReadAt(raw, newest.Size()-int64(len(raw)))
-	lines := strings.Split(strings.ToValidUTF8(string(raw), "�"), "\n")
-	lower := make([]string, len(lines))
-	for i, line := range lines {
-		lower[i] = strings.ToLower(line)
-	}
-	cut := func(value string, max int) string {
-		runes := []rune(strings.TrimSpace(value))
-		return string(runes[:min(len(runes), max)])
-	}
-	for i := range rows {
-		p := &rows[i]
-		p.LogPath = selected
-		if !p.Enabled {
-			p.Load = "disabled"
-			continue
-		}
-		if newest.ModTime().UnixNano()+2e9 < p.snapshot.MTime {
-			p.Load = "outdated"
-			continue
-		}
-		aliases := []string{p.Assembly, p.GUID, p.Name, strings.TrimSuffix(p.File, filepath.Ext(p.File))}
-		var versions []string
-		for _, decl := range p.Declarations {
-			aliases = append(aliases, decl.GUID, decl.Name)
-			pluginAddText(&versions, strings.ToLower(decl.Version))
-		}
-		for j := range aliases {
-			aliases[j] = strings.ToLower(strings.TrimSpace(aliases[j]))
-		}
-		var loaded, failed, filtered []string
-		for j, line := range lower {
-			if !slices.ContainsFunc(aliases, func(value string) bool { return len(value) >= 3 && strings.Contains(line, value) }) {
-				continue
-			}
-			switch {
-			case pluginLogProcess.MatchString(line):
-				filtered = append(filtered, cut(lines[j], 600))
-			case slices.ContainsFunc(pluginLogErrors, func(hint string) bool { return strings.Contains(line, hint) }):
-				failed = append(failed, cut(strings.Join(lines[j:min(j+4, len(lines))], "\n"), 1200))
-			default:
-				var body string
-				if match := pluginLogLoad.FindStringSubmatch(line); len(match) == 2 {
-					body = match[1]
-				} else if match := pluginLogGUID.FindStringSubmatch(line); len(match) == 2 && slices.Contains(aliases, match[1]) {
-					body = line
-				}
-				if body != "" && (len(versions) == 0 ||
-					slices.ContainsFunc(versions, func(value string) bool { return strings.Contains(body, value) }) ||
-					slices.ContainsFunc(aliases, func(value string) bool { return len(value) >= 3 && strings.Contains(body, value) })) {
-					loaded = append(loaded, cut(lines[j], 600))
-				}
-			}
-		}
-		p.Load = "not_seen"
-		part := loaded
-		if len(failed) > 0 {
-			p.Load, part = "failed", failed
-		} else if len(loaded) > 0 {
-			p.Load = "loaded"
-		} else if len(filtered) > 0 {
-			p.Load, part = "process_filtered", filtered
-		}
-		p.LoadMessage = strings.Join(part[max(0, len(part)-5):], "\n")
-	}
+	classifyPluginProtection(rows, byGUID)
 }

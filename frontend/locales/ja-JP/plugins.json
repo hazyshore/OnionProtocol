@@ -62,5 +62,22 @@
   "plugins.plugin_working_progress.aria_label": "プラグインの作業進行",
   "plugins.plugin_workspace_title": "プラグイン作業領域",
   "plugins.total": "全 {count} 件",
-  "plugins.unread": "{game} の BepInEx は未スキャンです"
+  "plugins.unread": "{game} の BepInEx は未スキャンです",
+  "plugins.guard.filter": "保護対象",
+  "plugins.guard.core": "中核プラグイン",
+  "plugins.guard.important": "重要プラグイン",
+  "plugins.guard.normal": "通常プラグイン",
+  "plugins.guard.unlocked": "解除中",
+  "plugins.guard.unlock": "保護を解除",
+  "plugins.guard.relock": "再保護",
+  "plugins.guard.counts": "直接依存 {direct} 件 · 影響範囲 {impact} 件",
+  "plugins.guard.skipCount": "無効化・保管時に保護対象 {count} 件をスキップ",
+  "plugins.guard.skipped": "保護対象 {count} 件をスキップしました",
+  "plugins.guard.lockedHint": "プラグイン管理の詳細で一時的に保護を解除できます。",
+  "plugins.guard.coreReason": "中核プラグインは既定で保護されます。互換バージョンへの更新・復元は可能です。",
+  "plugins.guard.importantReason": "有効なプラグインが 5 件以上依存しているため保護されています。",
+  "plugins.guard.redundant": "依存条件を満たす別のコピーが有効です。共有設定を残してこのコピーを削除できます。",
+  "plugins.guard.session": "再起動するまで保護を解除しています。",
+  "plugins.guard.warning": "無効化や保管により、ゲームの機能やキャラ・シーンの読み込みに支障が出る可能性があります。先にバックアップしてください。再起動までこのファイルだけ保護を解除しますか？",
+  "plugins.guard.relocked": "保護を再開しました。"
 }
