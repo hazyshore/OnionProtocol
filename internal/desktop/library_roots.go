@@ -8,13 +8,15 @@ import (
 	"strings"
 )
 
-func (a *App) AddCardFolders(paths []string) error {
+// Return only roots newly registered by this call, after path resolution and
+// deduplication. Other browser windows may have registered them meanwhile.
+func (a *App) AddCardFolders(paths []string) (int, error) {
 	<-a.ready
-	err := a.library.addBrowserRoots(paths)
+	added, err := a.library.addBrowserRootsWithCount(paths)
 	if err == nil {
 		a.scheduleStorageCleanup(a.ctx)
 	}
-	return err
+	return added, err
 }
 
 type CardBrowserGameFolder struct {
@@ -197,6 +199,11 @@ func browserRootIndex(roots []string, root string) int {
 }
 
 func (l *library) addBrowserRoots(paths []string) error {
+	_, err := l.addBrowserRootsWithCount(paths)
+	return err
+}
+
+func (l *library) addBrowserRootsWithCount(paths []string) (int, error) {
 	var roots []string
 	var invalid bool
 	for _, received := range paths {
@@ -217,12 +224,12 @@ func (l *library) addBrowserRoots(paths []string) error {
 		roots = append(roots, filepath.Clean(resolved))
 	}
 	if len(roots) == 0 && invalid {
-		return errors.New("请选择能够访问的卡片文件夹")
+		return 0, errors.New("请选择能够访问的卡片文件夹")
 	}
 	return l.registerBrowserRoots(roots, true)
 }
 
-func (l *library) registerBrowserRoots(paths []string, save bool) error {
+func (l *library) registerBrowserRoots(paths []string, save bool) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	old := l.roots
@@ -239,7 +246,7 @@ func (l *library) registerBrowserRoots(paths []string, save bool) error {
 		if err := replaceJSON(filepath.Join(l.store.dir, "settings.json"), browserSettings{
 			LastFolder: l.state.Root, Roots: roots, Managed: true,
 		}); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if !l.managed {
@@ -264,7 +271,7 @@ func (l *library) registerBrowserRoots(paths []string, save bool) error {
 	l.rebuildCardCollectionLocked()
 	l.state.Revision++
 	l.advanceBrowserRootsLocked()
-	return nil
+	return len(roots) - len(old), nil
 }
 
 func (l *library) advanceBrowserRootsLocked() {

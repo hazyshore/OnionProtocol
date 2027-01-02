@@ -17,13 +17,19 @@
   let current;
   let settingsRead = 0;
   let writePending = Promise.resolve();
-  let needSetActive = false;
-  const standardDirs = [["mods","Mods"], ["bepinex","BepInEx"], ["female","女性角色卡"], ["male","男性角色卡"], ["coordinate","服装卡"], ["scene","场景卡"]];
+  const cardDirs = [["female","女性角色卡"], ["male","男性角色卡"], ["coordinate","服装卡"], ["scene","场景卡"]];
+  const setupNav = document.querySelector('#module-navigation [data-module="settings"]');
+  const setupHint = document.createElement("p");
+  setupHint.id = "settings-setup-hint";
+  setupHint.hidden = true;
+  get("settings-group-game").after(setupHint);
+  window.onionI18n.bind(setupHint, "settings.setup_hint", {}, "请先选择游戏目录");
+  let setupRequest = 0;
   const finder = window.onionGameSearch(get("settings-search-games"), "settings", async game => {
-    const wasNeedSet = needSetActive;
+    const prompt = !setupHint.hidden;
+    showSetupHint(false);
     feedback(get("upgrade-game-settings"), window.onionI18n.t("launcher.configured", {game:game.toUpperCase()}, "{game} 游戏目录已设置。"));
-    await readSettings();
-    if (wasNeedSet) promptStandardDirs(game);
+    await readSettings(prompt ? game : "");
   });
   const findOther=get("settings-find-other-game");
   findOther.onclick=()=>{findOther.hidden=true;finder.show()};
@@ -108,7 +114,7 @@
       const status = current.gameStatus?.[game] || empty;
       title.textContent = status === name ? name : `${name} · ${status}`;
       group.append(title);
-      for (const [subdir, label] of [["mods","Mods"], ["bepinex","BepInEx"], ["female","女性角色卡"], ["male","男性角色卡"], ["coordinate","服装卡"], ["scene","场景卡"]]) {
+      for (const [subdir, label] of [["mods","Mods"], ["bepinex","BepInEx"], ...cardDirs]) {
         group.append(pathLine(`${game}_${subdir}`, settingText(`settings.paths.${subdir}`, label)));
       }
       groups.push(group);
@@ -147,26 +153,23 @@
     }
   }
 
-  function setNeedSet(active) {
-    needSetActive = Boolean(active);
-    get("settings-group-game")?.classList.toggle("need-set", needSetActive);
-    document.querySelector('#module-navigation [data-module="settings"]')?.classList.toggle("need-set", needSetActive);
+  function showSetupHint(active) {
+    // A successful save takes precedence over any pending startup check.
+    setupRequest++;
+    setupHint.hidden = !active;
+    setupNav.classList.toggle("need-set", active);
+    if (active) setupNav.setAttribute("aria-describedby", setupHint.id);
+    else setupNav.removeAttribute("aria-describedby");
   }
 
-  async function browserHasRoots() {
-    if (!api.Status) return true;
+  async function refreshSetupHint() {
+    const request = ++setupRequest;
     try {
-      const status = await api.Status();
-      return Boolean(status?.roots?.length || status?.root);
+      const needed = await api.SettingsNeedsGameSetup();
+      if (request === setupRequest) showSetupHint(needed);
     } catch {
-      return true;
+      if (request === setupRequest) showSetupHint(false);
     }
-  }
-
-  // 初次启动：kk / kks 都没有地址，且卡片浏览器里没有任何根目录。
-  async function refreshNeedSet(snapshot) {
-    const noGameRoot = !snapshot?.paths?.kk_root && !snapshot?.paths?.kks_root;
-    setNeedSet(noGameRoot && !(await browserHasRoots()));
   }
 
   function standardDirsDialog() {
@@ -191,55 +194,61 @@
     return dialog;
   }
 
-  function promptStandardDirs(game) {
-    if (!current || current.gameStatus?.[game] !== game.toUpperCase() || !api.AddCardFolders) return;
+  function promptStandardDirs(game, snapshot) {
+    if (snapshot.gameStatus?.[game] !== game.toUpperCase() || !api.AddCardFolders) return;
+    const control = get("upgrade-game-settings");
+    const none = settingText("settings.standard_dirs.none", "没有可添加的标准目录。");
+    const paths = new Set();
+    const entries = [];
+    for (const [subdir, fallback] of cardDirs) {
+      const key = `${game}_${subdir}`;
+      const path = snapshot.paths[key];
+      if (!path || !snapshot.pathExists?.[key]) continue;
+      const normalized = path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+      if (paths.has(normalized)) continue;
+      paths.add(normalized);
+      entries.push({path, label:settingText(`settings.paths.${subdir}`, fallback)});
+    }
+    if (!entries.length) {
+      feedback(control, none);
+      return;
+    }
     const dialog = standardDirsDialog();
     get("settings-standard-dirs-title").textContent = settingText("settings.standard_dirs.title", "标准目录");
     get("settings-standard-dirs-hint").textContent = settingText("settings.standard_dirs.hint", "已检测到以下标准目录，是否添加到卡片浏览器？");
     get("settings-standard-dirs-skip").textContent = settingText("settings.standard_dirs.skip", "先不添加");
-    get("settings-standard-dirs-add").textContent = settingText("settings.standard_dirs.add", "帮我添加");
-    const separator = /^(zh|ja)/.test(document.documentElement.lang) ? "：" : ": ";
-    const empty = settingText("common.not_set", "未设置");
-    const entries = standardDirs.map(([subdir, fallback]) => {
-      const key = `${game}_${subdir}`;
-      const path = current.paths[key] || "";
-      const exists = Boolean(current.pathExists?.[key]);
-      const label = settingText(`settings.paths.${subdir}`, fallback);
-      const status = path ? exists ? settingText("path.status.found", "已找到") : settingText("path.status.missing", "未找到") : empty;
-      return {path, exists, text: label + separator + status + (path ? " · " + path : "")};
-    });
-    get("settings-standard-dirs-list").replaceChildren(...entries.map(entry => {
-      const line = document.createElement("div");
-      line.textContent = entry.text;
+    const add = get("settings-standard-dirs-add");
+    add.textContent = settingText("settings.standard_dirs.add", "帮我添加");
+    add.disabled = false;
+    const list = get("settings-standard-dirs-list");
+    list.replaceChildren(...entries.map(entry => {
+      const line = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = true;
+      check.value = entry.path;
+      const path = document.createElement("span");
+      path.dataset.onionLiteral = "";
+      path.textContent = entry.path;
+      line.append(check, entry.label, path);
       return line;
     }));
+    list.onchange = () => { add.disabled = !list.querySelector(":checked"); };
     dialog.returnValue = "";
     dialog.showModal();
     dialog.addEventListener("close", () => {
       if (dialog.returnValue !== "yes") return;
-      const paths = entries.filter(entry => entry.path && entry.exists).map(entry => entry.path);
-      if (!paths.length) {
-        feedback(get("upgrade-game-settings"), settingText("settings.standard_dirs.none", "没有可添加的标准目录。"));
-        return;
-      }
-      void save(get("upgrade-game-settings"), async () => {
+      const selected = Array.from(list.querySelectorAll(":checked"), input => input.value);
+      if (!selected.length) return;
+      void save(control, async () => {
         try {
-          await api.AddCardFolders(paths);
-          feedback(get("upgrade-game-settings"), settingText("settings.standard_dirs.added", "已添加 {count} 个目录到卡片浏览器。", {count:paths.length}));
+          const added = await api.AddCardFolders(selected);
+          feedback(control, added ? settingText("settings.standard_dirs.added", "已添加 {count} 个目录到卡片浏览器。", {count:added}) : none);
         } catch (error) {
-          feedback(get("upgrade-game-settings"), settingText("settings.standard_dirs.add_failed", "添加失败：{error}", {error:errorMessage(error)}));
+          feedback(control, settingText("settings.standard_dirs.add_failed", "添加失败：{error}", {error:errorMessage(error)}));
         }
       });
     }, {once:true});
-  }
-
-  async function initNeedSet() {
-    if (!api.SettingsRead) return;
-    try {
-      await refreshNeedSet(await api.SettingsRead());
-    } catch {
-      // 读不到设置时不闪动提示。
-    }
   }
 
   function showLocalizedSettings(snapshot, keepValues = false) {
@@ -257,7 +266,7 @@
     showPathSummary();
   }
 
-  async function readSettings() {
+  async function readSettings(promptGame = "") {
     const id = ++settingsRead;
     try {
       await writePending;
@@ -272,7 +281,8 @@
       }
       source.checked = snapshot.unpackToSource;
       showLocalizedSettings(snapshot);
-      await refreshNeedSet(snapshot);
+      if (snapshot.paths.kk_root || snapshot.paths.kks_root) showSetupHint(false);
+      else void refreshSetupHint();
       language.value = snapshot.language;
       const missing=["kk","kks"].filter(game=>snapshot.gameStatus?.[game]!==game.toUpperCase());
       const optional=missing.length===1&&!snapshot.paths[missing[0]+"_root"];
@@ -280,6 +290,7 @@
       if(optional)window.onionI18n.bind(findOther,"launcher.find_game",{game:missing[0].toUpperCase()},"查找 {game}");
       if(missing.length&&!optional)finder.show();
       else finder.hide();
+      if (promptGame) promptStandardDirs(promptGame, snapshot);
     } catch (error) {
       if (id === settingsRead && !page.hidden) {
         loadError.hidden = false;
@@ -297,7 +308,7 @@
     async function commit(value) {
       const previous = current?.paths[key] || "";
       const draft = input.value;
-      const promptGame = needSetActive ? (key === "kk_root" ? "kk" : key === "kks_root" ? "kks" : "") : "";
+      const promptGame = !setupHint.hidden && value ? row.dataset.gameRoot : "";
       let normalized;
       try {
         if(row.dataset.gameRoot && value && api.InspectGamePath){
@@ -331,7 +342,10 @@
       }
       if (current) current.paths[key] = normalized;
       if (input.value === draft) input.value = normalized;
-      if (row.dataset.gameRoot) finder.hide();
+      if (row.dataset.gameRoot) {
+        finder.hide();
+        if (normalized) showSetupHint(false);
+      }
       feedback(row, "设置已保存。");
       if (key === "winrar" || key === "sevenzip") {
         const snapshot = await api.SettingsRead();
@@ -343,7 +357,7 @@
         if (input.value === normalized) input.value = snapshot.paths[key] || "";
         showToolDetails();
       } else {
-        void readSettings().then(() => { if (promptGame) promptStandardDirs(promptGame); });
+        void readSettings(normalized && promptGame);
       }
       if (key === "zipmod_index_dir") {
         if (current) current.indexActive = normalized;
@@ -499,5 +513,13 @@
     }
   });
   get("settings-mod-overrides").hidden = false;
-  void initNeedSet();
+  window.addEventListener("onion:game-installed", ({detail}) => {
+    // The settings picker consumes its own hint in the finder callback.
+    if (detail !== "settings" || page.hidden) showSetupHint(false);
+  });
+  window.addEventListener("onion:browser-roots-changed", ({detail}) => {
+    if (detail) showSetupHint(false);
+    else void refreshSetupHint();
+  });
+  if (!window.onionCardWindow) void refreshSetupHint();
 })();

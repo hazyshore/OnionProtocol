@@ -34,23 +34,27 @@
 
 .settings-group + .settings-group { margin-block-start: 6px; }
 
-/* 初次启动引导：没填游戏目录且卡片浏览器没有根目录时，「游戏配置」与导航项持续闪红（仿 KKM needSet）。 */
-@keyframes settingsNeedSet {
-  0%, 100% { background: var(--danger-soft); color: var(--danger); }
-  50% { background: var(--danger); color: var(--on-accent); }
-}
-.settings-group > h2.need-set,
+#settings-setup-hint,
 #module-navigation [data-module="settings"].need-set {
-  border-radius: 6px;
-  animation: settingsNeedSet 1.1s ease-in-out infinite;
+  color: var(--accent-dark);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
 }
-@media (prefers-reduced-motion: reduce) {
-  .settings-group > h2.need-set,
-  #module-navigation [data-module="settings"].need-set {
-    animation: none;
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
+#settings-setup-hint {
+  margin: 12px var(--settings-inset) 0;
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--control-radius);
+  line-height: 1.5;
+}
+#module-navigation [data-module="settings"].need-set::after {
+  content: "";
+  position: absolute;
+  inset: 5px 5px auto auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .settings-card {
@@ -250,12 +254,31 @@
 }
 #settings-standard-dirs-list {
   display: grid;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: 6px;
+  max-height: 50vh;
+  overflow: auto;
+}
+#settings-standard-dirs-list label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  align-items: center;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
   border-radius: var(--control-radius);
   background: var(--paper);
-  font-size: 12px;
-  line-height: 1.6;
+  font-weight: 600;
+  cursor: pointer;
+}
+#settings-standard-dirs-list label:has(:checked) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+#settings-standard-dirs-list input { margin: 0; accent-color: var(--accent); }
+#settings-standard-dirs-list span {
+  grid-column: 2;
+  color: var(--muted);
+  font-weight: 400;
   overflow-wrap: anywhere;
 }
 #settings-confirm-note { white-space: pre-line; }

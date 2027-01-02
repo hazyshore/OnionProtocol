@@ -1449,6 +1449,10 @@
     const response = await api.Status();
     if (response.revision < scan.revision) return scheduleScanPoll();
     const firstScan = scan.revision < 0;
+    const hasRoots = status => Boolean(status.root || status.roots?.length);
+    if (hasRoots(response) !== hasRoots(scan)) {
+      window.dispatchEvent(new CustomEvent("onion:browser-roots-changed", {detail:hasRoots(response)}));
+    }
     const changedRoot = response.root !== scan.root;
     const switchingCollection = !response.roots?.length && !scan.roots?.length;
     const changedRevision = response.revision !== scan.revision;

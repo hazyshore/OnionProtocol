@@ -11,6 +11,48 @@ import (
 	"testing"
 )
 
+func TestSettingsFirstGameAndCardRoots(t *testing.T) {
+	home := t.TempDir()
+	app := storageTestApp(home)
+	app.ready = make(chan struct{})
+	close(app.ready)
+	if !app.SettingsNeedsGameSetup() {
+		t.Fatal("new profile missing setup hint")
+	}
+	for _, game := range []string{"kk", "kks"} {
+		key := game + "_root"
+		if err := app.repository.setConfiguredPath(key, filepath.Join(home, game)); err != nil {
+			t.Fatal(err)
+		}
+		if app.SettingsNeedsGameSetup() {
+			t.Fatal("configured game incorrectly treated as first launch", game)
+		}
+		if err := app.repository.setConfiguredPath(key, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := t.TempDir(), t.TempDir()
+	t.Cleanup(func() { waitForScan(t, app.library) })
+	add := func(want int, paths ...string) {
+		t.Helper()
+		if n, err := app.AddCardFolders(paths); err != nil || n != want {
+			t.Fatalf("added %d, want %d: %v", n, want, err)
+		}
+	}
+	add(1, first, first)
+	if app.SettingsNeedsGameSetup() {
+		t.Fatal("existing card library incorrectly treated as first launch")
+	}
+	add(1, first, second, filepath.Join(home, "missing"))
+	add(0, first, second)
+	if n, err := app.AddCardFolders([]string{filepath.Join(home, "missing")}); n != 0 || err == nil {
+		t.Fatal("accepted a missing directory", n, err)
+	}
+	if got := app.Status().Roots; len(got) != 2 {
+		t.Fatalf("unexpected roots: %v", got)
+	}
+}
+
 func TestSoftwareSettingsReachExistingConsumers(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

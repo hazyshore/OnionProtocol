@@ -233,5 +233,6 @@ func (a *App) BrowseCardFolder(query, filter, sortBy string, page int, folder st
 }
 
 func (a *App) OpenCardFolder(folder string) error {
-	return a.AddCardFolders([]string{folder})
+	_, err := a.AddCardFolders([]string{folder})
+	return err
 }

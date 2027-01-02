@@ -135,6 +135,17 @@ func (a *App) updateSoftwarePreferencesLocked(update func(*softwarePreferences))
 	return nil
 }
 
+// Startup only needs the saved roots. Avoid probing tools, network shares and
+// every configured directory just to decide whether to show the setup hint.
+func (a *App) SettingsNeedsGameSetup() bool {
+	<-a.ready
+	if a.repository.configuredPath("kk_root") != "" || a.repository.configuredPath("kks_root") != "" {
+		return false
+	}
+	status := a.library.status()
+	return status.Root == "" && len(status.Roots) == 0
+}
+
 func (a *App) SettingsRead() (SoftwareSettings, error) {
 	prefs, err := a.software.preferences()
 	if err != nil {

@@ -175,7 +175,7 @@ func (l *library) restore(path string) {
 	var settings browserSettings
 	_ = readJSON(filepath.Join(store.dir, "settings.json"), &settings)
 	if settings.Managed {
-		_ = l.registerBrowserRoots(settings.Roots, false)
+		_, _ = l.registerBrowserRoots(settings.Roots, false)
 		return
 	}
 	if store.perFolder {
