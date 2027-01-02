@@ -3,8 +3,26 @@ import assert from "node:assert/strict";
 import {groupProperties} from "../frontend/model-inspector.js";
 import {createMaterialSession} from "../frontend/model-material-session.js";
 import {objectHierarchy} from "../frontend/model-object-editor.js";
-import {shaderChoices} from "../frontend/model-material-editor.js";
+import {materialPNGError,shaderChoices} from "../frontend/model-material-editor.js";
 import {splitColor,joinColor,toHSV,fromHSV} from "../frontend/model-material-dialogs.js";
+
+test("texture import accepts standalone PNGs and rejects card payloads, truncated chunks and oversized images",()=>{
+  const png=Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64"));
+  const check=bytes=>materialPNGError(bytes.buffer);
+  assert.equal(check(png),null);
+  for(const bytes of [png.slice(0,8),png.slice(0,-1),new Uint8Array([...png,100,0,0,0,...png])]){
+    assert.equal(check(bytes),"model.me_drop_invalid");
+  }
+  const header=new DataView(png.buffer);
+  header.setUint32(16,8193);
+  assert.equal(check(png),"model.me_drop_dimensions");
+  header.setUint32(16,8192);header.setUint32(20,4097);
+  assert.equal(check(png),"model.me_drop_dimensions");
+  header.setUint32(20,4096);
+  assert.equal(check(png),null);
+  header.setUint32(33,0xffffffff);
+  assert.equal(check(png),"model.me_drop_invalid");
+});
 
 test("material wheel preserves hue on grayscale and round trips normalized RGB",()=>{
   assert.deepEqual(toHSV([0,0,0],237),[237,0,0]);

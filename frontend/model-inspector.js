@@ -166,7 +166,9 @@ export function inspectorPanel(api){
     view.setAttribute("aria-label",view.title);
     view.setAttribute("aria-haspopup","dialog");
     view.append(thumb);
-    node.prepend(view,preview);body.append(replace,save,remove);
+    const hint=el("span","me-drop-hint");
+    window.onionI18n.bind(hint,"model.me_drop_hint");
+    node.prepend(view,preview);body.append(replace,save,remove,hint);
     const uv=el("div","me-inline-uv");
     const values=()=>api.uv(key);
     const inputs=["缩放 X","缩放 Y","偏移 X","偏移 Y"].map((axis,i)=>{

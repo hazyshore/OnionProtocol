@@ -41,6 +41,23 @@ const encode=file=>new Promise((resolve,reject)=>{
   reader.readAsDataURL(file);
 });
 
+// Match the desktop picker's PNG boundary check. A character or coordinate
+// card also decodes as an image, but carries private data after the first IEND.
+export function materialPNGError(data){
+  const invalid="model.me_drop_invalid",h=new DataView(data);
+  if(h.byteLength<33||h.getUint32(0)!==0x89504e47||h.getUint32(4)!==0x0d0a1a0a||
+     h.getUint32(8)!==13||h.getUint32(12)!==0x49484452)return invalid;
+  const w=h.getUint32(16),height=h.getUint32(20);
+  if(!w||!height)return invalid;
+  if(w>8192||height>8192||w*height>32*1024*1024)return "model.me_drop_dimensions";
+  for(let offset=8;offset+12<=h.byteLength;){
+    const size=h.getUint32(offset),end=offset+size+12;
+    if(h.getUint32(offset+4)===0x49454e44)return size===0&&end===h.byteLength?null:invalid;
+    offset=end;
+  }
+  return invalid;
+}
+
 export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   const session=viewer.materialSession,{groups,objects,apply}=session;
   const targetFor=key=>groups.get(key)||objects.get(key);
@@ -391,21 +408,45 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   }
   get("texture").onchange=()=>{showTexture();refresh(false);};
   get("view-map").onclick=e=>viewTexture(e.currentTarget,get("texture").value,get("texture").selectedOptions[0].text);
-  async function replacePNG(key){
-    if(locked()||disposed||!key)return;
-    if(!api?.ModelChooseMaterialPNG){
+  async function replacePNG(key,files){
+    if(locked()||disposed||readonly||!active||!key||sculpt?.busy())return;
+    if(!files&&!api?.ModelChooseMaterialPNG){
       get("texture").value=key;
       get("file").click();
       return;
     }
     const target=active;
+    const warn=code=>{if(!disposed&&active===target)window.onionI18n.bind(get("status"),code);};
+    if(files&&files.length!==1)return warn("model.me_drop_single");
     reading=true;refresh();
     try{
-      const selected=await api.ModelChooseMaterialPNG(info.id);
-      if(!selected?.data||disposed||active!==target)return;
-      const data=Uint8Array.fromBase64?Uint8Array.fromBase64(selected.data):Uint8Array.from(atob(selected.data),c=>c.charCodeAt(0));
-      await applyPNG(key,new File([data],selected.name,{type:"image/png"}));
-    }catch(error){status(String(error));}
+      const used=all().reduce((n,d)=>n+(d.file?.size||0),0)-(delta("texture",key)?.file?.size||0);
+      const limit=Math.min(16*1024*1024,48*1024*1024-used);
+      let name,data;
+      if(files){
+        const source=files[0];
+        if(source.size>limit)return warn("model.me_drop_limit");
+        name=source.name;
+        data=await source.arrayBuffer();
+      }else{
+        const selected=await api.ModelChooseMaterialPNG(info.id);
+        if(!selected?.data||disposed||active!==target)return;
+        name=selected.name;
+        data=(Uint8Array.fromBase64?Uint8Array.fromBase64(selected.data):Uint8Array.from(atob(selected.data),c=>c.charCodeAt(0))).buffer;
+      }
+      if(data.byteLength>limit)return warn("model.me_drop_limit");
+      const error=materialPNGError(data);
+      if(error)return warn(error);
+      // Preserve the validated bytes if the source is overwritten before export.
+      const file=new File([data],name,{type:"image/png"});
+      const bitmap=await createImageBitmap(file,{imageOrientation:"flipY",premultiplyAlpha:"none",colorSpaceConversion:"none"});
+      if(disposed||active!==target){bitmap.close();return;}
+      get("texture").value=key;
+      textureChange(key,{bitmap,file,removeTexture:false});showTexture();
+    }catch(error){
+      if(error?.name==="InvalidStateError"||error?.name==="NotReadableError")warn("model.me_drop_invalid");
+      else status(String(error));
+    }
     finally{reading=false;refresh();}
   }
   get("replace").onclick=()=>replacePNG(get("texture").value);
@@ -421,27 +462,10 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     }catch(e){status(String(e));}
     finally{reading=false;refresh();}
   }
-  get("file").onchange=async e=>{
+  get("file").onchange=e=>{
     const file=e.target.files[0];e.target.value="";
-    if (!file||disposed||locked()) return;
-    reading=true;refresh();
-    try{await applyPNG(get("texture").value,file);}
-    catch(error){status(String(error));}
-    finally{reading=false;refresh();}
+    if(file)void replacePNG(get("texture").value,[file]);
   };
-  async function applyPNG(key,file){
-    const target=active;
-    const bytes=all().reduce((n,d)=>n+(d.file?.size||0),0)-(delta("texture",key)?.file?.size||0);
-    if (file.size>16*1024*1024||bytes+file.size>48*1024*1024) throw Error("单张贴图上限 16 MB，合计 48 MB");
-    const h=new DataView(await file.slice(0,24).arrayBuffer());
-    if (h.byteLength<24||h.getUint32(0)!==0x89504e47||h.getUint32(4)!==0x0d0a1a0a) throw Error("请选择 PNG 文件");
-    const w=h.getUint32(16),height=h.getUint32(20);
-    if (w>8192||height>8192||w*height>32*1024*1024) throw Error("贴图尺寸过大");
-    const bitmap=await createImageBitmap(file,{imageOrientation:"flipY",premultiplyAlpha:"none",colorSpaceConversion:"none"});
-    if (disposed||active!==target) {bitmap.close();return;}
-    get("texture").value=key;
-    textureChange(key,{bitmap,file,removeTexture:false});showTexture();
-  }
   get("remove").onclick=()=>removeTexture(get("texture").value);
   const shaderSelect=get("shader"),manual=get("shader-name");
   const cardShaders=new Set([...groups.values()].map(g=>g.source.shader));
@@ -760,6 +784,7 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     get count(){return all().length},
     get canSave(){return canSaveMaterials()},
     save:saveMaterials,
+    dropTexture:(key,files)=>replacePNG(key??get("texture").value,files),
     outfitRecords:()=>materialRecords(true),
     focusPart(kind,slot){
       const matches=[...objects.values()].filter(o=>o.object===kind&&o.slot===slot&&!o.dormant);

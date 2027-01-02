@@ -24,7 +24,7 @@
   let editorCatalog=[],libraryTicket=0,currentLabel="";
   const staticPose=()=>active===tPose.id||active.startsWith("poses-")||active.startsWith("pose-file-");
   const tPose={id:"T-pose",label:"T-pose · T 字站姿",sourceName:"T pose tpose T字 绑定姿势"};
-  let trialPath="", materialEditor, sculpt;
+  let trialPath="", fittingPath="", fittingModel="", materialEditor, sculpt;
   let viewer, card, path, catalog=[], clips=new Map(), active="", paused=false;
   let ticket=0, motionTicket=0, pendingMotion=null, drag;
   const normalCamera={yaw:0,pitch:0,lift:0,zoom:1,closeUp:false,direction:"front"};
@@ -314,8 +314,11 @@
     else detailView("face",name==="face");
   },
     wear:i=>open(path,i,null,card.hasShoeChoice?card.shoes:-1,""),
-    trial:coordinate=>page.dataset.panel==="closet"&&sculpt?.assembling()
-      ?sculpt.addGarment(coordinate):open(path,card.outfit,null,card.shoes,coordinate)
+    trial(coordinate){
+      if(!viewer)return fitOutfit(coordinate);
+      if(page.dataset.panel==="closet"&&sculpt?.assembling())return sculpt.addGarment(coordinate);
+      return open(path,card.outfit,null,card.shoes,coordinate);
+    }
   });
   get("assemble-trial").onclick=()=>{
     if(!card?.editableTrial||!sculpt?.canAssemble())return;
@@ -631,6 +634,8 @@
     get("empty").hidden=!!viewer;
     get("progress").hidden=!busy;
     get("settings").hidden=get("pick").hidden=busy;
+    get("fit-pick").hidden=busy||!!fittingPath;
+    get("fit-cancel").hidden=busy||!!viewer||!fittingPath;
     get("missing-repair").hidden=!window.onionCompletionNative||!/(没有载入头模 (?!原版)|缺失或未索引|缺失的 Mod)/.test(error);
     get("change").disabled=busy||!!mmd.source;
     get("batch").hidden=batch.length<2||!viewer;
@@ -643,8 +648,13 @@
     get("materials").hidden=!viewer||(!card.hasMaterialEdits&&!card.overlays);
     get("search").disabled=!viewer||!catalog.length;
     get("speed").disabled=get("pause").disabled=!viewer||staticPose();
-    get("heading").textContent=busy?"正在组装角色模型":error?"无法预览这张卡":"拖入 PNG 角色卡";
-    get("hint").textContent=busy?"正在读取游戏网格、材质和动作，请稍候。":error||"从软件设置中的 KK / KKS 目录读取模型和动作，仅在本机渲染。";
+    if(busy||error){
+      get("heading").textContent=busy?"正在组装角色模型":"无法预览这张卡";
+      get("hint").textContent=busy?"正在读取游戏网格、材质和动作，请稍候。":error;
+    }else{
+      window.onionI18n.bind(get("heading"),"model.heading");
+      window.onionI18n.bind(get("hint"),"model.hint");
+    }
     if (!viewer) {
       get("notes").hidden=true;
       status(busy?"正在读取本地资源":error?"加载失败":"支持 KK / KKS");
@@ -698,7 +708,7 @@
     if(sculpt?.busy()||materialEditor?.busy)return;
     if(!await window.onionDrafts.confirmPreview()||ticket!==owner)return;
     ticket++;
-    batch=[];
+    batch=[];fittingPath=fittingModel="";
     scenery.stop();
     release();
     display();
@@ -1018,6 +1028,48 @@
   let pluginState;
   // The host knows the card edition after parsing. -1 still requests the saved outfit.
   const defaultOutfit=-2;
+  // Only sessions started from a standalone coordinate keep it when
+  // switching characters. A normal character preview keeps its own outfits.
+  function openCharacter(file){
+    return open(file,defaultOutfit,null,-1,fittingPath);
+  }
+  async function fitOutfit(coordinate){
+    if(!coordinate||viewer)return;
+    const serial=++ticket;
+    fittingPath=fittingModel="";
+    controls.notice();
+    display(true);
+    const name=coordinate.split(/[\\/]/).pop();
+    get("name").dataset.onionLiteral="";
+    get("name").textContent=name;
+    try{
+      const source=await api.ModelFittingCharacter(coordinate);
+      if(serial!==ticket)return;
+      fittingPath=coordinate;
+      fittingModel=source;
+      if(source)return openCharacter(source);
+      display();
+      window.onionI18n.bind(get("hint"),"model.fit_missing",{name});
+    }catch(error){
+      if(serial!==ticket)return;
+      display(false,String(error?.message||error));
+      if(error?.code==="preview_game_root")rootRepair.show(error,()=>{
+        if(serial===ticket)return fitOutfit(coordinate);
+      });
+    }
+  }
+  get("fit-pick").onclick=async()=>{
+    const owner=ticket;
+    try{
+      const file=await api.ModelChooseCoordinate();
+      if(owner===ticket&&file)await fitOutfit(file);
+    }catch(error){if(owner===ticket)controls.notice(String(error));}
+  };
+  get("fit-cancel").onclick=()=>{
+    ++ticket;
+    fittingPath=fittingModel="";
+    controls.notice();display();
+  };
   async function open(file,outfit=defaultOutfit,existing=null,shoes=-1,coordinate="",selection=null,draft=null) {
     if (!file) return;
     const request=ticket;
@@ -1129,7 +1181,9 @@
       get("compare").hidden=!info.hasPortrait&&!info.maker?.length;
       get("compare").textContent=info.maker?.length?"游戏对照":"卡面参照";
       get("name").dataset.onionLiteral="";
-      get("name").title=get("name").textContent=info.title;
+      if(fittingPath)fittingPath=coordinate;
+      window.onionI18n.bind(get("change").querySelector("span"),fittingPath?"model.fit_change":"model.change_label");
+      get("name").title=get("name").textContent=fittingPath?info.trialName+" · "+info.title:info.title;
       if (info.hasPortrait) {
         get("avatar").onerror=()=>{get("avatar").hidden=true;};
         get("avatar").hidden=false;
@@ -1148,9 +1202,11 @@
         if(!pose.mmd)clips.set(active,pose);
       }
       controls.load(info,viewer,keep);
-      sculpt.load(info,file,packet.characterPreview,!!draft||!!existing);
+      // Save dialogs should suggest the outfit name, never the cached preset.
+      const saveSource=file===fittingModel&&fittingPath?fittingPath:file;
+      sculpt.load(info,saveSource,packet.characterPreview,!!draft||!!existing);
       if(switching&&unityOnly)controls.outfitStage(info.outfit,8);
-      materialEditor=openMaterialEditor(viewer,info,file,useEdits,sculpt,carry);
+      materialEditor=openMaterialEditor(viewer,info,saveSource,useEdits,sculpt,carry);
       sculpt.bindMaterials();
       get("shoes").value=info.shoes??1;
       if (!keep) get("speed").value="1";
@@ -1253,14 +1309,14 @@
     try {
       if (!api?.EditorChooseCards) throw Error("请在洋葱协议 V3 桌面版中打开角色预览。");
       const files=await api.EditorChooseCards();
-      if (files?.length) {batch=files;await open(files[0]);}
+      if (files?.length) {batch=files;await openCharacter(files[0]);}
     } catch(e) { status(String(e)); }
   };
   get("settings").onclick=()=>document.querySelector('[data-module="settings"]').click();
   let batch=[];
   function stepCard(n){
     if(!viewer||batch.length<2||get("change").disabled)return;
-    void open(batch[(batch.indexOf(path)+n+batch.length)%batch.length]);
+    void openCharacter(batch[(batch.indexOf(path)+n+batch.length)%batch.length]);
   }
   get("prev-card").onclick=()=>stepCard(-1);
   get("next-card").onclick=()=>stepCard(1);
@@ -1306,7 +1362,7 @@
   save.onclick=()=>diagnose(true);
   // The card browser always requests a character, even if the previous
   // preview left the coordinate drawer open. Only file drops use that drawer.
-  page.addEventListener("onion:model-open",e=>open(e.detail));
+  page.addEventListener("onion:model-open",e=>openCharacter(e.detail));
   const mediaFile=name=>/\.(vmd|mp3|wav|ogg|m4a|aac|flac)$/i.test(name);
   function showMmd(){
     if(!viewer){controls.notice("请先载入角色卡，再选择 MMD 文件。");return false;}
@@ -1317,7 +1373,18 @@
   }
   // Take browser File handles from the drop, never ask the host to read a
   // user-controlled path. Wails may also report the same drop by filename.
+  let textureTarget=null;
+  function textureRow(target){
+    return target?.closest?.('#me-tools .me-prop[data-kind="texture"],#me-tools .me-map');
+  }
+  function highlightTexture(row){
+    if(row===textureTarget)return;
+    textureTarget?.classList.remove("me-drop-active");
+    textureTarget=row;
+    row?.classList.add("me-drop-active");
+  }
   function clearDropHighlight(){
+    highlightTexture(null);
     // Wails marks every element from the hovered child up to the drop target.
     // MMD consumes the drop before the window-level cleanup can run.
     page.classList.remove("wails-drop-target-active");
@@ -1326,12 +1393,28 @@
   }
   page.addEventListener("dragleave",e=>{
     if(!page.contains(e.relatedTarget))clearDropHighlight();
+    else if(!textureTarget?.contains(e.relatedTarget))highlightTexture(null);
   });
   window.addEventListener("dragend",clearDropHighlight);
   window.addEventListener("blur",clearDropHighlight);
-  page.addEventListener("dragover",e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault();});
+  page.addEventListener("dragover",e=>{
+    if(!e.dataTransfer.types.includes("Files"))return;
+    e.preventDefault();
+    const row=textureRow(e.target);
+    highlightTexture(row);
+    if(row)e.dataTransfer.dropEffect="copy";
+  });
   page.addEventListener("drop",e=>{
     clearDropHighlight();
+    const row=textureRow(e.target);
+    if(row&&e.dataTransfer.types.includes("Files")){
+      // Consume the File here before Wails interprets the PNG as a card.
+      e.preventDefault();
+      e.stopPropagation();
+      ++dropSerial;
+      void materialEditor?.dropTexture(row.dataset.property,[...e.dataTransfer.files]);
+      return;
+    }
     const entries=[...e.dataTransfer.items].map(item=>item.webkitGetAsEntry?.()).filter(Boolean);
     const folder=entries.some(entry=>entry.isDirectory);
     const files=[...e.dataTransfer.files];
@@ -1352,7 +1435,7 @@
       const kind=await api?.ModelDropKind?.(e.detail);
       if(serial!==dropSerial||request!==ticket||page.hidden)return;
       if(page.dataset.panel==="closet"&&sculpt?.acceptPartDrop(e.detail))return;
-      if(!controls.drop(e.detail,kind))void open(e.detail);
+      if(!controls.drop(e.detail,kind))void openCharacter(e.detail);
     }catch(error){
       if(serial===dropSerial&&request===ticket)controls.notice(String(error));
     }

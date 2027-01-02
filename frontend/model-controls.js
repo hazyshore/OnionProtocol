@@ -426,11 +426,7 @@
     clear();
   },drop(file,kind){
     if(kind==="character"||(!kind&&tabName()!=="closet"))return false;
-    if(!current){
-      if(kind!=="coordinate")return false;
-      notice("请先打开角色卡，再拖入服装卡试穿。");
-      return true;
-    }
+    if(!current&&kind!=="coordinate")return false;
     if (!opening) trial(file);
     return true;
   }};
