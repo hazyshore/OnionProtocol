@@ -484,13 +484,14 @@ def check_downloads(browser, url, custom=False):
 
 
 def check_mod_cards(browser, url):
-    page = browser.new_page(viewport={"width": 1380, "height": 880})
+    page = browser.new_page(viewport={"width": 1380, "height": 1400})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""
     const cards=Array.from({length:15},(_,i)=>({name:"卡片"+i+".png",path:"D:/cards/"+i+".png",game:"kk",kind:"character"}));
-    const rows=[0,1,2].map(i=>({id:String(i+1),card:cards[i].name,cardPath:cards[i].path,game:"kk",
-      guid:"test.mod",name:"测试 Mod",local:"not_found",cloud:"unchecked"}));
+    const rows=Array.from({length:10},(_,group)=>[0,1,2].map(i=>({
+      id:String(group*3+i+1),card:cards[i].name,cardPath:cards[i].path,game:"kk",
+      guid:"test.mod."+group,name:"测试 Mod",local:"not_found",cloud:"unchecked"}))).flat();
     const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     window.thumbs=[];
     window.go={desktop:{App:{
@@ -507,10 +508,10 @@ def check_mod_cards(browser, url):
     loc('[data-module="completion"]').click()
     loc("#completion-add-files").click()
     loc("#completion-check").click()
-    expect(loc("#completion-result-rows tr")).to_have_count(1)
-    expect(loc("#completion-result-rows .completion-card-thumb")).to_have_count(3)
-    expect(loc("#completion-result-rows .completion-card-thumb img")).to_have_count(3)
-    loc("#completion-result-rows .completion-card-open").click()
+    expect(loc("#completion-result-rows tr")).to_have_count(10)
+    expect(loc("#completion-result-rows .completion-card-thumb img")).to_have_count(30)
+    assert page.evaluate("thumbs.length") == 3
+    loc("#completion-result-rows .completion-card-open").first.click()
     dialog = loc("#completion-cards-dialog")
     expect(dialog).to_be_visible()
     expect(dialog.locator(".completion-card-tile")).to_have_count(3)
@@ -518,14 +519,15 @@ def check_mod_cards(browser, url):
     expect(loc("#completion-cards-count")).to_contain_text("3 / 3")
     dialog.locator("header button").click()
     expect(dialog).to_be_hidden()
+    expect(dialog.locator(".completion-card-tile")).to_have_count(0)
     loc("#completion-view").select_option("card")
-    expect(loc("#completion-result-rows tr")).to_have_count(3)
-    expect(loc("#completion-result-rows .completion-card-thumb")).to_have_count(3)
+    expect(loc("#completion-result-rows tr")).to_have_count(30)
+    expect(loc("#completion-result-rows .completion-card-thumb")).to_have_count(30)
     loc("#completion-result-rows .completion-card-open").first.click()
     expect(dialog).to_be_visible()
     expect(dialog.locator(".completion-card-tile")).to_have_count(1)
     dialog.locator("header button").click()
-    assert len(page.evaluate("window.thumbs")) >= 1
+    assert page.evaluate("thumbs.length") == 3
     assert not errors, errors
     page.close()
 
@@ -535,27 +537,38 @@ def check_mod_cards_paged(browser, url):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""
-    const cards=Array.from({length:15},(_,i)=>({name:"卡片"+i+".png",path:"D:/cards/"+i+".png",game:"kk",kind:"character"}));
+    const cards=Array.from({length:180},(_,i)=>({name:"卡片"+i+".png",path:"D:/cards/"+i+".png",game:"kk",kind:"character"}));
     const row={id:"1",card:"卡片0.png",cardPath:"D:/cards/0.png",game:"kk",guid:"test.mod",
       name:"测试 Mod",local:"not_found",cloud:"unchecked"};
-    const all=[0,1,2].map(i=>({path:"D:/cards/"+i+".png",name:"卡片"+i+".png",game:"kk"}));
     const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     window.cardsCalls=[];
+    window.thumbCalls=[];
+    window.liveThumbs=new Set();
+    const createURL=URL.createObjectURL.bind(URL), revokeURL=URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL=blob=>{
+      const url=createURL(blob);
+      if (blob.type==="image/png") liveThumbs.add(url);
+      return url;
+    };
+    URL.revokeObjectURL=url=>{liveThumbs.delete(url);revokeURL(url);};
     window.go={desktop:{App:{
       CompletionIndex:async()=>({ready:true,count:10,configured:true,cloudReady:true}),
       CompletionChooseCards:async()=>cards.map(c=>c.path),
       CompletionQueuePaths:async()=>({cards}),
-      CompletionCheck:async()=>({id:"example",revision:1,total:30,rows:[row,row,row]}),
-      CompletionReportOverview:async()=>({counts:{[row.cardPath]:3},next:0}),
-      CompletionReportView:async()=>({page:0,groups:1,matches:3,selected:0,exportable:false,
-        counts:{all:3,missing:3,available:0,cloud_available:0},scope:{all:3,missing:3},
-        items:[{row,members:3,checked:0,cards:3,sample:["卡片0.png"],thumbs:["D:/cards/0.png","D:/cards/1.png"],}]}),
+      CompletionCheck:async()=>({id:"example",revision:1,total:180,rows:[row]}),
+      CompletionReportOverview:async()=>({counts:Object.fromEntries(cards.map(c=>[c.path,1])),next:0}),
+      CompletionReportView:async()=>({page:0,groups:1,matches:180,selected:0,exportable:false,
+        counts:{all:180,missing:180,available:0,cloud_available:0},scope:{all:180,missing:180},
+        items:[{row,members:180,checked:0,cards:180,sample:["卡片0.png"],thumbs:cards.slice(0,3).map(c=>c.path)}]}),
       CompletionRowCards:async(id,revision,rowID,offset)=>{
         window.cardsCalls.push([id,revision,rowID,offset]);
-        const slice=all.slice(offset,offset+2);
-        return {cards:slice,total:all.length,next:offset+slice.length<all.length?offset+slice.length:0};
+        return {cards:cards.slice(offset,offset+60),total:cards.length,next:offset+60<cards.length?offset+60:0};
       },
-      ShareCardThumbnail:async()=>png,
+      ShareCardThumbnail:async path=>{
+        thumbCalls.push(path);
+        if (thumbCalls.length===4) await new Promise(resolve=>window.finishThumb=resolve);
+        return png;
+      },
       ModRepositoryProgress:async()=>({})
     }}};
     """)
@@ -565,20 +578,37 @@ def check_mod_cards_paged(browser, url):
     loc("#completion-add-files").click()
     loc("#completion-check").click()
     expect(loc("#completion-result-rows tr")).to_have_count(1)
-    expect(loc("#completion-result-rows .completion-card-thumb")).to_have_count(2)
-    expect(loc("#completion-result-rows .completion-card-thumb img")).to_have_count(2)
+    expect(loc("#completion-result-rows .completion-card-thumb img")).to_have_count(3)
     loc("#completion-result-rows .completion-card-open").click()
     dialog = loc("#completion-cards-dialog")
     expect(dialog).to_be_visible()
-    expect(dialog.locator(".completion-card-tile")).to_have_count(2)
-    expect(loc("#completion-cards-count")).to_contain_text("2 / 3")
-    expect(loc("#completion-cards-more")).to_be_visible()
-    loc("#completion-cards-more").click()
-    expect(dialog.locator(".completion-card-tile")).to_have_count(3)
-    expect(loc("#completion-cards-count")).to_contain_text("3 / 3")
+    tiles = dialog.locator(".completion-card-tile")
+    page.wait_for_function("typeof window.finishThumb==='function'")
+    for count in (60, 120, 180):
+        if count > 60:
+            loc("#completion-cards-more").click()
+        expect(tiles).to_have_count(count)
+        expect(loc("#completion-cards-count")).to_contain_text(f"{count} / 180")
     expect(loc("#completion-cards-more")).to_be_hidden()
-    assert page.evaluate("window.cardsCalls") == [["example", 1, "1", 0], ["example", 1, "1", 2]]
+    assert page.evaluate("window.cardsCalls") == [["example", 1, "1", i] for i in (0, 60, 120)]
     dialog.locator("header button").click()
+    expect(tiles).to_have_count(0)
+    page.evaluate("async()=>{finishThumb(); await new Promise(requestAnimationFrame)}")
+    assert page.evaluate("[thumbCalls.length,liveThumbs.size]") == [4, 3]
+    loc("#completion-result-rows .completion-card-open").click()
+    for _ in range(2):
+        loc("#completion-cards-more").click()
+    for i in range(0, 180, 10):
+        tiles.nth(i).scroll_into_view_if_needed()
+        expect(tiles.nth(i).locator("img")).to_have_count(1)
+    assert page.evaluate("new Set(thumbCalls).size > 96 && liveThumbs.size <= 96")
+    assert dialog.locator(".completion-card-tile img").count() < 60
+    page.keyboard.press("Escape")
+    expect(tiles).to_have_count(0)
+    assert page.evaluate("liveThumbs.size") <= 3
+    loc("#completion-clear").click()
+    loc('#completion-clear-dialog [value="clear"]').click()
+    page.wait_for_function("liveThumbs.size===0")
     assert not errors, errors
     page.close()
 

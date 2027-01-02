@@ -52,6 +52,10 @@ type completionView struct {
 	members    map[int][]int
 	counts     map[string]int
 	matches    int
+	// Only the last opened group needs a paging index. Rebuilding the view
+	// for a different filter, grouping or report revision invalidates it.
+	cardRowID string
+	cardRows  []int
 }
 type completionGroupKey struct {
 	game, dependency, category, slot, localSlot, property string
@@ -360,34 +364,31 @@ func (a *App) CompletionRowCards(id string, revision int, rowID string, offset i
 	if v == nil || v.revision != revision {
 		return out, errors.New("检查结果已变化，请重新检查卡片")
 	}
-	for _, i := range v.order {
-		if report.Rows[i].ID != rowID {
-			continue
+	if v.cardRows == nil || v.cardRowID != rowID {
+		pos := slices.IndexFunc(v.order, func(i int) bool { return report.Rows[i].ID == rowID })
+		if pos < 0 {
+			return out, errors.New("检查结果已变化，请重新检查卡片")
 		}
-		seen := map[string]bool{}
-		start := max(0, offset)
-		for _, idx := range v.group(i) {
-			r := &report.Rows[idx]
-			key := strings.ToLower(r.CardPath)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out.Total++
-			if out.Total <= start {
-				continue
-			}
-			if len(out.Cards) >= completionCardPageSize {
-				continue
-			}
-			out.Cards = append(out.Cards, CompletionCardRef{Path: r.CardPath, Name: r.Card, Game: r.Game})
-		}
-		if start+len(out.Cards) < out.Total {
-			out.Next = start + len(out.Cards)
-		}
-		return out, nil
+		// The parser deduplicates paths and keeps each card's rows contiguous.
+		// Sorting a view changes group order, never the order within a group.
+		members := v.group(v.order[pos])
+		v.cardRows = slices.CompactFunc(slices.Clone(members), func(i, j int) bool {
+			return report.Rows[i].CardPath == report.Rows[j].CardPath
+		})
+		v.cardRowID = rowID
 	}
-	return out, errors.New("检查结果已变化，请重新检查卡片")
+	out.Total = len(v.cardRows)
+	start := min(max(0, offset), out.Total)
+	end := min(start+completionCardPageSize, out.Total)
+	out.Cards = make([]CompletionCardRef, 0, end-start)
+	for _, idx := range v.cardRows[start:end] {
+		r := &report.Rows[idx]
+		out.Cards = append(out.Cards, CompletionCardRef{Path: r.CardPath, Name: r.Card, Game: r.Game})
+	}
+	if end < out.Total {
+		out.Next = end
+	}
+	return out, nil
 }
 
 // Only fetch action-specific fields when the user starts an operation. Filtering

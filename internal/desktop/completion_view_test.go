@@ -169,3 +169,80 @@ func TestCompletionRowCards(t *testing.T) {
 		t.Fatal("accepted unknown row")
 	}
 }
+
+func TestCompletionRowCardsPaging(t *testing.T) {
+	app := &App{}
+	report := &app.completion.report
+	report.ID = "paging"
+	for i := range 2*completionCardPageSize + 1 {
+		name := fmt.Sprintf("Card%03d.png", i)
+		for range 2 {
+			report.Rows = append(report.Rows, CompletionRow{ID: fmt.Sprint(len(report.Rows)), Card: name,
+				CardPath: "D:/Cards/" + name, GUID: "shared", Local: "not_found"})
+		}
+	}
+	report.publish()
+	query := CompletionViewQuery{Filter: "missing", Group: true}
+	view := func() CompletionViewPage {
+		t.Helper()
+		v, err := app.CompletionReportView(report.ID, report.Revision, query, 0, false, CompletionViewChange{})
+		if err != nil || len(v.Items) != 1 {
+			t.Fatalf("view: %+v %v", v, err)
+		}
+		return v
+	}
+	rowID := view().Items[0].Row.ID
+	for _, offset := range []int{0, 60, 120, 121, 60} {
+		page, err := app.CompletionRowCards(report.ID, report.Revision, rowID, offset)
+		want := min(60, 121-offset)
+		if err != nil || page.Total != 121 || len(page.Cards) != want ||
+			(offset < 120 && page.Next != offset+60) || (offset >= 120 && page.Next != 0) {
+			t.Fatalf("offset %d: %+v %v", offset, page, err)
+		}
+		for i, card := range page.Cards {
+			if card.Name != fmt.Sprintf("Card%03d.png", offset+i) {
+				t.Fatalf("wrong card at %d: %+v", offset+i, card)
+			}
+		}
+	}
+	if v := view(); v.Items[0].Members != len(report.Rows) || v.Items[0].Cards != 121 {
+		t.Fatal("card paging changed the original group")
+	}
+	query.Search = "Card000"
+	view()
+	page, err := app.CompletionRowCards(report.ID, report.Revision, rowID, 0)
+	if err != nil || page.Total != 1 || page.Next != 0 {
+		t.Fatalf("stale cards after filtering: %+v %v", page, err)
+	}
+	report.publish()
+	if _, err := app.CompletionRowCards(report.ID, report.Revision-1, rowID, 0); err == nil {
+		t.Fatal("accepted stale report revision")
+	}
+}
+
+func BenchmarkCompletionRowCards(b *testing.B) {
+	const cardCount = 50000
+	const pages = (cardCount + completionCardPageSize - 1) / completionCardPageSize
+	app := &App{}
+	report := &app.completion.report
+	report.ID = "review"
+	for i := range cardCount {
+		report.Rows = append(report.Rows, CompletionRow{ID: fmt.Sprint(i), Game: "kk",
+			CardPath: fmt.Sprintf("D:/Cards/Collection/A/Person%d.png", i), Card: fmt.Sprintf("Person%d.png", i),
+			GUID: "shared", Local: "not_found", Cloud: "unchecked"})
+	}
+	report.publish()
+	_, err := app.CompletionReportView(report.ID, report.Revision, CompletionViewQuery{Group: true, Filter: "missing"}, 0, false, CompletionViewChange{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		offset := (i % pages) * completionCardPageSize
+		page, err := app.CompletionRowCards(report.ID, report.Revision, "0", offset)
+		if err != nil || page.Total != cardCount || len(page.Cards) != min(completionCardPageSize, cardCount-offset) {
+			b.Fatal("incorrect page", err)
+		}
+	}
+}

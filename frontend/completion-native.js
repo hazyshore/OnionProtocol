@@ -64,40 +64,78 @@
   const cardsCount=get("completion-cards-count");
   const cardsMore=get("completion-cards-more");
   const cardThumbPaths=new WeakMap();
-  let cardThumbWork=Promise.resolve();
-  function loadCardThumb(target,path) {
-    cardThumbWork=cardThumbWork.then(async()=>{
-      if (!path || !target.isConnected) return;
-      const encoded=await api.ShareCardThumbnail?.(path);
-      if (!encoded || !target.isConnected) return;
-      const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
-      const url=URL.createObjectURL(new Blob([bytes],{type:"image/png"}));
-      const img=new Image();
-      img.alt="";
-      img.decoding="async";
-      await new Promise(resolve=>{
-        img.addEventListener("load",resolve,{once:true});
-        img.addEventListener("error",resolve,{once:true});
-        img.src=url;
-      });
-      URL.revokeObjectURL(url);
-      if (target.isConnected) target.replaceChildren(img);
-    }).catch(()=>{});
-    return cardThumbWork;
+  // Share the same blob URL across rows and the dialog. Native thumbnails
+  // are at most 192 x 272. Keep only a bounded, report-local working set.
+  const thumbLimit=96;
+  const thumbCache=new Map();
+  const pendingThumbs=new Map();
+  let loadingThumb=false;
+  function discardThumb(key) {
+    URL.revokeObjectURL(thumbCache.get(key).url);
+    thumbCache.delete(key);
+  }
+  function clearThumbs(root,observer) {
+    observer.disconnect();
+    for (const [target,owner] of pendingThumbs) {
+      if (owner===root) pendingThumbs.delete(target);
+    }
+  }
+  async function drainThumbs() {
+    if (loadingThumb) return;
+    loadingThumb=true;
+    try {
+      while (pendingThumbs.size) {
+        const [target,root]=pendingThumbs.entries().next().value;
+        const path=cardThumbPaths.get(target);
+        const key=pathKey(path);
+        try {
+          if (root===cardsGrid && !cardsDialog.open) continue;
+          let cached=thumbCache.get(key);
+          if (!cached) {
+            const encoded=await api.ShareCardThumbnail?.(path);
+            // A native call already in flight cannot be aborted. Never publish
+            // its result after a redraw, scroll out of view or dialog close.
+            if (!encoded || !pendingThumbs.has(target) || (root===cardsGrid && !cardsDialog.open)) continue;
+            const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
+            cached={url:URL.createObjectURL(new Blob([bytes],{type:"image/png"})),table:false};
+          }
+          if (root===frame) cached.table=true;
+          thumbCache.delete(key);
+          thumbCache.set(key,cached);
+          if (thumbCache.size>thumbLimit) discardThumb(thumbCache.keys().next().value);
+          const img=new Image();
+          img.alt="";
+          img.decoding="async";
+          img.src=cached.url;
+          target.replaceChildren(img);
+        } catch {
+          // A missing or invalid preview must not stop other visible cards.
+        } finally {
+          pendingThumbs.delete(target);
+        }
+      }
+    } finally {
+      loadingThumb=false;
+    }
   }
   function thumbObserver(root) {
     const observer=new IntersectionObserver(entries=>{
       for (const {target,isIntersecting} of entries) {
-        if (!isIntersecting) continue;
-        observer.unobserve(target);
-        void loadCardThumb(target,cardThumbPaths.get(target));
+        if (!isIntersecting || !root.contains(target) || (root===cardsGrid && !cardsDialog.open)) {
+          pendingThumbs.delete(target);
+          if (root===cardsGrid) target.replaceChildren();
+        } else if (!target.firstChild) {
+          pendingThumbs.set(target,root);
+        }
       }
+      void drainThumbs();
     },{root});
     return observer;
   }
   const tableThumbs=thumbObserver(frame);
   const gridThumbs=thumbObserver(cardsGrid);
   function observeCardThumb(target,path,observer) {
+    if (!path) return;
     cardThumbPaths.set(target,path);
     observer.observe(target);
   }
@@ -438,6 +476,12 @@
 
   function setReport(value) {
     clearTimeout(searchTimer);
+    if (!value || report?.id!==value.id) {
+      if (cardsDialog.open) cardsDialog.close();
+      clearCardsDialog();
+      clearThumbs(frame,tableThumbs);
+      for (const key of thumbCache.keys()) discardThumb(key);
+    }
     viewRequest++;
     loadingView=false;
     remotePage=undefined;
@@ -456,7 +500,6 @@
   }
   function resetReport() {
     if (get("completion-result-feedback").querySelector(".completion-outcome")) note("");
-    if (cardsDialog?.open) cardsDialog.close();
     reportRevision++;
     selected.clear();
     anchor=inspected=undefined;
@@ -610,6 +653,7 @@
   function renderPage(total,counts,source) {
     const pages=Math.max(1,Math.ceil(total/pageSize));
     if (!displayed.some(item=>item.id===inspected)) inspected=undefined;
+    clearThumbs(frame,tableThumbs);
     table.replaceChildren(...displayed.map(buildRow));
     get("completion-result-toolbar").hidden=!report;
     get("completion-result-footer").hidden=!report;
@@ -740,10 +784,20 @@
       cardsMore.hidden=true;
     }
   }
+  function clearCardsDialog() {
+    cardsState=undefined;
+    clearThumbs(cardsGrid,gridThumbs);
+    cardsGrid.replaceChildren();
+    cardsGrid.scrollTop=0;
+    cardsSummary.textContent=cardsCount.textContent="";
+    for (const [key,entry] of thumbCache) {
+      if (!entry.table) discardThumb(key);
+    }
+  }
   function openModCards(item) {
     if (!report || !cardsDialog) return;
+    clearCardsDialog();
     cardsState={load:cardSource(item),offset:0,total:0,request:0};
-    cardsGrid.replaceChildren();
     cardsMore.hidden=true;
     cardsMore.disabled=true;
     cardsCount.textContent="";
@@ -753,7 +807,7 @@
     void loadCardsPage();
   }
   cardsMore.addEventListener("click",()=>void loadCardsPage());
-  cardsDialog.addEventListener("close",()=>{cardsState=undefined;});
+  cardsDialog.addEventListener("close",()=>{if (!cardsDialog.open) clearCardsDialog();});
   table.addEventListener("click",event=>{
     const row=event.target.closest("tr");
     const item=displayed.find(entry=>entry.id===row?.dataset.id);
