@@ -1,4 +1,3 @@
-import {outfitCover} from "./model-assembly-media.js";
 import {batchColour,batchTexture,mergeVariant,tintPixels} from "./model-outfit-batch.js";
 import {textureID} from "./model-materials.js";
 
@@ -27,7 +26,7 @@ async function tintSource(session,group,rows,hex,message){
 
 // Keep temporary variants outside the editor's draft map, history and save
 // revision. Only the rendered material session sees them.
-export function batchRenderer({viewer,active,original,drafts,valid,records,pngError},message){
+export function batchRenderer({viewer,active,original,drafts,valid,records,pngError},message,camera){
   const base=g=>[...(drafts.get(g.key)?.values()??[])];
   const saved=new Map();
   let images=[];
@@ -78,7 +77,7 @@ export function batchRenderer({viewer,active,original,drafts,valid,records,pngEr
         if(!saved.has(g))saved.set(g,base(g));
         publish.set(g,merged.get(g.key));
       }
-      const cover=await viewer.renderMaterials(publish,()=>outfitCover(thumbnail));
+      const cover=await viewer.renderMaterials(publish,()=>camera.capture(thumbnail,changes));
       if(!cover||!valid())throw Error(message("frame"));
       close(images);images=next;
       if(!exporting)return {cover};

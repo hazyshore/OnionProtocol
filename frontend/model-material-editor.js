@@ -820,6 +820,7 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry,resume
       return replacePNG(key,files);
     },
     outfitRecords:()=>materialRecords(true),
+    coverViewer:viewer,
     focusPart(kind,slot){
       const matches=[...objects.values()].filter(o=>o.object===kind&&o.slot===slot&&!o.dormant);
       const target=matches.find(o=>!o.hidden)||matches[0];

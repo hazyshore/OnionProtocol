@@ -236,7 +236,7 @@ export function assemblyPanel(api,change,actions){
    });
   },
   sync(state,message,shown,exportable){
-   picker.sync(state);by("export").disabled=!exportable;
+   picker.sync(state);by("export").disabled=by("cover-preview").disabled=!exportable;
    items=state.outfit;status=message;applied=shown||[];
    for(const id of ["undo","redo","apply","save"])
     by(id).disabled=document.getElementById("sc-"+id).disabled;

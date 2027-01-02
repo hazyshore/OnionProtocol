@@ -36,6 +36,14 @@ func TestPreviewHeadBlocksRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, data := range [][]byte{bundle, packed} {
+		if !bytes.Equal(stockBundle(bytes.NewReader(data), int64(len(data))), raw) {
+			t.Fatal("stock mannequin reader failed to decode UnityFS blocks")
+		}
+		if stockBundle(bytes.NewReader(data[:len(data)-1]), int64(len(data))) != nil {
+			t.Fatal("accepted a truncated game bundle")
+		}
+	}
 	if be.Uint64(packed[26:]) != uint64(len(packed)) || len(packed) >= len(bundle) {
 		t.Fatal("invalid compressed size")
 	}

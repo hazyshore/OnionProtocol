@@ -332,6 +332,7 @@ func boundedPreview(character modelFields, limit int) (modelFields, int) {
 }
 
 func (a *App) ModelStop() {
+	a.ModelCloseCover("")
 	a.unity.pool.clear()
 	a.unity.scenes.clear()
 	m := &a.model
@@ -1066,6 +1067,10 @@ func packetTexture(packet []byte, offset int) []byte {
 }
 
 func (a *App) modelData(w http.ResponseWriter, r *http.Request) {
+	if studio := a.cover.Load(); studio != nil && studio.id == r.URL.Query().Get("id") {
+		studio.app.modelData(w, r)
+		return
+	}
 	m := &a.model
 	m.Lock()
 	var packet []byte

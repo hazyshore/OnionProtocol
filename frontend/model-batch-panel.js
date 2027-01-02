@@ -1,5 +1,6 @@
 import {folderFiles,folderVariants,variantName,tintChoices} from "./model-outfit-batch.js";
 import {batchRenderer} from "./model-batch-render.js";
+import {coverControls,coverSession} from "./model-cover.js";
 import {packageProfile} from "./model-materials.js";
 
 const t=(key,args)=>window.onionI18n.t(`model.batch.${key}`,args);
@@ -32,7 +33,10 @@ const primary="share-button share-primary";
 
 export async function openOutfitBatch(context){
   const {api,info,active,groups,property,textures,colors,color,valid,files,entries}=context;
-  const renderer=batchRenderer(context,t);
+  const style=coverControls(()=>{if(!busy)resetResults();});
+  const camera=coverSession(style,api,info,context.viewer,()=>context.records(
+    [...context.drafts.values()].flatMap(map=>[...map.values()])));
+  const renderer=batchRenderer(context,t,camera);
   const outfit=info.trialName||info.outfitNames?.[info.outfit]||info.title;
   const dialog=el("dialog");
   dialog.id="me-batch";dialog.dataset.onionLiteral="";
@@ -73,7 +77,7 @@ export async function openOutfitBatch(context){
   progress.hidden=stop.hidden=show.hidden=true;
   bottom.append(retry,stop,run);
   foot.append(status,progress,bottom);
-  stage.append(tabs,intro,controls,maps,actions,list,field("naming",naming),templates,folderLine);
+  stage.append(tabs,intro,style.node,controls,maps,actions,list,field("naming",naming),templates,folderLine);
   dialog.append(head,stage,foot);
   const modes=["texture","color","linked"];
   const buttons=modes.map(key=>button(key,()=>switchMode(key),""));
@@ -277,11 +281,11 @@ export async function openOutfitBatch(context){
   }
   async function previewOne(row){
     if(busy)return;
-    lock(true);notice("");
+    lock(true);notice(window.onionI18n.t("model.cover.wait"));
     try{
       await render(row,false);
       if(stopping)await renderer.restore();
-      else if(row.state==="failed")mark(row,"");
+      else {notice("");if(row.state==="failed")mark(row,"");}
     }
     catch(error){mark(row,"failed",errText(error));notice(row.error);}
     finally{lock(false);}
@@ -340,6 +344,7 @@ export async function openOutfitBatch(context){
     if(files.length||entries.length)await importDrop(files,entries);
     await done;
   }finally{
-    dialog.remove();await renderer.restore();
+    dialog.remove();
+    try{await renderer.restore();}finally{await camera.dispose();}
   }
 }

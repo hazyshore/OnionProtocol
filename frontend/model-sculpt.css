@@ -129,6 +129,25 @@
 #as-items strong {color:var(--accent-dark)}
 #as-items small {grid-column:2;color:var(--muted);font-size:11px}
 #as-footer {border-top:1px solid var(--line)}
+#as-footer .outfit-cover {margin-bottom:7px}
+.outfit-cover {min-width:0;font-size:13px}
+.oc-bar {display:flex;gap:8px;align-items:center}
+.oc-bar label {flex:1}
+.oc-bar button {font-size:12px;min-height:28px;padding:2px 9px}
+.oc-preview {margin:auto;border:1px solid var(--line);border-radius:15px;background:var(--paper);padding:12px}
+.oc-preview::backdrop {background:#12243f66}
+.oc-preview img {display:block;max-height:calc(100dvh - 110px);max-width:80vw;object-fit:contain}
+.oc-preview button {width:100%;margin-top:10px}
+.outfit-cover label {display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:8px;min-width:0}
+.outfit-cover .oc-extra {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 12px;margin-top:7px}
+.oc-extra .oc-file {display:flex;gap:4px;align-items:center;min-width:0}
+.oc-extra .oc-file button {padding:2px 6px;border:0;background:transparent;color:var(--muted);cursor:pointer}
+.oc-extra .oc-file button:disabled {opacity:.35}
+.outfit-cover input[type=range] {accent-color:var(--accent)}
+#as-footer :is(input,select),#me-batch .oc-extra input:not([type=checkbox]) {font-size:12px;padding:2px 4px;width:100%;min-width:0;min-height:28px}
+#as-footer .oc-extra .share-button {font-size:12px;min-height:28px;padding:2px 6px}
+.oc-extra label:has(.oc-file) {grid-column:1/-1}
+#as-footer:has(.oc-extra:not([hidden])) {max-height:60%;overflow:auto}
 #as-footer p,#as-result {white-space:normal;overflow-wrap:anywhere;line-height:1.45}
 #as-footer p {margin:0 0 7px;max-height:48px;overflow:auto}
 @container (width < 800px) {

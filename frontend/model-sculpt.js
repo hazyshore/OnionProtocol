@@ -1,4 +1,4 @@
-import {outfitCover} from "./model-assembly-media.js";
+import {coverControls,coverSession,previewCover} from "./model-cover.js";
 import {partLibrary} from "./model-part-library.js";
 import {assemblyPanel,garmentChanges} from "./model-assembly.js";
 // Game indices are stable across KK and KKS. Display percentages, but
@@ -88,6 +88,8 @@ const hex=c=>"#"+c.slice(0,3).map(v=>Math.min(255,Math.max(0,Math.round(v*255)))
 const code=i=>String(i+1).padStart(2,"0");
 
 export function sculptPanel(api,view,apply,present,editor=()=>null){
+ const style=coverControls(null,()=>run("preview"));
+ document.getElementById("as-footer").prepend(style.node);
  const fields=by("fields"),scroll=by("scroll"),work=by("work");
  let base,state,applied,saved,info,file,mode,group,index,handle,source,catalog,parents,names;
  let history=[],future=[],busy=false,notice="",revision=0;
@@ -525,15 +527,20 @@ export function sculptPanel(api,view,apply,present,editor=()=>null){
   busy=true;work.inert=panel.inert=document.getElementById("model-closet").inert=true;notice=save?"选择另存位置…":"正在重建角色…";refresh();
   const owner=revision;
   try{
-   if(save==="coordinate"){
-    const cover=outfitCover();
-    const target=await api.EditorChooseOutput(file,"coordinate");
+   if(save==="coordinate"||save==="preview"){
+    const target=save==="coordinate"?await api.EditorChooseOutput(file,"coordinate"):"";
     if(owner!==revision)return;
     notice="";
-    if(!target)return;
-    notice="正在写入并校验服装卡…";refresh();
+    if(save==="coordinate"&&!target)return;
+    notice=window.onionI18n.t("model.cover.wait");refresh();
     const changes=await editor().outfitRecords();
     if(owner!==revision)return;
+    const camera=coverSession(style,api,info,editor().coverViewer,()=>changes);
+    let cover;
+    try{cover=await camera.capture();}finally{await camera.dispose();}
+    if(owner!==revision)return;
+    if(save==="preview"){notice="";previewCover(cover);return;}
+    notice="正在写入并校验服装卡…";refresh();
     const result=await api.ModelExportCoordinate(info.id,target,cover,changes);
     if(!result.verified)throw Error("服装卡校验失败");
     notice="已导出衣装与饰品 · "+result.output;

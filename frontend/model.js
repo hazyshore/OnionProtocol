@@ -443,7 +443,7 @@
     get("face-eyes").value=get("eyes").value;
     const gamut=get("gamut");
     get("adaptive").disabled=!viewer.direct;
-    const activeGamut=viewer.configure({physics,torsoProfile,fpsLimit:+fpsLimit.value,backgroundLimit:backgroundLimit.checked,
+    const settings={physics,torsoProfile,fpsLimit:+fpsLimit.value,backgroundLimit:backgroundLimit.checked,
       adaptive:get("adaptive").checked,antiAliasing:Number(get("aa").value),gamut:gamut.value,wide:wideDisplay.matches,
       eyeShape:controls.face.eye,mouthShape:controls.face.mouth,
       background,skinShadow:shadow ? .08 : ratio("skin-shadow"),skinFinish:skin?.frame(),advancedLighting:advanced?.frame(),
@@ -453,7 +453,9 @@
       inertia:Number(get("inertia").value)/100,physicsGroups,
       mouthOpen:Number(get("mouth-open").value)/100,shadows:shadow?get("shadows").defaultChecked:get("shadows").checked,eyeOpen:Number(get("eyes").value)/100,
       angle:original?0:Number(get("angle").value),gloss:original?1:ratio("gloss"),
-      toon:toon.frame(shadow),line:Math.round((shadow?toon.original.width/100:ratio("line"))*55)/20,wind:Number(get("wind").value)/100});
+      toon:toon.frame(shadow),line:Math.round((shadow?toon.original.width/100:ratio("line"))*55)/20,wind:Number(get("wind").value)/100};
+    viewer.coverOptions=settings;
+    const activeGamut=viewer.configure(settings);
     if(background==="auto")get("bg-sample").style.background=canvas.style.background||"linear-gradient(135deg,#f8fdff,#d1e4f4)";
     const automatic=gamut.options[0];
     const name=activeGamut==="display-p3"?"P3":"sRGB";
@@ -1130,6 +1132,7 @@
       if (!response.ok) throw Error("模型数据已失效，请重新载入。");
       const packet=await response.json();
       const {createViewer}=await import("./model-renderer.js");
+      const {mannequinFace}=await import("./model-cover.js");
       const {openMaterialEditor}=await import("./model-material-editor.js");
       sculpt??=(await import("./model-sculpt.js")).sculptPanel(api,sculptView,
         (changes,shoes=card.shoes)=>open(path,card.outfit,null,shoes,trialPath,null,changes),
@@ -1183,7 +1186,15 @@
       get("name").dataset.onionLiteral="";
       if(fittingPath)fittingPath=coordinate;
       window.onionI18n.bind(get("change").querySelector("span"),fittingPath?"model.fit_change":"model.change_label");
-      get("name").title=get("name").textContent=fittingPath?info.trialName+" · "+info.title:info.title;
+      const mannequin=fittingPath&&file===fittingModel&&/[\\/]mannequin\.png$/i.test(file);
+      if(mannequin){
+        mannequinFace(viewer);
+        get("eyes").value=get("eyes").defaultValue="0";
+        get("blink").checked=false;
+      }
+      if(mannequin)window.onionI18n.bind(get("name"),"model.cover.mannequin",{name:info.trialName});
+      else get("name").textContent=fittingPath?info.trialName+" · "+info.title:info.title;
+      get("name").title=get("name").textContent;
       if (info.hasPortrait) {
         get("avatar").onerror=()=>{get("avatar").hidden=true;};
         get("avatar").hidden=false;
@@ -1193,7 +1204,7 @@
       editorCatalog=motion.catalog||[];catalog=editorCatalog;
       active=motion.source.state;
       clips.set(active,motion.source);
-      if (keep && oldAction===tPose.id) {
+      if (keep ? oldAction===tPose.id : mannequin) {
         viewer.play(null);
         active=tPose.id;
       } else if (pose) {

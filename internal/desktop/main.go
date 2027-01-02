@@ -48,6 +48,8 @@ type App struct {
 	editorMedia      *editorMediaCache
 	editorBatch      editorBatchState
 	model            modelPreview
+	cover            atomic.Pointer[outfitStudio]
+	coverMu          sync.Mutex
 	unity            unityHost
 	ctx              context.Context
 	ready            chan struct{}
@@ -96,6 +98,7 @@ func Run() {
 	mux.HandleFunc("/model/data", app.modelData)
 	mux.HandleFunc("/model/mmd", app.modelMMDMedia)
 	mux.HandleFunc("/model/unity", app.unityFrame)
+	mux.HandleFunc("/model/cover", app.coverFrame)
 	err = wails.Run(&options.App{
 		ErrorFormatter: func(err error) any {
 			if issue, ok := err.(*previewDirectoryError); ok {

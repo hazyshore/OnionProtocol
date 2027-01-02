@@ -112,6 +112,17 @@ export function playbackResolution(){
   return {reset,sample,get scale(){return scale;}};
 }
 
+// Retain only a reference to the presenter's existing buffer. Copy pixels
+// only on capture, before applying the vignette in the card's aspect ratio.
+const coverFrames=new WeakMap();
+export function coverFrame(canvas){
+  const source=coverFrames.get(canvas);
+  if(!source?.vignette||!source.image)return {image:canvas,vignette:0};
+  const image=document.createElement("canvas");
+  image.width=source.image.width;image.height=source.image.height;
+  image.getContext("2d").putImageData(source.image,0,0);
+  return {image,vignette:source.vignette};
+}
 export function unityCanvas(canvas){
   let frame,rgba,mask,space="srgb";
   // A canvas context's primaries cannot be changed after creation. A P3
@@ -119,6 +130,8 @@ export function unityCanvas(canvas){
   const colorSpace=matchMedia("(color-gamut: p3)").matches?"display-p3":"srgb";
   const ctx=canvas.getContext("2d",{alpha:true,colorSpace})||canvas.getContext("2d");
   if(!ctx)throw Error("无法创建 Unity 画面显示层");
+  const source={image:null,vignette:0};
+  coverFrames.set(canvas,source);
   const format=ctx.getContextAttributes?.();
   const wideTarget=format?.colorSpace==="display-p3";
   const quality=playbackResolution();
@@ -190,6 +203,7 @@ export function unityCanvas(canvas){
       // in the same task as the pixel upload.
       size(w,h);
       ctx.putImageData(image,0,0);
+      source.image=vignette>0?image:null;source.vignette=vignette;
       if(vignette>0){
         if(mask?.width!==w||mask.height!==h)mask=vignetteMask(w,h);
         ctx.globalAlpha=vignette;
@@ -200,6 +214,7 @@ export function unityCanvas(canvas){
       return true;
     },
     dispose(){
+      if(coverFrames.get(canvas)===source)coverFrames.delete(canvas);
       frame=rgba=mask=null;
       requestedWidth=requestedHeight=0;
     }

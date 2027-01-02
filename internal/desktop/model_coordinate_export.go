@@ -32,29 +32,7 @@ func (a *App) ModelExportVariant(id, dir, name string, cover []byte, changes []M
 func (a *App) ModelExportCoordinate(id, target string, cover []byte, changes []ModelMaterialChange) (EditorResult, error) {
 	a.editorMu.Lock()
 	defer a.editorMu.Unlock()
-	m := &a.model
-	m.Lock()
-	root := m.root
-	path, token, outfit, active, draft := m.sourcePath, m.editToken(), m.outfit, m.id, m.sculpt
-	m.Unlock()
-	if id == "" || id != active || token == "" || !strings.EqualFold(filepath.Ext(target), ".png") {
-		return EditorResult{}, errors.New("请打开可编辑的角色并选择新的 PNG 文件")
-	}
-	card, err := editorLoadVersion(path, token)
-	if err != nil {
-		return EditorResult{}, err
-	}
-	card.meRoot = root
-	if err = draft.apply(card, outfit); err != nil {
-		return EditorResult{}, err
-	}
-	if len(changes) > 0 {
-		if err = applyMaterialChanges(card, outfit, changes); err != nil {
-			return EditorResult{}, err
-		}
-	}
-	name := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
-	data, err := coordinatePNG(card, outfit, name, cover)
+	data, err := a.outfitData(id, target, cover, changes)
 	if err != nil {
 		return EditorResult{}, err
 	}
@@ -62,6 +40,32 @@ func (a *App) ModelExportCoordinate(id, target string, cover []byte, changes []M
 		return EditorResult{}, err
 	}
 	return EditorResult{Output: target, Verified: true}, nil
+}
+
+func (a *App) outfitData(id, target string, cover []byte, changes []ModelMaterialChange) ([]byte, error) {
+	m := &a.model
+	m.Lock()
+	root := m.root
+	path, token, outfit, active, draft := m.sourcePath, m.editToken(), m.outfit, m.id, m.sculpt
+	m.Unlock()
+	if id == "" || id != active || token == "" || !strings.EqualFold(filepath.Ext(target), ".png") {
+		return nil, errors.New("请打开可编辑的角色并选择新的 PNG 文件")
+	}
+	card, err := editorLoadVersion(path, token)
+	if err != nil {
+		return nil, err
+	}
+	card.meRoot = root
+	if err = draft.apply(card, outfit); err != nil {
+		return nil, err
+	}
+	if len(changes) > 0 {
+		if err = applyMaterialChanges(card, outfit, changes); err != nil {
+			return nil, err
+		}
+	}
+	name := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+	return coordinatePNG(card, outfit, name, cover)
 }
 
 // Construct a new coordinate from the selected set only. Never embed the

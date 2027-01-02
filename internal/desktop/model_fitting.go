@@ -48,24 +48,19 @@ func (a *App) fittingEdition(path string, prefix []byte) string {
 // Match its length-prefixed, padded name and exact byte span, never a
 // thumbnail or an arbitrary PNG found elsewhere in the bundle.
 func fittingPreset(bundle []byte, game string) []byte {
-	const asset = "\x12\x00\x00\x00ill_Default_Female\x00\x00"
 	if !bytes.HasPrefix(bundle, []byte("UnityFS\x00")) {
 		return nil
 	}
-	index := bytes.Index(bundle, []byte(asset))
-	if index < 0 {
-		return nil
-	}
-	b := editorBuffer{data: bundle, at: index + len(asset)}
-	data, err := b.span(4)
-	if err != nil {
-		return nil
-	}
-	card, err := parseEditorCard(data)
-	if err != nil || card.truncated || card.game != game || card.block("Custom") == nil || card.block("Coordinate") == nil {
+	data := stockTextAsset(bundle, "ill_Default_Female")
+	if !validFittingCard(data, game) {
 		return nil
 	}
 	return data
+}
+
+func validFittingCard(data []byte, game string) bool {
+	card, err := parseEditorCard(data)
+	return err == nil && !card.truncated && card.game == game && card.block("Custom") != nil && card.block("Coordinate") != nil
 }
 
 // Reuse the normal preview, re-edit and save paths with a verified local
@@ -94,6 +89,13 @@ func (a *App) ModelFittingCharacter(coordinate string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return a.fittingCharacter(game, root)
+}
+
+func (a *App) fittingCharacter(game, root string) (string, error) {
+	if data := gameMannequin(root, game); data != nil {
+		return a.cacheFittingCard(game, "mannequin.png", data)
+	}
 	src, err := os.Open(filepath.Join(root, "abdata", "custom", "presets_f_00.unity3d"))
 	if err != nil {
 		return "", nil
@@ -104,21 +106,24 @@ func (a *App) ModelFittingCharacter(coordinate string) (string, error) {
 	if err != nil || len(bundle) > limit {
 		return "", nil
 	}
-	data := fittingPreset(bundle, game)
+	return a.cacheFittingCard(game, "ill_Default_Female.png", fittingPreset(bundle, game))
+}
+
+func (a *App) cacheFittingCard(game, name string, data []byte) (string, error) {
 	if data == nil || a.repository.profile == "" {
 		return "", nil
 	}
 	dir := filepath.Join(a.repository.profile, "preview-models", game, fmt.Sprintf("%x", sha256.Sum256(data)))
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "ill_Default_Female.png")
+	path := filepath.Join(dir, name)
 	if st, statErr := os.Lstat(path); statErr == nil && st.Mode().IsRegular() && st.Size() == int64(len(data)) {
 		if cached, e := os.ReadFile(path); e == nil && bytes.Equal(cached, data) {
 			return path, nil
 		}
 	}
-	if err = editorVerifiedPut(path, data, true); err != nil {
+	if err := editorVerifiedPut(path, data, true); err != nil {
 		return "", err
 	}
 	return path, nil
