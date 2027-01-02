@@ -17,9 +17,13 @@
   let current;
   let settingsRead = 0;
   let writePending = Promise.resolve();
+  let needSetActive = false;
+  const standardDirs = [["mods","Mods"], ["bepinex","BepInEx"], ["female","女性角色卡"], ["male","男性角色卡"], ["coordinate","服装卡"], ["scene","场景卡"]];
   const finder = window.onionGameSearch(get("settings-search-games"), "settings", async game => {
+    const wasNeedSet = needSetActive;
     feedback(get("upgrade-game-settings"), window.onionI18n.t("launcher.configured", {game:game.toUpperCase()}, "{game} 游戏目录已设置。"));
     await readSettings();
+    if (wasNeedSet) promptStandardDirs(game);
   });
   const findOther=get("settings-find-other-game");
   findOther.onclick=()=>{findOther.hidden=true;finder.show()};
@@ -143,6 +147,101 @@
     }
   }
 
+  function setNeedSet(active) {
+    needSetActive = Boolean(active);
+    get("settings-group-game")?.classList.toggle("need-set", needSetActive);
+    document.querySelector('#module-navigation [data-module="settings"]')?.classList.toggle("need-set", needSetActive);
+  }
+
+  async function browserHasRoots() {
+    if (!api.Status) return true;
+    try {
+      const status = await api.Status();
+      return Boolean(status?.roots?.length || status?.root);
+    } catch {
+      return true;
+    }
+  }
+
+  // 初次启动：kk / kks 都没有地址，且卡片浏览器里没有任何根目录。
+  async function refreshNeedSet(snapshot) {
+    const noGameRoot = !snapshot?.paths?.kk_root && !snapshot?.paths?.kks_root;
+    setNeedSet(noGameRoot && !(await browserHasRoots()));
+  }
+
+  function standardDirsDialog() {
+    let dialog = get("settings-standard-dirs");
+    if (dialog) return dialog;
+    dialog = document.createElement("dialog");
+    dialog.id = "settings-standard-dirs";
+    dialog.className = "share-dialog settings-dialog";
+    dialog.setAttribute("aria-labelledby", "settings-standard-dirs-title");
+    dialog.innerHTML = `<form method="dialog">
+      <header><h2 id="settings-standard-dirs-title"></h2></header>
+      <div class="share-dialog-body">
+        <p id="settings-standard-dirs-hint"></p>
+        <div id="settings-standard-dirs-list"></div>
+      </div>
+      <footer>
+        <button type="submit" class="share-button" id="settings-standard-dirs-skip" value="no"></button>
+        <button type="submit" class="share-button share-primary" id="settings-standard-dirs-add" value="yes"></button>
+      </footer>
+    </form>`;
+    document.body.append(dialog);
+    return dialog;
+  }
+
+  function promptStandardDirs(game) {
+    if (!current || current.gameStatus?.[game] !== game.toUpperCase() || !api.AddCardFolders) return;
+    const dialog = standardDirsDialog();
+    get("settings-standard-dirs-title").textContent = settingText("settings.standard_dirs.title", "标准目录");
+    get("settings-standard-dirs-hint").textContent = settingText("settings.standard_dirs.hint", "已检测到以下标准目录，是否添加到卡片浏览器？");
+    get("settings-standard-dirs-skip").textContent = settingText("settings.standard_dirs.skip", "先不添加");
+    get("settings-standard-dirs-add").textContent = settingText("settings.standard_dirs.add", "帮我添加");
+    const separator = /^(zh|ja)/.test(document.documentElement.lang) ? "：" : ": ";
+    const empty = settingText("common.not_set", "未设置");
+    const entries = standardDirs.map(([subdir, fallback]) => {
+      const key = `${game}_${subdir}`;
+      const path = current.paths[key] || "";
+      const exists = Boolean(current.pathExists?.[key]);
+      const label = settingText(`settings.paths.${subdir}`, fallback);
+      const status = path ? exists ? settingText("path.status.found", "已找到") : settingText("path.status.missing", "未找到") : empty;
+      return {path, exists, text: label + separator + status + (path ? " · " + path : "")};
+    });
+    get("settings-standard-dirs-list").replaceChildren(...entries.map(entry => {
+      const line = document.createElement("div");
+      line.textContent = entry.text;
+      return line;
+    }));
+    dialog.returnValue = "";
+    dialog.showModal();
+    dialog.addEventListener("close", () => {
+      if (dialog.returnValue !== "yes") return;
+      const paths = entries.filter(entry => entry.path && entry.exists).map(entry => entry.path);
+      if (!paths.length) {
+        feedback(get("upgrade-game-settings"), settingText("settings.standard_dirs.none", "没有可添加的标准目录。"));
+        return;
+      }
+      void save(get("upgrade-game-settings"), async () => {
+        try {
+          await api.AddCardFolders(paths);
+          feedback(get("upgrade-game-settings"), settingText("settings.standard_dirs.added", "已添加 {count} 个目录到卡片浏览器。", {count:paths.length}));
+        } catch (error) {
+          feedback(get("upgrade-game-settings"), settingText("settings.standard_dirs.add_failed", "添加失败：{error}", {error:errorMessage(error)}));
+        }
+      });
+    }, {once:true});
+  }
+
+  async function initNeedSet() {
+    if (!api.SettingsRead) return;
+    try {
+      await refreshNeedSet(await api.SettingsRead());
+    } catch {
+      // 读不到设置时不闪动提示。
+    }
+  }
+
   function showLocalizedSettings(snapshot, keepValues = false) {
     syncSourceOutput();
     for (const [i, [, select]] of workerFields.entries()) {
@@ -173,6 +272,7 @@
       }
       source.checked = snapshot.unpackToSource;
       showLocalizedSettings(snapshot);
+      await refreshNeedSet(snapshot);
       language.value = snapshot.language;
       const missing=["kk","kks"].filter(game=>snapshot.gameStatus?.[game]!==game.toUpperCase());
       const optional=missing.length===1&&!snapshot.paths[missing[0]+"_root"];
@@ -197,6 +297,7 @@
     async function commit(value) {
       const previous = current?.paths[key] || "";
       const draft = input.value;
+      const promptGame = needSetActive ? (key === "kk_root" ? "kk" : key === "kks_root" ? "kks" : "") : "";
       let normalized;
       try {
         if(row.dataset.gameRoot && value && api.InspectGamePath){
@@ -242,7 +343,7 @@
         if (input.value === normalized) input.value = snapshot.paths[key] || "";
         showToolDetails();
       } else {
-        void readSettings();
+        void readSettings().then(() => { if (promptGame) promptStandardDirs(promptGame); });
       }
       if (key === "zipmod_index_dir") {
         if (current) current.indexActive = normalized;
@@ -398,4 +499,5 @@
     }
   });
   get("settings-mod-overrides").hidden = false;
+  void initNeedSet();
 })();
