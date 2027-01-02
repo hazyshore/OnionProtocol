@@ -371,6 +371,7 @@ func shareCleanRelative(rel string, options ShareOrganizeOptions) string {
 type cleanupModDir struct {
 	input    shareInputFile
 	manifest modManifest
+	layout   cleanupModLayout
 }
 
 func shareModDirectories(ctx context.Context, source string, options ShareOrganizeOptions, files []shareInputFile) ([]cleanupModDir, error) {
@@ -383,30 +384,22 @@ func shareModDirectories(ctx context.Context, source string, options ShareOrgani
 			continue
 		}
 		folder := filepath.Dir(file.rel)
-		if folder == "." {
-			continue
-		}
 		base := filepath.Join(source, folder)
 		if st, err := os.Lstat(filepath.Join(base, "abdata")); err != nil || !st.IsDir() || st.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
 			continue
 		}
-		f, err := file.open()
-		if err != nil {
-			continue
-		}
-		raw, err := io.ReadAll(io.LimitReader(f, (2<<20)+1))
-		f.Close()
-		if err != nil || len(raw) > 2<<20 {
-			continue
-		}
-		manifest, err := parseModManifest(raw)
-		if err != nil {
-			continue
-		}
 		info, err := os.Lstat(base)
-		if err == nil && info.IsDir() && info.Mode().IsRegular() == false && info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
-			dirs = append(dirs, cleanupModDir{shareInputFile{source, folder, info}, manifest})
+		if err != nil || !info.IsDir() || info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			continue
 		}
+		// Retain invalid candidates for review so their abdata files are not
+		// moved individually as unrelated downloads.
+		group := cleanupModDir{input: shareInputFile{source, folder, info}}
+		if f, err := file.open(); err == nil {
+			group.manifest, _ = cleanupManifest(f)
+			f.Close()
+		}
+		dirs = append(dirs, group)
 	}
 	return dirs, nil
 }
@@ -428,16 +421,65 @@ func planDownloadCleanup(scan *organizationScan, plan *sharePlan, files []shareI
 	if err != nil {
 		return err
 	}
-	directoryRoots := map[string]int{}
+	// Check the complete inventory before suppressing any descendant. A parent
+	// containing cards, archives or nested Mods must never own the whole tree.
+	directoryRoots := make(map[string]int, len(dirs))
+	for i, group := range dirs {
+		directoryRoots[normalizedModKey(group.input.rel)] = i
+	}
+	for _, file := range files {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if idx, ok := cleanupParentMod(file.rel, directoryRoots); ok {
+			group := &dirs[idx]
+			rel, err := filepath.Rel(group.input.rel, file.rel)
+			if err != nil {
+				return err
+			}
+			group.layout.add(rel, file.info.Size())
+		}
+	}
+	for i, group := range dirs {
+		if parent, ok := cleanupParentMod(group.input.rel, directoryRoots); ok && parent != i {
+			dirs[parent].layout.mixed = true
+		}
+	}
 	for _, group := range dirs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		f := group.input
-		if _, ok := cleanupParentMod(f.rel, directoryRoots); ok {
+		item := newShareEntry(f)
+		// Empty directories, cache folders and links are absent from the file
+		// inventory. Do not claim them during a move either.
+		if !group.layout.mixed && f.rel != "." {
+			children, err := os.ReadDir(f.path())
+			if err != nil {
+				return err
+			}
+			for _, entry := range children {
+				if (entry.IsDir() && !strings.EqualFold(entry.Name(), "abdata")) || entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+					group.layout.mixed = true
+					break
+				}
+			}
+		}
+		var review string
+		switch {
+		case f.rel == "." || group.layout.mixed:
+			review = cleanupMixedMod
+		case group.manifest.GUID == "" || !group.layout.data:
+			review = cleanupInvalidMod
+		case !options.Normalize:
+			review = cleanupPackingOff
+		}
+		if review != "" {
+			item.Kind, item.Category, item.Status, item.Reason = "mod_dir", "待确认", "review", review
+			item.Bytes = 0
+			plan.Entries = append(plan.Entries, item)
 			continue
 		}
-		item := newShareEntry(f)
 		item.Relative = filepath.ToSlash(shareCleanRelative(f.rel, options))
 		item.Kind, item.Category, item.Generation = "mod_dir", "Mod", "shared"
 		item.Name = group.manifest.Name
@@ -460,7 +502,6 @@ func planDownloadCleanup(scan *organizationScan, plan *sharePlan, files []shareI
 		cleanupGroup(&item, options, rules)
 		item.dest, item.pack, item.move = plan.Output, options.Normalize, options.Move
 		item.Bytes = 0
-		directoryRoots[normalizedModKey(f.rel)] = len(plan.Entries)
 		plan.Mods++
 		addShareDestination(plan, item)
 	}
@@ -470,8 +511,18 @@ func planDownloadCleanup(scan *organizationScan, plan *sharePlan, files []shareI
 			return ctx.Err()
 		}
 		if idx, ok := cleanupParentMod(file.rel, directoryRoots); ok {
-			plan.Entries[idx].Bytes += file.info.Size()
-		} else if !cleanupSkipPath(file.rel, false, options) {
+			parent := &plan.Entries[idx]
+			rel, err := filepath.Rel(parent.file.rel, file.rel)
+			if err != nil {
+				return err
+			}
+			rel = strings.ToLower(filepath.ToSlash(rel))
+			if parent.pack || rel == "manifest.xml" || strings.HasPrefix(rel, "abdata/") {
+				parent.Bytes += file.info.Size()
+				continue
+			}
+		}
+		if !cleanupSkipPath(file.rel, false, options) {
 			remaining = append(remaining, file)
 		}
 	}
@@ -487,6 +538,10 @@ func planDownloadCleanup(scan *organizationScan, plan *sharePlan, files []shareI
 		if !row.keep {
 			plan.ignored = append(plan.ignored, filepath.ToSlash(file.rel))
 			plan.Ignored++
+			return
+		}
+		if item.Status == "review" && item.relativeTarget == "" {
+			plan.Entries = append(plan.Entries, item)
 			return
 		}
 		cleanupGroup(&item, options, rules)
@@ -510,7 +565,8 @@ func cleanupParentMod(rel string, roots map[string]int) (int, bool) {
 			}
 		}
 	}
-	return 0, false
+	idx, ok := roots["."]
+	return idx, ok
 }
 
 func shareOtherBucket(ext string) string {
@@ -677,6 +733,10 @@ func (a *App) ShareRestoreCleanup(path string) (SharePlanView, error) {
 	plan := &sharePlan{SharePlanView: SharePlanView{Kind: "cleanup", Source: source, Output: output, Entries: []ShareEntry{}, Warnings: doc.Plan.Warnings, Ignored: len(doc.Plan.Skipped), Restored: &options}, options: options, ignored: doc.Plan.Skipped}
 	journal := shareMoveJournal(filepath.Dir(path))
 	for _, item := range doc.Plan.Entries {
+		if item.Status == "review" || item.Status == "stale" {
+			plan.Entries = append(plan.Entries, item)
+			continue
+		}
 		if item.Kind == "card" {
 			switch item.Category {
 			case "角色卡":
@@ -728,6 +788,23 @@ func (a *App) ShareRestoreCleanup(path string) (SharePlanView, error) {
 			}
 		}
 		item.file = shareInputFile{source, rel, st}
+		// Older manifests may have claimed a whole download folder or a
+		// distribution archive. Recheck before allowing even a copy.
+		var layoutErr error
+		if item.Kind == "mod_dir" {
+			_, layoutErr = inspectSharePackedTree(context.Background(), path)
+		} else if item.Kind == "mod" {
+			var mod modManifest
+			mod, _, layoutErr = cleanupArchive(item.file)
+			if mod.GUID == "" && layoutErr == nil {
+				layoutErr = errors.New(cleanupInvalidMod)
+			}
+		}
+		if layoutErr != nil {
+			item.Status, item.Target, item.Reason, item.Error = "review", "", cleanupInvalidMod, layoutErr.Error()
+			plan.Entries = append(plan.Entries, item)
+			continue
+		}
 		item.Status, item.Error = "pending", ""
 		item.dest, item.relativeTarget = output, safe
 		item.normalize = options.Normalize && item.Kind == "mod" && !strings.EqualFold(filepath.Ext(rel), ".zipmod")

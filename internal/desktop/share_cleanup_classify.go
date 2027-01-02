@@ -1,8 +1,6 @@
 package desktop
 
 import (
-	"archive/zip"
-
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -386,27 +384,11 @@ func cleanupSkipPath(rel string, directory bool, o ShareOrganizeOptions) bool {
 	return false
 }
 
+// V2 looks only at the path under the selected source. A game marker keeps
+// an archive in the archive category, never as evidence for Mod conversion.
 func cleanupArchiveContext(f shareInputFile, o ShareOrganizeOptions) bool {
 	gen, _ := cleanupGeneration(f.rel, o)
 	return gen != "unknown" || shareContains(strings.ToLower(f.rel), "koikatsu", "koikatu", "コイカツ", "恋活")
-}
-
-func cleanupArchiveProperties(f shareInputFile) (bool, bool) {
-	in, err := f.open()
-	if err != nil {
-		return false, false
-	}
-	defer in.Close()
-	reader, err := zip.NewReader(in, f.info.Size())
-	if err != nil {
-		return false, false
-	}
-	for _, entry := range reader.File {
-		if !entry.FileInfo().IsDir() && strings.EqualFold(filepath.Ext(entry.Name), ".zipmod") {
-			return true, true
-		}
-	}
-	return true, false
 }
 
 func (scan *organizationScan) cleanupClassify(f shareInputFile) (ShareEntry, bool) {
@@ -477,13 +459,15 @@ func (scan *organizationScan) cleanupClassify(f shareInputFile) (ShareEntry, boo
 		}
 	}
 	if shareModExtension(ext) {
-		valid, nested := cleanupArchiveProperties(f)
-		if !valid {
-			item.Category, item.Reason, item.Status, item.Error = "待确认/格式错误", "invalid_archive", "review", "invalid or damaged archive"
-			item.relativeTarget = filepath.Join("待确认", "格式错误", filepath.FromSlash(item.Relative))
-			return item, !o.SkipResources || ext == ".zipmod" || cleanupArchiveContext(f, o)
+		mod, nested, err := cleanupArchive(f)
+		if err != nil || (mod.GUID == "" && ext != ".zip") {
+			item.Category, item.Status, item.Reason = "待确认", "review", cleanupInvalidMod
+			if err != nil {
+				item.Error = err.Error()
+			}
+			return item, true
 		}
-		if mod, err := shareInspectMod(f); err == nil {
+		if mod.GUID != "" {
 			item.Kind, item.Category, item.Author, item.Name, item.Reason = "mod", "Mod", mod.Author, mod.Name, "manifest:guid"
 			if item.Name == "" {
 				item.Name = strings.TrimSuffix(filepath.Base(f.rel), filepath.Ext(f.rel))
@@ -502,7 +486,7 @@ func (scan *organizationScan) cleanupClassify(f shareInputFile) (ShareEntry, boo
 			classifyMetadata()
 			return item, true
 		}
-		if o.SkipArchives && ext == ".zip" && !nested && !cleanupArchiveContext(f, o) {
+		if o.SkipArchives && !nested && !cleanupArchiveContext(f, o) {
 			return item, false
 		}
 		item.Reason = "plain_archive"

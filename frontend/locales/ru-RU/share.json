@@ -1,6 +1,7 @@
 {
   "share.add_card_folder": "Добавить папку",
   "share.add_cards": "Добавить карточки",
+  "share.cleanup_review": "Требуют проверки и останутся на месте: {count}",
   "share.cleanup_output.placeholder": "Выберите папку при первой сортировке",
   "share.cleanup_restore": "Restore Manifest",
   "share.cleanup_run": "Организация",
@@ -65,5 +66,12 @@
   "share.view_grid.title": "Вид на крышу",
   "share.view_list.aria_label": "Вид списка",
   "share.view_list.title": "Вид списка",
-  "share.work_progress.aria_label": "Обработка"
+  "share.work_progress.aria_label": "Обработка",
+  "share.transfer.overall": "Общий прогресс",
+  "share.transfer.copy": "Копирование",
+  "share.transfer.pack": "Упаковка мода",
+  "share.transfer.compare": "Поиск дубликатов",
+  "share.transfer.hash": "Расчёт контрольной суммы",
+  "share.transfer.source": "Проверка исходного файла",
+  "share.transfer.target": "Проверка результата"
 }

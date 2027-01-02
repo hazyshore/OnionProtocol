@@ -139,11 +139,11 @@ func TestShareMovesOnlyVerifiedNormalizedMods(t *testing.T) {
 	}
 	app := storageTestApp(t.TempDir())
 	plan, err := app.SharePreviewOrganization(ShareOrganizeOptions{Mode: "cleanup", Source: source, Output: t.TempDir(), Recursive: true, Normalize: true, Move: true, Strict: true})
-	if err != nil || plan.Ready != 3 {
+	if err != nil || plan.Ready != 2 || len(plan.Entries) != 3 {
 		t.Fatalf("plan = %+v, %v", plan, err)
 	}
 	result, err := app.ShareApplyPlan(plan.ID)
-	if err != nil || result.Moved != 2 || result.Packed != 1 || result.Restructured != 1 || result.Errors != 1 {
+	if err != nil || result.Moved != 2 || result.Packed != 1 || result.Restructured != 1 || result.Errors != 0 || result.Review != 1 {
 		t.Fatalf("move = %+v, %v", result, err)
 	}
 	for _, name := range []string{"wrapped.zip", "raw"} {
@@ -153,6 +153,9 @@ func TestShareMovesOnlyVerifiedNormalizedMods(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(source, "incomplete.zip")); err != nil {
 		t.Fatal("incomplete original was removed")
+	}
+	if _, err := os.Stat(filepath.Join(result.Output, "Mod", "incomplete.zipmod")); !os.IsNotExist(err) {
+		t.Fatal("incomplete archive was written as a Mod")
 	}
 	reader, err := zip.OpenReader(filepath.Join(result.Output, "Mod", "raw.zipmod"))
 	if err != nil {

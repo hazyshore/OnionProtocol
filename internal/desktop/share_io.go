@@ -50,6 +50,7 @@ type shareState struct {
 	jobMu       sync.Mutex
 	cancel      context.CancelFunc
 	progress    ModProgress
+	meter       *shareMeter
 	logs        *runtimeLog
 	logTask     runtimeLogTask
 	plans       map[string]*sharePlan
@@ -65,6 +66,7 @@ func (s *shareState) begin(action string, result *error) (context.Context, func(
 	s.jobMu.Lock()
 	s.cancel = cancel
 	s.progress = ModProgress{}
+	s.meter = nil
 	s.logTask = s.logs.start("分享整理导入", action)
 	s.jobMu.Unlock()
 	return ctx, func() {
@@ -72,6 +74,7 @@ func (s *shareState) begin(action string, result *error) (context.Context, func(
 		s.logTask.finish(ctx, result)
 		s.cancel = nil
 		s.progress = ModProgress{}
+		s.meter = nil
 		s.logTask = runtimeLogTask{}
 		s.jobMu.Unlock()
 		cancel()
@@ -81,15 +84,11 @@ func (s *shareState) begin(action string, result *error) (context.Context, func(
 func (s *shareState) report(phase string, current, total int, file string) {
 	s.jobMu.Lock()
 	defer s.jobMu.Unlock()
+	s.meter = nil
 	s.progress = ModProgress{Phase: phase, Current: current, Total: total, File: file}
 	s.logTask.progress(s.progress)
 }
 
-func (a *App) ShareProgress() ModProgress {
-	a.share.jobMu.Lock()
-	defer a.share.jobMu.Unlock()
-	return a.share.progress
-}
 func (a *App) ShareCancel() {
 	a.share.jobMu.Lock()
 	defer a.share.jobMu.Unlock()
@@ -406,8 +405,8 @@ func shareCopy(ctx context.Context, src shareInputFile, destination, mode string
 				if e != nil {
 					return "", false, e
 				}
-				a, e1 := shareFileHash(shareReader{ctx, file})
-				b, e2 := shareFileHash(shareReader{ctx, other})
+				a, e1 := shareFileHash(shareStream(ctx, file, "compare", "", src.info.Size()))
+				b, e2 := shareFileHash(shareStream(ctx, other, "compare", filepath.Base(destination), stat.Size()))
 				other.Close()
 				if err = errors.Join(e1, e2); err != nil {
 					return "", false, err
@@ -437,7 +436,7 @@ func shareCopy(ctx context.Context, src shareInputFile, destination, mode string
 		if digest != nil {
 			writer = io.MultiWriter(out, hash)
 		}
-		n, err := io.Copy(writer, shareReader{ctx, file})
+		n, err := io.Copy(writer, shareStream(ctx, file, "copy", "", src.info.Size()))
 		if err == nil && n != src.info.Size() {
 			return errors.New("复制期间来源大小发生变化")
 		}

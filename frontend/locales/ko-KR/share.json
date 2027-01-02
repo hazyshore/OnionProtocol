@@ -1,6 +1,7 @@
 {
   "share.add_card_folder": "폴더 추가",
   "share.add_cards": "카드 추가",
+  "share.cleanup_review": "확인이 필요한 {count}개 항목은 원본 유지",
   "share.cleanup_output.placeholder": "처음 정리할 때 저장 폴더 선택",
   "share.cleanup_restore": "Restore Manifest",
   "share.cleanup_run": "조직화",
@@ -65,5 +66,12 @@
   "share.view_grid.title": "커버 뷰",
   "share.view_list.aria_label": "목록 표시",
   "share.view_list.title": "목록 표시",
-  "share.work_progress.aria_label": "가공"
+  "share.work_progress.aria_label": "가공",
+  "share.transfer.overall": "전체 진행률",
+  "share.transfer.copy": "복사 중",
+  "share.transfer.pack": "Mod 압축 중",
+  "share.transfer.compare": "중복 파일 확인 중",
+  "share.transfer.hash": "체크섬 계산 중",
+  "share.transfer.source": "원본 파일 검증 중",
+  "share.transfer.target": "출력 파일 검증 중"
 }

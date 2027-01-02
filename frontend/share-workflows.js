@@ -27,6 +27,39 @@
 
   work.addEventListener("cancel", (event) => event.preventDefault());
   const cancelWork = get("share-work-cancel");
+  const transfer = get("share-work-transfer");
+  const sizeFormat = new Intl.NumberFormat(undefined, {maximumFractionDigits:2});
+  function formatBytes(bytes) {
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let unit = 0;
+    while (bytes >= 1024 && unit < units.length - 1) { bytes /= 1024; unit++; }
+    return sizeFormat.format(bytes) + " " + units[unit];
+  }
+  function renderWorkProgress(current) {
+    const progress = get("share-work-progress");
+    const file = get("share-work-file");
+    const data = current.transfer;
+    const count = current.total ? number.format(current.current)+" / "+number.format(current.total)
+      : current.current ? number.format(current.current)+" 项" : "";
+    const phase = data?.stage ? window.onionI18n.t("share.transfer."+data.stage, {}, current.phase) : current.phase;
+    if (phase) get("share-work-title").textContent = phase + (count ? " · " + count : "");
+    file.textContent = [current.file, data?.member !== current.file && data?.member].filter(Boolean).join(" / ");
+    file.title = file.textContent;
+    file.hidden = !file.textContent;
+    const max = data ? data.size : current.total;
+    if (max > 0) {
+      progress.max = max;
+      progress.value = data ? data.read : current.current;
+    } else progress.removeAttribute("value");
+    transfer.hidden = !data;
+    if (!data) return;
+    get("share-work-size").textContent = formatBytes(data.read)+" / "+formatBytes(data.size);
+    get("share-work-rate").textContent = data.rate > 0 ? formatBytes(data.rate)+"/s" : "—";
+    get("share-work-bytes").textContent = formatBytes(data.processed)+" / "+formatBytes(data.total);
+    const total = get("share-work-total");
+    total.max = data.total || current.total || 1;
+    total.value = data.total ? data.processed : Math.max(0, current.current - 1);
+  }
   cancelWork.addEventListener("click", () => {
     cancelWork.disabled = true;
     get("share-work-title").textContent = "正在取消…";
@@ -40,6 +73,7 @@
     const file=get("share-work-file");
     progress.removeAttribute("value");
     file.hidden=true;
+    transfer.hidden=true;
     work.showModal();
     let polling=false;
     let done=false;
@@ -49,17 +83,7 @@
       try {
         const current=await api.ShareProgress();
         if (done || cancelWork.disabled) return;
-        if (current.total>0) {
-          progress.max=current.total;
-          progress.value=current.current;
-        } else progress.removeAttribute("value");
-        if (current.phase) {
-          const count = current.total ? number.format(current.current)+" / "+number.format(current.total)
-            : current.current ? number.format(current.current)+" 项" : "";
-          get("share-work-title").textContent = current.phase + (count ? " · " + count : "");
-        }
-        file.textContent=current.file || "";
-        file.hidden=!current.file;
+        renderWorkProgress(current);
       } catch {} finally { polling=false; }
     },180):undefined;
     try { return await callback(); }
@@ -307,7 +331,12 @@
     get("share-organize-empty").textContent = plan ? "没有可整理的文件。" : "尚未扫描";
     get("share-organize-source-path").textContent = options.source_root;
     get("share-organize-count").textContent = number.format(total) + " 项";
-    get("share-cleanup-status").textContent = plan ? "可整理 " + plan.ready + " 项" : "尚未扫描";
+    get("share-cleanup-status").textContent = plan ? "可整理 " + plan.ready + " 项" + reviewNotice(plan) : "尚未扫描";
+  }
+  function reviewNotice(plan) {
+    if (!plan.awaiting_review) return "";
+    const count = number.format(plan.awaiting_review);
+    return " · " + window.onionI18n.t("share.cleanup_review", {count}, "{count} 项待确认，保留原件");
   }
   get("share-organize").addEventListener("change", (event) => {
     if (event.target.id === "share-cleanup-move") {
@@ -377,7 +406,7 @@
     }
     const mayMove = plan.kind==="cleanup" ? checked("share-cleanup-move") || checked("share-cleanup-recycle") : plan.move;
     const effect = mayMove ? "\n当前选项会移动源文件或将垃圾文件送入回收站。" : "";
-    if (!await confirmOperation("执行整理", "将整理 " + plan.ready + " 项。\n输出目录：" + plan.output + effect)) return;
+    if (!await confirmOperation("执行整理", "将整理 " + plan.ready + " 项" + reviewNotice(plan) + "。\n输出目录：" + plan.output + effect)) return;
     if (plan.kind==="cleanup") plan=await api.ShareSetCleanupMove(plan.id,checked("share-cleanup-move"));
     const result = await working("正在执行整理…", () => api.ShareApplyPlan(plan.id), true);
     updateOrganization({...plan, page: 1, entries: result.entries || plan.entries, ready: 0});

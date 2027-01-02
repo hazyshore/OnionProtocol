@@ -78,6 +78,7 @@ type sharePackedTree struct {
 
 func inspectSharePackedTree(ctx context.Context, source string) (sharePackedTree, error) {
 	result := sharePackedTree{root: source, files: map[string]shareInputFile{}}
+	var layout cleanupModLayout
 	handle, err := os.OpenRoot(source)
 	if err != nil {
 		return result, err
@@ -104,6 +105,9 @@ func inspectSharePackedTree(ctx context.Context, source string) (sharePackedTree
 			return fmt.Errorf("Mod 目录包含链接：%s", p)
 		}
 		if st.IsDir() {
+			if !strings.HasPrefix(strings.ToLower(p)+"/", "abdata/") {
+				return errors.New(cleanupMixedMod)
+			}
 			result.dirs = append(result.dirs, filepath.FromSlash(p))
 			return nil
 		}
@@ -115,8 +119,25 @@ func inspectSharePackedTree(ctx context.Context, source string) (sharePackedTree
 			return fmt.Errorf("Mod 目录有重复路径：%s", p)
 		}
 		result.files[key] = shareInputFile{source, filepath.FromSlash(p), st}
+		layout.add(key, st.Size())
 		return nil
 	})
+	if err != nil {
+		return result, err
+	}
+	if err := layout.check(); err != nil {
+		return result, err
+	}
+	manifest, ok := result.files["manifest.xml"]
+	if !ok {
+		return result, errors.New(cleanupInvalidMod)
+	}
+	f, err := manifest.open()
+	if err != nil {
+		return result, err
+	}
+	defer f.Close()
+	_, err = cleanupManifest(f)
 	return result, err
 }
 
@@ -142,7 +163,7 @@ func shareTreeDigest(ctx context.Context, tree sharePackedTree) (string, error) 
 		if err != nil {
 			return "", err
 		}
-		_, err = io.Copy(hash, shareReader{ctx, f})
+		_, err = io.Copy(hash, shareStream(ctx, f, "hash", relative, entry.info.Size()))
 		f.Close()
 		if err != nil {
 			return "", err
@@ -157,6 +178,13 @@ func writeNormalizedShareMod(ctx context.Context, item *ShareEntry, destination 
 		if err != nil {
 			return "", err
 		}
+		var size int64
+		for _, source := range tree.files {
+			size += source.info.Size()
+		}
+		if size != item.Bytes {
+			return "", errors.New("Mod 目录在预览后发生变化，请重新扫描")
+		}
 		err = shareZip(destination, func(writer *zip.Writer) error {
 			for _, key := range shareZipProjectionKeys(tree.files) {
 				source := tree.files[key]
@@ -164,7 +192,7 @@ func writeNormalizedShareMod(ctx context.Context, item *ShareEntry, destination 
 				if err != nil {
 					return err
 				}
-				err = shareZipFile(writer, source.rel, shareReader{ctx, f})
+				err = shareZipFile(writer, source.rel, shareStream(ctx, f, "pack", source.rel, source.info.Size()))
 				f.Close()
 				if err != nil {
 					return err
@@ -187,9 +215,12 @@ func writeNormalizedShareMod(ctx context.Context, item *ShareEntry, destination 
 	if err != nil {
 		return "", err
 	}
+	if _, err = projection.cleanupManifest(item.file.rel); err != nil {
+		return "", err
+	}
 	if !projection.restructured {
 		err = shareWriteNew(destination, func(out *os.File) error {
-			_, err := io.Copy(out, shareReader{ctx, file})
+			_, err := io.Copy(out, shareStream(ctx, file, "copy", "", item.Bytes))
 			return errors.Join(err, ctx.Err())
 		})
 		return "standardized", err
@@ -208,7 +239,7 @@ func writeNormalizedShareMod(ctx context.Context, item *ShareEntry, destination 
 			if err != nil {
 				return err
 			}
-			if _, err = io.Copy(out, shareReader{ctx, in}); err != nil {
+			if _, err = io.Copy(out, shareStream(ctx, in, "pack", member.Name, int64(member.CompressedSize64))); err != nil {
 				return err
 			}
 		}
@@ -245,7 +276,7 @@ func verifyShareZIPContents(ctx context.Context, group map[string]*zip.File, rea
 		if err != nil {
 			return err
 		}
-		inputHash, err := shareFileHash(shareReader{ctx, source})
+		inputHash, err := shareFileHash(shareStream(ctx, source, "source", name, member.FileInfo().Size()))
 		source.Close()
 		if err != nil {
 			return err
@@ -254,7 +285,7 @@ func verifyShareZIPContents(ctx context.Context, group map[string]*zip.File, rea
 		if err != nil {
 			return err
 		}
-		outHash, err := shareFileHash(shareReader{ctx, out})
+		outHash, err := shareFileHash(shareStream(ctx, out, "target", name, member.FileInfo().Size()))
 		out.Close()
 		if err != nil {
 			return err

@@ -69,6 +69,7 @@ type SharePlanView struct {
 	Cards    int                   `json:"cards"`
 	Mods     int                   `json:"mods"`
 	Ready    int                   `json:"ready"`
+	Review   int                   `json:"awaiting_review,omitempty"`
 	Ignored  int                   `json:"ignored"`
 	Entries  []ShareEntry          `json:"entries"`
 	Total    int                   `json:"total,omitempty"`
@@ -105,6 +106,11 @@ func (a *App) putSharePlan(plan *sharePlan) SharePlanView {
 	a.share.plans[plan.ID] = plan
 	if plan.Kind != "import" {
 		a.share.completedID, a.share.completed = "", nil
+		for i := range plan.Entries {
+			if status := plan.Entries[i].Status; status == "review" || status == "stale" {
+				plan.Review++
+			}
+		}
 		return plan.organizationView()
 	}
 	view := plan.SharePlanView
@@ -551,13 +557,18 @@ func (a *App) ShareApplyPlan(id string) (logged ShareResult, logErr error) {
 			return result, err
 		}
 	}
+	var meter *shareMeter
+	if plan.Kind != "import" {
+		ctx, meter = a.share.trackPlan(ctx, plan)
+	}
+	current := 0
 	for i := range plan.Entries {
 		if ctx.Err() != nil {
 			result.Cancelled = true
 			break
 		}
 		item := &plan.Entries[i]
-		if i%16 == 0 || i+1 == len(plan.Entries) {
+		if meter == nil && (i%16 == 0 || i+1 == len(plan.Entries)) {
 			a.share.report("正在处理", i, len(plan.Entries), filepath.Base(item.Source))
 		}
 		if item.Status != "pending" {
@@ -566,6 +577,10 @@ func (a *App) ShareApplyPlan(id string) (logged ShareResult, logErr error) {
 				result.Review++
 			}
 			continue
+		}
+		if meter != nil {
+			current++
+			meter.next(item, current, plan.Ready)
 		}
 		copied, moved, err := executeShareItem(ctx, item, plan)
 		if err != nil {
@@ -632,6 +647,7 @@ func (a *App) ShareApplyPlan(id string) (logged ShareResult, logErr error) {
 	if plan.Kind == "cleanup" {
 		pruneShareMovedDirectories(plan, movedParents, &result)
 		var err error
+		a.share.report("正在保存整理报告", current, plan.Ready, "")
 		result.Report, err = saveShareCleanupReport(plan, result)
 		if err != nil {
 			return result, err
@@ -721,7 +737,7 @@ func executeShareItem(ctx context.Context, item *ShareEntry, plan *sharePlan) (c
 			if err != nil {
 				return false, false, err
 			}
-			hash, err := shareFileHash(shareReader{ctx, input})
+			hash, err := shareFileHash(shareStream(ctx, input, "hash", "", item.Bytes))
 			input.Close()
 			if err != nil {
 				return false, false, err
@@ -792,8 +808,8 @@ func executeShareItem(ctx context.Context, item *ShareEntry, plan *sharePlan) (c
 			input.Close()
 			return copied, false, err
 		}
-		a, e1 := shareFileHash(shareReader{ctx, input})
-		b, e2 := shareFileHash(shareReader{ctx, output})
+		a, e1 := shareFileHash(shareStream(ctx, input, "source", "", item.Bytes))
+		b, e2 := shareFileHash(shareStream(ctx, output, "target", filepath.Base(destination), item.Bytes))
 		input.Close()
 		output.Close()
 		if ctx.Err() != nil {

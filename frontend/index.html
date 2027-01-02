@@ -4289,8 +4289,13 @@
   <dialog class="share-dialog" id="share-work-dialog" aria-labelledby="share-work-title">
     <header><h2 id="share-work-title">正在处理</h2></header>
     <div class="share-dialog-body">
+      <p class="share-hint" id="share-work-file" data-onion-literal hidden></p>
       <progress id="share-work-progress" aria-label="正在处理" data-i18n-aria-label="share.work_progress.aria_label"></progress>
-      <p class="share-hint" id="share-work-file" hidden></p>
+      <div id="share-work-transfer" hidden>
+        <div class="share-work-stats"><span id="share-work-size"></span><strong id="share-work-rate"></strong></div>
+        <div class="share-work-stats"><span data-i18n="share.transfer.overall">总进度</span><span id="share-work-bytes"></span></div>
+        <progress id="share-work-total" aria-label="总进度" data-i18n-aria-label="share.transfer.overall"></progress>
+      </div>
     </div>
     <footer id="share-work-footer" hidden><button type="button" class="share-button" data-task-logs>查看运行日志</button><button type="button" class="share-button" id="share-work-cancel">取消</button></footer>
   </dialog>

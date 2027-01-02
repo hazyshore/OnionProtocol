@@ -1,6 +1,7 @@
 {
   "share.add_card_folder": "新增資料夾",
   "share.add_cards": "加入卡片",
+  "share.cleanup_review": "{count} 項待確認，保留原件",
   "share.cleanup_output.placeholder": "首次整理時選擇固定目錄",
   "share.cleanup_restore": "恢復清單",
   "share.cleanup_run": "執行整理",
@@ -65,5 +66,12 @@
   "share.view_grid.title": "封面檢視",
   "share.view_list.aria_label": "清單檢視",
   "share.view_list.title": "清單檢視",
-  "share.work_progress.aria_label": "正在處理"
+  "share.work_progress.aria_label": "正在處理",
+  "share.transfer.overall": "總進度",
+  "share.transfer.copy": "正在複製",
+  "share.transfer.pack": "正在打包 Mod",
+  "share.transfer.compare": "正在檢查重複檔案",
+  "share.transfer.hash": "正在計算檔案摘要",
+  "share.transfer.source": "正在驗證來源檔案",
+  "share.transfer.target": "正在驗證輸出檔案"
 }

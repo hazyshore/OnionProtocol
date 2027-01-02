@@ -270,6 +270,13 @@
 .share-dialog header { padding: 10px 16px; border-bottom: 1px solid var(--line); }
 .share-dialog h2 { font-size: 16px; }
 .share-dialog-body { display: grid; gap: 8px; padding: 14px 16px; }
+#share-work-dialog .share-dialog-body { grid-template-columns: minmax(0, 1fr); }
+#share-work-file { overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; }
+#share-work-dialog progress { width: 100%; accent-color: var(--accent); }
+#share-work-transfer { display: grid; gap: 7px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.share-work-stats { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.share-work-stats + .share-work-stats { margin-top: 6px; color: var(--muted); }
+#share-work-rate { color: var(--accent-dark); }
 .share-dialog textarea { width: 100%; min-height: min(240px, 46vh); resize: vertical; padding: 9px; border: 1px solid var(--share-field-border); border-radius: 8px; color: var(--ink); background: var(--share-tint); }
 .share-dialog footer { display: flex; justify-content: flex-end; gap: 7px; padding: 0 16px 14px; }
 #share-author-error { color: var(--danger); }

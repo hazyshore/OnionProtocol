@@ -1,6 +1,7 @@
 {
   "share.add_card_folder": "フォルダーを追加",
   "share.add_cards": "カードを追加",
+  "share.cleanup_review": "要確認の {count} 件は元の場所に残します",
   "share.cleanup_output.placeholder": "初回整理時に保存先を選択",
   "share.cleanup_restore": "Restore Manifest",
   "share.cleanup_run": "組織化",
@@ -65,5 +66,12 @@
   "share.view_grid.title": "カバービュー",
   "share.view_list.aria_label": "リスト表示",
   "share.view_list.title": "リスト表示",
-  "share.work_progress.aria_label": "処理"
+  "share.work_progress.aria_label": "処理",
+  "share.transfer.overall": "全体の進捗",
+  "share.transfer.copy": "コピー中",
+  "share.transfer.pack": "Mod をパック中",
+  "share.transfer.compare": "重複ファイルを確認中",
+  "share.transfer.hash": "チェックサムを計算中",
+  "share.transfer.source": "元ファイルを検証中",
+  "share.transfer.target": "出力ファイルを検証中"
 }

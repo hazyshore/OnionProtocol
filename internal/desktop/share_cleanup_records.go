@@ -161,7 +161,7 @@ func (d cleanupDuplicates) find(ctx context.Context, item *ShareEntry) (string, 
 		if err != nil {
 			return "", err
 		}
-		hash, err := shareFileHash(shareReader{ctx, f})
+		hash, err := shareFileHash(shareStream(ctx, f, "compare", "", item.Bytes))
 		f.Close()
 		if err != nil {
 			return "", err
@@ -178,7 +178,7 @@ func (d cleanupDuplicates) find(ctx context.Context, item *ShareEntry) (string, 
 			if err != nil {
 				continue
 			}
-			hash, err := shareFileHash(shareReader{ctx, input})
+			hash, err := shareFileHash(shareStream(ctx, input, "compare", filepath.Base(candidate.path), target.info.Size()))
 			input.Close()
 			if err != nil {
 				return "", err

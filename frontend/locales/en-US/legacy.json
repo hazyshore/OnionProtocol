@@ -7452,5 +7452,10 @@
   "插件受保护，请先在插件详情中临时解锁：{v0}": "Unlock the protected plugin in its details first: {v0}",
   "插件目录已变化，请重新扫描": "Plugin folder changed. Scan again.",
   "操作后无法满足硬依赖：{v0} → {v1}": "This would break a required dependency: {v0} → {v1}",
-  "此插件无需解锁": "This plugin does not need unlocking."
+  "此插件无需解锁": "This plugin does not need unlocking.",
+  "混合目录，保留 manifest.xml 和 abdata，不打包": "Mixed folder. Leaving manifest.xml and abdata in place without packing.",
+  "无法确认是独立 Mod，已保留原件": "Could not confirm a standalone Mod. Original kept.",
+  "未启用修复并打包 Mod，已保留原目录": "Mod repair and packing is off. Original folder kept.",
+  "Mod 目录在预览后发生变化，请重新扫描": "The Mod folder changed after preview. Scan again.",
+  "正在保存整理报告": "Saving organization report"
 }

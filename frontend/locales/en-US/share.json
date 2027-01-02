@@ -1,6 +1,7 @@
 {
   "share.add_card_folder": "Add folder",
   "share.add_cards": "Add cards",
+  "share.cleanup_review": "{count} need review and will stay in place",
   "share.cleanup_output.placeholder": "Choose a permanent folder on first use",
   "share.cleanup_restore": "Restore manifest",
   "share.cleanup_run": "Organize files",
@@ -65,5 +66,12 @@
   "share.view_grid.title": "Cover view",
   "share.view_list.aria_label": "List view",
   "share.view_list.title": "List view",
-  "share.work_progress.aria_label": "Processing"
+  "share.work_progress.aria_label": "Processing",
+  "share.transfer.overall": "Overall progress",
+  "share.transfer.copy": "Copying",
+  "share.transfer.pack": "Packing Mod",
+  "share.transfer.compare": "Checking for duplicates",
+  "share.transfer.hash": "Computing checksum",
+  "share.transfer.source": "Verifying source",
+  "share.transfer.target": "Verifying output"
 }

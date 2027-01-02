@@ -12,7 +12,7 @@ def check(browser, url):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("""
-    let applied = false;
+    let applied = false, applying = false;
     const total = 2101;
     function batch(offset) {
       return Array.from({length: Math.min(total-offset,500)}, (_,i)=>({
@@ -21,13 +21,23 @@ def check(browser, url):
         status:applied?"copied":"pending"
       }));
     }
-    const plan=()=>({id:"one",kind:"cleanup",output:"D:/out",total,ready:total,entries:batch(0)});
+    const plan=()=>({id:"one",kind:"cleanup",output:"D:/out",total,ready:total-1,awaiting_review:1,entries:batch(0)});
     window.go={desktop:{App:{
+      SettingsActiveLanguage:async()=>"zh-CN",
       SharePreviewOrganization:async()=>{await new Promise(r=>setTimeout(r,600));return plan()},
-      ShareProgress:async()=>({phase:"正在识别整理文件",current:800,total,file:"card.png"}),
+      ShareProgress:async()=>applying
+        ? {phase:"正在处理",current:1,total,file:"EROS",transfer:{
+            stage:"pack",member:"abdata/example.unity3d",size:14*2**30,read:2**30,
+            rate:96*2**20,processed:2**30,total:21*2**30}}
+        : {phase:"正在识别整理文件",current:800,total,file:"card.png"},
       ShareOrganizationPage:async (id,offset)=>batch(offset),
       ShareSetCleanupMove:async()=>plan(),
-      ShareApplyPlan:async()=>{applied=true;return {copied:total,entries:batch(0),output:"D:/out"}}
+      ShareApplyPlan:async()=>{
+        applying=true;
+        await new Promise(resolve=>window.finishOrganization=resolve);
+        applied=true;
+        return {copied:total,entries:batch(0),output:"D:/out"}
+      }
     }}};
     """)
     page.goto(url, wait_until="networkidle")
@@ -53,8 +63,16 @@ def check(browser, url):
     loc("#share-organize-details summary").click()
     expect(loc("#share-organize-results tbody tr")).to_have_count(101)
     loc("#share-cleanup-run").click()
-    expect(loc("#share-confirm-message")).to_contain_text("2101 项")
+    expect(loc("#share-confirm-message")).to_contain_text("2100 项 · 1 项待确认，保留原件")
     loc('#share-confirm-dialog [value="apply"]').click()
+    expect(loc("#share-work-title")).to_contain_text("正在打包 Mod · 1 / 2,101")
+    expect(loc("#share-work-file")).to_have_text("EROS / abdata/example.unity3d")
+    expect(loc("#share-work-size")).to_have_text("1 GB / 14 GB")
+    expect(loc("#share-work-rate")).to_have_text("96 MB/s")
+    expect(loc("#share-work-bytes")).to_have_text("1 GB / 21 GB")
+    assert loc("#share-work-progress").evaluate("el => el.position") == 1 / 14
+    assert loc("#share-work-total").evaluate("el => el.position") == 1 / 21
+    page.evaluate("window.finishOrganization()")
     expect(loc("#share-cleanup-run")).to_be_disabled()
     expect(loc("#share-organize-page")).to_have_value("1")
     loc("#share-organize-next").click()
