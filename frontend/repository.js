@@ -32,6 +32,7 @@
     check: '<path d="m5 12 4 4 10-10"/>', disabled: '<circle cx="12" cy="12" r="8"/><path d="m6 18 12-12"/>',
     alert: '<path d="M10.3 4.5 3 18a1.3 1.3 0 0 0 1.1 2h15.8A1.3 1.3 0 0 0 21 18L13.7 4.5a2 2 0 0 0-3.4 0ZM12 9v4m0 3h.01"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6c0-1-1-2-2-2H6C5 4 4 5 4 6v8c0 1 1 2 2 2h2"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.66 0l4-4a4 4 0 0 0-5.66-5.66l-2 2"/><path d="M14 10a4 4 0 0 0-5.66 0l-4 4a4 4 0 0 0 5.66 5.66l2-2"/>',
   };
   const countText = new Intl.NumberFormat("zh-CN");
   const dateText = new Intl.DateTimeFormat("zh-CN", { dateStyle:"short", timeStyle:"short" });
@@ -248,6 +249,111 @@
     return preview;
   }
 
+  const cardKinds = { character: "角色卡", coordinate: "服装卡", scene: "场景卡" };
+
+  const refDialog = el("mod-refcards");
+  const refBody = el("mod-refcards-body");
+  const refFooter = el("mod-refcards-footer");
+  const pendingRefs = new Map();
+  const refURLs = new Set();
+  let refLoading = 0;
+  const refObserver = new IntersectionObserver((entries) => {
+    for (const {target, isIntersecting} of entries) {
+      if (isIntersecting && target.isConnected && refDialog.open) {
+        pendingRefs.set(target, target.dataset.path);
+      } else {
+        pendingRefs.delete(target);
+      }
+    }
+    drainReferences();
+  }, {root: refBody});
+
+  function clearReferencePage() {
+    refObserver.disconnect();
+    pendingRefs.clear();
+    for (const url of refURLs) URL.revokeObjectURL(url);
+    refURLs.clear();
+    refBody.scrollTop = 0;
+  }
+
+  refDialog.addEventListener("close", () => {
+    if (refDialog.open) return;
+    clearReferencePage();
+    refBody.replaceChildren();
+    refFooter.replaceChildren();
+  });
+
+  function drainReferences() {
+    while (refDialog.open && refLoading < 3 && pendingRefs.size) {
+      const [art, path] = pendingRefs.entries().next().value;
+      pendingRefs.delete(art);
+      refObserver.unobserve(art);
+      refLoading++;
+      loadReferencingThumb(art, path).finally(() => {
+        refLoading--;
+        drainReferences();
+      });
+    }
+  }
+
+  async function loadReferencingThumb(holder, path) {
+    try {
+      const encoded = await api.ShareCardThumbnail(path);
+      if (!encoded || !refDialog.open || !holder.isConnected) return;
+      const bytes = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+      refURLs.add(url);
+      const img = dom("img");
+      img.alt = "";
+      img.decoding = "async";
+      img.addEventListener("error", () => img.remove(), {once:true});
+      img.src = url;
+      holder.replaceChildren(img);
+    } catch {
+      // A missing preview must not prevent other cards from loading.
+    }
+  }
+
+  function referenceGrid(cards) {
+    clearReferencePage();
+    const grid = dom("div", undefined, "mod-refcards-grid");
+    for (const card of cards) {
+      const cell = dom("div", undefined, "mod-refcard");
+      cell.title = card.path;
+      const art = dom("div", undefined, "mod-refcard-art");
+      art.dataset.path = card.path;
+      cell.append(art, dom("span", card.name, "mod-refcard-name"));
+      if (cardKinds[card.kind]) cell.append(dom("span", cardKinds[card.kind], "mod-refcard-kind"));
+      grid.append(cell);
+      refObserver.observe(art);
+    }
+    return grid;
+  }
+
+  async function showReferencingCards(item) {
+    const title = `引用「${item.name || item.file || item.guid}」的卡片`;
+    const summary = dom("p", "正在查询已检查的卡片…", "mod-hint");
+    summary.setAttribute("role", "status");
+    const results = dom("div");
+    const pagination = dom("div", undefined, "mod-plan-pagination");
+    clearReferencePage();
+    dialog("mod-refcards", title, [summary, results], [pagination, closeButton("mod-refcards")]);
+    let cards;
+    try {
+      cards = await api.ModRepositoryReferencingCards(item.guid);
+    } catch (error) {
+      summary.textContent = "查询失败，" + String(error?.message || error);
+      return;
+    }
+    if (!refDialog.open || !summary.isConnected) return;
+    if (!cards?.length) {
+      summary.textContent = "已检查的卡片中未找到引用。可在「Mod 缺失补全」中检查卡片，或在「Mod 仓库」中扫描未引用 Mod，再回来反查。";
+      return;
+    }
+    summary.textContent = `已检查的卡片中有 ${countText.format(cards.length)} 张引用此 Mod`;
+    paged(results, pagination, cards, referenceGrid, 40);
+  }
+
   async function unityThumbnail(id, revision) {
     const route = `/mods/unity/${encodeURIComponent(id)}`;
     const listing = await fetch(route);
@@ -390,12 +496,14 @@
     ];
     if (item.primary && item.primary !== item.guid) fields.splice(1, 0, ["主 GUID", item.primary]);
     const controls = dom("div", undefined, "mod-detail-actions");
+    const reference = icon(button("反查引用卡片", () => run(() => showReferencingCards(item))), "link");
+    reference.title = "反查引用该 Mod 的卡片";
     controls.append(icon(button("文件位置", () => run(() => api.ModRepositoryReveal(item.id))), "folder"),
       icon(button("复制 GUID", () => run(async () => {
         if (window.runtime?.ClipboardSetText) await window.runtime.ClipboardSetText(item.guid);
         else await navigator.clipboard.writeText(item.guid);
         if (selected?.id === item.id && el("mod-copy-status")) el("mod-copy-status").textContent = "已复制 GUID";
-      })), "copy"));
+      })), "copy"), reference);
     body.append(heading, dom("p", item.author || "作者未填写", "mod-hint"));
     const gameSource = item.sourceKey === "kk_mods" || item.sourceKey === "kks_mods";
     const state = dom("div", undefined, "mod-status-action");
@@ -571,9 +679,8 @@
     return holder;
   }
 
-  function paged(parent, pagination, items, buildTable) {
+  function paged(parent, pagination, items, buildTable, size = 160) {
     let offset = 0;
-    const size = 160;
     const range = dom("span", "", "mod-hint");
     range.setAttribute("role", "status");
     const previous = button("上一页", () => { offset -= size; paint(); });
