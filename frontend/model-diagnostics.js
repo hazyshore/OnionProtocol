@@ -37,7 +37,7 @@ export function inspectModel({meshes,info,report,settings,viewer,warnings,engine
       if(u.copy)copies++;
       if(mat.defines.OP_LINEAR_MAIN)linear++;
       if(u.shader)shaders.add(clean(u.shader));
-      if(u.shader&&shaderFamily(u.shader,info.game)==="fallback")unknown.push(u.shader);
+      if(u.shader&&shaderFamily(u.shader,info.game,info.kkltVersion)==="fallback")unknown.push(u.shader);
       if(mat.defines.OP_HAIR){
         hairCount++;
         if(mat.transparent&&mat.opacity===1&&!mat.depthWrite&&!u.copy)hair.push(name+" · "+u.name);
@@ -105,8 +105,9 @@ export function inspectModel({meshes,info,report,settings,viewer,warnings,engine
   const kkltBound=(native?.shaders||[]).filter(name=>name.startsWith("KKLT/"));
   const kkltMissing=fallback.filter(name=>name.startsWith("KKLT/"));
   if(kkltBound.length||kkltMissing.length)add("KKLT 着色器",kkltBound.length+" 种已绑定",[
+    ...(info.kkltVersion?["NightOwlZzz.KKLT "+info.kkltVersion]:[]),
     ...kkltBound,...kkltMissing.map(name=>name+" · 兼容材质"),
-    kkltMissing.length?"请检查 KK 的 NightOwlZzz.KKLT 1.6.4 和 MaterialEditor。":"",
+    kkltMissing.length?"请检查 KK 的 NightOwlZzz.KKLT 和 MaterialEditor。":"",
     "统计载入角色时的 Unity 绑定，不含之后的临时试改。"],kkltMissing.length>0);
   const azBound=(native?.shaders||[]).filter(name=>name.startsWith("Az/"));
   const azMissing=fallback.filter(name=>name.startsWith("Az/"));

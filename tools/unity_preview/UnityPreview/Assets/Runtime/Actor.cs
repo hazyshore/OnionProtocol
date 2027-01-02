@@ -77,6 +77,8 @@ using Obj=UnityEngine.Object;
     public AlignedSettings aligned;
     public WardrobeOverride replacement,portrait;
     public int edits;
+    public int[] bodyMasks;
+    [NonSerialized] public RenderTexture layeredMask;
     public int kind,eye,main,detail,mask,garmentBit,under,over,gradient,gloss,glintA,glintB;
     public float opacity,cutoff,order,amount,trim;
     public bool blend,depthWrite,face,iris,copied,sourceCull,meAlbedo;
@@ -441,13 +443,45 @@ internal sealed partial class Actor: IDisposable {
             maps.Add(id,img);return img;
         }catch{Obj.Destroy(img);throw;}
     }
+    Material maskMultiply;
+    // The first mask keeps its original RG channels. Additional garment
+    // masks are scalar visibility maps. Rebuild only on a clothing toggle.
+    public Texture CombinedMask(Surface s,int hidden){
+        if(!s.layeredMask||!maskMultiply)return null;
+        var old=RenderTexture.active;
+        try{
+            RenderTexture.active=s.layeredMask;
+            GL.Clear(false,true,Color.white);
+            if((s.garmentBit&hidden)==0)Graphics.Blit(Map(s.mask),s.layeredMask,maskMultiply);
+            for(int i=0;i<s.bodyMasks.Length;i+=2){
+                var map=Map(s.bodyMasks[i+1]);
+                if(map&&(s.bodyMasks[i]&hidden)==0)Graphics.Blit(map,s.layeredMask,maskMultiply);
+            }
+        }finally{RenderTexture.active=old;}
+        return s.layeredMask;
+    }
     Material MakeMaterial(Surface s,Shader shader,bool draft=false){
         var m=new Material(shader){name=s.name};
         if(draft)draftResources.Add(m);else Keep(m);
         m.SetTexture("_MainTex",Texture(s.main,Texture2D.whiteTexture));
         m.SetTextureScale("_MainTex",new Vector2(s.uv[0],s.uv[1]));
         m.SetTextureOffset("_MainTex",new Vector2(s.uv[2],s.uv[3]));
-        m.SetTexture("_Mask",Texture(s.mask,Texture2D.whiteTexture));
+        var primaryMask=Texture(s.mask,Texture2D.whiteTexture);
+        m.SetTexture("_Mask",primaryMask);
+        if(!draft&&s.mask>=0&&s.bodyMasks?.Length>0&&!s.layeredMask){
+            Require(s.bodyMasks.Length<=18&&s.bodyMasks.Length%2==0);
+            int w=primaryMask.width,h=primaryMask.height;
+            for(int i=1;i<s.bodyMasks.Length;i+=2){
+                var extra=Texture(s.bodyMasks[i],Texture2D.whiteTexture);
+                w=Math.Max(w,extra.width);h=Math.Max(h,extra.height);
+            }
+            var multiply=Resources.Load<Shader>("GarmentMask");
+            if(multiply&&multiply.isSupported){
+                if(!maskMultiply)maskMultiply=Keep(new Material(multiply));
+                var rt=Keep(new RenderTexture(Math.Min(w,2048),Math.Min(h,2048),0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear));
+                if(rt.Create())s.layeredMask=rt;
+            }
+        }
         var detail=Texture(s.detail,Texture2D.blackTexture);
         m.SetTexture("_Detail",s.detail>=0&&s.aligned?.srgbDetail==true?Albedo(s.detail):detail);
         m.SetTexture("_Under",Texture(s.under,Texture2D.blackTexture));

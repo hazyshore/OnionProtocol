@@ -32,6 +32,7 @@ func TestSceneDigest(t *testing.T) {
 	}{
 		{"packet", func() { in.packet[0]++ }},
 		{"outfit", func() { in.info.Outfit++ }},
+		{"KKLT edition", func() { in.info.KKLTVersion = "2.6B" }},
 		{"shoes", func() { in.info.Shoes++ }},
 		{"card", func() { in.token = "replaced" }},
 		{"game", func() { in.info.Game = "kks" }},

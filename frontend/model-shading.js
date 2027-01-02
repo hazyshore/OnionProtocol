@@ -1,7 +1,7 @@
 import {applyDrawState,earlyPlusAtlas,forwardState,splitEyeFringes} from "./model-draw-state.js";
 import * as T from "./vendor/model/three.js";
 import {shaderFamily,mappedUTSHosiery} from "./model-materials.js";
-import {garmentGroup,garmentMaskBit,convertedBra} from "./model-environment.js";
+import {garmentGroup,garmentMaskBit,hiddenGarments,convertedBra} from "./model-environment.js";
 import {modUniforms, modLighting, configureMod} from "./model-mod-shaders.js";
 
 const color = (channels, fallback=[1,1,1]) =>
@@ -622,7 +622,33 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
   const opShadowDepth=value(ambient?.[3]??.26), opShadowTone=value(0), opFeather=value(0);
   const opSkinShadowGain=value(.08);
   const opKeyLight=value(new T.Color(0xffffff)), opFillLight=value(new T.Color(0xffffff));
-  const coverage=new Map();
+  const coverage=new Map(),layeredMasks=new Map();
+  // The WebGL fallback shares a single sampler across colour, outline and
+  // depth. The ImageBitmaps have already been flipped during decoding.
+  function combineMasks(mat,u,extra){
+    const layers=[{bit:mat.userData.garmentBit,map:u.opMask.value},...extra];
+    const canvas=document.createElement("canvas");
+    for(const key of ["width","height"])canvas[key]=Math.min(2048,Math.max(...layers.map(x=>x.map.image[key])));
+    const ctx=canvas.getContext("2d"),map=new T.Texture(canvas);
+    map.flipY=false;
+    u.opMask.value=map;
+    u.opGarment=value(1);
+    let previous=-1;
+    function update(hidden){
+      if(previous===hidden)return;
+      previous=hidden;
+      ctx.globalCompositeOperation="source-over";
+      ctx.fillStyle="white";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.globalCompositeOperation="multiply";
+      for(const layer of layers)if(!(layer.bit&hidden))
+        ctx.drawImage(layer.map.image,0,0,canvas.width,canvas.height);
+      map.needsUpdate=true;
+    }
+    update(0);
+    layeredMasks.set(mat,update);
+    mat.addEventListener("dispose",()=>{layeredMasks.delete(mat);map.dispose();});
+  }
 
   async function cachedTexture(id, srgb=false, transform=null) {
     let image=images.get(id);
@@ -688,7 +714,7 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
   }
 
   async function material(input, part, meshName="", live=false) {
-    const family=shaderFamily(input.shader,info.game);
+    const family=shaderFamily(input.shader,info.game,info.kkltVersion);
     const hair=(part.role==="hair"&&!input.hairDecoration) || /kk(?:uts|uss)hair|main.hair|hair\w*plus|hair_main_sun/i.test(input.shader) ||
       family==="KKLT"&&/^KKLT\/Hair(?:Front)?$/.test(input.shader);
     const accessory=hair && part.role==="accessory" ? info.hairAccessories?.[part.partIndex] : null;
@@ -843,9 +869,19 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       part.role==="clothesPart"&&part.partIndex===0?"InnerMask":null;
     const coverageId=coverageName&&info.compatibility?.coverage?.[coverageName];
     let mask=slot("_AlphaMask");
-    if(coverageId&&!mask?.texture?.startsWith("me:")&&!mask?.draft?.bitmap){
+    const explicitMask=String(mask?.texture).startsWith("me:")||mask?.draft?.bitmap;
+    if(coverageId&&!explicitMask){
       images.set(coverageId,{id:coverageId,name:coverageName,textureId:coverageId});
       mask={...mask,texture:coverageId,fallback:mask?.texture,previewGarmentSlot:0};
+    }
+    // A ChaAlphaMask belongs to the garment, not necessarily the top.
+    // Explicit ME replacements retain ownership of their own AlphaMask.
+    const bodyMasks=coverageName==="BodyMask"&&!explicitMask?
+      Object.entries(info.compatibility?.bodyMasks||{}):[];
+    if(bodyMasks.length&&(!mask?.texture||mask.previewGarmentSlot==null)){
+      const [owner,id]=bodyMasks.shift();
+      images.set(id,{id,name:coverageName,textureId:id});
+      mask={property:"_AlphaMask",texture:id,previewGarmentSlot:+owner};
     }
     // A custom head can keep the stock lid and eye renderers for shape
     // animation but suppress their pixels using the prefab skin mask.
@@ -859,14 +895,24 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
       const strandMask=info.game==="kk"&&hair&&mask.previewGarmentSlot==null&&
         /^(?:Shader Forge\/main_hair(?:_front)?|xukmi\/Hair(?:Front)?Plus(?:Tess)?(?:Reflect)?)$/i.test(input.shader);
       u.opMaskChannels=value(new T.Vector2(input.floats?._alpha_a??1,input.floats?._alpha_b??(strandMask?0:1)));
-      // PPCAM uses a single visibility channel. Stock material defaults can
-      // disable both mask channels on a top with no original AlphaMask.
-      if(mask.texture==="coverage-ppcam-top"&&!changed("_alpha_a")&&!changed("_alpha_b"))
+      // PPCAM and ChaAlphaMask use scalar visibility, even when the
+      // original material had both alpha channels disabled.
+      if((mask.texture==="coverage-ppcam-top"||String(mask.texture).startsWith("coverage-cha-"))&&!changed("_alpha_a")&&!changed("_alpha_b"))
         u.opMaskChannels.value.set(1,0);
       mat.userData.garmentBit=garmentMaskBit(mask.previewGarmentSlot);
+      if(bodyMasks.length&&u.opMask){
+        const layers=[];
+        for(const [owner,id] of bodyMasks){
+          images.set(id,{id,name:coverageName,textureId:id});
+          const map=await texture(id);
+          if(map)layers.push({bit:garmentMaskBit(+owner),map});
+        }
+        if(layers.length)mat.userData.bodyMasks=layers;
+      }
       const garment=garmentGroup(mask.previewGarmentSlot);
       if (garment && !coverage.has(garment)) coverage.set(garment,value(1));
       u.opGarment=coverage.get(garment)||value(1);
+      if(!textureSource&&mat.userData.bodyMasks)combineMasks(mat,u,mat.userData.bodyMasks);
       if (u.opMask) {
         const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
         depth.defines={USE_UV:1};
@@ -1268,6 +1314,10 @@ export function createShading(images, info, globals, useEdits=true, maxAnisotrop
     opKeyLight.value.fromArray(lighting.key);
     opFillLight.value.fromArray(lighting.fill);
     for (const [group,uniform] of coverage) uniform.value=parts.state(group)==="false"?0:1;
+    if(layeredMasks.size){
+      const hidden=hiddenGarments(parts);
+      for(const update of layeredMasks.values())update(hidden);
+    }
     opUseLookup.value=useLookup?1:0;
     opLine.value=line;
     opShadows.value=shadows ? 1 : 0;

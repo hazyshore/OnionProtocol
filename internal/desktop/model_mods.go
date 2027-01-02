@@ -567,6 +567,11 @@ func modelZipLookup(mod ModRow, category, slot int, piece modelFields, match fun
 		piece["slot"], piece["asset"], piece["bundle"] = slot, row["MainData"], bundle
 		piece["path"], piece["size"], piece["modified"] = mod.Path, info.Size(), info.ModTime().UnixNano()
 		piece["bundleReference"], piece["runtimeTextures"] = row["MainAB"], row
+		if piece["role"] == "clothes" {
+			if mask := garmentBodyMaskFor(archive, category, slot); mask != nil {
+				piece["chaBodyMask"] = mask
+			}
+		}
 		return true
 	}
 	return false

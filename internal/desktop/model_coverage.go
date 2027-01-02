@@ -1,9 +1,12 @@
 package desktop
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/xml"
 	"image/png"
+	"io"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -11,6 +14,85 @@ import (
 	"strings"
 	"time"
 )
+
+// ChaAlphaMask declarations live in the owning zipmod, separate from
+// the ordinary top-only OverBodyMask columns. A mask belongs to exactly
+// one category/slot and may point to a second bundle in the same archive.
+type garmentBodyMask struct {
+	Category int    `xml:"category"`
+	ID       int    `xml:"id"`
+	Bundle   string `xml:"abPath"`
+	Asset    string `xml:"abBodyMaskName"`
+}
+
+func garmentBodyMaskFor(z *zip.Reader, category, slot int) *garmentBodyMask {
+	if category < 105 || category > 112 || slot <= 0 {
+		return nil
+	}
+	for _, entry := range z.File {
+		if !strings.EqualFold(entry.Name, "manifest.xml") || entry.UncompressedSize64 > 2<<20 {
+			continue
+		}
+		f, err := entry.Open()
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		var manifest struct {
+			Masks []garmentBodyMask `xml:"ChaAlphaMask>mask"`
+		}
+		if xml.NewDecoder(io.LimitReader(f, 2<<20)).Decode(&manifest) != nil {
+			return nil
+		}
+		var found *garmentBodyMask
+		for _, m := range manifest.Masks {
+			if m.Category != category || m.ID != slot {
+				continue
+			}
+			m.Asset = strings.TrimSpace(m.Asset)
+			m.Bundle = previewBundleKey("abdata/" + strings.TrimSpace(m.Bundle))
+			if m.Asset == "" || m.Asset == "0" || len(m.Asset) > 256 || strings.ContainsAny(m.Asset, "\x00/\\") || m.Bundle == "" || found != nil {
+				return nil
+			}
+			found = &m
+		}
+		return found
+	}
+	return nil
+}
+
+func (a *App) garmentBodyMasks(ctx context.Context, root, game string, ch modelFields, materials *modelMaterialSet) map[int]string {
+	dir := unityExecutableDir()
+	if dir == "" {
+		return nil
+	}
+	mods := a.repository.configuredPath(game + "_mods")
+	if mods == "" {
+		mods = filepath.Join(root, "mods")
+	}
+	exe := filepath.Join(dir, "OnionBindings", "OnionBindings.exe")
+	limited, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result := map[int]string{}
+	for _, p := range ch["pieces"].([]modelFields) {
+		mask, _ := p["chaBodyMask"].(*garmentBodyMask)
+		index, ok := p["index"].(int)
+		if !ok || index < 0 || index > 8 || mask == nil || p["role"] != "clothes" || p["slot"] != mask.ID || p["categoryNo"] != mask.Category || limited.Err() != nil {
+			continue
+		}
+		ref := maps.Clone(p)
+		ref["bundle"] = mask.Bundle
+		data, err := readAccessoryData(limited, exe, mods, ref, "--mask", mask.Asset)
+		if err != nil {
+			continue
+		}
+		// ChaAlphaMask and PPCAM both paint the hidden region white.
+		if id := materials.outfitTexture("coverage-cha-"+strconv.Itoa(index), ppcamVisibility(data)); id != "" {
+			result[index] = id
+		}
+	}
+	return result
+}
 
 var previewMaskNames = []string{"BodyMask", "BraMask", "InnerMask"}
 

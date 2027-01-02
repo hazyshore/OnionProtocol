@@ -1,11 +1,13 @@
 package desktop
 
 import (
+	"archive/zip"
 	"bytes"
 	"image"
 	"image/color"
 	"image/png"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -158,5 +160,41 @@ func TestGarmentLayerSlots(t *testing.T) {
 	got = set.garmentLayers(table)
 	if len(got) != 3 || got["clothes/4"] != (outfitLayer{Override: true}) || len(set.textures) != 2 {
 		t.Fatal(got)
+	}
+}
+
+func TestGarmentBodyMaskManifest(t *testing.T) {
+	const row = `<mask><category>110</category><id>91</id><abPath>Chara/Mask.unity3d</abPath><abBodyMaskName>Ring_mab</abBodyMaskName></mask>`
+	archive := func(xml string) *zip.Reader {
+		t.Helper()
+		var buf bytes.Buffer
+		w := zip.NewWriter(&buf)
+		out, err := w.Create("manifest.xml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = out.Write([]byte("<manifest><ChaAlphaMask>" + xml + "</ChaAlphaMask></manifest>")); err != nil {
+			t.Fatal(err)
+		}
+		if err = w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		z, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return z
+	}
+	z := archive(row)
+	if m := garmentBodyMaskFor(z, 110, 91); m == nil || m.Asset != "Ring_mab" || m.Bundle != "abdata/chara/mask.unity3d" {
+		t.Fatal(m)
+	}
+	if garmentBodyMaskFor(z, 111, 91) != nil || garmentBodyMaskFor(z, 110, 92) != nil {
+		t.Fatal("wrong category or slot")
+	}
+	for _, bad := range []string{row + row, strings.Replace(row, "Chara/", "../", 1), strings.Replace(row, "Ring_mab", "../Ring_mab", 1), row[:12]} {
+		if garmentBodyMaskFor(archive(bad), 110, 91) != nil {
+			t.Fatal(bad)
+		}
 	}
 }

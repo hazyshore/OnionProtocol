@@ -23,11 +23,8 @@ internal sealed partial class NativeWardrobe {
             name.StartsWith("_EmissionMap",StringComparison.Ordinal);
     }
     internal static void ProfileInputs(Actor actor,Material m,Surface s){
-        // KKLT 1.6.4's MaterialEditor manifest switches rim lighting off
-        // before applying card values, unlike a bare Unity material.
         bool kklt=m.shader.name.StartsWith("KKLT/",StringComparison.Ordinal);
         if(kklt){
-            if(m.HasProperty("_UseRim"))m.SetFloat("_UseRim",0);
             if(m.shader.name=="KKLT/Hair"||m.shader.name=="KKLT/HairFront"){
                 void Tint(string key,float[] rgb){
                     if(m.HasProperty(key)&&rgb?.Length>=3)m.SetColor(key,new Color(rgb[0],rgb[1],rgb[2],1));
@@ -41,7 +38,7 @@ internal sealed partial class NativeWardrobe {
         }else actor.programs.AzDefaults(m);
         if(s.main>=0&&m.HasProperty("_MainTex")){
             var raw=actor.Albedo(s.main,s.aligned?.linearMain==true);
-            m.SetTexture("_MainTex",kklt&&s.meAlbedo?actor.KkltAtlas(raw,false):raw);
+            m.SetTexture("_MainTex",kklt&&s.meAlbedo?actor.KkltAtlas(m.shader.name,raw,false):raw);
             if(s.uv?.Length==4){
                 m.mainTextureScale=new Vector2(s.uv[0],s.uv[1]);
                 m.mainTextureOffset=new Vector2(s.uv[2],s.uv[3]);
@@ -72,7 +69,10 @@ internal sealed partial class NativeWardrobe {
         var m=new Material(program){name=original.name};
         try{
             bool kklt=spec.shader.StartsWith("KKLT/",StringComparison.Ordinal);
-            if(kklt)spec.Initialize(actor,m);
+            if(kklt){
+                actor.programs.KkltDefaults(m);
+                spec.Initialize(actor,m);
+            }
             ProfileInputs(actor,m,surface);
             if(!kklt)spec.Initialize(actor,m);
             if((surface.over>=0||surface.under>=0)&&actor.portrait!=null&&m.HasProperty("_MainTex")){
@@ -89,7 +89,15 @@ internal sealed partial class NativeWardrobe {
                 }
             }else written=plugins.SetWardrobeValues(m,spec.props);
             spec.ApplyKeywords(m);
-            pairs.Add(new Pair{profiled=true,custom=true,skin=spec.shader=="KKLT/Skin",renderer=view,slot=slot,original=original,stock=m,raw=m.mainTexture??Texture2D.whiteTexture});
+            var pair=new Pair{profiled=true,custom=true,skin=spec.shader=="KKLT/Skin"||spec.shader=="KKLT/SkinTess",renderer=view,slot=slot,original=original,stock=m,raw=m.mainTexture??Texture2D.whiteTexture};
+            pairs.Add(pair);
+            if(spec.shader=="KKLT/Hair"){
+                var coverage=Resources.Load<Shader>("NativeCoverage");
+                if(coverage&&coverage.isSupported&&coverage.passCount>1){
+                    pair.coverage=new Material(coverage);
+                    coveragePairs.Add(pair);
+                }
+            }
             if(m.renderQueue>2500)NeedsOpaqueCoverage=true;
             else if(surface.blend)earlyBlend=true;
             Properties+=written;

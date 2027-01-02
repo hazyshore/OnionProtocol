@@ -79,11 +79,28 @@ using Obj=UnityEngine.Object;
 // Per-player shader sources. Never use a card value as a file path, assembly
 // name or shader source. Each shader must also match its actual Unity name.
 internal sealed partial class WardrobeShaders : IDisposable {
-    // NightOwlZzz.KKLT 1.6.4 is a KK shader pack. No executable shader
-    // data or arbitrary bundle path is ever taken from a character card.
+    // Only paired manifest and bundle digests from KkltPackages are trusted.
     const string KkltBundle="shader/kklt/kklt.unity3d";
-    const string KkltDigest="91fa44f1f3f3759e1a1f80a2573487c637f87c534c82e26cb34a67b21e163c76";
-    const string KkltManifest="683e33dd8ceb933e734b6b11054232f3723e93d4be3c11dcb28e3debb74cafca";
+    readonly Dictionary<string,WardrobeProperty[]> kkltDefaults=new Dictionary<string,WardrobeProperty[]>();
+    public void KkltDefaults(Material m){
+        if(kkltDefaults.TryGetValue(m.shader.name,out var defaults))WardrobeOverride.ApplyValues(m,defaults);
+    }
+    // Older manifests override Unity defaults. Newer editions can nest the
+    // same properties inside Category/Subcategory and omit DefaultValue.
+    static WardrobeProperty[] ManifestDefaults(XmlElement shader){
+        var fields=new List<WardrobeProperty>();
+        foreach(XmlElement p in shader.SelectNodes(".//Property[@DefaultValue]")){
+            string raw=p.GetAttribute("DefaultValue");
+            if(raw.Length==0)continue;
+            var values=Array.ConvertAll(raw.Split(','),v=>float.Parse(v,System.Globalization.CultureInfo.InvariantCulture));
+            var field=new WardrobeProperty{name="_"+p.GetAttribute("Name")};
+            if(values.Length==4)field.color=values;
+            else if(values.Length==1)field.scalar=values[0];
+            else continue;
+            fields.Add(field);
+        }
+        return fields.ToArray();
+    }
     public static bool Profiled(string name)=>name!=null&&(name.StartsWith("Az/",StringComparison.Ordinal)||name.StartsWith("KKLT/",StringComparison.Ordinal));
     readonly string root,game;
     string alternate;
@@ -150,16 +167,24 @@ internal sealed partial class WardrobeShaders : IDisposable {
         using(var zip=ZipFile.OpenRead(path))
         using(var xml=(zip.GetEntry("manifest.xml")??throw new InvalidDataException("Manifest absent")).Open())
         using(var input=(zip.GetEntry("abdata/"+name)??throw new InvalidDataException("Shader asset absent")).Open()){
-            byte[] data=Read(input,8<<20);
-            if(CardDigest.Hex(data)!=digest)throw new InvalidDataException(key+" version mismatch");
             var manifest=Read(xml,2<<20);
-            if(key=="KKLT"&&CardDigest.Hex(manifest)!=KkltManifest)throw new InvalidDataException("KKLT manifest mismatch");
+            string version=null;
+            if(key=="KKLT"){
+                if(!KkltPackages.TryGetValue(CardDigest.Hex(manifest),out var pin)||
+                   !string.IsNullOrEmpty(kkltVersion)&&pin.version!=kkltVersion)
+                    throw new InvalidDataException("KKLT manifest mismatch");
+                version=pin.version;
+                digest=pin.bundle;
+            }
+            byte[] data=Read(input,key=="KKLT"?24<<20:8<<20);
+            if(CardDigest.Hex(data)!=digest)throw new InvalidDataException(key+" version mismatch");
+            if(key=="KKLT")Debug.Log("WARDROBE KKLT "+version);
             Register(key,manifest,data,name);
         }
     }
     public void Probe(){
         if(game=="KK"){
-            OpenPackage("KKLT",KkltBundle,KkltDigest);
+            OpenPackage("KKLT",KkltBundle,null);
             foreach(var id in names.Keys.Where(k=>k.StartsWith("KKLT|",StringComparison.Ordinal)).ToArray()){
                 var name=id.Substring(5);
                 Debug.Log("PROBE shader "+name+" supported="+(Resolve(name)!=null));
@@ -193,6 +218,7 @@ internal sealed partial class WardrobeShaders : IDisposable {
             if(!string.Equals(entry.GetAttribute("AssetBundle"),bundleName,StringComparison.OrdinalIgnoreCase))continue;
             var shader=entry.GetAttribute("Name");
             names[key+"|"+shader]=entry.GetAttribute("Asset");
+            if(key=="KKLT")kkltDefaults[shader]=ManifestDefaults(entry);
         }
         var bundle=AssetBundle.LoadFromMemory(data);
         if(!bundle)throw new InvalidDataException("Shader bundle rejected");
@@ -271,7 +297,7 @@ internal sealed partial class WardrobeShaders : IDisposable {
                     OpenPackage(pack.key,pack.bundle,pack.hash,pack);
                 }else if(game=="KK"&&target.StartsWith("KKLT/",StringComparison.Ordinal)){
                     key="KKLT";
-                    OpenPackage(key,KkltBundle,KkltDigest);
+                    OpenPackage(key,KkltBundle,null);
                 }else{
                     if(!sources.Any(s=>s.target==target&&s.game==game))return null;
                     key=target;

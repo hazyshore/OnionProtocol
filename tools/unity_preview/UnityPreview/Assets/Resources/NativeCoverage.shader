@@ -25,5 +25,18 @@ Shader "Onion/NativeCoverage" {
     return float4(0,0,0,a*(1-a));
   }
   ENDCG
- }}
+ }
+ // KKLT Hair writes the cutout ramp into alpha even for opaque RGB.
+ // Only samples that actually wrote depth should cover the background.
+ Pass {
+  Cull Off ZTest Equal ZWrite Off ColorMask A Blend Off
+  CGPROGRAM
+  #pragma vertex vert
+  #pragma fragment frag
+  #include "UnityCG.cginc"
+  float4 vert(appdata_base v):SV_POSITION { return UnityObjectToClipPos(v.vertex); }
+  float4 frag():SV_Target { return float4(0,0,0,1); }
+  ENDCG
+ }
+ }
 }

@@ -94,8 +94,16 @@ internal sealed partial class NativeWardrobe:IDisposable {
             var view=pair.renderer;
             if(!view||!view.enabled||!view.gameObject.activeInHierarchy)continue;
             view.GetSharedMaterials(liveSlots);
-            if(pair.slot>=liveSlots.Count||liveSlots[pair.slot]!=pair.stock)continue;
-            coverageCommands.DrawRenderer(view,pair.coverage,pair.slot,0);
+            if(pair.slot>=liveSlots.Count)continue;
+            var live=liveSlots[pair.slot];
+            if(pair.profiled){
+                // Include live ME edits, but never fill see-through bangs
+                // or a material switched to transparent blending.
+                if(!live||live.shader!=pair.stock.shader||live.renderQueue>2500||
+                   live.HasProperty("_ZWrite")&&live.GetFloat("_ZWrite")==0||
+                   live.HasProperty("_DstBlend")&&live.GetInt("_DstBlend")!=0)continue;
+                coverageCommands.DrawRenderer(view,pair.coverage,pair.slot,1);
+            }else if(live==pair.stock)coverageCommands.DrawRenderer(view,pair.coverage,pair.slot,0);
         }
         return coverageCommands;
     }

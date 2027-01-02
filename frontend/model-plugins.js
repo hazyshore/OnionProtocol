@@ -26,6 +26,7 @@ export function preparePreview(info,state) {
     ShoulderRotatorEnabled:state.shoulders??data.ik.ShoulderRotatorEnabled}:null;
   const compatibility={hideExtra:state.extra===false,parents:state.parents===false?null:data.parents,
     hairShadows:data.hairShadows&&state.hairShadows!==false,
+    bodyMasks:state.coverage===false?null:data.bodyMasks,
     coverage:state.coverage===false?null:data.coverage,
     fullBraMask:state.coverage!==false&&data.fullBraMask===true,
     garments:state.overlays===false?null:data.garments,
@@ -77,7 +78,7 @@ export function pluginRows(info,viewer,state) {
   if(data.extra)rows.push(["extra","MoreAccessories",true,"扩展饰品",`载入 ${stats.extra} / ${data.extra} 个槽位`]);
   if(data.hairShadows&&report.frontPasses)rows.push(["hairShadows","Hair Shadows Fix",true,"前发材质队列",`${report.frontPasses} 个材质 · 存档覆盖优先`]);
   if(data.fit)rows.push(["fit","Pushup",true,"衣装体型",data.fit.source+(data.fit.applied?(data.fit.advanced?" · 高级":" · 基础"):" · 未应用")]);
-  if(data.coverage)rows.push(["coverage","衣装遮罩",true,"身体与内搭",`已解析 ${Object.keys(data.coverage).length} 张`]);
+  if(data.coverage||data.bodyMasks)rows.push(["coverage","衣装遮罩",true,"身体与内搭",`已解析 ${Object.keys(data.coverage||{}).length+Object.keys(data.bodyMasks||{}).length} 张`]);
   if(data.parentCount)rows.push(["parents","饰品挂点",true,"自定义父骨骼",`匹配 ${stats.parents} / ${data.parentCount} 个`]);
   if(data.accessoryPhysics?.length)rows.push(["accessoryPhysics","Dynamic Bone Editor",true,"饰品骨链",
     `匹配 ${stats.accessoryPhysics||0} / ${data.accessoryPhysics.length} 条`]);

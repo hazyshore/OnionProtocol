@@ -897,15 +897,14 @@ func (s *unitySession) run(ctx context.Context, app *App, base, root, game, path
 		args = append(args, "-plugins", "effects", "-previewPlugins", strings.Join(builtin, ","))
 	}
 	stageAz := func(late bool) error {
-		paths := app.previewShaderPackages(ctx, game, root)
-		slices.Sort(paths)
+		paths, version := app.previewShaderPackages(ctx, game, root).selectKKLT(app.model.kklt.versionOf)
 		shaders = append(shaders, paths...)
 		pack := app.repository.previewShaderPackage(game, root)
 		if pack != "" {
 			shaders = append(shaders, pack)
 		}
 		if len(paths) > 0 || pack != "" {
-			data, _ := json.Marshal(map[string]any{"paths": paths, "shaderPack": pack})
+			data, _ := json.Marshal(map[string]any{"paths": paths, "shaderPack": pack, "kkltVersion": version})
 			if err := os.WriteFile(filepath.Join(work, "az.json"), data, 0600); err != nil {
 				return err
 			}

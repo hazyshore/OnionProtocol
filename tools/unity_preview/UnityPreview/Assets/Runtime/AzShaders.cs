@@ -13,12 +13,14 @@ internal sealed partial class WardrobeShaders {
             this.game=game;key="Az."+family;this.bundle=bundle;this.hash=hash;this.cookie=cookie;this.targets=targets;
         }
     }
-    [Serializable] sealed class AzFiles { public string[] paths=Array.Empty<string>();public string shaderPack=""; }
+    [Serializable] sealed class AzFiles { public string[] paths=Array.Empty<string>();public string shaderPack="",kkltVersion=""; }
+    string kkltVersion;
     string[] azFiles=Array.Empty<string>();
     public void ConfigureAz(string directory){
         var f=new FileInfo(Path.Combine(directory,"az.json"));
         if(!f.Exists||f.Length>65536)return;
         var sources=JsonUtility.FromJson<AzFiles>(File.ReadAllText(f.FullName));
+        kkltVersion=sources.kkltVersion;
         azFiles=sources.paths??Array.Empty<string>();
         if(!string.IsNullOrEmpty(sources.shaderPack))alternate=sources.shaderPack;
     }

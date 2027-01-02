@@ -18,6 +18,7 @@ type modelRigNode struct {
 	Parent int
 }
 type modelCompatibility struct {
+	BodyMasks        map[int]string         `json:"bodyMasks,omitempty"`
 	Garments         map[string]outfitLayer `json:"garments,omitempty"`
 	Coverage         map[string]string      `json:"coverage,omitempty"`
 	FullBraMask      bool                   `json:"fullBraMask,omitempty"`

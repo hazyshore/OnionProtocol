@@ -313,6 +313,7 @@ export function unityMaterial(mat,source,eye,tex){
     highlightA:irisProfile?eyeColor(1):null,highlightB:irisProfile?eyeColor(2):null,
     draw:unityDrawState(mat.userData.draw,source,eye),kind,eye,name:source.name,main:tex(mat.map),detail:tex(get(kind===1?"opDetail":"opClothDetail")),
     edits:["_Color","_ShadowColor","_alpha"].reduce((v,k,i)=>source.edited?.has(k)?v|(1<<i):v,0),
+    bodyMasks:mat.userData.bodyMasks?.flatMap(({bit,map})=>[bit,tex(map)]),
     mask:tex(get("opMask")),garmentBit:mat.userData.garmentBit||0,channels:get("opMaskChannels")?.toArray()||[1,1],
     under:tex(get("opUnder")),over:tex(get("opOver")),gradient:tex(get("opColourMask")),gloss:tex(get("opGloss")),
     root:rgb(get("opRoot")),tip:rgb(get("opTip")),color:rgb(mat.color),shadow:rgb(get("opShade")),

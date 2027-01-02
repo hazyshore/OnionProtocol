@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {defaults,pluginRows,preparePreview} from "../frontend/model-plugins.js";
+import {unityMaterial} from "../frontend/model-unity-material.js";
 import {createShading} from "../frontend/model-shading.js";
 import {applyAccessoryPhysics,applyDistributions} from "../frontend/model-compat.js";
 
@@ -121,4 +122,29 @@ test("historical captures never enter the default material path",()=>{
   assert.equal(preparePreview(card,{...defaults,maker:true}).maker,card.maker);
   assert.equal(preparePreview(card,{...defaults,maker:true,materials:false}).maker,null);
   assert.equal(pluginRows(card,viewer,defaults).find(x=>x.key==="maker").active,false);
+});
+
+test("ChaAlphaMask follows the owning garment, composes with tops and respects ME overrides",async t=>{
+  const info={game:"kk",compatibility:{bodyMasks:{5:"coverage-cha-5",6:"coverage-cha-6"}}};
+  const source={id:"skin",name:"cf_m_body",shader:"Shader Forge/main_skin",
+    textures:[],colors:{_Color:[1,1,1,1]},floats:{_alpha_a:0,_alpha_b:0}};
+  const load=async(data,material=source)=>{
+    const images=new Map([["me:3",{id:"me:3",textureId:"me:3"}]]);
+    const shading=createShading(images,data,{},true,1,image=>({width:8,height:8,index:{"me:3":3,"coverage-cha-5":5,"coverage-cha-6":6,"coverage-BodyMask":10}[image.textureId]}));
+    t.after(()=>shading.dispose());
+    const mat=await shading.material(material,{role:"body",partIndex:0});
+    return unityMaterial(mat,material,0,map=>map?.image?.index??-1);
+  };
+  const active=await load(preparePreview(info,{}));
+  assert.equal(active.mask,5);
+  assert.equal(active.garmentBit,32);
+  assert.deepEqual(active.channels,[1,0]);
+  assert.deepEqual(active.bodyMasks,[64,6]);
+  assert.equal((await load(preparePreview(info,{coverage:false}))).mask,-1);
+  const top=await load({...info,compatibility:{...info.compatibility,coverage:{BodyMask:"coverage-BodyMask"}}});
+  assert.equal(top.mask,10);
+  assert.deepEqual(top.bodyMasks,[32,5,64,6]);
+  const manual=await load(info,{...source,edited:new Set(["_AlphaMask"]),textures:[{property:"_AlphaMask",texture:"me:3"}]});
+  assert.equal(manual.mask,3);
+  assert.equal(manual.bodyMasks,undefined);
 });

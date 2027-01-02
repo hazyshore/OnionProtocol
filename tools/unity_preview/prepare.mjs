@@ -116,7 +116,7 @@ if(hierarchy)rig.nodes.forEach(boneID);
 // Only serialize data here. The player decides which local bundles to open.
 function materialOverride(item,source,portrait=false,plan=null,body=false) {
   const part=item.previewPart;
-  const profile=packageProfile(source.shader,info.game);
+  const profile=packageProfile(source.shader,info.game,info.kkltVersion);
   if(profile&&portrait)return null;
   if(!part||!profile&&(item.objImport||source.copied||source.insideFringe))return null;
   // Only switch a surface set to native fabric when the author requests
@@ -225,7 +225,7 @@ function materialID(mat,item,source,repeated) {
   data.alignedReason=alignedReason(info.game,item.previewPart,source,data);
   const route=nativeSurfacePlan(info.game,item.previewPart,source,data,data.alignedReason,repeated);
   const keepAligned=data.alignedReason&&!route;
-  data.replacement=keepAligned||route?.contour||route?.cutout||mat.defines.OP_GARMENT_LAYER&&!packageProfile(source.shader,info.game)?null:
+  data.replacement=keepAligned||route?.contour||route?.cutout||mat.defines.OP_GARMENT_LAYER&&!packageProfile(source.shader,info.game,info.kkltVersion)?null:
     materialOverride(item,source,false,route,nativeBodyLayers(item.previewPart,source,data));
   if(auditMaterials)data.audit={
     shader:source.shader,edited:[...(source.edited||[])],keywords:source.keywords||"",
@@ -328,7 +328,7 @@ for(const {mesh,item,ids} of geometry){
     }
   }
   const skinChannels=!item.objImport&&ids.some(i=>materials[i].kind===2&&!materials[i].face&&
-    ["KKUTS","KKLT/Skin"].includes(materials[i].replacement?.shader))?[2,3].map(n=>{
+    ["KKUTS","KKLT/Skin","KKLT/SkinTess"].includes(materials[i].replacement?.shader))?[2,3].map(n=>{
       const channel=item.geometry.uv?.[n];
       return channel?.[1]===a.position.count*8?write(new Float32Array(geo,channel[0],a.position.count*2)):-1;
     }):undefined;

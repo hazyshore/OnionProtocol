@@ -54,8 +54,8 @@ public sealed partial class PreviewPlayer {
                 var main=cut&&m.HasProperty("_MainTex")?m.GetTexture("_MainTex"):null;
                 var st=main?m.GetTextureScale("_MainTex"):Vector2.one;
                 var uv=main?m.GetTextureOffset("_MainTex"):Vector2.zero;
-                var mask=s.mask>=0&&s.channels?.Length>=2?current.Map(s.mask):null;
-                bool covered=mask&&(s.garmentBit==0||(previousHidden&s.garmentBit)==0);
+                Texture mask=s.layeredMask?(Texture)s.layeredMask:s.mask>=0&&s.channels?.Length>=2?current.Map(s.mask):null;
+                bool covered=mask&&(s.layeredMask||s.garmentBit==0||(previousHidden&s.garmentBit)==0);
                 cb.SetGlobalTexture("_RLMain",main?main:Texture2D.whiteTexture);
                 cb.SetGlobalTexture("_RLMask",covered?mask:Texture2D.whiteTexture);
                 cb.SetGlobalVector("_RLTransform",new Vector4(st.x,st.y,uv.x,uv.y));

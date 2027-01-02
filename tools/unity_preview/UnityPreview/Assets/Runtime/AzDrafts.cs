@@ -9,7 +9,10 @@ internal sealed partial class Actor {
     Material kkltTransfer;
     // Match the KK MaterialEditor colour upload. Use a separate view so
     // sharing this PNG with a mask or another program cannot change it.
-    internal Texture KkltAtlas(Texture map,bool draft){
+    internal Texture KkltAtlas(string shader,Texture map,bool draft){
+        // Hitomi samples the colour texture directly, just like a game iris.
+        // A second gamma decode darkens only the eyes with ME overrides.
+        if(shader=="KKLT/Hitomi")return map;
         if(!map||QualitySettings.activeColorSpace!=ColorSpace.Linear)return map;
         if(!kkltTransfer){
             var transfer=Resources.Load<Shader>("ClothDye");
@@ -56,6 +59,7 @@ internal sealed partial class Actor {
         m.name=source.name;
         draftResources.Add(m);
         if(!same){
+            programs.KkltDefaults(m);
             NativeWardrobe.ProfileInputs(this,m,s);
             // Match a saved shader swap: keep the original ME values shared
             // by the two programs, including channel-packed normals and UVs.
@@ -64,6 +68,10 @@ internal sealed partial class Actor {
                 foreach(var map in spec.maps??Array.Empty<WardrobeMap>()){
                     var k=map.name;
                     if(!source.HasProperty(k)||!m.HasProperty(k))continue;
+                    // ProfileInputs already selected the target shader's colour
+                    // view. Do not copy a converted atlas across a Hitomi swap.
+                    if(k=="_MainTex"&&s.meAlbedo&&s.main>=0&&
+                       (name=="KKLT/Hitomi"||source.shader.name=="KKLT/Hitomi"))continue;
                     m.SetTexture(k,source.GetTexture(k));
                     m.SetTextureScale(k,source.GetTextureScale(k));
                     m.SetTextureOffset(k,source.GetTextureOffset(k));
@@ -111,7 +119,7 @@ internal sealed partial class Actor {
             else if(e.image>=0&&e.image<images.Count){
                 var map=DraftTexture(images[e.image],NativeWardrobe.ProfileColour(name,key));
                 m.SetTexture(key,key=="_MainTex"&&name.StartsWith("KKLT/",StringComparison.Ordinal)&&edited.meAlbedo?
-                    KkltAtlas(map,true):PackedNormal(key,map,true));
+                    KkltAtlas(name,map,true):PackedNormal(key,map,true));
             }
             if(e.scale?.Length==2)m.SetTextureScale(key,new Vector2(e.scale[0],e.scale[1]));
             if(e.offset?.Length==2)m.SetTextureOffset(key,new Vector2(e.offset[0],e.offset[1]));

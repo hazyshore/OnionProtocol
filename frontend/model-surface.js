@@ -200,7 +200,7 @@ export function nativeSurface(meshes,rig,materialSession,canvas,present,{layout,
           ({kind,property,value,scale,offset,shader,queue:queue??(shader?.startsWith("KKLT/")?source.queue:-2),image:b.restored?.has(property)?
             files.get(b.restored.get(property)?.image)??-2:files.get(bitmap)??-1}));
         // A live shader swap starts from a fresh Unity material.
-        if(source.faceBlushRate!=null&&fields.some(f=>f.kind==="shader"&&(f.shader==="Az/StandardSkin"||f.shader==="KKLT/Skin")))
+        if(source.faceBlushRate!=null&&fields.some(f=>f.kind==="shader"&&(f.shader==="Az/StandardSkin"||f.shader==="KKLT/Skin"||f.shader==="KKLT/SkinTess")))
           fields.push({kind:"color",property:"_overcolor2",value:source.colors._overcolor2});
         if(!slots)entries.push({part,slot:b.index,data,fields});
         else slots.forEach((sourceSlot,slot)=>{

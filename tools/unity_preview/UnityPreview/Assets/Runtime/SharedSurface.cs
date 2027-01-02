@@ -702,7 +702,9 @@ public sealed partial class PreviewPlayer {
                 materials??=current.parts[i].sharedMaterials;
                 if(j>=materials.Length||!materials[j])continue;
                 var mat=materials[j];
-                bool on=(hidden&source.garmentBit)==0;
+                var combined=current.CombinedMask(source,hidden);
+                if(combined)mat.SetTexture(mat.HasProperty("_OpCoverage")?"_Mask":"_AlphaMask",combined);
+                bool on=combined||(hidden&source.garmentBit)==0;
                 if(mat.HasProperty("_OpCoverage"))mat.SetFloat("_OpCoverage",on?1:0);
                 else if(mat.HasProperty("_AlphaMask")){
                     mat.SetFloat("_alpha_a",on?source.channels[0]:0);

@@ -3,7 +3,7 @@
 import {eyeQueues,shaderProfiles} from "./model-shader-profiles.js";
 import {azProfile} from "./model-az-profiles.js";
 import {kkltProfile} from "./model-kklt-profiles.js";
-export const packageProfile=(shader,game)=>azProfile(shader,game)||kkltProfile(shader,game);
+export const packageProfile=(shader,game,version)=>azProfile(shader,game)||kkltProfile(shader,game,version);
 // Unity can append a material copy suffix after the runtime instance tag.
 const normalize=name=>String(name||"").replace(/\(Instance\)| Instance(?=\.|\s|$)/gi,"").trim();
 export {normalize as materialName};
@@ -30,10 +30,10 @@ export function materialScope(part) {
   return null;
 }
 
-export function shaderFamily(shader,game) {
+export function shaderFamily(shader,game,version) {
   const name=(shader||"").trim().toLowerCase();
   if(azProfile(shader))return "AZ";
-  if(kkltProfile(shader,game))return "KKLT";
+  if(kkltProfile(shader,game,version))return "KKLT";
   if (/kkuts|unitychan.*toon|unitytoon|uts2/.test(name)) return "KKUTS";
   if (/kkuss/.test(name)) return "KKUSS";
   if (/xukmi|(?:hair|skin|mainitem|mainalpha|mainopaque|eye\w*)plus/.test(name)) return "xukmi";
@@ -52,7 +52,7 @@ function override(input,rows,id,images,used,name=input.name) {
     switch (row.kind) {
       case "shader":
         if (row.value) {
-          const pack=packageProfile(row.value,result.game);
+          const pack=packageProfile(row.value,result.game,result.kkltVersion);
           const profile=pack||result.game!=="kks"&&shaderProfiles.get(row.value);
           // A replacement may come from another bundle. Do not carry the
           // prefab pass, default queue or an earlier swap's defaults into it.
@@ -137,7 +137,7 @@ export function faceMaterial(source,part,mat,rate=0){
   return applyBlush(source,Number.isFinite(rate)&&rate>=0&&rate<=1?rate:0);
 }
 function applyBlush(source,rate){
-  if(!/^(?:Az\/StandardSkin|KKLT\/Skin|Shader Forge\/main_skin|xukmi\/SkinPlus\w*|KKUTS(?:_Tess)?)$/.test(source.shader))return source;
+  if(!/^(?:Az\/StandardSkin|KKLT\/Skin(?:Tess)?|Shader Forge\/main_skin|xukmi\/SkinPlus\w*|KKUTS(?:_Tess)?)$/.test(source.shader))return source;
   if(source.edited?.has("_overcolor2"))return source;
   const rgba=source.colors?._overcolor2;
   const hasMap=source.textures?.some(t=>t.property==="_overtex2"&&t.texture);
@@ -354,7 +354,9 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
         t.property==="_MainTex"&&t.texture===under.base?{...t,texture:under.texture}:t)};
     }
     if(card?.shader&&card.shader!==t.shader)delete source.passState;
-    return [t.id,info.game==="kks"?{...source,game:"kks"}:source];
+    if(info.game==="kks")source={...source,game:"kks"};
+    else if(info.kkltVersion!==undefined)source={...source,kkltVersion:info.kkltVersion};
+    return [t.id,source];
   }));
   const records=new Map(), operations=new Map(), used=new Set(), families=new Set(), unknown=new Set();
   for (const edit of edits) {
@@ -568,7 +570,7 @@ export function resolveMaterials(packet,images,edits=[],info={}) {
     if (entries.length!==ids.length) item.geometry={...item.geometry,groups};
     for (const id of item.materials) {
       const mat=sources.get(id);
-      const family=shaderFamily(mat.shader,info.game);
+      const family=shaderFamily(mat.shader,info.game,info.kkltVersion);
       if (family==="fallback" && mat.shader) unknown.add(mat.shader);
       else if (family!=="Unity") families.add(family);
     }

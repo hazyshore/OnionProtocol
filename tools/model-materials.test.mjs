@@ -499,3 +499,33 @@ test("live MaterialEditor keyword flags are boolean and undo leaves the source i
   assert.equal(changed.keywordEdits._ON,false);
   assert.equal(source.keywords,"_ON");
 });
+
+test("KKLT Hitomi keeps independent iris textures, colours and offsets across ME edits",()=>{
+  const eyes=["L","R"].map((side,i)=>({
+    id:"iris"+side,name:"cf_m_hitomi_"+side,offset:[i ? .04 : -.04,0],
+    color:i?[.12,.82,1,1]:[1,.24,.14,1]
+  }));
+  const card={
+    meshes:eyes.map(({id},i)=>({...mesh("head",0),name:i?"cf_Ohitomi_R02":"cf_Ohitomi_L02",materials:[id]})),
+    materials:eyes.map(({id,name,offset})=>({id,name,game:"kk",shader:"Shader Forge/toon_eye_lod0",
+      textures:[{property:"_MainTex",texture:id,offset}],colors:{},floats:{}}))
+  };
+  const rows=eyes.flatMap(({name,color},i)=>[
+    {kind:"shader",value:"KKLT/Hitomi",queue:2474},
+    {kind:"color",property:"Color",value:color},
+    {kind:"texture",property:"MainTex",texture:String(50+i)}
+  ].map(edit=>({...edit,name,object:4,slot:0})));
+  for(const count of [5,6]){
+    const result=resolveMaterials(card,new Map(),rows.slice(0,count),{game:"kk"});
+    const [left,right]=result.meshes.map(m=>result.sources.get(m.materials[0]));
+    const replaced=previewMaterial(left,[{kind:"texture",property:"_MainTex",bitmap:{}}]);
+    assert.equal(replaced.textures[0].texture,"me:draft:_MainTex");
+    assert.equal(left.textures[0].texture,"me:50");
+    assert.equal(right.textures[0].texture,count===5?"irisR":"me:51");
+    for(const [i,m] of [replaced,right].entries()){
+      assert.deepEqual(m.colors._Color,eyes[i].color);
+      assert.deepEqual(m.textures[0].offset,eyes[i].offset);
+      assert.equal(m.queue,2474);
+    }
+  }
+});
