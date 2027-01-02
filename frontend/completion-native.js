@@ -58,6 +58,50 @@
 
   page.dataset.native="true";
 
+  const cardsDialog=get("completion-cards-dialog");
+  const cardsGrid=get("completion-cards-grid");
+  const cardsSummary=get("completion-cards-summary");
+  const cardsCount=get("completion-cards-count");
+  const cardsMore=get("completion-cards-more");
+  const cardThumbPaths=new WeakMap();
+  let cardThumbWork=Promise.resolve();
+  function loadCardThumb(target,path) {
+    cardThumbWork=cardThumbWork.then(async()=>{
+      if (!path || !target.isConnected) return;
+      const encoded=await api.ShareCardThumbnail?.(path);
+      if (!encoded || !target.isConnected) return;
+      const bytes=Uint8Array.from(atob(encoded),char=>char.charCodeAt(0));
+      const url=URL.createObjectURL(new Blob([bytes],{type:"image/png"}));
+      const img=new Image();
+      img.alt="";
+      img.decoding="async";
+      await new Promise(resolve=>{
+        img.addEventListener("load",resolve,{once:true});
+        img.addEventListener("error",resolve,{once:true});
+        img.src=url;
+      });
+      URL.revokeObjectURL(url);
+      if (target.isConnected) target.replaceChildren(img);
+    }).catch(()=>{});
+    return cardThumbWork;
+  }
+  function thumbObserver(root) {
+    const observer=new IntersectionObserver(entries=>{
+      for (const {target,isIntersecting} of entries) {
+        if (!isIntersecting) continue;
+        observer.unobserve(target);
+        void loadCardThumb(target,cardThumbPaths.get(target));
+      }
+    },{root});
+    return observer;
+  }
+  const tableThumbs=thumbObserver(frame);
+  const gridThumbs=thumbObserver(cardsGrid);
+  function observeCardThumb(target,path,observer) {
+    cardThumbPaths.set(target,path);
+    observer.observe(target);
+  }
+
   function element(tag,text,className) {
     const item=document.createElement(tag);
     if (text) item.textContent=text;
@@ -412,6 +456,7 @@
   }
   function resetReport() {
     if (get("completion-result-feedback").querySelector(".completion-outcome")) note("");
+    if (cardsDialog?.open) cardsDialog.close();
     reportRevision++;
     selected.clear();
     anchor=inspected=undefined;
@@ -485,7 +530,26 @@
     mod.append(name,id);
     const card=row.insertCell();
     card.title=inGroups?cardLabel(item):item.cardPath;
-    card.append(element("span",cardLabel(item)),element("span",item.game.toUpperCase(),"completion-meta"));
+    const openCards=element("button",null,"completion-card-open");
+    openCards.type="button";
+    openCards.title=window.onionI18n.t("completion.mod_cards_open",{},"查看使用该 Mod 的卡片");
+    const thumbs=inGroups
+      ?(item.viewInfo?.thumbs || [...new Set((item.members || []).map(row=>row.cardPath).filter(Boolean))].slice(0,3))
+      :(item.cardPath?[item.cardPath]:[]);
+    if (thumbs.length) {
+      const strip=element("span",null,"completion-card-thumbs");
+      strip.setAttribute("aria-hidden","true");
+      for (const path of thumbs.slice(0,3)) {
+        const thumb=element("span",null,"completion-card-thumb");
+        observeCardThumb(thumb,path,tableThumbs);
+        strip.append(thumb);
+      }
+      openCards.append(strip);
+    }
+    const cardText=element("span",null,"completion-card-text");
+    cardText.append(element("span",cardLabel(item)),element("span",item.game.toUpperCase(),"completion-meta"));
+    openCards.append(cardText);
+    card.append(openCards);
     const local=badge(localLabel(item),localTone(item));
     if (item.resolvedGUID) local.title=item.guid+" → "+item.resolvedGUID;
     row.insertCell().append(local);
@@ -626,10 +690,79 @@
     frame.scrollTop=0;
     paint();
   }
+  let cardsState;
+  function cardSource(item) {
+    if (item.viewInfo && api.CompletionRowCards) {
+      const snapshot={id:report.id,revision:report.revision};
+      return offset=>api.CompletionRowCards(snapshot.id,snapshot.revision,item.id,offset);
+    }
+    const cards=[];
+    const seen=new Set();
+    for (const row of (item.members || [item])) {
+      const key=pathKey(row.cardPath || "");
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      cards.push({path:row.cardPath,name:row.card,game:row.game});
+    }
+    return async offset=>{
+      const slice=cards.slice(offset,offset+60);
+      const next=offset+slice.length;
+      return {cards:slice,total:cards.length,next:next<cards.length?next:0};
+    };
+  }
+  function cardTile(card) {
+    const tile=element("div",null,"completion-card-tile");
+    tile.title=card.path || card.name || "";
+    const thumb=element("span",null,"completion-card-tile-thumb");
+    thumb.setAttribute("aria-hidden","true");
+    observeCardThumb(thumb,card.path,gridThumbs);
+    tile.append(thumb,element("span",card.name || card.path,"completion-card-tile-name"));
+    return tile;
+  }
+  async function loadCardsPage() {
+    const state=cardsState;
+    if (!state) return;
+    const request=++state.request;
+    cardsMore.disabled=true;
+    try {
+      const page=await state.load(state.offset);
+      if (state!==cardsState || request!==state.request || !cardsDialog.open) return;
+      for (const card of page.cards) cardsGrid.append(cardTile(card));
+      state.offset+=page.cards.length;
+      state.total=page.total;
+      cardsMore.hidden=state.offset>=state.total;
+      cardsMore.disabled=false;
+      cardsCount.textContent=window.onionI18n.t("completion.mod_cards_count",{count:number.format(state.offset),total:number.format(state.total)},"已显示 {count} / {total} 张卡片");
+      if (!state.total) cardsGrid.append(element("p",window.onionI18n.t("completion.mod_cards_empty",{},"没有卡片使用这个 Mod。"),"completion-empty"));
+    } catch (error) {
+      if (state!==cardsState || request!==state.request) return;
+      cardsSummary.textContent=String(error?.message || error);
+      cardsMore.hidden=true;
+    }
+  }
+  function openModCards(item) {
+    if (!report || !cardsDialog) return;
+    cardsState={load:cardSource(item),offset:0,total:0,request:0};
+    cardsGrid.replaceChildren();
+    cardsMore.hidden=true;
+    cardsMore.disabled=true;
+    cardsCount.textContent="";
+    cardsSummary.textContent=[nameOf(item),idOf(item)].filter(Boolean).join(" · ");
+    get("completion-cards-title").textContent=window.onionI18n.t("completion.mod_cards_title",{},"使用该 Mod 的卡片");
+    if (!cardsDialog.open) cardsDialog.showModal();
+    void loadCardsPage();
+  }
+  cardsMore.addEventListener("click",()=>void loadCardsPage());
+  cardsDialog.addEventListener("close",()=>{cardsState=undefined;});
   table.addEventListener("click",event=>{
     const row=event.target.closest("tr");
     const item=displayed.find(entry=>entry.id===row?.dataset.id);
     if (!item) return;
+    if (event.target.closest(".completion-card-open")) {
+      showInspector(item.id);
+      openModCards(item);
+      return;
+    }
     if (!event.target.matches("input")) {
       showInspector(item.id);
       return;

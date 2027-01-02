@@ -32,6 +32,7 @@ type CompletionViewItem struct {
 	Checked int           `json:"checked"`
 	Cards   int           `json:"cards"`
 	Sample  []string      `json:"sample,omitempty"`
+	Thumbs  []string      `json:"thumbs,omitempty"`
 }
 type CompletionViewPage struct {
 	Exportable bool                 `json:"exportable"`
@@ -320,11 +321,73 @@ func (a *App) CompletionReportView(id string, revision int, q CompletionViewQuer
 				if len(item.Sample) < 5 {
 					item.Sample = append(item.Sample, r.Card)
 				}
+				if len(item.Thumbs) < 3 && r.CardPath != "" && !slices.Contains(item.Thumbs, r.CardPath) {
+					item.Thumbs = append(item.Thumbs, r.CardPath)
+				}
 			}
 		}
 		out.Items = append(out.Items, item)
 	}
 	return out, nil
+}
+
+type CompletionCardRef struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+	Game string `json:"game"`
+}
+type CompletionCardsPage struct {
+	Cards []CompletionCardRef `json:"cards"`
+	Total int                 `json:"total"`
+	Next  int                 `json:"next"`
+}
+
+const completionCardPageSize = 60
+
+// CompletionRowCards lists the cards behind one visible result row. In the
+// grouped view that is every card in the group; in the per-card view it is the
+// row's own card. The table shows the first thumbnails and the card window
+// pages through the rest.
+func (a *App) CompletionRowCards(id string, revision int, rowID string, offset int) (CompletionCardsPage, error) {
+	a.completion.mu.Lock()
+	defer a.completion.mu.Unlock()
+	out := CompletionCardsPage{Cards: []CompletionCardRef{}}
+	report, err := a.completionRevision(id, revision)
+	if err != nil {
+		return out, err
+	}
+	v := a.completion.view
+	if v == nil || v.revision != revision {
+		return out, errors.New("检查结果已变化，请重新检查卡片")
+	}
+	for _, i := range v.order {
+		if report.Rows[i].ID != rowID {
+			continue
+		}
+		seen := map[string]bool{}
+		start := max(0, offset)
+		for _, idx := range v.group(i) {
+			r := &report.Rows[idx]
+			key := strings.ToLower(r.CardPath)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out.Total++
+			if out.Total <= start {
+				continue
+			}
+			if len(out.Cards) >= completionCardPageSize {
+				continue
+			}
+			out.Cards = append(out.Cards, CompletionCardRef{Path: r.CardPath, Name: r.Card, Game: r.Game})
+		}
+		if start+len(out.Cards) < out.Total {
+			out.Next = start + len(out.Cards)
+		}
+		return out, nil
+	}
+	return out, errors.New("检查结果已变化，请重新检查卡片")
 }
 
 // Only fetch action-specific fields when the user starts an operation. Filtering

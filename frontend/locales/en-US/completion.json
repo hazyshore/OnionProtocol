@@ -56,5 +56,11 @@
   "completion.stage": "The global Mod index is available in the desktop app.",
   "completion.stage_ready": "Indexed Mods: {count} · Updated {time}",
   "completion.table_frame.aria_label": "Check results",
-  "completion.toggle_queue.aria_label": "Collapse card queue"
+  "completion.toggle_queue.aria_label": "Collapse card queue",
+  "completion.mod_cards_close.aria_label": "Close card list",
+  "completion.mod_cards_count": "Showing {count} / {total} cards",
+  "completion.mod_cards_empty": "No cards use this Mod.",
+  "completion.mod_cards_more": "Load more",
+  "completion.mod_cards_open": "View cards using this Mod",
+  "completion.mod_cards_title": "Cards using this Mod"
 }

@@ -483,6 +483,106 @@ def check_downloads(browser, url, custom=False):
     page.close()
 
 
+def check_mod_cards(browser, url):
+    page = browser.new_page(viewport={"width": 1380, "height": 880})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""
+    const cards=Array.from({length:15},(_,i)=>({name:"卡片"+i+".png",path:"D:/cards/"+i+".png",game:"kk",kind:"character"}));
+    const rows=[0,1,2].map(i=>({id:String(i+1),card:cards[i].name,cardPath:cards[i].path,game:"kk",
+      guid:"test.mod",name:"测试 Mod",local:"not_found",cloud:"unchecked"}));
+    const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    window.thumbs=[];
+    window.go={desktop:{App:{
+      CompletionIndex:async()=>({ready:true,count:10,configured:true,cloudReady:true}),
+      CompletionChooseCards:async()=>cards.map(c=>c.path),
+      CompletionQueuePaths:async()=>({cards}),
+      CompletionCheck:async()=>({id:"example",rows}),
+      ShareCardThumbnail:async path=>{window.thumbs.push(path);return png;},
+      ModRepositoryProgress:async()=>({})
+    }}};
+    """)
+    page.goto(url, wait_until="networkidle")
+    loc = page.locator
+    loc('[data-module="completion"]').click()
+    loc("#completion-add-files").click()
+    loc("#completion-check").click()
+    expect(loc("#completion-result-rows tr")).to_have_count(1)
+    expect(loc("#completion-result-rows .completion-card-thumb")).to_have_count(3)
+    expect(loc("#completion-result-rows .completion-card-thumb img")).to_have_count(3)
+    loc("#completion-result-rows .completion-card-open").click()
+    dialog = loc("#completion-cards-dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog.locator(".completion-card-tile")).to_have_count(3)
+    expect(dialog.locator(".completion-card-tile-thumb img")).to_have_count(3)
+    expect(loc("#completion-cards-count")).to_contain_text("3 / 3")
+    dialog.locator("header button").click()
+    expect(dialog).to_be_hidden()
+    loc("#completion-view").select_option("card")
+    expect(loc("#completion-result-rows tr")).to_have_count(3)
+    expect(loc("#completion-result-rows .completion-card-thumb")).to_have_count(3)
+    loc("#completion-result-rows .completion-card-open").first.click()
+    expect(dialog).to_be_visible()
+    expect(dialog.locator(".completion-card-tile")).to_have_count(1)
+    dialog.locator("header button").click()
+    assert len(page.evaluate("window.thumbs")) >= 1
+    assert not errors, errors
+    page.close()
+
+
+def check_mod_cards_paged(browser, url):
+    page = browser.new_page(viewport={"width": 1380, "height": 880})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""
+    const cards=Array.from({length:15},(_,i)=>({name:"卡片"+i+".png",path:"D:/cards/"+i+".png",game:"kk",kind:"character"}));
+    const row={id:"1",card:"卡片0.png",cardPath:"D:/cards/0.png",game:"kk",guid:"test.mod",
+      name:"测试 Mod",local:"not_found",cloud:"unchecked"};
+    const all=[0,1,2].map(i=>({path:"D:/cards/"+i+".png",name:"卡片"+i+".png",game:"kk"}));
+    const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    window.cardsCalls=[];
+    window.go={desktop:{App:{
+      CompletionIndex:async()=>({ready:true,count:10,configured:true,cloudReady:true}),
+      CompletionChooseCards:async()=>cards.map(c=>c.path),
+      CompletionQueuePaths:async()=>({cards}),
+      CompletionCheck:async()=>({id:"example",revision:1,total:30,rows:[row,row,row]}),
+      CompletionReportOverview:async()=>({counts:{[row.cardPath]:3},next:0}),
+      CompletionReportView:async()=>({page:0,groups:1,matches:3,selected:0,exportable:false,
+        counts:{all:3,missing:3,available:0,cloud_available:0},scope:{all:3,missing:3},
+        items:[{row,members:3,checked:0,cards:3,sample:["卡片0.png"],thumbs:["D:/cards/0.png","D:/cards/1.png"],}]}),
+      CompletionRowCards:async(id,revision,rowID,offset)=>{
+        window.cardsCalls.push([id,revision,rowID,offset]);
+        const slice=all.slice(offset,offset+2);
+        return {cards:slice,total:all.length,next:offset+slice.length<all.length?offset+slice.length:0};
+      },
+      ShareCardThumbnail:async()=>png,
+      ModRepositoryProgress:async()=>({})
+    }}};
+    """)
+    page.goto(url, wait_until="networkidle")
+    loc = page.locator
+    loc('[data-module="completion"]').click()
+    loc("#completion-add-files").click()
+    loc("#completion-check").click()
+    expect(loc("#completion-result-rows tr")).to_have_count(1)
+    expect(loc("#completion-result-rows .completion-card-thumb")).to_have_count(2)
+    expect(loc("#completion-result-rows .completion-card-thumb img")).to_have_count(2)
+    loc("#completion-result-rows .completion-card-open").click()
+    dialog = loc("#completion-cards-dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog.locator(".completion-card-tile")).to_have_count(2)
+    expect(loc("#completion-cards-count")).to_contain_text("2 / 3")
+    expect(loc("#completion-cards-more")).to_be_visible()
+    loc("#completion-cards-more").click()
+    expect(dialog.locator(".completion-card-tile")).to_have_count(3)
+    expect(loc("#completion-cards-count")).to_contain_text("3 / 3")
+    expect(loc("#completion-cards-more")).to_be_hidden()
+    assert page.evaluate("window.cardsCalls") == [["example", 1, "1", 0], ["example", 1, "1", 2]]
+    dialog.locator("header button").click()
+    assert not errors, errors
+    page.close()
+
+
 if __name__ == "__main__":
     assets = partial(SimpleHTTPRequestHandler, directory=str(Path(__file__).resolve().parents[1]))
     with ThreadingHTTPServer(("127.0.0.1", 0), assets) as server, sync_playwright() as pw:
@@ -498,6 +598,8 @@ if __name__ == "__main__":
             check_partial_download(browser, url)
             check_cloud_feedback(browser, url)
             check_downloads(browser, url, custom=True)
+            check_mod_cards(browser, url)
+            check_mod_cards_paged(browser, url)
             check(browser, url)
             print("Completion checks passed")
         finally:

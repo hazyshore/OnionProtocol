@@ -4095,6 +4095,18 @@
       </div>
     </footer>
   </dialog>
+  <dialog class="completion-dialog completion-cards-dialog" id="completion-cards-dialog" aria-labelledby="completion-cards-title">
+    <header class="completion-row">
+      <h2 class="completion-grow" id="completion-cards-title" data-i18n="completion.mod_cards_title">使用该 Mod 的卡片</h2>
+      <form method="dialog"><button class="completion-button completion-quiet completion-help-button" aria-label="关闭卡片列表" data-i18n-aria-label="completion.mod_cards_close.aria_label">×</button></form>
+    </header>
+    <p class="completion-note" id="completion-cards-summary"></p>
+    <div class="completion-cards-grid" id="completion-cards-grid"></div>
+    <footer class="completion-row">
+      <p class="completion-note completion-grow" id="completion-cards-count" role="status"></p>
+      <button type="button" class="completion-button" id="completion-cards-more" hidden data-i18n="completion.mod_cards_more">加载更多</button>
+    </footer>
+  </dialog>
   <dialog class="completion-dialog" id="completion-clear-dialog" aria-labelledby="completion-clear-title">
     <form method="dialog">
       <header><h2 id="completion-clear-title">清空卡片队列？</h2></header>

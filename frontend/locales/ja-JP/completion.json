@@ -56,5 +56,11 @@
   "completion.stage": "グローバル Mod インデックスはデスクトップ版で利用できます。",
   "completion.stage_ready": "登録済み Mod：{count} 件 · 更新 {time}",
   "completion.table_frame.aria_label": "チェック結果",
-  "completion.toggle_queue.aria_label": "カードクラップキュー"
+  "completion.toggle_queue.aria_label": "カードクラップキュー",
+  "completion.mod_cards_close.aria_label": "カード一覧を閉じる",
+  "completion.mod_cards_count": "{count} / {total} 枚のカードを表示",
+  "completion.mod_cards_empty": "この Mod を使用するカードはありません。",
+  "completion.mod_cards_more": "さらに読み込む",
+  "completion.mod_cards_open": "この Mod を使用するカードを表示",
+  "completion.mod_cards_title": "この Mod を使用するカード"
 }
