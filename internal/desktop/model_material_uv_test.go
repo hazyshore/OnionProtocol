@@ -19,6 +19,12 @@ func TestMaterialUVExportLimits(t *testing.T) {
 	if editorValidImage(data, true) == nil {
 		t.Fatal("UV export should not raise the editor's pixel limit")
 	}
+	if err := validMaterialTexture(data); err != nil {
+		t.Fatal("4K material texture rejected", err)
+	}
+	if validMaterialTexture(append(bytes.Clone(data), 0)) == nil {
+		t.Fatal("card payload accepted as a material")
+	}
 	if validMaterialUV(data[:len(data)-1]) == nil || validMaterialUV(append(data, 0)) == nil {
 		t.Fatal("accepted incomplete PNG or trailing payload")
 	}

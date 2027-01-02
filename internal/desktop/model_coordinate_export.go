@@ -6,9 +6,28 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
+
+// One variant per call keeps memory bounded and lets the editor stop
+// between files. ModelExportCoordinate still verifies the source token,
+// round-trips KKEx and publishes with a no-replace rename.
+func (a *App) ModelExportVariant(id, dir, name string, cover []byte, changes []ModelMaterialChange) (EditorResult, error) {
+	if !filepath.IsAbs(dir) || !filepath.IsLocal(name) || filepath.Base(name) != name ||
+		strings.ContainsAny(name, `\/:*?"<>|`) || !strings.EqualFold(filepath.Ext(name), ".png") ||
+		strings.TrimSpace(name[:len(name)-4]) == "" {
+		return EditorResult{}, errors.New("请打开可编辑的角色并选择新的 PNG 文件")
+	}
+	target := filepath.Join(dir, name)
+	if _, err := os.Lstat(target); err == nil {
+		return EditorResult{Output: target}, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return EditorResult{}, err
+	}
+	return a.ModelExportCoordinate(id, target, cover, changes)
+}
 
 func (a *App) ModelExportCoordinate(id, target string, cover []byte, changes []ModelMaterialChange) (EditorResult, error) {
 	a.editorMu.Lock()

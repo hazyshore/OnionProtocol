@@ -432,7 +432,9 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
   }
   const particleTime=particleClock();
   let photoTime=0;
+  let stagingMaterials=false;
   function draw(presentAt=0) {
+    if(stagingMaterials)return;
     shading.opSeconds.value=time;
     shading.orientHair(restUp,rig.head.matrixWorld,table.root.matrix);
     // Keep focus on the face when turning the character or changing clips.
@@ -459,6 +461,19 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     finally{for(const mesh of hidden)mesh.visible=true;}
   }
   const materialSession=createMaterialSession(shading,draw,info.blushRate);
+  async function renderMaterials(changes,capture){
+    // Publish all linked slots together, without rendering partial variants.
+    stagingMaterials=true;
+    try{
+      for(const [group,rows] of changes)await materialSession.apply(group,rows);
+    }finally{stagingMaterials=false;}
+    if(disposed||!shown||display&&!surface?.ready)return null;
+    const version=materialSession.version;
+    draw();
+    if(surface&&!await surface.waitForMaterial(version))return null;
+    if(disposed||version!==materialSession.version||!shown)return null;
+    return capture?capture():true;
+  }
   materialSession.texture=id=>{
     const entry=images.get(id),image=entry?.imageRef?images.get(entry.imageRef):entry;
     return image?describeTexture(image):null;
@@ -952,6 +967,7 @@ export async function createViewer(canvas, packet, info, useEdits=true, unityOnl
     })().catch(e=>{stockRequest=null;throw e;});
   }
   return {sculptPose,setShoePose,stock,renderInputs,pick,direct:!!display,hasMakerLookup:makerGrade,attachSurface,view,play,seekDance,advance,visible,dispose,configure,materialSession,materialReport,objStats,compatStats,hairSlots:shading.hairSlots.size,chains:dynamics.count,hasEyelids:faceController.hasEyelids,
+    renderMaterials,
     get uvPicking(){return !!surface?.markUV;},
     markUV(...args){
       if(disposed||!surface?.markUV)return;

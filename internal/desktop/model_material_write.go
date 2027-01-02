@@ -69,8 +69,18 @@ func (a *App) ModelExportMaterialUV(id string, data []byte) (bool, error) {
 	return a.exportMaterialImage(id, data, true)
 }
 
-// The texture viewer accepts up to 32 Mi pixels. Even a 4096-square UV
-// exceeds the card editor's image limit. Keep that limit on card imports.
+// A 4096-square map exceeds the card editor's 16 million pixel limit.
+// Match the live material editor without relaxing card cover limits.
+func validMaterialTexture(data []byte) error {
+	if len(data) <= editorMaxImageBytes {
+		if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err == nil &&
+			cfg.Width <= 8192 && cfg.Height <= 8192 && validMaterialUV(data) == nil {
+			return nil
+		}
+	}
+	return errors.New("贴图必须是完整 PNG，单张不超过 16 MB，合计不超过 48 MB")
+}
+
 func validMaterialUV(data []byte) error {
 	if len(data) > 132<<20 {
 		return errors.New("UV 图片过大，请降低导出分辨率")
@@ -99,7 +109,7 @@ func (a *App) exportMaterialImage(id string, data []byte, uv bool) (bool, error)
 		if err := validMaterialUV(data); err != nil {
 			return false, err
 		}
-	} else if err := editorValidImage(data, true); err != nil {
+	} else if err := validMaterialTexture(data); err != nil {
 		return false, err
 	}
 	<-a.ready
@@ -455,8 +465,7 @@ func applyMaterialChanges(card *editorCard, outfit int, changes []ModelMaterialC
 			}
 			if len(c.PNG) > 0 {
 				totalBytes += len(c.PNG)
-				format, w, h := editorImageInfo(c.PNG)
-				if totalBytes > 48<<20 || format != "PNG" || w > 8192 || h > 8192 || int64(w)*int64(h) > 32<<20 || editorValidImage(c.PNG, true) != nil {
+				if totalBytes > 48<<20 || validMaterialTexture(c.PNG) != nil {
 					return errors.New("贴图必须是完整 PNG，单张不超过 16 MB，合计不超过 48 MB")
 				}
 				// ME prefers the embedded dictionary and ignores local references

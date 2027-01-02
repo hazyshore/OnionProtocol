@@ -792,6 +792,66 @@
 #me-preview { width:62px; height:62px; border-radius:6px; border:1px solid var(--line); background:repeating-conic-gradient(var(--stage) 0 25%,var(--surface) 0 50%) 0 / 14px 14px; }
 #me-footer { flex:none; padding:8px 10px; background:var(--frost-field); border-top:1px solid var(--line); }
 #me-footer .share-button:disabled { background:var(--frost-field); color:var(--muted); opacity:.6; }
+#me-footer .model-row:has(#me-batch-open:not([hidden])) {grid-template-columns:repeat(3,minmax(0,1fr))}
+#me-footer #me-batch-open {background:var(--accent-soft);color:var(--accent-dark)}
+/* Keep the live model and the user's original framing visible to the left. */
+#me-batch {
+ position:fixed;inset:0 16px 0 auto;margin:auto 0;box-sizing:border-box;
+ width:min(452px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);
+ padding:0;overflow:hidden;border:1px solid var(--line);border-radius:18px;
+ background:var(--paper);color:var(--ink);box-shadow:0 15px 52px #102e5233;
+ font:13px/1.45 var(--body)
+}
+#me-batch[open] {display:flex;flex-direction:column}
+#me-batch::backdrop {background:#1328421a}
+#me-batch :is(header,footer) {padding:12px 16px;flex:none}
+#me-batch header,.mb-actions,.mb-path,.mb-bottom,.mb-tabs,.mb-item,.mb-tokens {display:flex;align-items:center;gap:7px}
+#me-batch header {justify-content:space-between;border-bottom:1px solid var(--line);font-size:16px}
+#me-batch footer {border-top:1px solid var(--line);background:var(--surface)}
+#me-batch .share-button {min-width:0;padding:5px 10px;min-height:30px;font-size:13px;line-height:1.3}
+#me-batch button:not(.share-button) {border:0;background:transparent;color:var(--muted);cursor:pointer}
+#me-batch button:not(.share-button):hover {color:var(--accent-dark);background:var(--accent-soft)}
+#me-batch :is(select,input:not([type=checkbox])) {min-width:0;width:100%;min-height:31px;border-radius:7px;padding:4px 7px;background:var(--surface);color:var(--ink);border:1px solid var(--line);font-size:13px}
+#me-batch :is(select,input,button):focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+#me-batch button:disabled {opacity:.5}
+.mb-body {display:flex;flex-direction:column;gap:11px;min-height:0;overflow:auto;padding:14px 16px;overscroll-behavior:contain}
+.mb-body>* {flex:none}
+.mb-tabs {border-radius:10px;background:var(--sunken);padding:4px}
+.mb-tabs button {flex:1;align-self:stretch;border-radius:7px;min-height:29px;padding:4px 6px;font-weight:600}
+#me-batch .mb-tabs button[aria-pressed=true] {background:var(--paper);color:var(--accent-dark);box-shadow:0 1px 4px #1c375222}
+.mb-intro {display:grid;grid-template-columns:75px minmax(0,1fr);align-items:center;gap:14px}
+.mb-frame {position:relative;aspect-ratio:3/4;display:grid;place-items:center;overflow:hidden;background:var(--sunken);color:var(--muted);font-size:12px;border-radius:9px}
+.mb-frame img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.mb-target {display:grid;gap:5px;min-width:0}
+.mb-target strong,.mb-map strong,.mb-name small,.mb-path button:first-child {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.mb-target small,.mb-name small,.mb-empty {font-size:12px;color:var(--muted)}
+.mb-field {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px}
+.mb-mappings {display:grid;gap:6px;max-height:146px;overflow:auto}
+.mb-map {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr) minmax(0,1fr);gap:6px;align-items:center}
+.mb-actions button:first-child,.mb-bottom button:last-child {flex:1}
+.mb-list {max-height:min(31vh,280px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px}
+.mb-empty {padding:20px 6px;text-align:center;background:var(--surface)}
+.mb-item {padding:7px 9px}
+.mb-item+.mb-item {border-top:1px solid var(--line)}
+.mb-item[data-active=true] {background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
+.mb-item input[type=checkbox] {accent-color:var(--accent);width:16px;height:16px;flex:none}
+.mb-thumb {width:30px;height:40px;flex:none;border-radius:5px;object-fit:cover;background:var(--sunken)}
+#me-batch .mb-item input[type=color] {width:32px;flex:none;padding:1px;cursor:pointer}
+.mb-name {flex:1;min-width:0;display:grid;gap:2px}
+#me-batch .mb-name input {min-height:24px;padding:2px 4px;background:transparent;border-color:transparent;font-weight:600}
+#me-batch .mb-name input:is(:hover,:focus) {border-color:var(--line);background:var(--paper)}
+.mb-name small {padding-left:4px}
+.mb-item[data-state=failed] :is(small,button),#me-batch .mb-delete:hover {color:var(--danger)}
+.mb-item[data-state=saved] button:first-of-type {color:var(--accent-dark)}
+.mb-delete {font-size:19px;line-height:1.35;flex:none;min-width:22px;border-radius:6px}
+.mb-tokens {justify-content:flex-end;margin-top:-6px}
+.mb-tokens small {margin-right:auto;font-size:11px;color:var(--muted)}
+#me-batch .mb-tokens button {font:12px Consolas,monospace;color:var(--accent-dark);padding:2px 4px;border-radius:4px}
+.mb-path button:first-child {flex:1;text-align:left}
+#me-batch footer p {overflow-wrap:anywhere;max-height:4.5em;overflow:auto;margin:0 0 9px}
+#me-batch footer p:empty {display:none}
+#me-batch progress {width:100%;height:6px;accent-color:var(--accent);margin-bottom:10px}
+#me-batch.mb-hover {outline:3px dashed var(--accent);outline-offset:-5px}
 #me-status:not(:empty) { margin-bottom:7px; color:var(--accent-dark); max-height:62px; overflow:auto; }
 #me-confirm { color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); margin:auto; padding:18px; }
 #me-confirm form { display:grid; gap:14px; }

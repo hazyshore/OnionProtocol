@@ -82,7 +82,7 @@ export function partThumbnails(){
 
 // Capture only the model canvas. The character is framed in the space
 // between the card reference and the visible inspector.
-export function outfitCover(){
+export function outfitCover(thumbnail){
  const get=id=>document.getElementById("model-"+id);
  const canvas=get("image"),rect=canvas.getBoundingClientRect();
  if(!rect.width||!canvas.height||get("page").hasAttribute("data-unity-pending"))
@@ -96,5 +96,6 @@ export function outfitCover(){
  ctx.fillStyle="#e8f2fc";ctx.fillRect(0,0,420,560);
  const w=canvas.height*.75,center=canvas.width*(left+right)/2/rect.width;
  ctx.drawImage(canvas,center-w/2,0,w,canvas.height,0,0,420,560);
+ if(thumbnail)thumbnail.getContext("2d").drawImage(out,0,0,thumbnail.width,thumbnail.height);
  return out.toDataURL("image/png").split(",")[1];
 }

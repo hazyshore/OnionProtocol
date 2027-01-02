@@ -58,7 +58,7 @@ export function materialPNGError(data){
   return invalid;
 }
 
-export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
+export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry,resume) {
   const session=viewer.materialSession,{groups,objects,apply}=session;
   const targetFor=key=>groups.get(key)||objects.get(key);
   const undo=[],redo=[],custom=new Map();
@@ -85,10 +85,11 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   const panel=document.getElementById("model-material"),page=document.getElementById("model-page");
   const accessorySlot=()=>object?.object===2?object.slot:!object&&active?.object===2?active.slot:null;
   function outline(){
-    const visible=page.dataset.panel==="material"&&!panel.hidden&&!panel.hasAttribute("data-unbound-slot");
+    const visible=!batching&&page.dataset.panel==="material"&&!panel.hidden&&!panel.hasAttribute("data-unbound-slot");
     session.outline(!disposed&&!outlineHidden&&!comparing&&visible&&!page.hidden&&!page.hasAttribute("data-clean")&&
       object&&!object.dormant&&!object.hidden?object:null);
   }
+  let batching=false;
   const watch=new MutationObserver(()=>{
     if(page.hidden||panel.hidden||page.dataset.panel!=="material")popup?.close();
     outline();
@@ -185,6 +186,8 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     get("compare").textContent=comparing?"返回编辑":"对比原材质";
     get("compare").setAttribute("aria-pressed",String(comparing));
     get("save").disabled=!canSaveMaterials();
+    get("batch-open").hidden=readonly||!sculpt?.available()||!eligible(active);
+    get("batch-open").disabled=locked()||!!pending.size||!!errors.size;
     get("footer").hidden=readonly&&!sculpt?.available();
     sculpt?.syncMaterials();
     get("reset").disabled=!n||saving||reading||comparing;
@@ -721,15 +724,42 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
   };
   get("apply").onclick=()=>sculpt?.run(false);
   get("save").onclick=()=>sculpt?.available()?sculpt.run(true):saveMaterials();
-  async function materialRecords(outfitOnly=false){
+  async function materialRecords(outfitOnly=false,rows=all()){
     const records=[];
-    for (const {bitmap,file,...change} of all()) {
+    for (const {bitmap,file,...change} of rows) {
       if(outfitOnly&&change.object!==1&&change.object!==2)continue;
       if(file)change.png=await encode(file);
       records.push(change);
     }
     return records;
   }
+  function eligible(group){
+    return (group?.object===1||group?.object===2)&&group.bindings.length>0&&!group.dormant;
+  }
+  async function batch(property,files=[],entries=[]){
+    if(disposed||locked()||readonly||!eligible(active))return;
+    if(!sculpt?.available()||sculpt.pending()||sculpt.busy()||pending.size||errors.size||
+       page.matches("[data-unity-pending],[data-unity-error],[data-mmd-playing]")){
+      window.onionI18n.bind(get("status"),"model.batch.busy");return;
+    }
+    batching=reading=true;refresh();viewer.speed(0);status("");
+    try{
+      const {openOutfitBatch}=await import("./model-batch-panel.js");
+      if(disposed)return;
+      const fields=(kind)=>[...get(kind).options].map(o=>[o.value,o.dataset.title]);
+      await openOutfitBatch({api,viewer,info,active,property,files,entries,valid:()=>!disposed,
+        textures:fields("texture"),colors:fields("color"),color:get("color").value,
+        original:key=>baseFor("color",key),pngError:materialPNGError,
+        groups:[...groups.values()].filter(eligible),drafts:new Map(drafts),
+        records:rows=>materialRecords(true,rows)});
+    }catch(error){status(String(error?.message||error));}
+    finally{
+      batching=reading=false;
+      if(!disposed){refresh();resume?.();window.onionModelControls?.refreshWardrobe();}
+    }
+  }
+  window.onionI18n.bind(get("batch-open"),"model.batch.open");
+  get("batch-open").onclick=()=>batch(get("texture").value);
   async function saveMaterials(){
     saving=true;refresh();
     try {
@@ -784,7 +814,11 @@ export function openMaterialEditor(viewer,info,path,useEdits,sculpt,carry) {
     get count(){return all().length},
     get canSave(){return canSaveMaterials()},
     save:saveMaterials,
-    dropTexture:(key,files)=>replacePNG(key??get("texture").value,files),
+    dropTexture(key,files,entries=[]){
+      key??=get("texture").value;
+      if(eligible(active)&&(files.length>1||entries.some(e=>e.isDirectory)))return batch(key,files,entries);
+      return replacePNG(key,files);
+    },
     outfitRecords:()=>materialRecords(true),
     focusPart(kind,slot){
       const matches=[...objects.values()].filter(o=>o.object===kind&&o.slot===slot&&!o.dormant);

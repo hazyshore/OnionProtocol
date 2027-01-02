@@ -1206,7 +1206,7 @@
       const saveSource=file===fittingModel&&fittingPath?fittingPath:file;
       sculpt.load(info,saveSource,packet.characterPreview,!!draft||!!existing);
       if(switching&&unityOnly)controls.outfitStage(info.outfit,8);
-      materialEditor=openMaterialEditor(viewer,info,saveSource,useEdits,sculpt,carry);
+      materialEditor=openMaterialEditor(viewer,info,saveSource,useEdits,sculpt,carry,speed);
       sculpt.bindMaterials();
       get("shoes").value=info.shoes??1;
       if (!keep) get("speed").value="1";
@@ -1412,7 +1412,8 @@
       e.preventDefault();
       e.stopPropagation();
       ++dropSerial;
-      void materialEditor?.dropTexture(row.dataset.property,[...e.dataTransfer.files]);
+      const items=[...e.dataTransfer.items].map(item=>item.webkitGetAsEntry?.()).filter(Boolean);
+      void materialEditor?.dropTexture(row.dataset.property,[...e.dataTransfer.files],items);
       return;
     }
     const entries=[...e.dataTransfer.items].map(item=>item.webkitGetAsEntry?.()).filter(Boolean);

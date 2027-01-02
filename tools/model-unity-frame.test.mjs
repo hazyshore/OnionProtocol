@@ -284,6 +284,42 @@ test("delta playback negotiates explicitly and limits queued work on slow transf
   assert.equal(await second,null);
 });
 
+test("batch covers wait for the matching painted frame, not the draft upload or an older request",async t=>{
+  const previous=globalThis.fetch;
+  t.after(()=>globalThis.fetch=previous);
+  let release;
+  const first=new Promise(resolve=>{release=resolve;});
+  let frames=0,paint=false;
+  globalThis.fetch=async url=>({ok:true,arrayBuffer:async()=>{
+    if(!frames++)await first;
+    return new ArrayBuffer(0);
+  }});
+  const state={camera:{position:{},rotation:{},projectionMatrix:{elements:[]}},
+    root:{position:{},rotation:{}},floor:{position:{},scale:{}},hairUp:{},
+    lightingOptions:{lighting:{key:[1,1,1],fill:[1,1,1]},post:{enabled:false}}};
+  const rig={names:new Map([["root",{matrixWorld:new Matrix4()}]])};
+  const layout={boneCount:1,meshes:[],expressions:{},recovery:{joints:[{Name:"root",Index:0}]}};
+  const session={version:0,groups:new Map()};
+  const surface=nativeSurface([],rig,session,{dataset:{},clientWidth:400,clientHeight:240},{
+    requestSize:()=>[400,240],draw:()=>paint
+  },{url:"test",layout,onReady(){},onError:e=>{throw e;}});
+  t.after(()=>surface.dispose());
+  const original=surface.request(state);
+  while(!frames)await Promise.resolve();
+  session.version=1;
+  let result;
+  const pending=surface.waitForMaterial(1).then(ok=>{result=ok;});
+  paint=true;release();await original;
+  assert.equal(result,undefined);
+  paint=false;await surface.request(state);
+  assert.equal(result,undefined);
+  paint=true;await surface.request(state);await pending;
+  assert.equal(result,true);
+  const stale=surface.waitForMaterial(2);
+  surface.dispose();
+  assert.equal(await stale,false);
+});
+
 test("pose packing reuses static bones but picks up edits on the same matrix",async t=>{
   const previous=globalThis.fetch;
   const sent=[],joint=new Matrix4(),decompose=joint.decompose.bind(joint);
