@@ -251,49 +251,107 @@
 
   const cardKinds = { character: "角色卡", coordinate: "服装卡", scene: "场景卡" };
 
-  async function loadReferencingThumb(holder, path) {
-    if (!path || !api?.ShareCardThumbnail) return;
-    try {
-      const encoded = await api.ShareCardThumbnail(path);
-      if (!encoded || !holder.isConnected) return;
-      const bytes = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
-      const img = dom("img");
-      img.alt = "";
-      img.decoding = "async";
-      img.addEventListener("load", () => URL.revokeObjectURL(url), { once: true });
-      img.addEventListener("error", () => URL.revokeObjectURL(url), { once: true });
-      img.src = url;
-      holder.replaceChildren(img);
-    } catch {
-      // 缩略图取不到时保留占位符——不影响弹窗列出卡片。
+  const refDialog = el("mod-refcards");
+  const refBody = el("mod-refcards-body");
+  const refFooter = el("mod-refcards-footer");
+  const pendingRefs = new Map();
+  const refURLs = new Set();
+  let refLoading = 0;
+  const refObserver = new IntersectionObserver((entries) => {
+    for (const {target, isIntersecting} of entries) {
+      if (isIntersecting && target.isConnected && refDialog.open) {
+        pendingRefs.set(target, target.dataset.path);
+      } else {
+        pendingRefs.delete(target);
+      }
+    }
+    drainReferences();
+  }, {root: refBody});
+
+  function clearReferencePage() {
+    refObserver.disconnect();
+    pendingRefs.clear();
+    for (const url of refURLs) URL.revokeObjectURL(url);
+    refURLs.clear();
+    refBody.scrollTop = 0;
+  }
+
+  refDialog.addEventListener("close", () => {
+    if (refDialog.open) return;
+    clearReferencePage();
+    refBody.replaceChildren();
+    refFooter.replaceChildren();
+  });
+
+  function drainReferences() {
+    while (refDialog.open && refLoading < 3 && pendingRefs.size) {
+      const [art, path] = pendingRefs.entries().next().value;
+      pendingRefs.delete(art);
+      refObserver.unobserve(art);
+      refLoading++;
+      loadReferencingThumb(art, path).finally(() => {
+        refLoading--;
+        drainReferences();
+      });
     }
   }
 
-  async function showReferencingCards(item) {
-    const cards = await api.ModRepositoryReferencingCards(item.guid);
-    const title = `引用「${item.name || item.file || item.guid}」的卡片`;
-    if (!cards?.length) {
-      dialog("mod-refcards", title,
-        [dom("p", "没有卡片引用这个 Mod。先在「Mod 缺失补全」或「Mod 仓库 → 整理 → 未使用 Mod」里完成卡片检查，再回来反查。", "mod-hint")],
-        [closeButton("mod-refcards")]);
-      return;
+  async function loadReferencingThumb(holder, path) {
+    try {
+      const encoded = await api.ShareCardThumbnail(path);
+      if (!encoded || !refDialog.open || !holder.isConnected) return;
+      const bytes = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+      refURLs.add(url);
+      const img = dom("img");
+      img.alt = "";
+      img.decoding = "async";
+      img.addEventListener("error", () => img.remove(), {once:true});
+      img.src = url;
+      holder.replaceChildren(img);
+    } catch {
+      // A missing preview must not prevent other cards from loading.
     }
+  }
+
+  function referenceGrid(cards) {
+    clearReferencePage();
     const grid = dom("div", undefined, "mod-refcards-grid");
     for (const card of cards) {
       const cell = dom("div", undefined, "mod-refcard");
+      cell.title = card.path;
       const art = dom("div", undefined, "mod-refcard-art");
-      art.textContent = "—";
-      const label = dom("span", card.name, "mod-refcard-name");
-      label.title = card.path;
-      cell.append(art, label);
+      art.dataset.path = card.path;
+      cell.append(art, dom("span", card.name, "mod-refcard-name"));
       if (cardKinds[card.kind]) cell.append(dom("span", cardKinds[card.kind], "mod-refcard-kind"));
       grid.append(cell);
-      loadReferencingThumb(art, card.path);
+      refObserver.observe(art);
     }
-    dialog("mod-refcards", title,
-      [dom("p", `共 ${cards.length} 张卡片引用`, "mod-hint"), grid],
-      [closeButton("mod-refcards")]);
+    return grid;
+  }
+
+  async function showReferencingCards(item) {
+    const title = `引用「${item.name || item.file || item.guid}」的卡片`;
+    const summary = dom("p", "正在查询已检查的卡片…", "mod-hint");
+    summary.setAttribute("role", "status");
+    const results = dom("div");
+    const pagination = dom("div", undefined, "mod-plan-pagination");
+    clearReferencePage();
+    dialog("mod-refcards", title, [summary, results], [pagination, closeButton("mod-refcards")]);
+    let cards;
+    try {
+      cards = await api.ModRepositoryReferencingCards(item.guid);
+    } catch (error) {
+      summary.textContent = "查询失败，" + String(error?.message || error);
+      return;
+    }
+    if (!refDialog.open || !summary.isConnected) return;
+    if (!cards?.length) {
+      summary.textContent = "已检查的卡片中未找到引用。可在「Mod 缺失补全」中检查卡片，或在「Mod 仓库」中扫描未引用 Mod，再回来反查。";
+      return;
+    }
+    summary.textContent = `已检查的卡片中有 ${countText.format(cards.length)} 张引用此 Mod`;
+    paged(results, pagination, cards, referenceGrid, 40);
   }
 
   async function unityThumbnail(id, revision) {
@@ -621,9 +679,8 @@
     return holder;
   }
 
-  function paged(parent, pagination, items, buildTable) {
+  function paged(parent, pagination, items, buildTable, size = 160) {
     let offset = 0;
-    const size = 160;
     const range = dom("span", "", "mod-hint");
     range.setAttribute("role", "status");
     const previous = button("上一页", () => { offset -= size; paint(); });

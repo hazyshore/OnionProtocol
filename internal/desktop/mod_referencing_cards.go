@@ -77,62 +77,72 @@ func modReferencingCards(ctx context.Context, db *sql.DB, guid string) ([]ModRef
 	if err != nil {
 		return nil, err
 	}
-	marks := strings.TrimSuffix(strings.Repeat("?,", len(guids)), ",")
-	args := make([]any, 0, len(guids))
-	for _, one := range guids {
-		args = append(args, one)
+	// Keep the two cache formats separate. EXISTS stops at the first matching
+	// dependency; legacy or malformed entries must not abort the whole query.
+	rows, err := db.QueryContext(ctx, `WITH wanted AS (SELECT value FROM json_each(?))
+		SELECT path_key,path,file_type,file_size,mtime_ns FROM mod_check_card_cache c
+		WHERE parser_version=CASE WHEN file_type='scene' THEN ? ELSE ? END
+		AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(c.requirements_json) THEN c.requirements_json ELSE '[]' END) r
+			WHERE CASE WHEN r.type='object' THEN lower(r.value->>'guid') END IN (SELECT value FROM wanted))
+		UNION ALL
+		SELECT path_key,path_key,'',file_size,mtime_ns FROM zipmod_v3_card_dependencies c
+		WHERE parser_version=? AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(c.guids) THEN c.guids ELSE '[]' END) g
+			WHERE lower(g.value) IN (SELECT value FROM wanted))`,
+		rawModJSON(guids), completionCacheVersion("scene"), completionCardCacheVersion, modCardParserVersion)
+	if err != nil {
+		return nil, err
 	}
+	defer rows.Close()
+	type match struct {
+		key, path, kind string
+		size, mtime     int64
+	}
+	var matches []match
+	for rows.Next() {
+		var m match
+		if err := rows.Scan(&m.key, &m.path, &m.kind, &m.size, &m.mtime); err != nil {
+			return nil, err
+		}
+		matches = append(matches, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Only use current cache records. As in the scanners, a moved or edited
+	// card must be checked again before it can confirm a reference.
 	out := []ModReferencingCard{}
 	seen := map[string]bool{}
-	rows, err := db.QueryContext(ctx, `SELECT DISTINCT c.path, c.file_type
-		FROM mod_check_card_cache c,
-		json_each(CASE WHEN json_valid(c.requirements_json) THEN c.requirements_json ELSE '[]' END) r
-		WHERE lower(coalesce(json_extract(r.value, '$.guid'), '')) IN (`+marks+`)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var path, kind string
-		if err := rows.Scan(&path, &kind); err != nil {
-			rows.Close()
+	names := map[string]map[string]string{}
+	for _, m := range matches {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		key := normalizedModKey(path)
-		if seen[key] {
+		key := normalizedModKey(m.key)
+		if seen[key] || !filepath.IsAbs(m.path) || !strings.EqualFold(filepath.Ext(m.path), ".png") {
+			continue
+		}
+		info, err := os.Stat(m.path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != m.size || info.ModTime().UnixNano() != m.mtime {
 			continue
 		}
 		seen[key] = true
-		out = append(out, ModReferencingCard{Path: path, Name: filepath.Base(path), Kind: kind})
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	v3Args := append([]any{modCardParserVersion}, args...)
-	rows, err = db.QueryContext(ctx, `SELECT DISTINCT c.path_key
-		FROM zipmod_v3_card_dependencies c,
-		json_each(CASE WHEN json_valid(c.guids) THEN c.guids ELSE '[]' END) g
-		WHERE c.parser_version=? AND lower(g.value) IN (`+marks+`)`, v3Args...)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			rows.Close()
-			return nil, err
+		seen[normalizedModKey(m.path)] = true
+		if m.kind == "" {
+			// V3 stores lowercase keys only. Enumerate each directory at most once.
+			dir := filepath.Dir(m.path)
+			if names[dir] == nil {
+				names[dir] = make(map[string]string)
+				entries, _ := os.ReadDir(dir)
+				for _, entry := range entries {
+					names[dir][strings.ToLower(entry.Name())] = entry.Name()
+				}
+			}
+			if name := names[dir][filepath.Base(key)]; name != "" {
+				m.path = filepath.Join(dir, name)
+			}
 		}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		// zipmod_v3_card_dependencies 只存小写归一化路径；显示名从磁盘取回原样大小写。
-		path, name := referencingCardPath(key)
-		out = append(out, ModReferencingCard{Path: path, Name: name})
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+		out = append(out, ModReferencingCard{Path: m.path, Name: filepath.Base(m.path), Kind: m.kind})
 	}
 	slices.SortFunc(out, func(left, right ModReferencingCard) int {
 		if order := strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name)); order != 0 {
@@ -141,21 +151,4 @@ func modReferencingCards(ctx context.Context, db *sql.DB, guid string) ([]ModRef
 		return strings.Compare(left.Path, right.Path)
 	})
 	return out, nil
-}
-
-// referencingCardPath 把 zipmod_v3_card_dependencies 的小写 path_key 还原成磁盘上的原样路径；
-// 文件已不在时按原 key 回退。
-func referencingCardPath(key string) (string, string) {
-	name := filepath.Base(key)
-	dir := filepath.Dir(key)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return key, name
-	}
-	for _, entry := range entries {
-		if strings.EqualFold(entry.Name(), name) {
-			return filepath.Join(dir, entry.Name()), entry.Name()
-		}
-	}
-	return key, name
 }

@@ -16,6 +16,9 @@ func TestModReferencingCardsUsesBothCardCheckCaches(t *testing.T) {
 	}
 	cardPath := func(name string) string {
 		path := filepath.Join(cardsDir, name)
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
 		if err := os.WriteFile(path, []byte("card"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -28,9 +31,13 @@ func TestModReferencingCardsUsesBothCardCheckCaches(t *testing.T) {
 	}
 	insertCardCache := func(path, kind, reqJSON string) {
 		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := db.Exec(`INSERT INTO mod_check_card_cache(path_key,path,file_size,mtime_ns,file_type,parser_version,requirements_json,shaders_json,updated_at)
 			VALUES(?,?,?,?,?,?,?,?,1)`,
-			normalizedModKey(path), path, 1, 1, kind, completionCacheVersion(kind), reqJSON, "[]"); err != nil {
+			normalizedModKey(path), path, info.Size(), info.ModTime().UnixNano(), kind, completionCacheVersion(kind), reqJSON, "[]"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -39,20 +46,40 @@ func TestModReferencingCardsUsesBothCardCheckCaches(t *testing.T) {
 	insertCardCache(cardPath("CardC.png"), "character", `[{"guid":"com.other.mod","category":"12"}]`)
 	insertV3Card := func(path string, guids string) {
 		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := db.Exec(`INSERT INTO zipmod_v3_card_dependencies(path_key,file_size,mtime_ns,parser_version,guids) VALUES(?,?,?,?,?)`,
-			normalizedModKey(path), 1, 1, modCardParserVersion, guids); err != nil {
+			normalizedModKey(path), info.Size(), info.ModTime().UnixNano(), modCardParserVersion, guids); err != nil {
 			t.Fatal(err)
 		}
 	}
 	insertV3Card(cardPath("CardD.png"), `["com.example.sakura"]`)
 	insertV3Card(cardPath("CardA.png"), `["com.example.sakura"]`) // 与补全缓存同一张 → 去重
 	insertV3Card(cardPath("CardE.png"), `["com.other.mod"]`)
+	insertCardCache(cardPath("Bad.png"), "scene", `["not an object",42]`)
+	insertCardCache(cardPath("Old.png"), "character", `[{"guid":"com.example.sakura"}]`)
+	if _, err := db.Exec("UPDATE mod_check_card_cache SET parser_version=1 WHERE path_key=?", normalizedModKey(cardPath("Old.png"))); err != nil {
+		t.Fatal(err)
+	}
+	insertV3Card(cardPath("Edited.png"), `["com.example.sakura"]`)
+	if err := os.WriteFile(cardPath("Edited.png"), []byte("new data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	insertCardCache(cardPath("Deleted.png"), "scene", `[{"guid":"com.example.sakura"}]`)
+	if err := os.Remove(cardPath("Deleted.png")); err != nil {
+		t.Fatal(err)
+	}
 	cards, err := modReferencingCards(context.Background(), db, "com.example.sakura")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(cards) != 3 {
 		t.Fatalf("referencing cards = %+v", cards)
+	}
+	if cards[0].Name != "CardA.png" || cards[1].Name != "CardB.png" || cards[2].Name != "CardD.png" {
+		t.Fatalf("unexpected sort order: %+v", cards)
 	}
 	byName := map[string]ModReferencingCard{}
 	for _, card := range cards {
